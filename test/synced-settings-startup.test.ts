@@ -93,6 +93,7 @@ function host(
     "resumeWorkspaceTracking",
     "registerShortcuts",
     "registerMarkdownTabHooks",
+    "registerMarkdownTabCloseGuard",
     "registerWhiteboardTabHooks",
     "registerCreationToolbar",
     "registerItemContextMenu",

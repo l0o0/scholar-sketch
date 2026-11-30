@@ -1,6 +1,7 @@
 import { cancelPaperExport } from "../src/modules/markdown/paper/session.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { createContext, runInContext } from "node:vm";
 import ts from "typescript";
@@ -23,6 +24,16 @@ import {
   type ParentToEditorMessage,
 } from "../src/modules/markdown/editor-protocol.ts";
 import { SaveCoordinator } from "../src/modules/markdown/save-coordinator.ts";
+import { readFileVersions } from "../src/modules/file-safety.ts";
+import { clearNoteLibraries } from "../src/modules/markdown/note-library.ts";
+import { sessionRegistry } from "../src/modules/markdown/session-registry.ts";
+import {
+  closeMarkdownSession,
+  closeMarkdownTab,
+  openMarkdownTab,
+  registerMarkdownTabCloseGuard,
+  unregisterMarkdownTabCloseGuard,
+} from "../src/modules/markdown/tab.ts";
 
 const file = new URL("../src/modules/markdown/tab.ts", import.meta.url);
 const source = ts.createSourceFile(
@@ -575,6 +586,236 @@ test("a rejected close save preserves the editor and pending scheduling for reco
   assert.equal(f.statsReads, 1);
   assert.deepEqual(JSON.parse(f.meta.textContent), computeStats(f.value));
 });
+
+test(
+  "cannot close a Markdown tab until its unsaved draft can be written",
+  { timeout: 5000 },
+  async (t) => {
+    const initial = "Saved body";
+    const draft = initial + "\n\nDraft to keep";
+    const target = "/close-test/Note.md";
+    const disk = new Map([[target, initial]]);
+    const directories = new Set<string>();
+    const historyError = Object.assign(new Error("History directory denied"), {
+      code: "EACCES",
+    });
+    let archiveAllowed = false;
+    const win = new Window({
+      url: "https://close.test/",
+      settings: { disableIframePageLoading: true },
+    });
+    const peer = new Window();
+    const item = {
+      id: 91701,
+      key: "CLOSE001",
+      libraryID: 1,
+      attachmentFilename: "Note.md",
+      attachmentContentType: "text/markdown",
+      attachmentLinkMode: 2,
+      isAttachment: () => true,
+      isRegularItem: () => false,
+      isNote: () => false,
+      isEditable: () => true,
+      isStoredFileAttachment: () => false,
+      getField: () => "Note",
+      getFilePathAsync: async () => target,
+    } as unknown as Zotero.Item;
+    interface ElementOptions {
+      classList?: string[];
+      styles?: Partial<CSSStyleDeclaration>;
+      properties?: Partial<HTMLElement>;
+      attributes?: Record<string, unknown>;
+      children?: (ElementOptions & { tag: string })[];
+    }
+    function createElement(
+      doc: Document,
+      tag: string,
+      options: ElementOptions = {},
+    ) {
+      const element = doc.createElement(tag);
+      element.classList.add(...(options.classList ?? []));
+      Object.assign(element.style, options.styles);
+      Object.assign(element, options.properties);
+      for (const [name, value] of Object.entries(options.attributes ?? {}))
+        element.setAttribute(name, String(value));
+      for (const child of options.children ?? [])
+        element.append(createElement(doc, child.tag, child));
+      return element;
+    }
+    const globals = {
+      __buildVersion__: "0.2.30",
+      __buildTime__: "2026-12-01T00:00:00Z",
+      addon: {
+        data: { config: { addonRef: "bamboo", addonName: "Scholar Sketch" } },
+      },
+      ztoolkit: {
+        log() {},
+        UI: { createElement },
+        getGlobal: (key: string) => Reflect.get(win, key),
+      },
+      PathUtils: {
+        join: path.join,
+        parent: path.dirname,
+        filename: path.basename,
+      },
+      IOUtils: {
+        exists: async (name: string) => disk.has(name) || directories.has(name),
+        getChildren: async (name: string) =>
+          [...disk.keys()].filter((file) => file.startsWith(name + "/")),
+        readUTF8: async (name: string) => disk.get(name),
+        makeDirectory: async (name: string) => {
+          if (!archiveAllowed) throw historyError;
+          directories.add(name);
+        },
+        writeUTF8: async (name: string, value: string) =>
+          void disk.set(name, value),
+      },
+      Zotero: {
+        locale: "en-US",
+        debug() {},
+        logError() {},
+        getMainWindow: () => win,
+        DataDirectory: { dir: "/close-test/data" },
+        Prefs: {
+          get: (key: string) =>
+            key.endsWith("featureUpdatesSeenVersion") ? "0.2.30" : undefined,
+          set() {},
+          registerObserver: () => Symbol(),
+          unregisterObserver() {},
+        },
+        Libraries: { userLibraryID: item.libraryID },
+        Items: { get: () => item, getAll: async () => [item] },
+        Attachments: { LINK_MODE_LINKED_FILE: 2, LINK_MODE_LINKED_URL: 3 },
+        File: { getContentsAsync: async (name: string) => disk.get(name) },
+        Notifier: { registerObserver: () => 1, unregisterObserver() {} },
+      },
+    };
+    const previous = Object.getOwnPropertyDescriptors(globalThis);
+    Object.assign(globalThis, globals);
+    const nativeTabID = "close-after-history-failure";
+    const host = win.document.createElement("main");
+    const nativeClosed = Promise.withResolvers<void>();
+    let nativeTab: { title: string; onClose(): void } | undefined;
+    let nativeCloseCount = 0;
+    const tabs = {
+      selectedID: "library",
+      add(options: { title: string; onClose(): void }) {
+        nativeTab = options;
+        win.document.body.append(host);
+        return { id: nativeTabID, container: host };
+      },
+      select(id: string) {
+        this.selectedID = id;
+      },
+      _getTab(id: string) {
+        return id === nativeTabID && nativeTab ? { tab: nativeTab } : {};
+      },
+      close(ids: string | string[] = this.selectedID) {
+        const requested = Array.isArray(ids) ? ids : [ids];
+        if (!requested.includes(nativeTabID) || !nativeTab) return;
+        const tab = nativeTab;
+        nativeTab = undefined;
+        nativeCloseCount++;
+        host.remove();
+        tab.onClose();
+        nativeClosed.resolve();
+      },
+    };
+    Object.assign(win, { Zotero_Tabs: tabs });
+    const mainWindow = win as unknown as _ZoteroTypes.MainWindow;
+    registerMarkdownTabCloseGuard(mainWindow);
+    t.after(async () => {
+      try {
+        unregisterMarkdownTabCloseGuard(mainWindow);
+        await closeMarkdownSession(nativeTabID);
+        clearNoteLibraries();
+        await peer.happyDOM.close();
+        await win.happyDOM.close();
+      } finally {
+        for (const key of Reflect.ownKeys(globalThis)) {
+          const prior = Reflect.get(previous, key);
+          if (prior) Object.defineProperty(globalThis, key, prior);
+          else Reflect.deleteProperty(globalThis, key);
+        }
+      }
+    });
+
+    const tabID = await openMarkdownTab(item, { win: mainWindow });
+    assert.equal(tabID, nativeTabID);
+    const session = sessionRegistry.get(nativeTabID)!;
+    const frame = host.querySelector("iframe")!;
+    Object.defineProperties(frame, {
+      contentWindow: { configurable: true, value: peer },
+      contentDocument: { configurable: true, value: peer.document },
+    });
+    const notify = (type: string, payload?: unknown) =>
+      win.dispatchEvent(
+        new win.MessageEvent("message", {
+          data: {
+            source: EDITOR_MESSAGE_SOURCE,
+            v: EDITOR_PROTOCOL_VERSION,
+            channel: tabID + ":" + item.id,
+            type,
+            payload,
+          },
+          source: peer,
+        }),
+      );
+    t.mock.method(peer, "postMessage", (command: ParentToEditorMessage) => {
+      if (command.type === "requestSnapshot")
+        notify("snapshot", {
+          requestId: command.payload.requestId,
+          rev: 1,
+          value: draft,
+          stats: computeStats(draft),
+        });
+    });
+    notify("ready");
+    await session.editor!.ready;
+    notify("change", {
+      rev: 1,
+      changes: [
+        {
+          from: initial.length,
+          to: initial.length,
+          insert: draft.slice(initial.length),
+        },
+      ],
+    });
+
+    await assert.rejects(closeMarkdownTab(nativeTabID), historyError);
+    tabs.close();
+    assert.ok(
+      session.closePromise,
+      "Native close must wait for the final save",
+    );
+    await assert.rejects(session.closePromise, historyError);
+    assert.equal(session.save.lastError, historyError);
+    assert.equal(nativeCloseCount, 0);
+    assert.equal(sessionRegistry.get(nativeTabID), session);
+    assert.ok(frame.isConnected);
+    assert.equal(session.editor!.getValue(), draft);
+    assert.equal(disk.get(target), initial);
+    assert.deepEqual(await readFileVersions(item), []);
+
+    archiveAllowed = true;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    tabs.close();
+    tabs.close(nativeTabID);
+    await nativeClosed.promise;
+    assert.equal(nativeCloseCount, 1);
+    assert.equal(sessionRegistry.get(nativeTabID), undefined);
+    assert.equal(frame.isConnected, false);
+    assert.equal(disk.get(target), draft);
+    assert.deepEqual(
+      (await readFileVersions(item)).map(({ kind, content }) => ({
+        kind,
+        content,
+      })),
+      [{ kind: "saved", content: initial }],
+    );
+  },
+);
 
 function editorPeer(
   testContext: import("node:test").TestContext,

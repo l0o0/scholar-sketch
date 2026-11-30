@@ -653,7 +653,10 @@ async function openTab(
 }
 
 async function closeTab(tabID: string): Promise<{ closed: boolean }> {
-  const closed = await closeMarkdownTab(tabID);
+  const closed = await closeMarkdownTab(tabID).catch((error) => {
+    ztoolkit.log("Failed to close Markdown tab", tabID, error);
+    throw apiError("WRITE_FAILED", "Failed to save Markdown before closing");
+  });
   if (!closed) {
     throw apiError("NOT_OPEN", `No open Markdown tab: ${tabID}`);
   }

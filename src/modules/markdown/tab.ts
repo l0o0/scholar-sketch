@@ -3376,7 +3376,12 @@ export async function closeMarkdownSession(
       // The same iframe channel applies this replace before the final snapshot.
       prepareSessionSave(session);
       if (opts.throwOnSaveError) {
-        await session.save.request({ force: true });
+        try {
+          await session.save.request({ force: true });
+        } catch (error) {
+          setStatus(session, "error", getString("status-save-failed"));
+          throw error;
+        }
       } else {
         await requestSave(session, { force: true });
       }
@@ -3446,12 +3451,90 @@ export async function closeMarkdownSession(
   }
 }
 
+type NativeTabClose = (
+  ids?: string | string[],
+  options?: {
+    skipHistory?: boolean;
+    skipWindowClose?: boolean;
+    skipFocus?: boolean;
+  },
+) => void;
+
+const nativeTabCloseGuards = new WeakMap<Window, () => void>();
+
+/** Zotero calls onClose only after removing the tab and doesn't await it. */
+export function registerMarkdownTabCloseGuard(win: _ZoteroTypes.MainWindow) {
+  if (nativeTabCloseGuards.has(win)) return;
+
+  const tabs = win.Zotero_Tabs;
+  const original = tabs.close;
+  const close: NativeTabClose = (ids, options) =>
+    Reflect.apply(original, tabs, [ids, options]);
+  const pending = new Set<string>();
+  let active = true;
+
+  const guarded: NativeTabClose = (ids, options) => {
+    // Zotero's closeAll during window teardown cannot wait for a save.
+    if (!active || (options?.skipHistory && options.skipWindowClose)) {
+      return close(ids, options);
+    }
+
+    const requested = Array.isArray(ids) ? ids : [ids || tabs.selectedID];
+    const available = requested.filter((id) => !pending.has(id));
+    const markdown = available.filter((id) => {
+      const session = sessionRegistry.get(id);
+      return session?.win === win && session.surface === "tab";
+    });
+
+    if (!markdown.length) {
+      if (available.length === requested.length) close(ids, options);
+      else if (available.length) close(available, options);
+      return;
+    }
+
+    // Keep a multi-tab close in a single native call so undo and focus work
+    // as usual. Only the tabs whose final save failed remain open.
+    available.forEach((id) => pending.add(id));
+    const saveResults = markdown.map(async (id) => {
+      try {
+        await closeMarkdownTab(id);
+        return true;
+      } catch (error) {
+        ztoolkit.log("Failed to close Markdown tab", id, error);
+        return false;
+      }
+    });
+    void Promise.all(saveResults)
+      .then((saved) => {
+        if (!active || win.closed) return;
+        const failed = new Set(markdown.filter((_, index) => !saved[index]));
+        const ready = available.filter(
+          (id) => !failed.has(id) && tabs._getTab(id)?.tab,
+        );
+        if (ready.length) close(ready, options);
+      })
+      .catch((error) => ztoolkit.log("Native tab close failed", error))
+      .finally(() => available.forEach((id) => pending.delete(id)));
+  };
+
+  tabs.close = guarded;
+  nativeTabCloseGuards.set(win, () => {
+    active = false;
+    if (tabs.close === guarded) tabs.close = original;
+  });
+}
+
+export function unregisterMarkdownTabCloseGuard(win: Window) {
+  nativeTabCloseGuards.get(win)?.();
+  nativeTabCloseGuards.delete(win);
+}
+
 /** Close (and flush) an open Markdown tab by its tabID. */
 export async function closeMarkdownTab(tabID: string): Promise<boolean> {
   const session = sessionRegistry.get(tabID);
   if (!session) return false;
   if (session.surface !== "tab") return false;
-  await closeMarkdownSession(tabID, { flush: true });
+  await closeMarkdownSession(tabID, { flush: true, throwOnSaveError: true });
   return true;
 }
 

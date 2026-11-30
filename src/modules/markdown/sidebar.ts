@@ -154,6 +154,7 @@ class SidebarController {
   private readonly emptyEl: HTMLElement;
   private readonly emptyText: HTMLElement;
   private readonly hintEl: HTMLElement;
+  private readonly retrySave: HTMLButtonElement;
   private readonly moreMenu: HTMLElement;
   private readonly moreButton: HTMLButtonElement;
 
@@ -304,14 +305,16 @@ class SidebarController {
     this.hintEl = doc.createElement("div");
     this.hintEl.className = "zmd-sidebar-hint";
     const hintText = doc.createElement("p");
-    hintText.textContent = getString("sidebar-open-in-tab");
-    const hintButton = doc.createElement("button");
-    hintButton.type = "button";
-    hintButton.className = "zmd-sidebar-action";
-    hintButton.textContent = getString("sidebar-switch-to-tab");
+    hintText.setAttribute("role", "status");
+    hintText.textContent = getString("sidebar-switch-save-failed");
+    this.retrySave = doc.createElement("button");
+    this.retrySave.type = "button";
+    this.retrySave.className = "zmd-sidebar-action";
+    this.retrySave.dataset.action = "retry-save";
+    this.retrySave.textContent = getString("sidebar-retry-save");
 
     this.emptyEl.append(this.emptyText, emptyButton);
-    this.hintEl.append(hintText, hintButton);
+    this.hintEl.append(hintText, this.retrySave);
     this.root.append(
       this.toolbar,
       this.listEl,
@@ -351,21 +354,15 @@ class SidebarController {
       const action = item?.dataset.sidebarMenuAction;
       if (!action) return;
       this.closeMoreMenu();
-      const command =
-        action === "open-tab"
-          ? this.openInTab()
-          : action === "open-window"
-            ? this.openInWindow()
-            : null;
-      void command?.catch((error) => this.showSidebarOpenError(error));
+      if (action === "open-tab" || action === "open-window") {
+        void this.openInView(action === "open-tab" ? "tab" : "window").catch(
+          (error) => this.showSidebarOpenError(error),
+        );
+      }
     });
     doc.addEventListener("pointerdown", this.onDocumentPointerDown);
     doc.addEventListener("keydown", this.onDocumentKeyDown);
 
-    hintButton.addEventListener("click", () => {
-      const item = this.itemID != null ? Zotero.Items.get(this.itemID) : null;
-      if (item) void openMarkdownTab(item, { win: this.win });
-    });
     emptyButton.addEventListener("click", () => void this.createNew());
   }
 
@@ -585,6 +582,7 @@ class SidebarController {
     this.listEl.hidden = !visibility.list;
     this.setEditorVisible(visibility.editor);
     this.hintEl.hidden = !visibility.hint;
+    if (!visibility.hint) this.retrySave.onclick = null;
     this.emptyEl.hidden = !visibility.empty;
   }
 
@@ -592,6 +590,7 @@ class SidebarController {
     this.listEl.hidden = !this.hasParentAttachmentList();
     this.setEditorVisible(false);
     this.hintEl.hidden = true;
+    this.retrySave.onclick = null;
     this.emptyEl.hidden = true;
   }
 
@@ -605,13 +604,6 @@ class SidebarController {
     this.setSummary?.("");
   }
 
-  private showHint(item: Zotero.Item): void {
-    // Remember the item so the "switch to tab" button can focus it.
-    this.itemID = item.id;
-    this.applyBodyState("hint");
-    this.setSummary?.("");
-  }
-
   private async createNew(): Promise<void> {
     const parent = this.item && !this.item.isAttachment() ? this.item : null;
     const created = await createMarkdownAttachment(parent, {
@@ -621,18 +613,19 @@ class SidebarController {
     if (created) this.setItem(created, this.editable);
   }
 
-  private async openInTab(): Promise<void> {
+  private async openInView(surface: "tab" | "window"): Promise<void> {
     const item = this.itemID != null ? Zotero.Items.get(this.itemID) : null;
     if (!item) return;
-    await this.flush();
-    await openMarkdownTab(item, { win: this.win });
-  }
-
-  private async openInWindow(): Promise<void> {
-    const item = this.itemID != null ? Zotero.Items.get(this.itemID) : null;
-    if (!item) return;
-    await this.flush();
-    await openMarkdownWindow(item, { opener: this.win });
+    const editor = this.editor;
+    try {
+      await this.flush();
+    } catch (error) {
+      this.showSidebarOpenError(error, getString("sidebar-save-failed"));
+      return;
+    }
+    if (this.destroyed || !this.active || this.editor !== editor) return;
+    if (surface === "tab") await openMarkdownTab(item, { win: this.win });
+    else await openMarkdownWindow(item, { opener: this.win });
   }
 
   private openMoreMenu(): void {
@@ -661,10 +654,13 @@ class SidebarController {
     }
   };
 
-  private showSidebarOpenError(error: unknown): void {
+  private showSidebarOpenError(
+    error: unknown,
+    text = getString("error-open-window"),
+  ): void {
     ztoolkit.log("Failed to open Markdown editor from sidebar", error);
     new ztoolkit.ProgressWindow(addon.data.config.addonName)
-      .createLine({ text: getString("error-open-window"), type: "fail" })
+      .createLine({ text, type: "fail" })
       .show();
   }
 
@@ -749,7 +745,23 @@ class SidebarController {
 
     // Flush and tear down the previous editor before switching documents.
     if (this.editor) {
-      await this.flush();
+      try {
+        await this.flush();
+      } catch (error) {
+        ztoolkit.log(
+          "Cannot switch the Markdown sidebar after a save failure",
+          error,
+        );
+        if (seq !== this.renderSeq || this.destroyed || !this.active) return;
+        if (this.hasParentAttachmentList())
+          this.renderList(this.attachmentIDs, seq);
+        this.retrySave.onclick = () => {
+          void this.openEditor(item, seq);
+        };
+        this.applyBodyState("hint");
+        this.setSummary?.(getString("sidebar-save-failed"));
+        return;
+      }
       if (seq !== this.renderSeq || this.destroyed || !this.active) return;
       await this.destroyEditor();
     }
@@ -769,6 +781,8 @@ class SidebarController {
     const deletedImages = acquireDeletedImageAssets(item);
     this.deletedImages = deletedImages;
     this.itemID = item.id;
+    if (this.hasParentAttachmentList())
+      this.renderList(this.attachmentIDs, seq);
     const sourceID = `sidebar:${this.controllerID}:${item.id}`;
     this.documentSyncSourceID = sourceID;
     this.showEditor();
@@ -1059,13 +1073,7 @@ class SidebarController {
   }
 
   private async flush(): Promise<void> {
-    if (this.save) {
-      try {
-        await this.save.request({ force: true });
-      } catch (error) {
-        ztoolkit.log("Sidebar flush failed", error);
-      }
-    }
+    await this.save?.request({ force: true });
   }
 
   private updateSummary(): void {

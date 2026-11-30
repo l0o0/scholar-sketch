@@ -67,6 +67,7 @@ function setup(
 ) {
   const calls: string[] = [];
   const menuWindows: object[] = [];
+  const markdownGuardWindows: object[] = [];
   const reports: Array<{ message: string; error: unknown }> = [];
   const addon = {
     data: { alive: true, config: { addonInstance: "ScholarSketch" } },
@@ -82,6 +83,9 @@ function setup(
     storageStartup: options.storage,
     settingsPhase: "ready",
     runShutdownSteps,
+    unregisterMarkdownTabCloseGuard: (win: object) => {
+      markdownGuardWindows.push(win);
+    },
     unregisterWhiteboardMenus: (win: object) => {
       calls.push("unregisterWhiteboardMenus");
       menuWindows.push(win);
@@ -124,6 +128,7 @@ function setup(
     bootstrapShutdown,
     calls,
     menuWindows,
+    markdownGuardWindows,
     reports,
     addon,
     Zotero,
@@ -398,6 +403,7 @@ test("hot reload unregisters whiteboard menus in every window despite individual
   );
   await fixture.onShutdown();
   assert.deepEqual(fixture.menuWindows, [first, second, third]);
+  assert.deepEqual(fixture.markdownGuardWindows, [first, second, third]);
   const whiteboardFileHandler = fixture.calls.indexOf(
     "unregisterWhiteboardFileOpenInterceptor",
   );
