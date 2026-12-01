@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { posix as path } from "node:path";
-import { setImmediate } from "node:timers/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { createFakeZotero } from "@zotero-plugin/fake-zotero";
 import { Window } from "happy-dom";
@@ -382,10 +382,11 @@ function click(root: HTMLElement, id: string) {
 }
 
 async function waitFor(check: () => boolean | Promise<boolean>) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  const deadline = performance.now() + 3_000;
+  do {
     if (await check()) return;
-    await setImmediate();
-  }
+    await delay(5);
+  } while (performance.now() < deadline);
   assert.fail("Timed out waiting for the Zotero reader interaction");
 }
 
