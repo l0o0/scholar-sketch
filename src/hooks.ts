@@ -23,10 +23,12 @@ import {
   closeAllMarkdownWindows,
   registerFileOpenInterceptor,
   registerMarkdownTabHooks,
+  registerMarkdownTabCloseGuard,
   registerItemContextMenu,
   registerShortcuts,
   unregisterFileOpenInterceptor,
   unregisterMenus,
+  unregisterMarkdownTabCloseGuard,
   unregisterItemContextMenu,
   unregisterShortcuts,
 } from "./modules/markdown";
@@ -159,6 +161,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   registerShortcuts();
 
   registerMarkdownTabHooks(win);
+  registerMarkdownTabCloseGuard(win);
   registerWhiteboardTabHooks(win);
   registerCreationToolbar(win);
   registerItemContextMenu(win);
@@ -187,6 +190,7 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
   // onCloseWindow callbacks (unInitKeyboardListener for the closing window).
   if (Zotero.getMainWindows().length <= 1) retainWorkspaceOnShutdown();
   unregisterCreationToolbar(_win);
+  unregisterMarkdownTabCloseGuard(_win);
   await flushSessionsForWindow(_win);
   unregisterItemContextMenu(_win);
   unregisterWhiteboardMenus(_win);
@@ -237,6 +241,10 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
         async () => {
           await closeAllMarkdownWindows();
         },
+      ],
+      [
+        "markdownTabCloseGuards",
+        () => Zotero.getMainWindows().forEach(unregisterMarkdownTabCloseGuard),
       ],
       ["markdownSave", flushAllSessions],
       [

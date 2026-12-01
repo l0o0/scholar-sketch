@@ -10,6 +10,8 @@ export {
   closeMarkdownTab,
   flushAllSessions,
   flushSessionsForWindow,
+  registerMarkdownTabCloseGuard,
+  unregisterMarkdownTabCloseGuard,
 } from "./tab";
 export { openMarkdownWindow, closeAllMarkdownWindows } from "./window";
 export {

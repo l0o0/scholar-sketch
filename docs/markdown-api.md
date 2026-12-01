@@ -50,6 +50,8 @@ Notes:
   a replacement asynchronously. The exact current content must still match before
   either writing or returning a no-op; otherwise it rejects with `WRITE_CONFLICT`.
   `force` does not bypass this precondition.
+- `closeTab` rejects with `WRITE_FAILED` if the final save fails and keeps the
+  editor and draft available for retry.
 - `rename` renames the underlying file; for linked attachments this renames
   the file on disk.
 - API version: `Zotero.ScholarSketch.api.version` (currently `3`).

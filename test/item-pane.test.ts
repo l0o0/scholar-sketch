@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { posix } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { Window } from "happy-dom";
 import {
@@ -10,6 +11,7 @@ import {
 import { findSidebarSessions } from "../src/modules/markdown/sidebar.ts";
 import { SaveCoordinator } from "../src/modules/markdown/save-coordinator.ts";
 import {
+  computeStats,
   EDITOR_MESSAGE_SOURCE,
   EDITOR_PROTOCOL_VERSION,
   type ParentToEditorMessage,
@@ -377,4 +379,159 @@ test("an unsupported item hides retained references and restores them with the d
   assert.equal(main.body.querySelector(".zmd-backlinks"), references);
   assert.equal(references.hidden, false);
   assert.equal(findSidebarSessions(2)[0].editor.getValue(), "# Retained draft");
+});
+
+test("switching Markdown attachments keeps a draft when history is unwritable and retries the save", async (t) => {
+  const f = fixture(t);
+  const firstPath = "/note.md";
+  const secondPath = "/second.md";
+  const original = "Original note";
+  const draft = "Unsaved Markdown";
+  const files = new Map([
+    [firstPath, original],
+    [secondPath, "Second note"],
+  ]);
+  const second = {
+    ...f.markdown,
+    id: 4,
+    key: "MD000004",
+    attachmentFilename: "second.md",
+    getFilePathAsync: async () => secondPath,
+  };
+  f.markdown.getFilePathAsync = async () => firstPath;
+  t.mock.method(Zotero.File, "getContentsAsync", async (path: string) => {
+    assert.ok(files.has(path), `Unexpected read: ${path}`);
+    return files.get(path)!;
+  });
+  let denyHistory = true;
+  let historyAttempts = 0;
+  const historyFailure = Object.assign(new Error("History directory denied"), {
+    code: "EACCES",
+  });
+  const directories = new Set<string>();
+  Object.assign(Zotero, { DataDirectory: { dir: "/test-data" } });
+  Object.assign(globalThis, {
+    PathUtils: { join: posix.join, parent: posix.dirname },
+    IOUtils: {
+      exists: async (path: string) => directories.has(path) || files.has(path),
+      getChildren: async (path: string) =>
+        [...files.keys()].filter((entry) => posix.dirname(entry) === path),
+      makeDirectory: async (path: string) => {
+        historyAttempts++;
+        if (denyHistory) throw historyFailure;
+        directories.add(path);
+      },
+      readUTF8: async (path: string) => files.get(path),
+      writeUTF8: async (path: string, value: string) => {
+        files.set(path, value);
+      },
+    },
+  });
+
+  const main = f.pane();
+  main.render(f.markdown, true);
+  await nextTurn();
+  const session = findSidebarSessions(f.markdown.id)[0];
+  assert.ok(session);
+  const iframe = main.body.querySelector("iframe");
+  assert.ok(iframe);
+  const frame = new Window({ url: "https://item-pane.test/draft" });
+  t.after(() => frame.happyDOM.close());
+  Object.defineProperties(iframe, {
+    contentWindow: { value: frame },
+    contentDocument: { value: frame.document },
+  });
+  const send = (type: string, payload?: unknown) =>
+    f.win.dispatchEvent(
+      new f.win.MessageEvent("message", {
+        source: frame,
+        data: {
+          source: EDITOR_MESSAGE_SOURCE,
+          v: EDITOR_PROTOCOL_VERSION,
+          channel: "pane-2",
+          type,
+          payload,
+        },
+      }),
+    );
+  t.mock.method(frame, "postMessage", (command: ParentToEditorMessage) => {
+    if (command.type === "requestSnapshot")
+      send("snapshot", {
+        requestId: command.payload.requestId,
+        rev: 1,
+        value: draft,
+        stats: computeStats(draft),
+      });
+  });
+  send("ready");
+  await session.editor.ready;
+  send("change", {
+    rev: 1,
+    changes: [{ from: 0, to: original.length, insert: draft }],
+  });
+  assert.equal(session.editor.getValue(), draft);
+
+  const notices: string[] = [];
+  Object.assign(ztoolkit, {
+    ProgressWindow: class {
+      createLine({ text }: { text: string }) {
+        notices.push(text);
+        return this;
+      }
+
+      show() {}
+    },
+  });
+  const more = main.body.querySelector<HTMLButtonElement>(
+    '[data-action="more"]',
+  );
+  assert.ok(more);
+  for (const action of ["open-tab", "open-window"]) {
+    more.click();
+    const button = main.body.querySelector<HTMLButtonElement>(
+      `[data-sidebar-menu-action="${action}"]`,
+    );
+    assert.ok(button && !button.closest<HTMLElement>('[role="menu"]')?.hidden);
+    button.click();
+    await nextTurn();
+    assert.equal(main.body.querySelector("iframe"), iframe);
+  }
+  assert.deepEqual(notices, [
+    "bamboo-sidebar-save-failed",
+    "bamboo-sidebar-save-failed",
+  ]);
+
+  main.render(second, true);
+  await nextTurn();
+  assert.equal(historyAttempts, 3);
+  assert.equal(files.get(firstPath), original);
+  assert.equal(files.get(secondPath), "Second note");
+  assert.equal(findSidebarSessions(second.id).length, 0);
+  assert.equal(findSidebarSessions(f.markdown.id)[0]?.editor, session.editor);
+  assert.equal(session.editor.getValue(), draft);
+  assert.equal(session.save.dirty, true);
+  assert.equal(main.body.querySelector("iframe"), iframe);
+  assert.equal(
+    main.body.querySelector<HTMLElement>(".zmd-sidebar-editor-host")?.hidden,
+    true,
+  );
+  assert.equal(main.summary(), "bamboo-sidebar-save-failed");
+  const retry = main.body.querySelector<HTMLButtonElement>(
+    '[data-action="retry-save"]',
+  );
+  assert.ok(retry && !retry.closest<HTMLElement>(".zmd-sidebar-hint")?.hidden);
+
+  denyHistory = false;
+  retry.click();
+  await nextTurn();
+  assert.equal(historyAttempts, 4);
+  assert.equal(files.get(firstPath), draft);
+  assert.equal(files.get(secondPath), "Second note");
+  assert.equal(findSidebarSessions(f.markdown.id).length, 0);
+  assert.equal(
+    findSidebarSessions(second.id)[0]?.editor.getValue(),
+    "Second note",
+  );
+  assert.notEqual(main.body.querySelector("iframe"), iframe);
+  assert.equal(retry.closest<HTMLElement>(".zmd-sidebar-hint")?.hidden, true);
 });
