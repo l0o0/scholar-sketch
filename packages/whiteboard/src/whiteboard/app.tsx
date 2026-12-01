@@ -1,3 +1,19 @@
+import {
+  applyCanvasArtifactPlacement,
+  canvasArtifactIdentity,
+  canvasQuestionNode,
+  findCanvasPlacementPositions,
+  readCanvasArtifact,
+  updateCanvasArtifact,
+  type CanvasArtifactAction,
+  type CanvasArtifactPreview,
+  type CanvasPlacementResult,
+} from "../model/artifact";
+import type {
+  ArtifactCanvasCommand,
+  ArtifactCanvasState,
+  CanvasArtifactUpdate,
+} from "../model/protocol";
 import { keyboardShortcutKeyBinding } from "../../../../src/modules/markdown/shortcut";
 import {
   defaultWhiteboardShortcuts,
@@ -595,6 +611,7 @@ export interface WhiteboardAppProps {
     attachmentID?: number;
     pdfPage?: number;
   }) => void;
+  onArtifactAction?: (action: CanvasArtifactAction) => void;
   onOpenFile?: (payload: { nodeId: string; attachmentId?: string }) => void;
   onDropAcademicSources: (
     requestId: string,
@@ -632,6 +649,7 @@ export interface WhiteboardAppProps {
 
 export interface WhiteboardRuntime {
   setEditable: (editable: boolean) => void;
+  setArtifactWritable: (editable: boolean) => void;
   setSidebar: (sidebar: boolean) => void;
   setSidebarFocus: (focused: boolean) => void;
   setTheme: (theme: WhiteboardTheme) => void;
@@ -642,6 +660,12 @@ export interface WhiteboardRuntime {
   setTemplates: (templates: NoteTemplate[]) => void;
   loadSnapshot: (snapshot: CanvasDocument) => void;
   getSnapshot: () => CanvasDocument;
+  getArtifactState: () => ArtifactCanvasState;
+  applyArtifactCommand: (
+    generation: number,
+    input: ArtifactCanvasCommand,
+  ) => CanvasPlacementResult;
+  updateArtifactPreview: (update: CanvasArtifactUpdate) => void;
   undo: () => void;
   redo: () => void;
   beginAcademicDrop: (
@@ -1019,6 +1043,15 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     null,
   );
   const sourceGenerationRef = useRef(1);
+  // Remembers acknowledged batches within the editor even if the user undoes
+  // placement while its host save is pending. Durable receipts stay on the host.
+  const appliedArtifactBatches = useRef(new Set<string>());
+  const [artifactPreviews, setArtifactPreviews] = useState<
+    ReadonlyMap<string, CanvasArtifactPreview>
+  >(new Map());
+  const [seenArtifactRevisions, setSeenArtifactRevisions] = useState<
+    ReadonlyMap<string, string>
+  >(new Map());
   const sourceGenerationAnnouncedRef = useRef(0);
   const sourcePrioritiesRef = useRef(
     new Map<string, SourceResolutionPriority>(),
@@ -1102,6 +1135,12 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   const academicAcquisition = academicAcquisitionRef.current;
   const [theme, setTheme] = useState<WhiteboardTheme>(props.theme);
   const [editable, setEditable] = useState(props.editable ?? true);
+  const [artifactWritable, setArtifactWritableState] = useState(true);
+  const artifactWritableRef = useRef(true);
+  const setArtifactWritable = useCallback((next: boolean) => {
+    artifactWritableRef.current = next;
+    setArtifactWritableState(next);
+  }, []);
   const [sidebar, setSidebar] = useState(props.sidebar ?? false);
   const [sidebarFocused, setSidebarFocus] = useState(
     props.sidebarFocused ?? false,
@@ -1568,6 +1607,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       clearCanvasNotice();
       annotationBrowserOriginNodeIdRef.current = null;
       sourceGenerationRef.current += 1;
+      appliedArtifactBatches.current.clear();
+      setArtifactPreviews(new Map());
+      setSeenArtifactRevisions(new Map());
       sourcePrioritiesRef.current.clear();
       sourceStatesRef.current = createSourceResolutionStates(value.nodes);
       fitPendingViewRef.current = hasDefaultTutorialViewport(value);
@@ -3042,6 +3084,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   );
 
   const startEdit = useCallback((nodeId: string) => {
+    const model = nodesRef.current.find((node) => node.id === nodeId)?.data
+      .model;
+    if (model && readCanvasArtifact(model)) return;
     const transition = beginNodeEditing(nodesRef.current, nodeId);
     if (!transition) return;
     setMenu(null);
@@ -3197,9 +3242,36 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [edgesRef, labels],
   );
 
+  const openArtifactNode = useCallback(
+    (nodeId: string) => {
+      const node = nodesRef.current.find(
+        (candidate) => candidate.id === nodeId,
+      );
+      const card = node && readCanvasArtifact(node.data.model);
+      if (!card) return;
+      propsRef.current.onArtifactAction?.({
+        action: "open",
+        nodeId,
+        generation: sourceGenerationRef.current,
+      });
+      const key = canvasArtifactIdentity(card.ref);
+      const displayed = card.pinned
+        ? card.snapshot
+        : (artifactPreviews.get(key) ?? card.snapshot);
+      setSeenArtifactRevisions((current) =>
+        new Map(current).set(nodeId, displayed.revisionId),
+      );
+    },
+    [artifactPreviews, nodesRef],
+  );
+
   const openNode = useCallback(
     (node: CanvasFlowNode) => {
       const model = node.data.model;
+      if (readCanvasArtifact(model)) {
+        openArtifactNode(node.id);
+        return;
+      }
       const embeddedImage = embeddedImageInfo(model);
       const academicSource = sourceDescriptor(model);
       if (academicSource) {
@@ -3232,7 +3304,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         startEdit(node.id);
       }
     },
-    [openEmbeddedFile, requestSources, startEdit],
+    [openArtifactNode, openEmbeddedFile, requestSources, startEdit],
   );
 
   const commitEdit = useCallback(() => {
@@ -4087,9 +4159,77 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     if (props.appearance !== undefined) setAppearance(props.appearance);
   }, [props.appearance]);
 
+  const applyArtifactCommand = useCallback(
+    (
+      generation: number,
+      input: ArtifactCanvasCommand,
+    ): CanvasPlacementResult => {
+      if (generation !== sourceGenerationRef.current)
+        return { status: "failed", code: "CANVAS_CHANGED" };
+      if (!editableRef.current || !artifactWritableRef.current)
+        return { status: "failed", code: "READ_ONLY" };
+
+      const document = workingSnapshot();
+      let additions: CanvasNode[];
+      let result: CanvasPlacementResult;
+      if (input.command === "place") {
+        const { nodeIds } = input.placement;
+        if (appliedArtifactBatches.current.has(nodeIds[0]))
+          return { status: "reused", nodeIds };
+        const placement = applyCanvasArtifactPlacement(
+          document,
+          input.placement,
+        );
+        if (!placement.nodes) return placement.result;
+        additions = placement.nodes;
+        result = placement.result;
+        appliedArtifactBatches.current.add(nodeIds[0]);
+      } else {
+        const positions = findCanvasPlacementPositions(document, 1, {
+          nearNodeIds: input.nodeIds,
+        });
+        if (!Array.isArray(positions)) return positions;
+        const id = newId("artifact-question");
+        additions = [
+          canvasQuestionNode(id, input.question, input.nodeIds, positions[0]),
+        ];
+        result = { status: "placed", nodeIds: [id] };
+      }
+
+      const draft = editingRef.current;
+      const editedNode =
+        draft && nodesRef.current.find((node) => node.id === draft.nodeId);
+      if (draft && editedNode && flowNodeText(editedNode) !== draft.value) {
+        // Commit existing input before recording placement so its undo leaves
+        // the text intact. Keep the textarea active for continued typing.
+        pushHistory();
+        setNodes((current) =>
+          current.map((node) =>
+            node.id === draft.nodeId
+              ? updateFlowNodeModel(node, (model) =>
+                  updateCanvasNodeText(model, draft.value),
+                )
+              : node,
+          ),
+        );
+      }
+      pushHistory();
+      const inserted = canvasDocumentToFlow({
+        version: 2,
+        nodes: additions,
+        connections: [],
+      }).nodes;
+      setNodes((current) => [...current, ...inserted]);
+      bump();
+      return result;
+    },
+    [bump, nodesRef, pushHistory, setNodes, workingSnapshot],
+  );
+
   useEffect(() => {
     const runtime: WhiteboardRuntime = {
       setEditable,
+      setArtifactWritable,
       setSidebar,
       setSidebarFocus,
       setTheme,
@@ -4336,11 +4476,27 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       setSaveState(state) {
         setSaveState(state);
       },
+      getArtifactState() {
+        return {
+          generation: sourceGenerationRef.current,
+          selectedNodeIds: nodesRef.current
+            .filter((node) => node.selected)
+            .map((node) => node.id),
+        };
+      },
+      applyArtifactCommand,
+      updateArtifactPreview({ generation, ref, preview }) {
+        if (generation !== sourceGenerationRef.current) return;
+        setArtifactPreviews((current) =>
+          new Map(current).set(canvasArtifactIdentity(ref), preview),
+        );
+      },
     };
     runtimeRef.current = runtime;
     propsRef.current.onReady(runtime);
   }, [
     academicAcquisition,
+    applyArtifactCommand,
     applySourceResolutionBatch,
     applyNoteRefresh,
     applyAnnotationCandidates,
@@ -4353,6 +4509,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     snapshotWithDraft,
     showCanvasNotice,
     undoCanvas,
+    setArtifactWritable,
     bump,
     nodesRef,
     pushHistory,
@@ -4412,9 +4569,29 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               ? "is-format-target"
               : "",
           ].filter(Boolean);
-          return highlights.length
+          const artifact = readCanvasArtifact(node.data.model);
+          const latest =
+            artifact &&
+            artifactPreviews.get(canvasArtifactIdentity(artifact.ref));
+          const data = artifact
+            ? {
+                ...node.data,
+                artifact: {
+                  preview: (!artifact.pinned && latest) || artifact.snapshot,
+                  newRevision: Boolean(
+                    latest &&
+                    latest.revisionId !==
+                      (seenArtifactRevisions.get(node.id) ??
+                        artifact.snapshot.revisionId),
+                  ),
+                  open: () => openArtifactNode(node.id),
+                },
+              }
+            : node.data;
+          return highlights.length || artifact
             ? {
                 ...node,
+                data,
                 className: [node.className, ...highlights]
                   .filter(Boolean)
                   .join(" "),
@@ -4425,6 +4602,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [
       nodes,
       groupPreviewId,
+      artifactPreviews,
+      seenArtifactRevisions,
+      openArtifactNode,
       formatPainting,
       formatPainter?.sourceId,
       formatTargetId,
@@ -4485,6 +4665,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       )
     : null;
   const menuNode = menu ? nodes.find((node) => node.id === menu.nodeId) : null;
+  const menuArtifact = menuNode && readCanvasArtifact(menuNode.data.model);
   const toolbarNode =
     selectedNodes.length === 1 &&
     !selectedEdges.length &&
@@ -5327,6 +5508,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               }
             }
             if (
+              readCanvasArtifact(node.data.model) ||
               isLibraryKind(kind) ||
               kind === "literature" ||
               kind === "quote"
@@ -5618,16 +5800,84 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             ) : null}
             {menuNode ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenu(null);
-                    startEdit(menuNode.id);
-                  }}
-                >
-                  <IconEdit />
-                  <span>{labels.editText}</span>
-                </button>
+                {menuArtifact ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      openArtifactNode(menuNode.id);
+                    }}
+                  >
+                    <IconOpen />
+                    <span>{labels.artifactOpen ?? "Open artifact"}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      startEdit(menuNode.id);
+                    }}
+                  >
+                    <IconEdit />
+                    <span>{labels.editText}</span>
+                  </button>
+                )}
+                {menuArtifact && editable && artifactWritable ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      const { ref, snapshot, pinned } = menuArtifact;
+                      const latest =
+                        artifactPreviews.get(canvasArtifactIdentity(ref)) ??
+                        snapshot;
+                      updateNode(menuNode.id, (current) =>
+                        updateFlowNodeModel(current, (model) =>
+                          model.kind === "text"
+                            ? updateCanvasArtifact(model, {
+                                ref,
+                                snapshot: {
+                                  ...latest,
+                                  ...(snapshot.ai ? { ai: true } : {}),
+                                },
+                                ...(!pinned ? { pinned: true } : {}),
+                              })
+                            : model,
+                        ),
+                      );
+                    }}
+                  >
+                    <IconCopy />
+                    <span>
+                      {menuArtifact.pinned
+                        ? (labels.artifactFollow ?? "Follow latest revision")
+                        : (labels.artifactPin ?? "Pin displayed revision")}
+                    </span>
+                  </button>
+                ) : null}
+                {editable && props.onArtifactAction ? (
+                  <button
+                    type="button"
+                    disabled={selectedNodes.length > 100}
+                    onClick={() => {
+                      setMenu(null);
+                      const selection = selectedNodes.some(
+                        (node) => node.id === menuNode.id,
+                      )
+                        ? selectedNodes.map((node) => node.id)
+                        : [menuNode.id];
+                      propsRef.current.onArtifactAction?.({
+                        action: "ask",
+                        generation: sourceGenerationRef.current,
+                        nodeIds: selection,
+                      });
+                    }}
+                  >
+                    <IconEdit />
+                    <span>{labels.artifactAsk ?? "Ask about cards"}</span>
+                  </button>
+                ) : null}
                 {hasOpenTarget(menuNode) && (
                   <button
                     type="button"
@@ -5764,6 +6014,33 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                   <IconOpen />
                   <span>{labels.kindLiterature}</span>
                 </button>
+                {editable && props.onArtifactAction ? (
+                  <>
+                    {(["add", "import"] as const).map((action) => (
+                      <button
+                        key={action}
+                        type="button"
+                        onClick={() => {
+                          setMenu(null);
+                          if (!menu.flowPosition) return;
+                          propsRef.current.onArtifactAction?.({
+                            action,
+                            position: menu.flowPosition,
+                            generation: sourceGenerationRef.current,
+                          });
+                        }}
+                      >
+                        <IconOpen />
+                        <span>
+                          {action === "add"
+                            ? (labels.artifactAdd ?? "Add artifact")
+                            : (labels.artifactImport ??
+                              "Import artifact package")}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {

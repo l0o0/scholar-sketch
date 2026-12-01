@@ -13,6 +13,7 @@ export const testSuites = {
     patterns: [
       "test/api-frontmatter-patch.test.ts",
       "test/async-render.test.ts",
+      "test/artifact-*.test.ts",
       "test/attachment-icons.test.ts",
       "test/attachment-sync.test.ts",
       "test/attachment-zip-compat.test.ts",

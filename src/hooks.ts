@@ -4,9 +4,11 @@ import {
   disposeItemPaneForWindow,
 } from "./modules/item-pane";
 import {
+  registerWorkspaceQuitObserver,
   retainWorkspaceOnShutdown,
   restoreWorkspace,
   resumeWorkspaceTracking,
+  unregisterWorkspaceQuitObserver,
 } from "./modules/workspace-state";
 import { closeNoteIndex } from "./modules/markdown/note-index";
 import { disposeFeatureUpdates } from "./modules/feature-updates";
@@ -46,6 +48,16 @@ import {
 } from "./modules/whiteboard";
 import { canvasApi } from "./modules/whiteboard/api";
 import { markdownApi } from "./modules/markdown/api";
+import { artifactApi, getArtifactCapabilities } from "./modules/artifacts/api";
+import {
+  registerArtifactMenus,
+  unregisterArtifactMenus,
+} from "./modules/artifacts/menu";
+import {
+  registerArtifactFileOpenInterceptor,
+  unregisterArtifactFileOpenInterceptor,
+} from "./modules/artifacts/open";
+import { artifactTabSave, closeArtifactViews } from "./modules/artifacts/view";
 import { ensureDOMGlobals } from "./utils/dom";
 import { getString, initLocale } from "./utils/locale";
 import { bindMarkdownSettingsPreferencePane } from "./modules/markdown/settings";
@@ -111,12 +123,14 @@ async function onStartup() {
   }
   if (stopped()) return;
   settingsPhase = "ready";
+  registerWorkspaceQuitObserver();
   registerPrefs();
   registerAttachmentZipCompatibility();
   await registerAttachmentIcons();
   if (stopped()) return;
   registerFileOpenInterceptor();
   registerWhiteboardFileOpenInterceptor();
+  registerArtifactFileOpenInterceptor();
 
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
@@ -128,11 +142,13 @@ async function onStartup() {
   tutorialStartup = ensureTutorialWhiteboard();
 
   addon.api = {
-    version: 3,
+    version: 4,
     openMarkdown: openMarkdownAttachment,
     createMarkdown: createMarkdownAttachment,
     markdown: markdownApi,
     canvas: canvasApi,
+    artifacts: artifactApi,
+    capabilities: { get: async () => getArtifactCapabilities() },
     getString,
   };
   addon.data.initialized = true;
@@ -161,11 +177,12 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   registerShortcuts();
 
   registerMarkdownTabHooks(win);
-  registerMarkdownTabCloseGuard(win);
+  registerMarkdownTabCloseGuard(win, artifactTabSave);
   registerWhiteboardTabHooks(win);
   registerCreationToolbar(win);
   registerItemContextMenu(win);
   registerWhiteboardMenus(win);
+  registerArtifactMenus(win);
   injectMarkdownStyles(win);
   injectWhiteboardStyles(win);
 
@@ -189,13 +206,20 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
   // Per-window cleanup is handled by the toolkit's own Services.wm
   // onCloseWindow callbacks (unInitKeyboardListener for the closing window).
   if (Zotero.getMainWindows().length <= 1) retainWorkspaceOnShutdown();
-  unregisterCreationToolbar(_win);
-  unregisterMarkdownTabCloseGuard(_win);
-  await flushSessionsForWindow(_win);
-  unregisterItemContextMenu(_win);
-  unregisterWhiteboardMenus(_win);
-  await disposeItemPaneForWindow(_win);
-  await closeWhiteboardsForWindow(_win);
+  await runShutdownSteps(
+    [
+      ["creationToolbar", () => unregisterCreationToolbar(_win)],
+      ["artifactMenus", () => unregisterArtifactMenus(_win)],
+      ["artifactViews", () => closeArtifactViews(_win)],
+      ["markdownTabCloseGuard", () => unregisterMarkdownTabCloseGuard(_win)],
+      ["markdownSave", () => flushSessionsForWindow(_win)],
+      ["itemContextMenu", () => unregisterItemContextMenu(_win)],
+      ["whiteboardMenus", () => unregisterWhiteboardMenus(_win)],
+      ["itemPane", () => disposeItemPaneForWindow(_win)],
+      ["whiteboards", () => closeWhiteboardsForWindow(_win)],
+    ],
+    (step, error) => ztoolkit.log(`Window cleanup failed (${step})`, error),
+  );
 }
 
 async function onShutdown(isAppShutdown = false): Promise<void> {
@@ -208,6 +232,7 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
   const reportError = (step: string, error: unknown) =>
     ztoolkit.log(`Shutdown cleanup failed (${step})`, error);
   const noteIndexSteps = [
+    ["workspaceQuitObserver", unregisterWorkspaceQuitObserver],
     ["noteLibraries", clearNoteLibraries],
     ["noteIndex", closeNoteIndex],
   ] as const;
@@ -262,8 +287,14 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
       ],
       ["markdownRenderer", disposeMarkdownRenderer],
       ...noteIndexSteps,
-      ["markdownFileHandler", unregisterFileOpenInterceptor],
+      ["artifactViews", () => closeArtifactViews()],
+      [
+        "artifactMenus",
+        () => Zotero.getMainWindows().forEach(unregisterArtifactMenus),
+      ],
+      ["artifactFileHandler", unregisterArtifactFileOpenInterceptor],
       ["whiteboardFileHandler", unregisterWhiteboardFileOpenInterceptor],
+      ["markdownFileHandler", unregisterFileOpenInterceptor],
       [
         "whiteboardMenus",
         async () => {

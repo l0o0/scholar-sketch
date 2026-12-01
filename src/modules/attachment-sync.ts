@@ -125,6 +125,13 @@ export async function markAttachmentForUpload(
   }
   const state = syncState(item);
   if (state === TO_UPLOAD || state === FORCE_UPLOAD) return;
+  const previousState = item.attachmentSyncState;
   item.attachmentSyncState = "to_upload";
-  await item.saveTx({ skipSelect: true });
+  try {
+    await item.saveTx({ skipSelect: true });
+  } catch (error) {
+    // A failed persistence must not make the next attempt skip the item save.
+    if (syncState(item) === TO_UPLOAD) item.attachmentSyncState = previousState;
+    throw error;
+  }
 }

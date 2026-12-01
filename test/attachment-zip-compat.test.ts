@@ -227,13 +227,16 @@ function fixture(context: TestContext, source: Record<string, string>) {
   };
 }
 
-test("normalizes only explicit assets backslash hierarchy", () => {
+test("normalizes only supported attachment subdirectories", () => {
   const plan = planZipAssetPathRepair(
     [
       "note.md",
       "assets\\图.png",
       "assets\\nested\\b.png",
       "assets/c.png",
+      "review\\threads.json",
+      "revisions\\r1.json",
+      "files\\data.csv",
       "unrelated\\literal.png",
     ].map((name) => ({ name, isDirectory: false })),
   );
@@ -244,6 +247,9 @@ test("normalizes only explicit assets backslash hierarchy", () => {
       "assets/图.png",
       "assets/nested/b.png",
       "assets/c.png",
+      "review/threads.json",
+      "revisions/r1.json",
+      "files/data.csv",
       "unrelated\\literal.png",
     ],
   );
@@ -252,6 +258,7 @@ test("normalizes only explicit assets backslash hierarchy", () => {
 test("rejects traversal, invalid components and target collisions", () => {
   for (const name of [
     "assets\\..\\secret.png",
+    "review\\..\\secret.json",
     "assets\\.\\a.png",
     "assets\\\\a.png",
     "assets\\C:\\a.png",
@@ -323,7 +330,7 @@ test("also handles older Gecko's three-argument ZIP queue observer", async (cont
   assert.equal(await normalizeAttachmentUploadZip(item()), true);
 });
 
-test("only stored Markdown or Canvas attachments are inspected", async (context) => {
+test("unrelated and linked files skip ZIP inspection", async (context) => {
   const mock = fixture(context, {
     "note.md": "note",
     "assets\\a.png": "image",
@@ -335,6 +342,23 @@ test("only stored Markdown or Canvas attachments are inspected", async (context)
   );
   assert.equal(await normalizeAttachmentUploadZip(item("board.canvas")), true);
   assert.equal(mock.archives.size, 1);
+});
+
+test("normalizes review, revision and data files for a renamed Artifact attachment", async (context) => {
+  const mock = fixture(context, {
+    "results.json": "{}",
+    "review\\feedback.json": "comments",
+    "revisions\\first.json": "revision",
+    "files\\source.csv": "data",
+  });
+  const attachment = item("results.json");
+  attachment.attachmentContentType =
+    "application/vnd.scholar-sketch.artifact+json";
+  assert.equal(await normalizeAttachmentUploadZip(attachment), true);
+  const entries = mock.archives.get(mock.zipPath)!;
+  assert.equal(entries.get("review/feedback.json")?.data, "comments");
+  assert.equal(entries.get("revisions/first.json")?.data, "revision");
+  assert.equal(entries.get("files/source.csv")?.data, "data");
 });
 
 test("untrusted item keys cannot address files outside the host temp directory", async (context) => {

@@ -81,6 +81,7 @@ export interface ParsedCanvasFile {
 
 const DEFAULT_VIEWPORT: CanvasViewport = { x: 0, y: 0, zoom: 1 };
 const BAMBOO_EXTENSION_KEY = "bamboo";
+const OPAQUE_NODE_EXTENSION_KEY = "opaqueNode";
 const JSON_CANVAS_NODE_EXTENSION_KEY = "jsonCanvas";
 const JSON_CANVAS_NODE_EXTENSION_FIELDS = [
   "type",
@@ -182,7 +183,10 @@ function isViewport(value: unknown): value is CanvasViewport {
   );
 }
 
-function hasValidBambooNodeEnvelope(node: Record<string, unknown>): boolean {
+function hasValidBambooNodeEnvelope(
+  node: Record<string, unknown>,
+): node is Record<string, unknown> &
+  Pick<CanvasFileNode, "type" | "x" | "y" | "width" | "height"> {
   if (
     node.type !== "text" &&
     node.type !== "group" &&
@@ -395,6 +399,10 @@ function payloadSchema(kind: unknown): PayloadSchema | undefined {
   }
 }
 
+function isUnknownNodeKind(kind: unknown): kind is string {
+  return typeof kind === "string" && Boolean(kind) && !payloadSchema(kind);
+}
+
 function unknownPayloadFields(
   value: Record<string, unknown>,
   schema: PayloadSchema,
@@ -551,6 +559,32 @@ function hasMatchingBambooProjection(
 
 function toCanvasNode(node: CanvasNode): CanvasFileNode {
   const extensions = bambooExtensions(node.extensions);
+  if (node.kind === "text" || node.kind === "frame") {
+    const opaque = asRecord(extensions?.[OPAQUE_NODE_EXTENSION_KEY]);
+    const original: Record<string, unknown> & { id: string } = {
+      ...opaque,
+      id: node.id,
+      x: node.position.x,
+      y: node.position.y,
+      width: node.width,
+      height: node.height,
+    };
+    const payload = asRecord(asRecord(original.bamboo)?.node);
+    if (
+      isUnknownNodeKind(payload?.kind) &&
+      hasValidBambooNodeEnvelope(original)
+    ) {
+      if (original.type === "text" && node.kind === "text")
+        return { ...original, text: node.data.title };
+      if (
+        original.type === "group" &&
+        node.kind === "frame" &&
+        (original.label !== undefined || node.title)
+      )
+        return { ...original, label: node.title };
+      return original;
+    }
+  }
   const source = parseJsonCanvasNodeExtension(extensions);
   const frameId = "frameId" in node ? node.frameId : undefined;
   const bamboo = {
@@ -736,12 +770,35 @@ function decodeNode(value: unknown): unknown {
     return base;
   }
   if (bamboo) {
-    if (
-      !hasValidBambooNodeEnvelope(raw) ||
-      !hasMatchingBambooProjection(raw, payload, mergedBamboo)
-    ) {
-      return base;
+    if (!hasValidBambooNodeEnvelope(raw)) return base;
+    if (isUnknownNodeKind(payload?.kind)) {
+      // Render only the standard fallback. Preserve the unknown payload and
+      // its envelope at their original file locations when saving.
+      const opaque = {
+        ...base,
+        extensions: {
+          [BAMBOO_EXTENSION_KEY]: {
+            [OPAQUE_NODE_EXTENSION_KEY]: withoutKeys(raw, [
+              "id",
+              "x",
+              "y",
+              "width",
+              "height",
+            ]),
+          },
+        },
+      };
+      if (raw.type === "group")
+        return { ...opaque, kind: "frame", title: raw.label ?? "" };
+      return {
+        ...opaque,
+        kind: "text",
+        data: {
+          title: { text: raw.text, file: raw.file, link: raw.url }[raw.type],
+        },
+      };
     }
+    if (!hasMatchingBambooProjection(raw, payload, mergedBamboo)) return base;
     return {
       ...(payload ?? {}),
       ...base,

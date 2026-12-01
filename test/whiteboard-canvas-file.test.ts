@@ -567,11 +567,11 @@ test("reports Bamboo projection and canonical node-kind mismatches", () => {
         },
       },
       {
-        id: "group-as-claim",
+        id: "group-as-note",
         type: "group",
         ...geometry,
         label: "Boundary",
-        bamboo: { node: { kind: "claim", content: "Boundary" } },
+        bamboo: { node: { kind: "note", content: "Boundary" } },
       },
       {
         id: "text-as-frame",
@@ -607,6 +607,76 @@ test("reports Bamboo projection and canonical node-kind mismatches", () => {
     parsed.issues.map((issue) => issue.code),
     Array.from({ length: 4 }, () => "malformed-node"),
   );
+});
+
+test("preserves an unknown Bamboo node and its connections after an unrelated edit", () => {
+  const geometry = { x: 0, y: 0, width: 240, height: 96 };
+  const future = {
+    id: "future",
+    type: "text",
+    ...geometry,
+    text: "Portable fallback",
+    custom: ["future"],
+    bamboo: {
+      node: { kind: "future-card", data: { nested: ["preserve", { n: 7 }] } },
+      extensions: { extra: true },
+      futureField: { preserve: true },
+    },
+  };
+  const source = {
+    nodes: [
+      future,
+      { id: "ordinary", type: "text", ...geometry, text: "Ordinary" },
+    ],
+    edges: [{ id: "edge", fromNode: "ordinary", toNode: "future" }],
+  };
+  const parsed = canvasFileToDocument(source);
+  assert.deepEqual(parsed.issues, []);
+  const [placeholder, ordinary] = parsed.document.nodes;
+  assert.equal(placeholder.kind, "text");
+  assert.equal(
+    placeholder.kind === "text" && placeholder.data.title,
+    future.text,
+  );
+  ordinary.position = { x: 300, y: 0 };
+  const saved = canvasDocumentToFile(parsed.document);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.nodes[0])), future);
+  assert.equal(saved.nodes[1].x, 300);
+  assert.equal(saved.edges[0].toNode, "future");
+  assert.deepEqual(canvasFileToDocument(saved).issues, []);
+});
+
+test("preserves a known child inside an opaque Bamboo group", () => {
+  const futureGroup = {
+    id: "future-group",
+    type: "group",
+    x: 0,
+    y: 0,
+    width: 500,
+    height: 500,
+    bamboo: { node: { kind: "future-frame", extra: ["memo"] } },
+  };
+  const child = {
+    id: "child",
+    type: "text",
+    x: 20,
+    y: 20,
+    width: 240,
+    height: 96,
+    text: "Bounded child",
+    bamboo: {
+      node: { kind: "text", data: { title: "Bounded child" } },
+      frameId: "future-group",
+    },
+  };
+  const parsed = canvasFileToDocument({ nodes: [futureGroup, child] });
+  assert.deepEqual(parsed.issues, []);
+  const saved = canvasDocumentToFile(parsed.document);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.nodes)), [
+    futureGroup,
+    child,
+  ]);
+  assert.deepEqual(canvasFileToDocument(saved).issues, []);
 });
 
 test("reports malformed standard file and link nodes without dropping valid peers", () => {

@@ -78,17 +78,22 @@ function host(
     },
     getString: (key: string) => key,
     canvasApi: {},
+    artifactApi: {},
+    artifactTabSave: () => undefined,
+    getArtifactCapabilities: () => ({}),
     markdownApi: {},
     openMarkdownAttachment() {},
     createMarkdownAttachment() {},
   };
   for (const name of [
     "initLocale",
+    "registerWorkspaceQuitObserver",
     "registerPrefs",
     "registerAttachmentZipCompatibility",
     "registerAttachmentIcons",
     "registerFileOpenInterceptor",
     "registerWhiteboardFileOpenInterceptor",
+    "registerArtifactFileOpenInterceptor",
     "ensureDOMGlobals",
     "resumeWorkspaceTracking",
     "registerShortcuts",
@@ -98,6 +103,7 @@ function host(
     "registerCreationToolbar",
     "registerItemContextMenu",
     "registerWhiteboardMenus",
+    "registerArtifactMenus",
     "injectMarkdownStyles",
     "injectWhiteboardStyles",
     "registerNoteLibraryObserver",
@@ -150,7 +156,15 @@ test("startup waits for storage migration before settings, windows or data consu
   assert.ok(h.calls.includes("registerNoteLibraryObserver"));
   assert.ok(h.calls.includes("registerItemPane"));
   assert.ok(h.calls.includes("ensureTutorialWhiteboard"));
+  assert.equal(
+    h.calls.filter((name) => name === "registerWorkspaceQuitObserver").length,
+    1,
+  );
   assert.ok(h.calls.includes("restoreWorkspace"));
+  assert.ok(
+    h.calls.indexOf("registerWorkspaceQuitObserver") <
+      h.calls.indexOf("restoreWorkspace"),
+  );
   assert.equal(h.addon.data.initialized, true);
   assert.deepEqual(h.errors, []);
 });
@@ -293,6 +307,7 @@ test("shutdown during icon registration cannot start later feature consumers", a
   h.stop();
   finish();
   await running;
+  assert.ok(h.calls.includes("registerWorkspaceQuitObserver"));
   assert.ok(h.calls.includes("registerAttachmentIcons"));
   assert.ok(!h.calls.includes("registerFileOpenInterceptor"));
   assert.ok(!h.calls.includes("registerNoteLibraryObserver"));

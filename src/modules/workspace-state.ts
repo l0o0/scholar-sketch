@@ -7,7 +7,8 @@ import { suspendFeatureUpdates } from "./feature-updates";
 
 export interface WorkspaceDocument {
   itemID: number;
-  kind: "markdown" | "canvas";
+  kind: "markdown" | "canvas" | "artifact";
+  artifactRevision?: string;
   surface: "tab" | "window";
   open: boolean;
   mode?: "live" | "source" | "preview";
@@ -15,7 +16,17 @@ export interface WorkspaceDocument {
   previewScroll?: number;
 }
 const KEY = `${config.prefsPrefix}.workspaceState`;
+const SELECTED_TAB_KEY = `${config.prefsPrefix}.workspaceSelectedTab`;
+const workspaceTabTypes = new Map<string, WorkspaceDocument["kind"]>([
+  ["markdown", "markdown"],
+  ["whiteboard", "canvas"],
+  ["artifact", "artifact"],
+]);
+
+type WorkspaceTabSelection = Pick<WorkspaceDocument, "itemID" | "kind">;
 let retaining = false;
+const quitTopic = "quit-application-granted";
+let unregisterQuitObserver: (() => void) | undefined;
 
 export function parseWorkspace(value: unknown): WorkspaceDocument[] {
   try {
@@ -27,7 +38,7 @@ export function parseWorkspace(value: unknown): WorkspaceDocument[] {
           entry &&
           Number.isSafeInteger(entry.itemID) &&
           entry.itemID > 0 &&
-          ["markdown", "canvas"].includes(entry.kind) &&
+          ["markdown", "canvas", "artifact"].includes(entry.kind) &&
           ["tab", "window"].includes(entry.surface) &&
           typeof entry.open === "boolean",
       )
@@ -39,6 +50,11 @@ export function parseWorkspace(value: unknown): WorkspaceDocument[] {
         open: entry.open,
         ...(["live", "source", "preview"].includes(entry.mode)
           ? { mode: entry.mode }
+          : {}),
+        ...(entry.kind === "artifact" &&
+        typeof entry.artifactRevision === "string" &&
+        /^[a-f0-9]{64}$/.test(entry.artifactRevision)
+          ? { artifactRevision: entry.artifactRevision }
           : {}),
         ...(validViewState(entry.view) ? { view: entry.view } : {}),
         ...(Number.isFinite(entry.previewScroll) && entry.previewScroll >= 0
@@ -94,49 +110,203 @@ export function retainWorkspaceOnShutdown(): void {
   retaining = true;
 }
 
-export async function restoreWorkspace(
-  win: _ZoteroTypes.MainWindow,
-): Promise<void> {
-  const resumeUpdates = suspendFeatureUpdates();
+/** The host closes native tabs before the plugin's async window unload hook. */
+export function registerWorkspaceQuitObserver(): void {
+  if (unregisterQuitObserver || typeof Services === "undefined") return;
+  const observer = { observe: retainWorkspaceOnShutdown };
+  const obs = Services.obs;
+  obs.addObserver(observer, quitTopic);
+  unregisterQuitObserver = () => obs.removeObserver(observer, quitTopic);
+}
+
+export function unregisterWorkspaceQuitObserver(): void {
+  const remove = unregisterQuitObserver;
+  unregisterQuitObserver = undefined;
+  remove?.();
+}
+
+function readSelectedWorkspaceTab(): WorkspaceTabSelection | undefined {
   try {
-    await restoreDocuments(win);
-  } finally {
-    resumeUpdates();
+    const value = Zotero.Prefs.get(SELECTED_TAB_KEY, true);
+    const tab = typeof value === "string" ? JSON.parse(value) : null;
+    if (
+      tab &&
+      Number.isSafeInteger(tab.itemID) &&
+      tab.itemID > 0 &&
+      ["markdown", "canvas", "artifact"].includes(tab.kind)
+    )
+      return { itemID: tab.itemID, kind: tab.kind };
+  } catch {
+    // Invalid or unavailable preferences leave the native tab selected.
   }
 }
 
-async function restoreDocuments(win: _ZoteroTypes.MainWindow): Promise<void> {
-  retaining = false;
-  // Snapshot before opening: opening editors may update the preference itself.
-  const records = readWorkspace().filter((entry) => entry.open);
-  for (const entry of records) {
-    try {
-      const item = Zotero.Items.get(entry.itemID);
-      if (!item || item.deleted || !item.isAttachment()) {
-        forgetOpenDocument(entry.itemID);
-        continue;
-      }
-      if (entry.kind === "markdown") {
-        const { isMarkdownAttachment } = await import("./markdown/detect");
-        if (!isMarkdownAttachment(item)) continue;
-        if (entry.surface === "window") {
-          const { openMarkdownWindow } = await import("./markdown/window");
-          await openMarkdownWindow(item, { opener: win });
-        } else {
-          const { openMarkdownTab } = await import("./markdown/tab");
-          await openMarkdownTab(item, { win });
+function rememberSelectedWorkspaceTab(
+  win: _ZoteroTypes.MainWindow,
+  tab: _ZoteroTypes.TabInstance,
+) {
+  try {
+    const mainWindow = Zotero.getMainWindow?.();
+    if (mainWindow && win !== mainWindow) return;
+    const kind = workspaceTabTypes.get(tab.type);
+    const itemID: unknown = tab.data?.itemID;
+    const selected: WorkspaceTabSelection | null =
+      kind &&
+      typeof itemID === "number" &&
+      Number.isSafeInteger(itemID) &&
+      itemID > 0
+        ? { kind, itemID }
+        : null;
+    const value = JSON.stringify(selected);
+    if (Zotero.Prefs.get(SELECTED_TAB_KEY, true) !== value)
+      Zotero.Prefs.set(SELECTED_TAB_KEY, value, true);
+  } catch (error) {
+    if (typeof ztoolkit !== "undefined")
+      ztoolkit.log("Could not save workspace tab selection", error);
+  }
+}
+
+/** Native restore runs before plugin tab hooks exist. Its session only receives tabs it can reconstruct. */
+export function registerWorkspaceTabSerialization(
+  win: _ZoteroTypes.MainWindow,
+) {
+  const pane = win.ZoteroPane;
+  const previous = pane?.getState;
+  if (!previous) return () => {};
+  let enabled = true;
+  const getState: typeof previous = function () {
+    const state = previous.call(pane);
+    if (!enabled || !state?.tabs) return state;
+    const selected = state.tabs.find((tab) => tab.selected);
+    if (selected) rememberSelectedWorkspaceTab(win, selected);
+    return {
+      ...state,
+      tabs: state.tabs.filter((tab) => !workspaceTabTypes.has(tab.type)),
+    };
+  };
+  pane.getState = getState;
+  return () => {
+    enabled = false;
+    if (pane.getState === getState) pane.getState = previous;
+  };
+}
+
+export async function restoreWorkspace(
+  win: _ZoteroTypes.MainWindow,
+  openDocument = restoreDocument,
+): Promise<void> {
+  const resumeUpdates = suspendFeatureUpdates();
+  const tabs = win.Zotero_Tabs;
+  const initialSelection = tabs.selectedID;
+  const selectedDocument = readSelectedWorkspaceTab();
+  let changedSelection = false;
+  let selectionObserver: string | undefined;
+  try {
+    if (selectedDocument) {
+      selectionObserver = Zotero.Notifier?.registerObserver(
+        {
+          notify(event, type, ids) {
+            if (event !== "select" || type !== "tab") return;
+            if (
+              ids.some(
+                (id) =>
+                  id !== initialSelection && tabs._getTab(String(id))?.tab,
+              )
+            )
+              changedSelection = true;
+          },
+        },
+        ["tab"],
+        "scholar-sketch-workspace-restore",
+      );
+    }
+    retaining = false;
+    // Snapshot before opening: opening editors may update the preference itself.
+    const records = readWorkspace().filter((entry) => entry.open);
+    let restoreSelection: string | undefined;
+    for (const entry of records) {
+      if (win.closed) return;
+      try {
+        const shouldOpen = () => {
+          if (win.closed) return false;
+          if (entry.kind !== "artifact") return true;
+          const active = tabs._getTab(tabs.selectedID)?.tab;
+          // Restoring an Artifact can replace the single live reader.
+          return active?.type !== "artifact";
+        };
+        const tabID = await openDocument(win, entry, shouldOpen);
+        if (
+          tabID &&
+          entry.surface === "tab" &&
+          entry.itemID === selectedDocument?.itemID &&
+          entry.kind === selectedDocument.kind
+        ) {
+          restoreSelection = tabID;
         }
-      } else {
-        const { isWhiteboardAttachment } = await import("./whiteboard/detect");
-        if (!isWhiteboardAttachment(item)) continue;
-        const { openWhiteboardTab, openWhiteboardWindow } =
-          await import("./whiteboard/tab");
-        if (entry.surface === "window")
-          await openWhiteboardWindow(item, { win });
-        else await openWhiteboardTab(item, { win });
+      } catch (error) {
+        ztoolkit.log("Could not restore document", entry.itemID, error);
       }
-    } catch (error) {
-      ztoolkit.log("Could not restore document", entry.itemID, error);
+    }
+    if (
+      restoreSelection &&
+      !win.closed &&
+      !changedSelection &&
+      tabs.selectedID === initialSelection &&
+      tabs._getTab(restoreSelection)?.tab
+    ) {
+      tabs.select(restoreSelection);
+    }
+  } finally {
+    try {
+      if (selectionObserver)
+        Zotero.Notifier.unregisterObserver(selectionObserver);
+    } finally {
+      resumeUpdates();
     }
   }
+}
+
+async function restoreDocument(
+  win: _ZoteroTypes.MainWindow,
+  entry: WorkspaceDocument,
+  shouldOpen: () => boolean,
+): Promise<string | null | undefined> {
+  if (!shouldOpen()) return;
+  const item = await Zotero.Items.getAsync(entry.itemID);
+  if (!item || item.deleted || !item.isAttachment()) {
+    forgetOpenDocument(entry.itemID);
+    return;
+  }
+  if (!shouldOpen()) return;
+  if (entry.kind === "artifact") {
+    const { isArtifactAttachment } = await import("./artifacts/repository");
+    if (!isArtifactAttachment(item)) return;
+    const { openArtifactView } = await import("./artifacts/view");
+    return openArtifactView(item.id, {
+      win,
+      revisionId: entry.artifactRevision,
+      select: false,
+      shouldOpen,
+    });
+  }
+  if (entry.kind === "markdown") {
+    const { isMarkdownAttachment } = await import("./markdown/detect");
+    if (!isMarkdownAttachment(item)) return;
+    if (entry.surface === "window") {
+      const { openMarkdownWindow } = await import("./markdown/window");
+      if (shouldOpen()) await openMarkdownWindow(item, { opener: win });
+      return;
+    }
+    const { openMarkdownTab } = await import("./markdown/tab");
+    return openMarkdownTab(item, { win, select: false, shouldOpen });
+  }
+  const { isWhiteboardAttachment } = await import("./whiteboard/detect");
+  if (!isWhiteboardAttachment(item)) return;
+  const { openWhiteboardTab, openWhiteboardWindow } =
+    await import("./whiteboard/tab");
+  if (entry.surface === "window") {
+    if (shouldOpen()) await openWhiteboardWindow(item, { win });
+    return;
+  }
+  return openWhiteboardTab(item, { win, select: false, shouldOpen });
 }

@@ -1,3 +1,4 @@
+import { readCanvasArtifact } from "../model/artifact";
 import type { NodeProps } from "@xyflow/react";
 import { useWhiteboardLabels } from "../chrome/labels";
 import {
@@ -33,6 +34,66 @@ export function TextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
   const labels = useWhiteboardLabels();
   const model = data.model;
   if (model.kind !== "text") return null;
+  const artifact = readCanvasArtifact(model);
+  if (artifact) {
+    const preview = data.artifact?.preview ?? artifact.snapshot;
+    const hasNewRevision = data.artifact?.newRevision;
+    return (
+      <CardShell
+        kind="text"
+        kindLabel={labels.artifactOpen ?? "Open artifact"}
+        kindIcon={<IconText />}
+        showKindLabel={false}
+        selected={selected}
+        nodeStyle={model.style}
+      >
+        <div className="zmd-board-artifact">
+          <div className="zmd-board-artifact-header">
+            <strong className="zmd-board-artifact-title">
+              {preview.title}
+            </strong>
+            {hasNewRevision ? (
+              <span
+                className="zmd-board-artifact-new"
+                role="img"
+                title={labels.artifactNewRevision ?? "New revision"}
+                aria-label={labels.artifactNewRevision ?? "New revision"}
+              />
+            ) : null}
+          </div>
+          {preview.preview ? (
+            <p className="zmd-board-artifact-preview">{preview.preview}</p>
+          ) : null}
+          <div className="zmd-board-artifact-footer">
+            <span>
+              {labels.artifactSources ?? "Sources"} · {preview.sourceCount}
+            </span>
+            {preview.unresolvedCount > 0 ? (
+              <span>
+                {labels.artifactUnresolved ?? "Open comments"} ·{" "}
+                {preview.unresolvedCount}
+              </span>
+            ) : null}
+            {artifact.snapshot.ai ? (
+              <span>{labels.artifactAi ?? "AI"}</span>
+            ) : null}
+            {data.artifact ? (
+              <button
+                className="nodrag nopan"
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  data.artifact?.open();
+                }}
+              >
+                {labels.artifactOpen ?? "Open artifact"}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </CardShell>
+    );
+  }
   const style = model.style ?? {};
   return (
     <CardShell

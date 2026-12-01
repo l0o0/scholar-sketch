@@ -1,5 +1,6 @@
 import { isMarkdownAttachment } from "./markdown/detect";
 import { isWhiteboardAttachment } from "./whiteboard/detect";
+import { isArtifactAttachment } from "./artifacts/repository";
 
 type UploadUtilities = {
   getItemFromRequest(request: unknown): Zotero.Item;
@@ -23,13 +24,13 @@ let registration:
     }
   | undefined;
 
-/** Only normalize the known assets directory, never arbitrary backslashes. */
+/** Only normalize the plugin's portable attachment subdirectories. */
 export function planZipAssetPathRepair(entries: ZipEntry[]): PlannedEntry[] {
   const plan = entries
     .filter((entry) => !entry.isSynthetic)
     .map((entry) => ({
       ...entry,
-      target: entry.name.startsWith("assets\\")
+      target: /^(?:assets|files|review|revisions)\\/.test(entry.name)
         ? entry.name.replace(/\\/g, "/")
         : entry.name,
     }));
@@ -40,7 +41,7 @@ export function planZipAssetPathRepair(entries: ZipEntry[]): PlannedEntry[] {
     const target = entry.isDirectory
       ? entry.target.replace(/\/$/, "")
       : entry.target;
-    // A changed asset must remain a relative, portable descendant of assets.
+    // A changed entry must remain a relative, portable descendant.
     // Never let path cleanup silently change a filename or resolve traversal.
     if (
       entry.name !== entry.target &&
@@ -85,7 +86,9 @@ function isSupportedAttachment(item: Zotero.Item): boolean {
   return (
     !!item &&
     !!item.isStoredFileAttachment?.() &&
-    (isMarkdownAttachment(item) || isWhiteboardAttachment(item))
+    (isMarkdownAttachment(item) ||
+      isWhiteboardAttachment(item) ||
+      isArtifactAttachment(item))
   );
 }
 

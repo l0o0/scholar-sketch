@@ -5,6 +5,10 @@ import { getString } from "./utils/locale";
 import type { MarkdownApi } from "./modules/markdown/api";
 
 import type { CanvasApi } from "./modules/whiteboard/api";
+import type {
+  artifactApi,
+  getArtifactCapabilities,
+} from "./modules/artifacts/api";
 
 class Addon {
   public data: {
@@ -25,6 +29,10 @@ class Addon {
     /** Populated on startup (see hooks.ts). */
     markdown?: MarkdownApi;
     canvas?: CanvasApi;
+    artifacts?: typeof artifactApi;
+    capabilities?: {
+      get: () => Promise<ReturnType<typeof getArtifactCapabilities>>;
+    };
     /** Public localization helper for runtime/manual integration checks. */
     getString: typeof getString;
   };

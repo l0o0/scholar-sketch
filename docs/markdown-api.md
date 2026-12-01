@@ -54,6 +54,6 @@ Notes:
   editor and draft available for retry.
 - `rename` renames the underlying file; for linked attachments this renames
   the file on disk.
-- API version: `Zotero.ScholarSketch.api.version` (currently `3`).
+- API version: `Zotero.ScholarSketch.api.version` (currently `4`).
 
 See also the [Canvas API](canvas-api.md).

@@ -22,6 +22,7 @@ Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connec
 - **Flowcharts in Markdown**: write Mermaid flowcharts, sequence diagrams, and mind maps directly in `.md` notes, preview them as you write, and include them in HTML/PDF exports.
 - **Linked notes**: `[[Note]]` links, an outline, backlinks, and library-wide full-text search.
 - **Research whiteboards**: organize papers, annotations, notes, and attachments with groups, connections, batch styling, and auto layout.
+- **Agent research artifacts** can be imported, reviewed by table row or image region, and referenced from several boards. [Artifact guide and example](docs/artifacts.md)
 - **Zotero integration**: drag papers onto a board, browse PDF annotations, or turn text annotations into Markdown notes.
 - **Portable files**: native `.md` and JSON Canvas `.canvas` files; export notes with images for Obsidian and other tools, or boards as PNG, SVG, and Markdown.
 - **Saving and recovery**: autosave, local history, and file conflict checks, with tabs and standalone windows.

@@ -22,6 +22,10 @@ import {
   forgetOpenDocument,
   retainWorkspaceOnShutdown,
   resumeWorkspaceTracking,
+  registerWorkspaceTabSerialization,
+  restoreWorkspace,
+  registerWorkspaceQuitObserver,
+  unregisterWorkspaceQuitObserver,
 } from "../src/modules/workspace-state.ts";
 import { validViewState } from "../src/modules/markdown/editor-view-state.ts";
 
@@ -232,6 +236,329 @@ test("workspace validates disk state and distinguishes explicit close from shutd
     if (original) Object.defineProperty(globalThis, "Zotero", original);
     else Reflect.deleteProperty(globalThis, "Zotero");
   }
+});
+
+test("Zotero's native session saves its own and third-party tabs with their state intact", () => {
+  // Zotero serializes the base type of each unloaded tab before getState returns it.
+  const library = {
+    type: "library",
+    title: "My Library",
+    data: { state: { collections: ["L1"] } },
+  };
+  const reader = {
+    type: "reader",
+    title: "An article",
+    data: { itemID: 42 },
+    selected: true,
+    pinned: true,
+  };
+  const extension = {
+    type: "referenceviewer",
+    title: "External tab",
+    data: { custom: { selected: 3 } },
+  };
+  const markdown = { type: "markdown", title: "Draft", data: { itemID: 43 } };
+  const whiteboard = {
+    type: "whiteboard",
+    title: "Canvas",
+    data: { itemID: 44 },
+  };
+  const artifact = {
+    type: "artifact",
+    title: "Artifact",
+    data: { itemID: 45 },
+  };
+  const tabs = [library, markdown, reader, whiteboard, extension, artifact];
+  const nativeState = {
+    type: "pane",
+    geometry: { width: 900 },
+    settings: { layout: "standard" },
+    tabs,
+  };
+  let pending = false;
+  const pane = {
+    getState() {
+      assert.equal(this, pane);
+      return pending ? null : nativeState;
+    },
+  };
+  const original = pane.getState;
+  const win = { ZoteroPane: pane } as unknown as _ZoteroTypes.MainWindow;
+  const unregister = registerWorkspaceTabSerialization(win);
+  try {
+    assert.deepEqual(pane.getState(), {
+      ...nativeState,
+      tabs: [library, reader, extension],
+    });
+    assert.deepEqual(nativeState.tabs, [
+      library,
+      markdown,
+      reader,
+      whiteboard,
+      extension,
+      artifact,
+    ]);
+    pending = true;
+    assert.equal(pane.getState(), null);
+    pending = false;
+  } finally {
+    unregister();
+  }
+  assert.equal(pane.getState, original);
+  assert.equal(pane.getState(), nativeState);
+});
+
+test("workspace restores tabs behind the last selected Zotero tab or restores the previously selected report", async (t) => {
+  const native = [
+    { id: "zotero-pane", type: "library", title: "My Library" },
+    { id: "reader", type: "reader", title: "PDF", data: { itemID: 7 } },
+  ];
+  const report = {
+    id: "report",
+    type: "artifact",
+    title: "Report",
+    data: { itemID: 8 },
+  };
+  const canvas = {
+    id: "canvas",
+    type: "whiteboard",
+    title: "Canvas",
+    data: { itemID: 9 },
+  };
+  const prefs = new Map<string, unknown>();
+  type TabObserver = {
+    notify(event: string, type: string, ids: string[]): void;
+  };
+  const observers = new Map<string, TabObserver>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "Zotero");
+  Object.defineProperty(globalThis, "Zotero", {
+    configurable: true,
+    value: {
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+      },
+      Notifier: {
+        registerObserver(observer: TabObserver) {
+          observers.set("restore-select", observer);
+          return "restore-select";
+        },
+        unregisterObserver(observerID: string) {
+          assert.equal(observers.delete(observerID), true);
+        },
+      },
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "Zotero", original);
+    else Reflect.deleteProperty(globalThis, "Zotero");
+  });
+  rememberDocument(report.data.itemID, {
+    kind: "artifact",
+    surface: "tab",
+    open: true,
+  });
+  rememberDocument(canvas.data.itemID, {
+    kind: "canvas",
+    surface: "tab",
+    open: true,
+  });
+
+  for (const scenario of [
+    { before: "report", expected: "reopened-report" },
+    { before: "reader", expected: "reader" },
+    { before: "zotero-pane", expected: "zotero-pane" },
+    { before: "report", expected: "reader", during: ["reader"] },
+    {
+      before: "report",
+      expected: "zotero-pane",
+      during: ["reader", "zotero-pane"],
+    },
+    { before: "report", expected: "user-report", userOpenedReport: true },
+  ]) {
+    await t.test(
+      scenario.userOpenedReport
+        ? "a report opened by the user is kept in front"
+        : `${scenario.before} with intermediate selections ${scenario.during?.join(",") ?? "none"}`,
+      async () => {
+        const oldPane = {
+          getState: () => ({
+            type: "pane",
+            tabs: [...native, report, canvas].map((tab) => ({
+              ...tab,
+              ...(tab.id === scenario.before ? { selected: true } : {}),
+            })),
+          }),
+        };
+        const unregister = registerWorkspaceTabSerialization({
+          ZoteroPane: oldPane,
+        } as unknown as _ZoteroTypes.MainWindow);
+        const serialized = oldPane.getState();
+        unregister();
+        assert.deepEqual(
+          serialized.tabs.map((entry) => entry.type),
+          ["library", "reader"],
+        );
+        assert.equal(
+          serialized.tabs.find((entry) => entry.selected)?.id,
+          scenario.before === "report" ? undefined : scenario.before,
+        );
+
+        let selectedID =
+          serialized.tabs.find((entry) => entry.selected)?.id ?? "zotero-pane";
+        const opened: string[] = [];
+        const tabs = new Map(serialized.tabs.map((tab) => [tab.id, tab]));
+        const win = {
+          closed: false,
+          Zotero_Tabs: {
+            get selectedID() {
+              return selectedID;
+            },
+            _getTab: (id: string) => ({ tab: tabs.get(id) }),
+            select(id: string) {
+              assert.ok(tabs.has(id));
+              selectedID = id;
+              for (const observer of observers.values())
+                observer.notify("select", "tab", [id]);
+            },
+          },
+        };
+        const initiallySelected = selectedID;
+        await restoreWorkspace(
+          win as unknown as _ZoteroTypes.MainWindow,
+          async (_win, entry, shouldOpen) => {
+            if (scenario.userOpenedReport && entry.kind === "artifact") {
+              tabs.set("user-report", {
+                ...report,
+                id: "user-report",
+                data: { itemID: 10 },
+              });
+              win.Zotero_Tabs.select("user-report");
+              assert.equal(shouldOpen(), false);
+              return;
+            }
+            assert.equal(
+              selectedID,
+              scenario.userOpenedReport ? "user-report" : initiallySelected,
+            );
+            assert.equal(shouldOpen(), true);
+            const originalTab = entry.kind === "artifact" ? report : canvas;
+            const id = `reopened-${originalTab.id}`;
+            tabs.set(id, { ...originalTab, id });
+            opened.push(id);
+            if (entry.kind === "canvas")
+              for (const select of scenario.during ?? [])
+                win.Zotero_Tabs.select(select);
+            return id;
+          },
+        );
+        assert.deepEqual(
+          opened,
+          scenario.userOpenedReport
+            ? ["reopened-canvas"]
+            : ["reopened-report", "reopened-canvas"],
+        );
+        assert.equal(selectedID, scenario.expected);
+        assert.equal(observers.size, 0);
+      },
+    );
+  }
+});
+
+test("workspace retains artifact revisions through native close-all after a granted quit", (t) => {
+  const observers = new Map<string, { observe(): void }>();
+  const prefs = new Map<string, unknown>();
+  for (const [name, value] of Object.entries({
+    Services: {
+      obs: {
+        addObserver(observer: { observe(): void }, topic: string) {
+          assert.equal(observers.has(topic), false);
+          observers.set(topic, observer);
+        },
+        removeObserver(observer: { observe(): void }, topic: string) {
+          assert.equal(observers.get(topic), observer);
+          observers.delete(topic);
+        },
+      },
+    },
+    Zotero: {
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+      },
+    },
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+
+  const oldRevision = "a".repeat(64);
+  const revision = "b".repeat(64);
+  const artifact = {
+    itemID: 51,
+    kind: "artifact",
+    surface: "tab",
+    open: true,
+    artifactRevision: oldRevision,
+  } as const;
+  const canvas = {
+    itemID: 52,
+    kind: "canvas",
+    surface: "tab",
+    open: true,
+  } as const;
+  assert.deepEqual(
+    parseWorkspace(
+      JSON.stringify([artifact, { ...canvas, artifactRevision: revision }]),
+    ),
+    [artifact, canvas],
+  );
+  const { artifactRevision: _, ...unversioned } = artifact;
+  assert.deepEqual(
+    parseWorkspace([{ ...artifact, artifactRevision: "invalid" }]),
+    [unversioned],
+  );
+
+  resumeWorkspaceTracking();
+  try {
+    registerWorkspaceQuitObserver();
+    registerWorkspaceQuitObserver();
+    rememberDocument(artifact.itemID, artifact);
+    rememberDocument(artifact.itemID, { artifactRevision: revision });
+    rememberDocument(canvas.itemID, canvas);
+
+    // Normal tab close updates plugin workspace before any quit was granted.
+    forgetOpenDocument(artifact.itemID);
+    assert.deepEqual(documentWorkspace(artifact.itemID), {
+      ...artifact,
+      open: false,
+      artifactRevision: revision,
+    });
+    rememberDocument(artifact.itemID, { open: true });
+
+    // Zotero closes all tabs before dispatching the plugin's async unload hook.
+    const [stateBeforeQuit] = prefs.values();
+    const quit = observers.get("quit-application-granted");
+    assert.ok(quit);
+    quit.observe();
+    forgetOpenDocument(artifact.itemID);
+    forgetOpenDocument(canvas.itemID);
+    const [disk] = prefs.values();
+    assert.equal(disk, stateBeforeQuit);
+    assert.deepEqual(documentWorkspace(artifact.itemID), {
+      ...artifact,
+      artifactRevision: revision,
+    });
+    assert.deepEqual(documentWorkspace(canvas.itemID), canvas);
+  } finally {
+    unregisterWorkspaceQuitObserver();
+    resumeWorkspaceTracking();
+  }
+  assert.equal(observers.size, 0);
 });
 
 test("annotation picker supports selection and prevents creating an empty note", async (t) => {
