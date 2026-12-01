@@ -1,8 +1,14 @@
+import { createWhiteboardSourceGateway } from "./source-file-open";
 import { canvasAllowsArtifactWrites, liveCanvasSession } from "./api";
 import {
   bindCanvasArtifactPreviews,
   handleCanvasArtifactAction,
 } from "./artifact-surface";
+import {
+  acquireDeletedCanvasAssets,
+  readWhiteboardAsset,
+  readWhiteboardSurfaceAsset,
+} from "./asset-files";
 import { readWhiteboardShortcuts } from "./shortcut-preferences";
 import { pdfSelectionTransferMarkdown } from "../pdf-selection";
 import { pickZoteroItems as pickZoteroItem } from "../item-picker";
@@ -22,12 +28,20 @@ import {
   type NativeAcademicDropResolution,
 } from "./editor";
 import { readCanvasFile } from "./file-io";
+import {
+  copySelectionAssets,
+  rememberCopiedCanvasAssets,
+} from "./clipboard-assets";
 import { persistCanvasAttachment } from "./persist";
+import { canMigrateCanvasAssets } from "./asset-migration";
+import { readCanvasForOpen } from "./asset-open";
+import { importWhiteboardBinaryFiles } from "./binary-file-import";
 import {
   parseCanvasDocument,
   type CanvasDocument,
   type AnnotationListSource,
   type NoteSource,
+  MAX_NOTE_ATTACHMENTS,
 } from "./snapshot";
 import {
   whiteboardChannel,
@@ -46,15 +60,12 @@ import { captureWhiteboardSurfaceTransfer } from "./surface-transfer";
 import { whiteboardRegistry, type WhiteboardSession } from "./session-registry";
 import { WHITEBOARD_TAB_TYPE } from "./tabHooks";
 import { isWhiteboardAttachment } from "./detect";
-import {
-  createZoteroSourceGateway,
-  SourceGatewayError,
-  type ZoteroSourceGateway,
-} from "./source-gateway";
+import { SourceGatewayError, type ZoteroSourceGateway } from "./source-gateway";
 import { ProgressiveSourceScheduler } from "./source-scheduler";
 import { sourceCacheKey } from "../../../packages/whiteboard/src/whiteboard/sourceState";
 import { getZoteroNoteTemplateRepository } from "./template-repository";
 import {
+  type DecodedEmbeddedFile,
   decodeEmbeddedFileData,
   embeddedFileNodeRaw,
   MAX_ATTACHMENT_BYTES,
@@ -259,7 +270,7 @@ async function resolveAcademicItems(
 ) {
   const editor = session.editor;
   if (!editor) return;
-  const gateway = createZoteroSourceGateway();
+  const gateway = createWhiteboardSourceGateway();
   const items = itemIDs.map((itemID) => {
     try {
       return Zotero.Items.get(itemID) || undefined;
@@ -406,16 +417,41 @@ async function openEmbeddedFile(
   if (session.editor !== editor || session.transitioning || session.closing)
     return;
   const raw = embeddedFileNodeRaw(shot.snapshot, nodeId, attachmentId);
-  if (
-    raw &&
-    typeof raw === "object" &&
-    Number.isSafeInteger((raw as { size?: unknown }).size) &&
-    ((raw as { size: number }).size > MAX_ATTACHMENT_BYTES ||
-      (raw as { size: number }).size < 0)
-  ) {
-    throw new Error(getString("whiteboard-file-too-large"));
+  if (!raw) throw new Error(getString("whiteboard-file-unavailable"));
+  if (raw.source) {
+    await createWhiteboardSourceGateway().open({
+      kind: "attachment",
+      source: raw.source,
+    });
+    return;
   }
-  const data = decodeEmbeddedFileData(raw);
+  if (
+    raw.size !== undefined &&
+    (raw.size > MAX_ATTACHMENT_BYTES || raw.size < 0)
+  )
+    throw new Error(getString("whiteboard-file-too-large"));
+  let data: DecodedEmbeddedFile | null;
+  if (raw.fileAsset && raw.contentType) {
+    try {
+      const item = Zotero.Items.get(session.itemID);
+      if (!item) throw new Error(getString("whiteboard-file-unavailable"));
+      const bytes = await readWhiteboardAsset(item, raw.fileAsset);
+      if (raw.size !== undefined && raw.size !== bytes.length)
+        throw new Error("Canvas asset size differs");
+      data = {
+        bytes,
+        size: bytes.length,
+        title: raw.title,
+        contentType: raw.contentType,
+      };
+    } catch {
+      throw new Error(getString("whiteboard-file-unavailable"));
+    }
+    if (session.editor !== editor || session.transitioning || session.closing)
+      return;
+  } else {
+    data = decodeEmbeddedFileData(raw);
+  }
   if (!data) throw new Error(getString("whiteboard-file-unavailable"));
 
   if (requiresExplicitSave(data.title, data.contentType)) {
@@ -687,7 +723,7 @@ async function handleDropAcademicSources(
       if (libraryID === null) return undefined;
       return Zotero.Items.getByLibraryAndKey(libraryID, key) || undefined;
     });
-    const gateway = createZoteroSourceGateway();
+    const gateway = createWhiteboardSourceGateway();
     const result = await acquireAcademicItems(items, {
       acquireItem: (item, index) => {
         const source = sources[index];
@@ -742,7 +778,7 @@ async function handleRefreshZoteroNote(
   const editor = session.editor;
   if (!editor) return;
   try {
-    const gateway = createZoteroSourceGateway();
+    const gateway = createWhiteboardSourceGateway();
     const acquisition = await gateway.refreshNote(source);
     editor.applyNoteRefresh(requestId, nodeId, acquisition);
   } catch (error) {
@@ -773,7 +809,7 @@ export async function handleListLiteratureAnnotations(
   gateway: Pick<
     ZoteroSourceGateway,
     "listAnnotations"
-  > = createZoteroSourceGateway(),
+  > = createWhiteboardSourceGateway(),
 ) {
   const editor = session.editor;
   if (!editor || session.closing) return;
@@ -821,7 +857,7 @@ export async function handleOpenAcademicSource(
   requestId: string,
   nodeId: string,
   source: AcademicSourceDescriptor,
-  gateway: Pick<ZoteroSourceGateway, "open"> = createZoteroSourceGateway(),
+  gateway: Pick<ZoteroSourceGateway, "open"> = createWhiteboardSourceGateway(),
 ) {
   try {
     await gateway.open(source);
@@ -983,7 +1019,7 @@ function mountWhiteboardUI(
   container.appendChild(root);
 
   session.view = { root, host };
-  const gateway = createZoteroSourceGateway();
+  const gateway = createWhiteboardSourceGateway();
   const templateRepository = getZoteroNoteTemplateRepository();
   let resolutionBatchSequence = 0;
   session.sourceScheduler = new ProgressiveSourceScheduler({
@@ -1024,7 +1060,7 @@ function mountWhiteboardUI(
         document: parseCanvasDocument(shot.snapshot).document,
       };
     },
-    write: async ({ document }) => {
+    write: async ({ rev, document }) => {
       const item = Zotero.Items.get(session.itemID);
       if (!item || !isWhiteboardAttachment(item)) {
         throw new Error("Canvas attachment is gone");
@@ -1034,6 +1070,14 @@ function mountWhiteboardUI(
       }
       session.path = await persistCanvasAttachment(item, document, {
         revision: session.fileRevision,
+        migrateAssets: false,
+        deletedAssets: session.deletedAssets,
+        canDeleteAssets: () =>
+          !session.closing &&
+          !session.transitioning &&
+          whiteboardRegistry.get(session.tabID) === session &&
+          session.saveCoordinator?.currentRev === rev &&
+          canMigrateCanvasAssets(item),
       });
       session.title = attachmentTitle(item);
     },
@@ -1042,7 +1086,24 @@ function mountWhiteboardUI(
       refreshTabTitle(session);
     },
   });
+  const fileOwner = Zotero.Items.get(session.itemID);
   session.editor = createWhiteboardEditor(host, {
+    ...(fileOwner &&
+    fileOwner.attachmentLinkMode === Zotero.Attachments.LINK_MODE_IMPORTED_FILE
+      ? {
+          importFile: (files, accept) =>
+            importWhiteboardBinaryFiles(
+              fileOwner,
+              files,
+              () =>
+                whiteboardRegistry.get(session.tabID) === session &&
+                !session.closing &&
+                !session.closePromise &&
+                !session.transitioning,
+              accept,
+            ),
+        }
+      : {}),
     sidebar: session.surface === "sidebar",
     sidebarFocused: session.sidebar?.focused ?? false,
     artifactWritable: (() => {
@@ -1120,6 +1181,10 @@ function mountWhiteboardUI(
       fileOpen: getString("whiteboard-file-open"),
       fileDetails: getString("whiteboard-file-details"),
       filePreview: getString("whiteboard-file-preview"),
+      noteAttachmentLimit: getString("whiteboard-note-attachment-limit", {
+        args: { count: MAX_NOTE_ATTACHMENTS },
+      }),
+      fileParentRequired: getString("whiteboard-file-parent-required"),
       fileTooLarge: getString("whiteboard-file-too-large"),
       fileImportFailed: getString("whiteboard-file-import-failed"),
       fileUnavailable: getString("whiteboard-file-unavailable"),
@@ -1453,6 +1518,13 @@ function mountWhiteboardUI(
     onArtifactAction(action) {
       void handleCanvasArtifactAction(session, action, focusWhiteboard, toast);
     },
+    async onReadCanvasAsset(path, mode) {
+      // The first render requests thumbnails before this surface is registered.
+      if (session.closing) return null;
+      const item = Zotero.Items.get(session.itemID);
+      if (!item) return null;
+      return readWhiteboardSurfaceAsset(item, path, mode);
+    },
     onOpenFile(payload) {
       void openEmbeddedFile(
         session,
@@ -1551,6 +1623,24 @@ function mountWhiteboardUI(
     },
     onListLiteratureAnnotations(requestId, source) {
       void handleListLiteratureAnnotations(session, requestId, source);
+    },
+    onDeletedCanvasAssets(paths) {
+      if (!session.closing && !session.transitioning)
+        session.deletedAssets?.record(paths);
+    },
+    onCopyAssets(token, paths) {
+      rememberCopiedCanvasAssets(session.itemID, token, paths);
+    },
+    onPasteAssets(token, paths) {
+      return copySelectionAssets(
+        session.itemID,
+        token,
+        paths,
+        () =>
+          whiteboardRegistry.get(session.tabID) === session &&
+          !session.closing &&
+          !session.transitioning,
+      );
     },
     onExportFile(payload) {
       void handleExportFile(session, payload);
@@ -1663,6 +1753,7 @@ async function mountWhiteboardSurface(
   };
   if (existing) {
     existing.transitioning = true;
+    existing.editor?.releaseFileImports?.();
     if (existing.view) existing.view.root.inert = true;
   }
   try {
@@ -1672,7 +1763,23 @@ async function mountWhiteboardSurface(
     // A surface change needs a fresh snapshot, but does not require overwriting
     // an externally changed file. Conflicting drafts keep their old baseline.
     const parsed = await captureWhiteboardSurfaceTransfer(existing ?? {}, () =>
-      readCanvasFile(path),
+      existing
+        ? readCanvasFile(path)
+        : readCanvasForOpen(item, path, (error) => {
+            ztoolkit.log(
+              "Canvas asset migration deferred",
+              item.id,
+              String(error),
+            );
+            toast(
+              getString(
+                (error as { code?: string })?.code ===
+                  "CANVAS_ASSET_PARENT_REQUIRED"
+                  ? "whiteboard-assets-parent-required"
+                  : "whiteboard-assets-migration-deferred",
+              ),
+            );
+          }),
     );
     if (cancelIfRequested()) return null;
     for (const issue of parsed.issues) {
@@ -1782,6 +1889,9 @@ async function mountWhiteboardSurface(
       surface,
       ...(surface === "sidebar" ? { sidebar: options.sidebar } : {}),
       transitioning: true,
+      ...(parsed.issues.length === 0 && canMigrateCanvasAssets(item)
+        ? { deletedAssets: acquireDeletedCanvasAssets(item) }
+        : {}),
       closeHost,
     };
     mountWhiteboardUI(win, host, session, parsed.document);
@@ -1859,6 +1969,7 @@ async function mountWhiteboardSurface(
 
 function disposeWhiteboardSession(session: WhiteboardSession) {
   session.closing = true;
+  session.editor?.releaseFileImports?.();
   try {
     // Mount can fail before registration; the registry cannot clean that session.
     const unbindVisibility = session.unbindSourceVisibility;
@@ -1872,6 +1983,16 @@ function disposeWhiteboardSession(session: WhiteboardSession) {
     session.sourceScheduler?.dispose();
     session.sourceScheduler = undefined;
     session.editor?.destroy();
+    const deletedAssets = session.deletedAssets;
+    session.deletedAssets = undefined;
+    if (deletedAssets) {
+      const save = session.saveCoordinator;
+      const release = () => deletedAssets.release(Boolean(save?.lastError));
+      // Unload can arrive while a write is still holding the attachment gate.
+      void (save ? save.whenIdle().then(release) : release()).catch((error) =>
+        ztoolkit.log("Failed to release deleted whiteboard resources", error),
+      );
+    }
     session.view?.root.remove();
   } finally {
     whiteboardRegistry.unregister(session.tabID);
@@ -1891,40 +2012,49 @@ export function closeWhiteboardSession(tabID: string): Promise<boolean> {
   if (!session || session.closing) return Promise.resolve(true);
   if (session.transitioning) return Promise.resolve(false);
   if (session.closePromise) return session.closePromise;
-  const closing = (async () => {
-    if (session.autosaveTimer) {
-      session.win.clearTimeout(session.autosaveTimer);
-      session.autosaveTimer = undefined;
-    }
-    if (session.view) session.view.root.inert = true;
-    try {
-      if (session.surface === "window" || session.surface === "sidebar") {
-        // Native close is cancelled until this final snapshot is safely on disk.
-        await session.saveCoordinator?.request({ force: true });
-      } else if (isDirty(session)) {
-        if (promptUnsaved(session.win) === "save") {
-          await session.saveCoordinator?.request({ force: true });
-        }
-      } else {
-        await session.saveCoordinator?.flush();
-      }
-      forgetOpenDocument(session.itemID);
-      disposeWhiteboardSession(session);
-      if (session.surface === "window") {
-        session.closeHost?.();
-        refreshWhiteboardSidebar();
-      }
-      return true;
-    } catch (error) {
-      ztoolkit.log("Failed to close whiteboard", error);
-      toast(getString("whiteboard-save-failed"));
-      return false;
-    } finally {
-      session.closePromise = undefined;
-      if (session.view) session.view.root.inert = false;
-    }
-  })();
+  let finish!: (result: Promise<boolean>) => void;
+  const closing = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
   session.closePromise = closing;
+  finish(
+    (async () => {
+      // The close promise now owns this session. Release delivered imports before
+      // the final save requests the same attachment write gate.
+      session.editor?.releaseFileImports?.();
+      if (session.autosaveTimer) {
+        session.win.clearTimeout(session.autosaveTimer);
+        session.autosaveTimer = undefined;
+      }
+      if (session.view) session.view.root.inert = true;
+      try {
+        if (session.surface === "window" || session.surface === "sidebar") {
+          // Native close is cancelled until this final snapshot is safely on disk.
+          await session.saveCoordinator?.request({ force: true });
+        } else if (isDirty(session)) {
+          if (promptUnsaved(session.win) === "save") {
+            await session.saveCoordinator?.request({ force: true });
+          }
+        } else {
+          await session.saveCoordinator?.flush();
+        }
+        forgetOpenDocument(session.itemID);
+        disposeWhiteboardSession(session);
+        if (session.surface === "window") {
+          session.closeHost?.();
+          refreshWhiteboardSidebar();
+        }
+        return true;
+      } catch (error) {
+        ztoolkit.log("Failed to close whiteboard", error);
+        toast(getString("whiteboard-save-failed"));
+        return false;
+      } finally {
+        session.closePromise = undefined;
+        if (session.view) session.view.root.inert = false;
+      }
+    })(),
+  );
   return closing;
 }
 

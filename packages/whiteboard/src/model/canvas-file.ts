@@ -1,3 +1,4 @@
+import { isWhiteboardAssetPath } from "./file-attachment";
 import type { AcademicNode } from "./academic";
 import type { CanvasNode } from "./academic";
 import { isConnectionSide, type CanvasConnection } from "./connection";
@@ -313,6 +314,8 @@ function payloadSchema(kind: unknown): PayloadSchema | undefined {
     contentType: true,
     availability: true,
     fileData: true,
+    fileAsset: true,
+    thumbnailAsset: true,
     image: true,
     size: true,
     imageWidth: true,
@@ -750,6 +753,29 @@ function decodeNode(value: unknown): unknown {
     ...(raw.type === "link" ? ["url"] : []),
   ]);
   const decodedBamboo = decodedBambooExtensions(bamboo, ["node", "frameId"]);
+  // Older editors preserved unknown data fields in bamboo.extensions.data.
+  const legacyData =
+    decodedBamboo && decodedBamboo !== INVALID_EXTENSIONS
+      ? asRecord(decodedBamboo.data)
+      : undefined;
+  const data = asRecord(payload?.data);
+  if (
+    legacyData &&
+    data &&
+    decodedBamboo &&
+    decodedBamboo !== INVALID_EXTENSIONS &&
+    (payload?.kind === "pdf" || payload?.kind === "attachment")
+  ) {
+    for (const field of ["fileAsset", "thumbnailAsset"]) {
+      if (!has(data, field) && isWhiteboardAssetPath(legacyData[field])) {
+        data[field] = legacyData[field];
+        delete legacyData[field];
+      }
+    }
+    payload.data = data;
+    if (Object.keys(legacyData).length) decodedBamboo.data = legacyData;
+    else delete decodedBamboo.data;
+  }
   const mergedBamboo =
     decodedBamboo === INVALID_EXTENSIONS
       ? undefined

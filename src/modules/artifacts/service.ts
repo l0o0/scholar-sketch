@@ -1,8 +1,8 @@
+import { createWhiteboardSourceGateway } from "../whiteboard/source-file-open";
 import {
   withAttachmentWrite,
   markAttachmentForUpload,
 } from "../attachment-sync";
-import { createZoteroSourceGateway } from "../whiteboard/source-gateway";
 import * as storage from "./repository";
 import {
   ARTIFACT_SCHEMA_VERSION,
@@ -1134,7 +1134,7 @@ async function openCitation(
   const item = await citationItem(citation, artifact);
   if (!item)
     throw new ArtifactError("ITEM_NOT_FOUND", "Source item is unavailable");
-  const gateway = createZoteroSourceGateway();
+  const gateway = createWhiteboardSourceGateway();
   const { library, key } = citation.ref;
   if (item.isRegularItem()) {
     await gateway.open({

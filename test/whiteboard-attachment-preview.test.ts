@@ -1,3 +1,8 @@
+import {
+  CanvasAssetReaderContext,
+  type CanvasAssetReader,
+} from "../packages/whiteboard/src/whiteboard/canvas-assets.tsx";
+import { waitForCanvasExportImages } from "../packages/whiteboard/src/whiteboard/png.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
@@ -54,7 +59,11 @@ function imageModel(kind: LibraryKind, id = "preview-card"): LibraryModel {
   };
 }
 
-function setup(t: TestContext, Component: typeof AttachmentNode) {
+function setup(
+  t: TestContext,
+  Component: typeof AttachmentNode,
+  read: CanvasAssetReader | null = null,
+) {
   const window = new Window({ url: "https://example.test" });
   const previous = new Map<PropertyKey, PropertyDescriptor | undefined>();
   const decode = globalThis.atob;
@@ -105,31 +114,35 @@ function setup(t: TestContext, Component: typeof AttachmentNode) {
       await act(async () => {
         root.render(
           createElement(
-            WhiteboardLabelsProvider,
-            { value: labels },
+            CanvasAssetReaderContext.Provider,
+            { value: read },
             createElement(
-              FullCanvasRenderContext.Provider,
-              { value: fullRender },
+              WhiteboardLabelsProvider,
+              { value: labels },
               createElement(
-                ReactFlowProvider,
-                null,
-                ...cards.map(
-                  ({
-                    model,
-                    selected = false,
-                    width = model.width,
-                    height = model.height,
-                  }) =>
-                    createElement(Component, {
-                      key: model.id,
-                      id: model.id,
-                      type: model.kind,
-                      data: { model },
-                      selected,
-                      width,
-                      height,
-                      isConnectable: true,
-                    } as NodeProps<CanvasFlowNode>),
+                FullCanvasRenderContext.Provider,
+                { value: fullRender },
+                createElement(
+                  ReactFlowProvider,
+                  null,
+                  ...cards.map(
+                    ({
+                      model,
+                      selected = false,
+                      width = model.width,
+                      height = model.height,
+                    }) =>
+                      createElement(Component, {
+                        key: model.id,
+                        id: model.id,
+                        type: model.kind,
+                        data: { model },
+                        selected,
+                        width,
+                        height,
+                        isConnectable: true,
+                      } as NodeProps<CanvasFlowNode>),
+                  ),
                 ),
               ),
             ),
@@ -358,3 +371,74 @@ for (const [kind, Component] of [
     );
   });
 }
+
+test("migrated file previews initially fetch a thumbnail; original and missing files are resolved separately", async (t) => {
+  const original = "assets/f-" + "a".repeat(64) + ".png";
+  const thumbnail = "assets/f-" + "b".repeat(64) + ".png";
+  const missing = "assets/f-" + "c".repeat(64) + ".png";
+  const reads: string[] = [];
+  const ui = setup(t, AttachmentNode, async (path, mode) => {
+    reads.push(mode + ":" + path);
+    if (path === missing) return null;
+    return mode === "exists" ? true : new Uint8Array([1]);
+  });
+  const model = imageModel("attachment");
+  model.data = {
+    title: "Chart",
+    contentType: "image/png",
+    fileAsset: original,
+    thumbnailAsset: thumbnail,
+  };
+  await ui.render([{ model }]);
+  assert.match(ui.imageSource() ?? "", /^blob:/);
+  assert.ok(reads.includes("image:" + thumbnail));
+  assert.ok(!reads.includes("image:" + original));
+  await ui.render([{ model }], true);
+  assert.ok(reads.includes("image:" + original));
+  model.data = { title: "Lost chart", fileAsset: missing };
+  await ui.render([{ model }]);
+  assert.match(ui.container.textContent, /Lost chart/);
+  assert.match(ui.container.textContent, /fileUnavailable/);
+});
+
+test("PNG waits for a migrated attachment's full-resolution image and reports a missing source", async (t) => {
+  const original = "assets/f-" + "a".repeat(64) + ".png";
+  const thumbnail = "assets/f-" + "b".repeat(64) + ".png";
+  let finish!: (value: Uint8Array<ArrayBuffer>) => void;
+  const originalBytes = new Promise<Uint8Array<ArrayBuffer>>((resolve) => {
+    finish = resolve;
+  });
+  const ui = setup(t, AttachmentNode, async (path, mode) => {
+    if (mode === "exists") return true;
+    if (path === original) return originalBytes;
+    return path === thumbnail ? new Uint8Array([1]) : null;
+  });
+  const model = imageModel("attachment");
+  model.data = {
+    title: "Chart",
+    fileAsset: original,
+    thumbnailAsset: thumbnail,
+  };
+  await ui.render([{ model }]);
+  const thumb = ui.imageSource();
+  await ui.render([{ model }], true);
+  let ready = false;
+  const viewport = ui.container as unknown as HTMLElement;
+  const waiting = waitForCanvasExportImages(viewport).then(() => {
+    ready = true;
+  });
+  await Promise.resolve();
+  assert.equal(ready, false);
+  await act(async () => {
+    finish(new Uint8Array([2]));
+  });
+  await waiting;
+  assert.match(ui.imageSource() ?? "", /^blob:/);
+  assert.notEqual(ui.imageSource(), thumb);
+  model.data = {
+    title: "Missing",
+    fileAsset: "assets/f-" + "c".repeat(64) + ".png",
+  };
+  await ui.render([{ model }], true);
+  await assert.rejects(waitForCanvasExportImages(viewport), /unavailable/);
+});

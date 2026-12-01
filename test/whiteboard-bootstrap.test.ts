@@ -882,6 +882,71 @@ test("production editor rebinds native drop ownership on iframe reload and relea
   assert.equal(parent.childElementCount, 0);
 });
 
+test("the file import bridge waits for the originating editor's decision and releases delivered files on close", async (t) => {
+  const win = installProductionEditorWindow(t);
+  const parent = win.document.createElement("div");
+  win.document.body.append(parent);
+  Object.defineProperties(win, {
+    File: { value: File, configurable: true },
+    Blob: { value: Blob, configurable: true },
+  });
+  const decisions: boolean[] = [];
+  const handle = createWhiteboardEditor(parent as unknown as HTMLElement, {
+    win: win as unknown as globalThis.Window,
+    channel: "board-files",
+    importFile: async (_files, accept) => {
+      decisions.push(
+        await accept([{ fileAsset: "assets/f-" + "1".repeat(64) + ".txt" }]),
+      );
+    },
+  });
+  t.after(() => handle.destroy());
+  const frame = parent.querySelector("iframe")!;
+  const posted: unknown[] = [];
+  frame.contentWindow!.postMessage = ((message: unknown) => {
+    posted.push(message);
+  }) as typeof frame.contentWindow.postMessage;
+  const send = (type: string, payload: object) =>
+    win.dispatchEvent(
+      new win.MessageEvent("message", {
+        source: frame.contentWindow!,
+        data: {
+          source: WHITEBOARD_MESSAGE_SOURCE,
+          v: WHITEBOARD_PROTOCOL_VERSION,
+          channel: "board-files",
+          type,
+          payload,
+        },
+      }),
+    );
+  const start = (requestId: string) =>
+    send("importCanvasFile", {
+      requestId,
+      files: [
+        { file: new win.File(["text"], "a.txt", { type: "text/plain" }) },
+      ],
+    });
+  // Simulate an unusually slow frame without sleeping. A duration cannot establish acceptance.
+  const scheduled: Array<() => void> = [];
+  t.mock.method(win, "setTimeout", (callback: () => void) => {
+    scheduled.push(callback);
+    return scheduled.length;
+  });
+  start("file-one");
+  assert.equal(posted.length, 1);
+  for (const callback of scheduled) callback();
+  await Promise.resolve();
+  assert.deepEqual(decisions, []);
+  send("canvasFilesAccepted", { requestId: "file-one", accepted: false });
+  await Promise.resolve();
+  assert.deepEqual(decisions, [false]);
+  start("file-two");
+  assert.equal(posted.length, 2);
+  handle.releaseFileImports();
+  await Promise.resolve();
+  assert.deepEqual(decisions, [false, true]);
+});
+
 test("production editor accepts strictly validated null-source Zotero messages", (t) => {
   const window = installProductionEditorWindow(t);
   const wrongWindow = new Window({ url: "https://forged.example" });

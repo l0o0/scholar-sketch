@@ -122,6 +122,7 @@ export async function writeProtectedFile(
   revision: FileRevision,
   item: HistoryItem,
   write: (value: string) => Promise<unknown>,
+  recoveryContent: () => string = () => content,
 ): Promise<void> {
   const previous = queues.get(path) ?? Promise.resolve();
   const operation = previous
@@ -131,25 +132,25 @@ export async function writeProtectedFile(
       try {
         current = String(await Zotero.File.getContentsAsync(path));
       } catch (error) {
-        await archive(item, content, "conflict");
+        await archive(item, recoveryContent(), "conflict");
         throw error;
       }
       if (current !== revision.content && current !== content) {
-        await archive(item, content, "conflict");
+        await archive(item, recoveryContent(), "conflict");
         throw new FileConflictError();
       }
       if (current !== content) {
         await archive(item, current, "saved");
         // Recheck after history I/O, which can take time on slow disks.
         if (String(await Zotero.File.getContentsAsync(path)) !== current) {
-          await archive(item, content, "conflict");
+          await archive(item, recoveryContent(), "conflict");
           throw new FileConflictError();
         }
         try {
           await write(content);
         } catch (error) {
           try {
-            await archive(item, content, "conflict");
+            await archive(item, recoveryContent(), "conflict");
           } catch (backupError) {
             ztoolkit.log("Failed to preserve unsaved draft", backupError);
           }

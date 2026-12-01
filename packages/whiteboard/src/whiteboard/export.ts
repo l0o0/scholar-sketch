@@ -1,4 +1,5 @@
 import {
+  attachmentSourceHref,
   literatureSourceHref,
   noteReferenceHref,
   quoteSourceHref,
@@ -935,6 +936,8 @@ function attachmentExportHref(
   node: Extract<CanvasNode, { kind: "attachment" | "pdf" }>,
 ): string | undefined {
   const fileData = node.data.fileData;
+  if (!fileData && node.data.source)
+    return attachmentSourceHref(node.data.source);
   if (!fileData || !isSafeAttachmentDataUrl(fileData)) return undefined;
   const mimeType = fileData.slice(5, fileData.indexOf(",")).split(";", 1)[0];
   if (
@@ -948,6 +951,8 @@ function attachmentExportHref(
 function noteAttachmentExportHref(
   attachment: NoteAttachment,
 ): string | undefined {
+  if (!attachment.fileData && attachment.source)
+    return attachmentSourceHref(attachment.source);
   if (!isSafeAttachmentDataUrl(attachment.fileData)) return undefined;
   const mimeType = attachment.fileData
     .slice(5, attachment.fileData.indexOf(","))

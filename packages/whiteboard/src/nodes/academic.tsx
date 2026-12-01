@@ -3,6 +3,14 @@ import { IconOpen, IconZotero } from "../whiteboard/icons";
 import { IconFile } from "../whiteboard/icons";
 import { IconGroup } from "../whiteboard/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useContext } from "react";
+import {
+  assetImageURL,
+  CanvasAssetReaderContext,
+  useCanvasAsset,
+} from "../whiteboard/canvas-assets";
+import { isWhiteboardAssetPath } from "../model/file-attachment";
+import { normalizeAssetReference } from "../../../../src/modules/markdown/images/reference";
 import { createPortal } from "react-dom";
 import { renderMarkdownCore } from "../../../../src/modules/markdown/preview-render-core";
 import { mountRenderedMarkdown } from "../../../../src/modules/markdown/preview-dom";
@@ -12,7 +20,11 @@ import {
 } from "../../../../src/modules/markdown/note-links";
 import { isPdfDocumentLink } from "../../../../src/modules/markdown/document-link-shared";
 import type { NodeProps } from "@xyflow/react";
-import { getNoteType, getNoteTitle } from "../model/academic";
+import {
+  getNoteType,
+  getNoteTitle,
+  type NoteAttachment,
+} from "../model/academic";
 import {
   useWhiteboardLabels,
   noteTypeLabel,
@@ -311,6 +323,28 @@ function NoteSourceAction({ sources }: { sources: NotePdfSource[] }) {
   );
 }
 
+function NoteAttachmentButton({ attachment }: { attachment: NoteAttachment }) {
+  const labels = useWhiteboardLabels();
+  const available = useCanvasAsset(attachment.fileAsset, "exists");
+  return (
+    <button
+      type="button"
+      className="zmd-board-note-attachment"
+      data-zmd-note-attachment={attachment.id}
+      title={attachment.title}
+      aria-label={`${labels.fileOpen}: ${attachment.title}`}
+    >
+      <span className="zmd-board-note-attachment-icon" aria-hidden="true">
+        <IconFile />
+      </span>
+      <span className="zmd-board-note-attachment-title">
+        {attachment.title}
+        {available === false ? <small>{labels.fileUnavailable}</small> : null}
+      </span>
+    </button>
+  );
+}
+
 function AcademicTextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
   const labels = useWhiteboardLabels();
   const model = data.model;
@@ -319,10 +353,43 @@ function AcademicTextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
     () => renderMarkdownCore(content, `card-${model.id}`),
     [content, model.id],
   );
+  const readAsset = useContext(CanvasAssetReaderContext);
   const mountMarkdown = useCallback(
     (element: HTMLDivElement | null) => {
       if (!element) return;
       mountRenderedMarkdown(element, html);
+      const urls: string[] = [];
+      let current = true;
+      for (const img of element.querySelectorAll<HTMLImageElement>(
+        "img[src]",
+      )) {
+        const path = normalizeAssetReference(img.getAttribute("src") || "");
+        if (!isWhiteboardAssetPath(path)) continue;
+        img.dataset.canvasImageState = "pending";
+        img.removeAttribute("src");
+        const missing = () => {
+          const placeholder = element.ownerDocument.createElement("span");
+          placeholder.dataset.canvasImageState = "missing";
+          placeholder.textContent =
+            (img.alt ? img.alt + " · " : "") + labels.fileUnavailable;
+          img.replaceWith(placeholder);
+        };
+        if (!readAsset) {
+          missing();
+          continue;
+        }
+        void readAsset(path, "image").then((result) => {
+          if (!current) return;
+          if (!result || result === true) {
+            missing();
+            return;
+          }
+          const url = assetImageURL(result, path);
+          urls.push(url);
+          img.src = url;
+          delete img.dataset.canvasImageState;
+        });
+      }
       for (const paragraph of element.querySelectorAll(
         ":scope > blockquote + p",
       )) {
@@ -346,8 +413,12 @@ function AcademicTextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
         .forEach((link) => {
           link.classList.add("nodrag");
         });
+      return () => {
+        current = false;
+        for (const url of urls) URL.revokeObjectURL(url);
+      };
     },
-    [html],
+    [html, readAsset, labels.fileUnavailable],
   );
   const sources = useMemo(() => {
     const unique = new Map<string, NotePdfSource>();
@@ -422,24 +493,10 @@ function AcademicTextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
                 aria-label={labels.fileOpen}
               >
                 {model.attachments.slice(0, 100).map((attachment) => (
-                  <button
+                  <NoteAttachmentButton
                     key={attachment.id}
-                    type="button"
-                    className="zmd-board-note-attachment"
-                    data-zmd-note-attachment={attachment.id}
-                    title={attachment.title}
-                    aria-label={`${labels.fileOpen}: ${attachment.title}`}
-                  >
-                    <span
-                      className="zmd-board-note-attachment-icon"
-                      aria-hidden="true"
-                    >
-                      <IconFile />
-                    </span>
-                    <span className="zmd-board-note-attachment-title">
-                      {attachment.title}
-                    </span>
-                  </button>
+                    attachment={attachment}
+                  />
                 ))}
               </div>
             ) : null}

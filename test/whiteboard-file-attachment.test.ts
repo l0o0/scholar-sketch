@@ -1,3 +1,8 @@
+import {
+  canvasMarkdownAssets,
+  canvasMarkdownImages,
+  replaceCanvasMarkdownAsset,
+} from "../packages/whiteboard/src/model/asset-references.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -211,4 +216,75 @@ test("image decoder failure does not escape the preview safety check", (t) => {
   });
   assert.equal(isSafeImagePreview(PNG_DATA), false);
   assert.equal(decode.mock.callCount(), 1);
+});
+
+test("file and thumbnail references survive the compatibility editor's extension representation", () => {
+  const fileAsset = "assets/f-" + "a".repeat(64) + ".png";
+  const thumbnailAsset = "assets/f-" + "b".repeat(64) + ".png";
+  const data = { title: "Plot", fileAsset, thumbnailAsset };
+  const node = {
+    kind: "attachment" as const,
+    id: "plot",
+    width: 200,
+    height: 140,
+    position: { x: 0, y: 0 },
+    data,
+  };
+  const file = canvasDocumentToFile({
+    version: 2,
+    nodes: [node],
+    connections: [],
+  });
+  const bamboo = file.nodes[0]!.bamboo!;
+  bamboo.node!.data = { title: data.title };
+  bamboo.extensions = {
+    data: { fileAsset, thumbnailAsset, custom: "preserved" },
+  };
+  const restored = canvasFileToDocument(file);
+  const result = restored.document.nodes[0];
+  assert.deepEqual(restored.issues, []);
+  assert.deepEqual(result.kind === "attachment" && result.data, data);
+  const independentlySaved = canvasDocumentToFile(restored.document);
+  assert.deepEqual(independentlySaved.nodes[0]!.bamboo!.extensions, {
+    data: { custom: "preserved" },
+  });
+  assert.deepEqual(
+    canvasFileToDocument(independentlySaved).document.nodes,
+    restored.document.nodes,
+  );
+});
+
+test("note images and file links track real HTML, width-qualified Wiki and Markdown targets in document order", () => {
+  const first = "assets/f-" + "1".repeat(64) + ".png",
+    second = "assets/f-" + "2".repeat(64) + ".png";
+  const inline = "data:image/png;base64,AQ==";
+  const source = [
+    `<img alt="first" src='./${first}' width='120'>`,
+    `![[${second.slice(7)}|240]]`,
+    `![standard](<${first}>)`,
+    `[file](${second})`,
+    "```md",
+    `<img src='${second}'>`,
+    "```",
+    `<img src="${inline}" alt="figure">`,
+  ].join("\n\n");
+  const refs = canvasMarkdownAssets(source);
+  assert.deepEqual(
+    refs.map((r) => r.path),
+    [first, second, first, second],
+  );
+  const copy = refs.reduceRight(
+    (md, ref) => replaceCanvasMarkdownAsset(md, ref, inline),
+    source,
+  );
+  assert.ok(
+    copy.includes(`<img src="${inline}" alt="${second.slice(7)}" width="240">`),
+  );
+  assert.ok(copy.includes(`<img alt="first" src='${inline}' width='120'>`));
+  assert.ok(copy.includes(`<img src='${second}'>`));
+  const embedded = canvasMarkdownImages(source).filter(
+    (ref) => ref.path === inline,
+  );
+  assert.equal(embedded.length, 1);
+  assert.equal(source.slice(embedded[0].from, embedded[0].to), inline);
 });

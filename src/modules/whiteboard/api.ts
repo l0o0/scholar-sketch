@@ -811,6 +811,7 @@ export const canvasApi = {
         requireClosed(itemID);
         await persistCanvasAttachment(item, document, {
           revision: { content: options.expectedRevision },
+          mustMigrate: true,
           writeUTF8: (target, content, writeOptions) => {
             requireClosed(itemID);
             return IOUtils.writeUTF8(target, content, writeOptions);

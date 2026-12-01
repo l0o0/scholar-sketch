@@ -319,7 +319,7 @@ test("a quote acquired while transferring remains in the old editor and the seco
         Libraries: { userLibraryID: 1 },
         Items: { getByLibraryAndKey: () => annotation },
       },
-      createZoteroSourceGateway: () => ({
+      createWhiteboardSourceGateway: () => ({
         async acquireQuote() {
           started.resolve();
           await preview.promise;

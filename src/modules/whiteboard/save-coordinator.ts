@@ -84,6 +84,10 @@ export class WhiteboardSaveCoordinator {
     return save;
   }
 
+  whenIdle(): Promise<void> {
+    return this.tail;
+  }
+
   async flush(): Promise<void> {
     await this.request();
   }

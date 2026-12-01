@@ -1,3 +1,4 @@
+import { MAX_ATTACHMENT_BYTES } from "../../../packages/whiteboard/src/model/file-attachment";
 import {
   ARTIFACT_SCHEMA_VERSION,
   ASSET_TYPES,
@@ -15,6 +16,7 @@ import { artifactService } from "./service";
 
 export function getArtifactCapabilities() {
   return {
+    canvas: { limits: { localAssetBytes: MAX_ATTACHMENT_BYTES } },
     artifacts: {
       schemaVersion: ARTIFACT_SCHEMA_VERSION,
       formats: [

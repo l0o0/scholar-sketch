@@ -1,11 +1,29 @@
 /** Maximum amount of original attachment data persisted in a canvas file. */
 export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 
+/** Files under the canvas package are addressed by their SHA-256 digest. */
+export function isWhiteboardAssetPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^assets\/f-[0-9a-f]{64}\.[a-z0-9]{1,12}$/u.test(value)
+  );
+}
+
 const MIME_BY_EXTENSION: Record<string, string> = {
   avif: "image/avif",
   bmp: "image/bmp",
   css: "text/css",
   csv: "text/csv",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  epub: "application/epub+zip",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   gif: "image/gif",
   html: "text/html",
   htm: "text/html",
@@ -156,7 +174,7 @@ export function isSafeImagePreview(value: unknown): value is string {
   return isSafeSvgSource(bytesToAscii(parsed.bytes));
 }
 
-function isSafeSvgSource(source: string): boolean {
+export function isSafeSvgSource(source: string): boolean {
   const tags = source.match(/<\/?[a-z][^>]*>/giu) ?? [];
   const allowedTags = new Set([
     "circle",
@@ -249,10 +267,10 @@ function dataUrlInfo(
   return byteLength <= maxBytes ? { mimeType, payload } : undefined;
 }
 
-function encodeBase64(bytes: Uint8Array): string {
+export function encodeBase64(bytes: Uint8Array): string {
   let binary = "";
-  for (let index = 0; index < bytes.length; index += 1) {
-    binary += String.fromCharCode(bytes[index]!);
+  for (let index = 0; index < bytes.length; index += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
   }
   return btoa(binary);
 }

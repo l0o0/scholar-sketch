@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import * as paneCompatibility from "../src/compat/zotero-pane.ts";
+import { hasEmbeddedCanvasAssets } from "../src/modules/whiteboard/asset-migration.ts";
 import * as snapshot from "../src/modules/whiteboard/snapshot.ts";
 import { serializeCanvasDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
 
@@ -53,6 +54,8 @@ function fixture() {
   };
   const mocks: Record<string, unknown> = {
     "./snapshot": snapshot,
+    "./asset-migration": { hasEmbeddedCanvasAssets },
+    "./persist": {},
     "../../../packages/whiteboard/src/model/canvas-file": {
       serializeCanvasDocument,
     },

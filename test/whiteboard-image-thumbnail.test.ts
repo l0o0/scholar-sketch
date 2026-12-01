@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import {
   createImageThumbnail,
+  createStoredImageThumbnail,
   IMAGE_THUMBNAIL_BYTES,
   thumbnailDimensions,
 } from "../packages/whiteboard/src/whiteboard/image-thumbnail.ts";
@@ -141,6 +142,25 @@ test("image imports keep original bytes and dimensions alongside a bounded thumb
     file.fileData,
   );
   assert.equal(browser.active(), 0);
+});
+
+test("a legacy image without a thumbnail produces binary WebP using the host document's HTML namespace", async (t) => {
+  const browser = imageBrowser(t);
+  const hostDocument = Object.create(document) as Document;
+  Object.assign(hostDocument, {
+    createElementNS(namespace: string, name: string) {
+      assert.equal(namespace, "http://www.w3.org/1999/xhtml");
+      return name === "img" ? new Image() : document.createElement(name);
+    },
+  });
+  const thumbnail = await createStoredImageThumbnail(
+    "data:image/png;base64,eA==",
+    1,
+    hostDocument,
+  );
+  assert.equal(thumbnail.blob?.type, "image/webp");
+  assert.equal(thumbnail.blob?.size, 32);
+  assert.deepEqual(browser.dimensions, [{ width: 1024, height: 768 }]);
 });
 
 test("thumbnail jobs from concurrent imports never decode images concurrently", async (t) => {

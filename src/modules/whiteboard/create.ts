@@ -5,6 +5,8 @@ import {
   type CanvasDocument,
 } from "./snapshot";
 import { serializeCanvasDocument } from "../../../packages/whiteboard/src/model/canvas-file";
+import { hasEmbeddedCanvasAssets } from "./asset-migration";
+import { persistCanvasAttachment } from "./persist";
 import { defaultCanvasFilename } from "./detect";
 import { createZoteroSourceGateway } from "./source-gateway";
 import {
@@ -241,6 +243,18 @@ export async function createWhiteboardAttachment(
 
     if (!attachment?.id) {
       throw new Error("importFromFile returned no attachment item");
+    }
+    if (options.document && hasEmbeddedCanvasAssets(options.document)) {
+      try {
+        await persistCanvasAttachment(attachment, options.document, {
+          revision: { content },
+          mustMigrate: true,
+        });
+      } catch (error) {
+        // The item has not been returned or selected yet. A failed create is retryable.
+        await attachment.eraseTx();
+        throw error;
+      }
     }
     if (attachment.attachmentContentType !== "application/json") {
       attachment.attachmentContentType = "application/json";

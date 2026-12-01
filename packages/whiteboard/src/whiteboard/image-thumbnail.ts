@@ -58,9 +58,35 @@ function blobDataUrl(blob: Blob): Promise<string | undefined> {
   });
 }
 
-async function makeImageThumbnail(dataUrl: string): Promise<ImageThumbnail> {
-  if (typeof Image === "undefined") return {};
-  const image = new Image();
+interface BinaryThumbnail {
+  width?: number;
+  height?: number;
+  blob?: Blob;
+}
+
+// Zotero's main document uses XUL as its default namespace.
+function htmlElement<Tag extends "img" | "canvas">(
+  doc: Document,
+  name: Tag,
+): HTMLElementTagNameMap[Tag] {
+  return doc.createElementNS(
+    "http://www.w3.org/1999/xhtml",
+    name,
+  ) as HTMLElementTagNameMap[Tag];
+}
+
+async function makeImageThumbnail(
+  url: string,
+  byteLength: number,
+  hostDocument?: Document,
+): Promise<BinaryThumbnail> {
+  const image = hostDocument
+    ? htmlElement(hostDocument, "img")
+    : typeof Image !== "undefined"
+      ? new Image()
+      : undefined;
+  if (!image) return {};
+  const doc = hostDocument ?? globalThis.document;
   let canvas: HTMLCanvasElement | undefined;
   try {
     const loaded = await new Promise<boolean>((resolve) => {
@@ -73,22 +99,24 @@ async function makeImageThumbnail(dataUrl: string): Promise<ImageThumbnail> {
         clearTimeout(timer);
         resolve(false);
       };
-      image.src = dataUrl;
+      image.src = url;
     });
     if (!loaded) return {};
     const width = image.naturalWidth || image.width;
     const height = image.naturalHeight || image.height;
     const target = thumbnailDimensions(width, height);
     if (!target) return {};
-    const result: ImageThumbnail = { width, height };
+    const result: BinaryThumbnail = { width, height };
     if (
-      typeof document === "undefined" ||
+      !doc ||
       (width <= IMAGE_THUMBNAIL_EDGE &&
         height <= IMAGE_THUMBNAIL_EDGE &&
-        dataUrl.length <= 4 * Math.ceil(IMAGE_THUMBNAIL_BYTES / 3))
+        byteLength <= IMAGE_THUMBNAIL_BYTES)
     )
       return result;
-    canvas = document.createElement("canvas");
+    canvas = hostDocument
+      ? htmlElement(hostDocument, "canvas")
+      : doc.createElement("canvas");
     // Encoding yields to the browser. Only one image is decoded/encoded at a
     // time, including imports started by separate drop/paste actions.
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -101,7 +129,7 @@ async function makeImageThumbnail(dataUrl: string): Promise<ImageThumbnail> {
       if (!blob) return result;
       if (blob.size > IMAGE_THUMBNAIL_BYTES) continue;
       if (!["image/webp", "image/png"].includes(blob.type)) return result;
-      result.image = await blobDataUrl(blob);
+      result.blob = blob;
       return result;
     }
     return result;
@@ -123,7 +151,43 @@ export function createImageThumbnail(dataUrl: string): Promise<ImageThumbnail> {
   if (!/^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,/i.test(dataUrl)) {
     return Promise.resolve({});
   }
-  const next = thumbnailQueue.then(() => makeImageThumbnail(dataUrl));
+  const next = thumbnailQueue.then(async () => {
+    const { width, height, blob } = await makeImageThumbnail(
+      dataUrl,
+      (dataUrl.length - dataUrl.indexOf(",") - 1) * 0.75,
+    );
+    return {
+      width,
+      height,
+      ...(blob ? { image: await blobDataUrl(blob) } : {}),
+    };
+  });
+  thumbnailQueue = next.catch(() => undefined);
+  return next;
+}
+
+/** Render a legacy raster in the native Zotero window before publishing its card. */
+export function createStoredImageThumbnail(
+  dataUrl: string,
+  size: number,
+  hostDocument: Document,
+) {
+  const next = thumbnailQueue.then(() =>
+    makeImageThumbnail(dataUrl, size, hostDocument),
+  );
+  thumbnailQueue = next.catch(() => undefined);
+  return next;
+}
+
+export function createFileThumbnail(file: File): Promise<BinaryThumbnail> {
+  const next = thumbnailQueue.then(async () => {
+    const url = URL.createObjectURL(file);
+    try {
+      return await makeImageThumbnail(url, file.size);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
   thumbnailQueue = next.catch(() => undefined);
   return next;
 }

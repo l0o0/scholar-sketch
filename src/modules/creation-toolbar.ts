@@ -14,7 +14,7 @@ import { importMarkdownFile } from "./markdown/transfer";
 
 const cleanups = new Map<Window, () => void>();
 
-function creationTarget(win: _ZoteroTypes.MainWindow) {
+export function creationTarget(win: _ZoteroTypes.MainWindow) {
   const pane = win.ZoteroPane;
   const selected = pane?.getSelectedItems?.() ?? [];
   let parent: Zotero.Item | null = selected.length === 1 ? selected[0] : null;

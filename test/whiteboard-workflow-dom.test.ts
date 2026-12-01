@@ -10,6 +10,7 @@ import {
   type CanvasArtifactPlacement,
 } from "../packages/whiteboard/src/model/artifact.ts";
 import { act, createElement } from "react";
+import type { StoreCanvasFile } from "../packages/whiteboard/src/whiteboard/file-import";
 import { createServer } from "../packages/whiteboard/node_modules/vite/dist/node/index.js";
 import type {
   WhiteboardApp,
@@ -137,6 +138,8 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     const artifactActions: CanvasArtifactAction[] = [];
     const openedSources: unknown[] = [];
     const pickedSources: [string, string][] = [];
+    let finishPaste: ((ok: boolean) => void) | undefined;
+    const fileImports: { store?: StoreCanvasFile } = {};
     const revisions: number[] = [];
     await act(async () =>
       root.render(
@@ -171,6 +174,11 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
           },
           onChange: (revision) => revisions.push(revision),
           onSave: noop,
+          getFileStore: () => fileImports.store,
+          onPasteAssets: () =>
+            new Promise((resolve) => {
+              finishPaste = resolve;
+            }),
           onPickAcademicSource: (requestId, nodeId) =>
             pickedSources.push([requestId, nodeId]),
           onOpenItem: (payload) => openedItems.push(payload),
@@ -2611,6 +2619,165 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     });
     await act(async () => runtime!.undo());
     assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
+    const attachment = {
+      id: "copied-file",
+      kind: "attachment",
+      position: { x: 20, y: 20 },
+      width: 200,
+      height: 100,
+      data: {
+        title: "copied.txt",
+        contentType: "text/plain",
+        fileAsset: "assets/f-" + "a".repeat(64) + ".txt",
+      },
+    };
+    const paste = new window.Event("paste", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(paste, "clipboardData", {
+      value: {
+        items: [],
+        getData: () =>
+          JSON.stringify({
+            type: "scholar-canvas-selection",
+            assetToken: "from-another-board",
+            document: { version: 2, nodes: [attachment], connections: [] },
+          }),
+      },
+    });
+    const beforePaste = runtime!.getSnapshot();
+    await act(async () => boardHost.dispatchEvent(paste));
+    assert.equal(paste.defaultPrevented, true);
+    assert.deepEqual(runtime!.getSnapshot().nodes, beforePaste.nodes);
+    await act(async () => finishPaste!(true));
+    const pastedFile = runtime!.getSnapshot().nodes.at(-1)!;
+    assert.ok(
+      pastedFile.kind === "attachment" &&
+        pastedFile.data.fileAsset === attachment.data.fileAsset,
+    );
+    await act(async () => runtime!.undo());
+    assert.deepEqual(runtime!.getSnapshot().nodes, beforePaste.nodes);
+    await act(async () => boardHost.dispatchEvent(paste));
+    await act(async () =>
+      runtime!.loadSnapshot({ version: 2, nodes: [], connections: [] }),
+    );
+    await act(async () => finishPaste!(true));
+    assert.deepEqual(
+      runtime!.getSnapshot().nodes,
+      [],
+      "an old paste cannot write cards into a replacement document",
+    );
+    const existingFiles = Array.from({ length: 100 }, (_, i) => ({
+      id: "file-" + i,
+      title: "old.txt",
+      size: 1,
+      contentType: "text/plain",
+      fileData: "data:text/plain;base64,eA==",
+    }));
+    const noteWith = (count: number) => ({
+      version: 2 as const,
+      connections: [],
+      nodes: [
+        {
+          id: "drop-note",
+          kind: "note" as const,
+          content: "Draft",
+          position: { x: 100, y: 100 },
+          width: 240,
+          height: 160,
+          attachments: existingFiles.slice(0, count),
+        },
+      ],
+    });
+    const dropOnNote = async (file: File) => {
+      const event = new window.Event("drop", {
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(event, "dataTransfer", {
+        value: { types: ["Files"], files: [file] },
+      });
+      await act(async () =>
+        container.querySelector('[data-id="drop-note"]')!.dispatchEvent(event),
+      );
+    };
+    let attempts = 0;
+    let acceptDrop: (() => boolean) | undefined;
+    const managedImage = "assets/f-" + "d".repeat(64) + ".png";
+    fileImports.store = async (entries, accept) => {
+      attempts++;
+      assert.equal(entries[0].thumbnail, undefined);
+      const result =
+        entries[0].file.type === "application/pdf"
+          ? {
+              source: {
+                library: { type: "user" as const },
+                attachmentKey: "PAPER123",
+              },
+            }
+          : { fileAsset: managedImage };
+      await new Promise<void>((resolve) => {
+        acceptDrop = () => {
+          const ok = accept([result]);
+          resolve();
+          return ok;
+        };
+      });
+    };
+    await act(async () => runtime!.loadSnapshot(noteWith(100)));
+    const pdf = new window.File(["%PDF"], "sample.pdf", {
+      type: "application/pdf",
+    });
+    await dropOnNote(pdf);
+    assert.equal(
+      attempts,
+      0,
+      "a full note rejects files before asking Zotero to create attachments",
+    );
+    await dropOnNote(
+      new window.File(["image"], "photo.png", { type: "image/png" }),
+    );
+    assert.equal(attempts, 1, "a full note still accepts inline images");
+    await act(async () => {
+      assert.equal(acceptDrop!(), true);
+    });
+    const withPhoto = runtime!.getSnapshot().nodes[0];
+    assert.ok(
+      withPhoto.kind === "note" &&
+        withPhoto.content.includes(managedImage) &&
+        withPhoto.attachments?.length === 100,
+    );
+    await act(async () => runtime!.loadSnapshot(noteWith(99)));
+    await dropOnNote(pdf);
+    await dispatch(
+      container.querySelector('.react-flow__node[data-id="drop-note"]')!,
+      "click",
+    );
+    await dispatch(
+      container.querySelector(".zmd-board-selection-edit")!,
+      "click",
+    );
+    assert.ok(container.querySelector(".zmd-board-editor textarea"));
+    await act(async () => {
+      assert.equal(acceptDrop!(), false);
+    });
+    const pendingDropNote = runtime!.getSnapshot().nodes[0];
+    assert.ok(
+      pendingDropNote.kind === "note" &&
+        pendingDropNote.attachments?.length === 99,
+      "changing the edit target rejects a pending import",
+    );
+    await act(async () => runtime!.loadSnapshot(noteWith(99)));
+    await dropOnNote(pdf);
+    await act(async () => {
+      assert.equal(acceptDrop!(), true);
+    });
+    const complete = runtime!.getSnapshot().nodes[0];
+    assert.ok(
+      complete.kind === "note" &&
+        complete.attachments?.at(-1)?.source?.attachmentKey === "PAPER123",
+    );
     assert.deepEqual(errors, [], "workflow must render without React errors");
   } finally {
     console.error = previousConsoleError;

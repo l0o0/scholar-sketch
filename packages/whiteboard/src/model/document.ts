@@ -11,7 +11,7 @@ import {
   type NoteReference,
   type NoteSource,
   type NoteSourceSnapshot,
-  isValidNoteAttachment,
+  type NoteAttachment,
   MAX_NOTE_ATTACHMENTS,
   type QuoteSnapshot,
   type QuoteSource,
@@ -35,6 +35,7 @@ import type {
 } from "./core";
 import {
   isValidAttachmentDataUrl,
+  isWhiteboardAssetPath,
   isSafeImagePreview,
   MAX_ATTACHMENT_BYTES,
 } from "./file-attachment";
@@ -386,6 +387,54 @@ function parseNoteReferences(value: unknown): NoteReference[] | undefined {
   return references;
 }
 
+function isValidNoteAttachment(value: unknown): value is NoteAttachment {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const attachment = value as Record<string, unknown>;
+  if (
+    Object.keys(attachment).some(
+      (key) =>
+        ![
+          "id",
+          "title",
+          "contentType",
+          "size",
+          "fileData",
+          "fileAsset",
+          "source",
+          "preview",
+        ].includes(key),
+    )
+  ) {
+    return false;
+  }
+  return (
+    typeof attachment.id === "string" &&
+    attachment.id.length > 0 &&
+    attachment.id.length <= 160 &&
+    typeof attachment.title === "string" &&
+    attachment.title.length <= 512 &&
+    typeof attachment.contentType === "string" &&
+    attachment.contentType.length > 0 &&
+    attachment.contentType.length <= 160 &&
+    Number.isSafeInteger(attachment.size) &&
+    (attachment.size as number) >= 0 &&
+    ["source", "fileAsset", "fileData"].filter((key) => key in attachment)
+      .length === 1 &&
+    (attachment.source !== undefined
+      ? Boolean(parseAttachmentSource(attachment.source))
+      : (attachment.size as number) <= MAX_ATTACHMENT_BYTES &&
+        (attachment.fileAsset !== undefined
+          ? isWhiteboardAssetPath(attachment.fileAsset)
+          : isValidAttachmentDataUrl(
+              attachment.fileData,
+              MAX_ATTACHMENT_BYTES,
+            ))) &&
+    (attachment.preview === undefined ||
+      (typeof attachment.preview === "string" &&
+        attachment.preview.length <= 2000))
+  );
+}
+
 function parseNoteAttachments(
   value: unknown,
 ): NoteNode["attachments"] | undefined {
@@ -565,6 +614,8 @@ function parseAttachmentFields(value: Record<string, unknown>) {
   ] as const);
   const contentType = parseOptionalString(value, "contentType");
   const fileData = parseOptionalString(value, "fileData");
+  const fileAsset = value.fileAsset;
+  const thumbnailAsset = value.thumbnailAsset;
   const image = parseOptionalString(value, "image");
   const size = parseOptionalNumber(value, "size");
   const imageWidth = parseOptionalNumber(value, "imageWidth");
@@ -575,6 +626,11 @@ function parseAttachmentFields(value: Record<string, unknown>) {
     availability === INVALID ||
     contentType === INVALID ||
     fileData === INVALID ||
+    (fileAsset !== undefined &&
+      (!isWhiteboardAssetPath(fileAsset) ||
+        fileData !== undefined ||
+        source !== undefined)) ||
+    (thumbnailAsset !== undefined && !isWhiteboardAssetPath(thumbnailAsset)) ||
     image === INVALID ||
     size === INVALID ||
     imageWidth === INVALID ||
@@ -588,7 +644,7 @@ function parseAttachmentFields(value: Record<string, unknown>) {
     (size !== undefined &&
       (!Number.isSafeInteger(size) ||
         size < 0 ||
-        size > MAX_ATTACHMENT_BYTES)) ||
+        (!source && size > MAX_ATTACHMENT_BYTES))) ||
     (imageWidth !== undefined &&
       (!Number.isSafeInteger(imageWidth) ||
         imageWidth <= 0 ||
@@ -608,6 +664,8 @@ function parseAttachmentFields(value: Record<string, unknown>) {
     ...(availability !== undefined ? { availability } : {}),
     ...(contentType !== undefined ? { contentType } : {}),
     ...(fileData !== undefined ? { fileData } : {}),
+    ...(fileAsset !== undefined ? { fileAsset } : {}),
+    ...(thumbnailAsset !== undefined ? { thumbnailAsset } : {}),
     ...(image !== undefined ? { image } : {}),
     ...(size !== undefined ? { size } : {}),
     ...(imageWidth !== undefined ? { imageWidth } : {}),

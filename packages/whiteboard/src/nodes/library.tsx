@@ -1,5 +1,6 @@
 import type { NodeProps } from "@xyflow/react";
 import { useMemo } from "react";
+import { useCanvasAsset } from "../whiteboard/canvas-assets";
 import { useWhiteboardLabels } from "../chrome/labels";
 import {
   inferAttachmentContentType,
@@ -36,6 +37,45 @@ export function ItemNode({ data, selected }: NodeProps<CanvasFlowNode>) {
   );
 }
 
+function useAttachmentAssetPreview(
+  files: { fileAsset?: string; thumbnailAsset?: string } | undefined,
+  fullRender: boolean,
+) {
+  const original = files?.fileAsset;
+  const image =
+    original && inferAttachmentContentType(original).startsWith("image/")
+      ? original
+      : undefined;
+  const thumbnail = fullRender && image ? undefined : files?.thumbnailAsset;
+  const preview = useCanvasAsset(thumbnail, "image");
+  const bitmap = useCanvasAsset(
+    !thumbnail || preview === false ? image : undefined,
+    "image",
+  );
+  const exists = useCanvasAsset(
+    original &&
+      (!image || (thumbnail && preview !== false && thumbnail !== original))
+      ? original
+      : undefined,
+    "exists",
+  );
+  const rendered = typeof preview === "string" ? preview : bitmap;
+  const imageState =
+    (image || thumbnail) && typeof rendered !== "string"
+      ? bitmap === false || (preview === false && !image)
+        ? "missing"
+        : "pending"
+      : undefined;
+  return {
+    bitmap: rendered,
+    imageState,
+    unavailable:
+      exists === false ||
+      bitmap === false ||
+      (preview === false && !image && !original),
+  };
+}
+
 export function PdfNode({ data, selected }: NodeProps<CanvasFlowNode>) {
   const labels = useWhiteboardLabels();
   const fullRender = useFullCanvasRender();
@@ -51,12 +91,19 @@ export function PdfNode({ data, selected }: NodeProps<CanvasFlowNode>) {
         : previewImage(image, fileData),
     [image, fileData, imageContentType, fullRender],
   );
+  const files = model.kind === "pdf" ? model.data : undefined;
+  const { bitmap, unavailable, imageState } = useAttachmentAssetPreview(
+    files,
+    fullRender,
+  );
+  const displayImage = typeof bitmap === "string" ? bitmap : imagePreview;
   if (model.kind !== "pdf") return null;
   const contentType =
     model.data.contentType?.split(";", 1)[0]?.toLowerCase() ||
     inferAttachmentContentType(model.data.title);
   const imageOnly =
-    Boolean(model.data.image) && contentType.startsWith("image/");
+    Boolean(model.data.image || model.data.fileAsset) &&
+    contentType.startsWith("image/");
   const kindLabel = imageOnly
     ? ((labels as unknown as Record<string, unknown>).fileImage as string) ||
       "Image"
@@ -73,10 +120,10 @@ export function PdfNode({ data, selected }: NodeProps<CanvasFlowNode>) {
       selected={selected}
       nodeStyle={model.style}
     >
-      {imagePreview ? (
+      {displayImage ? (
         <img
           className="zmd-board-pdf-image"
-          src={imagePreview}
+          src={displayImage}
           alt={model.data.title || labels.addPdf}
           loading={fullRender ? "eager" : "lazy"}
           decoding="async"
@@ -96,6 +143,7 @@ export function PdfNode({ data, selected }: NodeProps<CanvasFlowNode>) {
         </div>
       )}
       <h3
+        data-canvas-image-state={imageState}
         className="zmd-board-card-title"
         style={nodeTextStyle(model.style ?? {})}
       >
@@ -106,7 +154,7 @@ export function PdfNode({ data, selected }: NodeProps<CanvasFlowNode>) {
           {model.data.subtitle || model.data.contentType}
         </p>
       ) : null}
-      {model.data.availability === "not-downloaded" ? (
+      {model.data.availability === "not-downloaded" || unavailable ? (
         <p className="zmd-board-card-meta">{unavailableLabel}</p>
       ) : null}
     </CardShell>
@@ -129,6 +177,12 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
         : previewImage(image, fileData),
     [image, fileData, imageContentType, fullRender],
   );
+  const files = model.kind === "attachment" ? model.data : undefined;
+  const { bitmap, unavailable, imageState } = useAttachmentAssetPreview(
+    files,
+    fullRender,
+  );
+  const displayImage = typeof bitmap === "string" ? bitmap : imagePreview;
   if (model.kind !== "attachment") return null;
   const contentType =
     model.data.contentType?.split(";", 1)[0]?.toLowerCase() ||
@@ -163,15 +217,16 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
       nodeStyle={model.style}
     >
       <h3
+        data-canvas-image-state={imageState}
         className="zmd-board-card-title"
         style={nodeTextStyle(model.style ?? {})}
       >
         {model.data.title}
       </h3>
-      {imagePreview ? (
+      {displayImage ? (
         <img
           className="zmd-board-pdf-image"
-          src={imagePreview}
+          src={displayImage}
           alt={model.data.title || label("fileImage", "Image")}
           loading={fullRender ? "eager" : "lazy"}
           decoding="async"
@@ -187,7 +242,7 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
         />
       ) : null}
       {metadata ? <p className="zmd-board-card-meta">{metadata}</p> : null}
-      {model.data.availability === "not-downloaded" ? (
+      {model.data.availability === "not-downloaded" || unavailable ? (
         <p className="zmd-board-card-meta">
           {label("fileUnavailable", labels.attachmentNotDownloaded)}
         </p>

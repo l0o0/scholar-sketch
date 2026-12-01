@@ -50,6 +50,35 @@ async function withTimeout<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/** Wait for the full-resolution sources to enter the DOM before asking images to decode. */
+export async function waitForCanvasExportImages(viewport: HTMLElement) {
+  const hasPending = () =>
+    viewport.querySelector('[data-canvas-image-state="pending"]');
+  if (hasPending()) {
+    const { MutationObserver } = viewport.ownerDocument.defaultView!;
+    let observer: MutationObserver | undefined;
+    try {
+      await withTimeout(
+        new Promise<void>((resolve) => {
+          observer = new MutationObserver(() => {
+            if (!hasPending()) resolve();
+          });
+          observer.observe(viewport, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["data-canvas-image-state"],
+          });
+        }),
+      );
+    } finally {
+      observer?.disconnect();
+    }
+  }
+  if (viewport.querySelector('[data-canvas-image-state="missing"]'))
+    throw new Error("A canvas image is unavailable");
+}
+
 /** Capture the actual cards, images and edge labels, independent of pan/zoom. */
 export async function exportCanvasPng(
   host: HTMLElement,
@@ -61,6 +90,7 @@ export async function exportCanvasPng(
   const bounds = pngExportSize(document, scale);
   const owner = host.ownerDocument;
   const win = owner.defaultView!;
+  await waitForCanvasExportImages(viewport);
   await withTimeout(
     Promise.all([
       owner.fonts.ready,

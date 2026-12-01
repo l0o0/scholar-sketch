@@ -47,6 +47,7 @@ function escapeImageAttribute(value: string) {
 export function parseHtmlImage(
   source: string,
   from = 0,
+  onSource?: (from: number, to: number) => void,
 ): MarkdownImageReference | null {
   const tag = /^<img\b(?:[^<>"']|"[^"]*"|'[^']*')*>/i.exec(source.slice(from));
   if (!tag) return null;
@@ -54,8 +55,14 @@ export function parseHtmlImage(
   const pattern = /([^\s=<>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
   for (const attr of tag[0].slice(4, -1).matchAll(pattern)) {
     const name = attr[1].toLowerCase();
-    if (!attrs.has(name))
-      attrs.set(name, decodeImageAttribute(attr[2] ?? attr[3] ?? attr[4]));
+    if (attrs.has(name)) continue;
+    const raw = attr[2] ?? attr[3] ?? attr[4];
+    attrs.set(name, decodeImageAttribute(raw));
+    if (name === "src" && onSource) {
+      const end =
+        from + 4 + attr.index + attr[0].length - Number(attr[4] === undefined);
+      onSource(end - raw.length, end);
+    }
   }
   const src = attrs.get("src");
   if (!src) return null;

@@ -11,6 +11,8 @@ import {
   WHITEBOARD_MESSAGE_SOURCE,
   WHITEBOARD_PROTOCOL_VERSION,
   dispatchWhiteboardParentMessageEvent,
+  readWhiteboardToParentMessageEvent,
+  readParentToWhiteboardMessageEvent,
   isParentToWhiteboardMessageForChannel,
   isWhiteboardProtocolMessage,
   isWhiteboardProtocolMessageForChannel,
@@ -1931,5 +1933,75 @@ test("artifact placement messages bind the batch to a request and document gener
       envelope.channel,
     ),
     false,
+  );
+});
+
+test("native file imports and cross-realm preview bytes survive validated event snapshots", async (t) => {
+  const peer = {} as Window;
+  const bytes = runInNewContext("new Uint8Array([1,2,3])");
+  const message = {
+    ...protocolBase,
+    type: "canvasAssetResult",
+    payload: { requestId: "preview", result: bytes },
+  };
+  for (const fallback of [false, true]) {
+    if (fallback) {
+      const clone = globalThis.structuredClone;
+      Object.defineProperty(globalThis, "structuredClone", {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      t.after(() =>
+        Object.defineProperty(globalThis, "structuredClone", {
+          value: clone,
+          configurable: true,
+          writable: true,
+        }),
+      );
+    }
+    const result = readParentToWhiteboardMessageEvent(
+      { source: peer, data: message },
+      peer,
+      protocolBase.channel,
+    );
+    assert.ok(
+      result?.type === "canvasAssetResult" &&
+        result.payload.result &&
+        result.payload.result !== true,
+    );
+    assert.deepEqual([...result.payload.result], [1, 2, 3]);
+    assert.notEqual(result.payload.result, bytes);
+  }
+  const file = new File(["file contents"], "paper.txt", {
+    type: "text/plain",
+    lastModified: 123,
+  });
+  const thumb = new Blob(["preview"], { type: "image/png" });
+  const input = (value: unknown) =>
+    readWhiteboardToParentMessageEvent(
+      {
+        source: peer,
+        data: {
+          ...protocolBase,
+          type: "importCanvasFile",
+          payload: {
+            requestId: "import",
+            files: [{ file: value, thumbnail: thumb }],
+          },
+        },
+      },
+      peer,
+      protocolBase.channel,
+    );
+  const imported = input(file);
+  assert.ok(imported?.type === "importCanvasFile");
+  assert.equal(imported.payload.files[0].file.name, file.name);
+  assert.equal(imported.payload.files[0].file.lastModified, 123);
+  assert.equal(await imported.payload.files[0].file.text(), "file contents");
+  assert.equal(await imported.payload.files[0].thumbnail?.text(), "preview");
+  assert.equal(
+    input({ [Symbol.toStringTag]: "File", name: "paper.txt" }),
+    undefined,
   );
 });
