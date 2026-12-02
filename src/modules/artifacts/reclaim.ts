@@ -218,6 +218,7 @@ export async function buildReclaimPlan(
   snapshot: ReclaimSnapshot,
   requested: string[],
   protection: Protection,
+  intent = storage.randomID().replaceAll("-", ""),
 ) {
   const ids = new Set(requested);
   const revisions = await allStoredRevisions(snapshot);
@@ -294,7 +295,8 @@ export async function buildReclaimPlan(
   const after = await storage.digest(
     new TextEncoder().encode(storage.serialized(manifest)),
   );
-  const planId = await storage.digestJSON({
+  const commitment = await storage.digestJSON({
+    intent,
     ref: snapshot.ref,
     requested,
     before,
@@ -302,6 +304,9 @@ export async function buildReclaimPlan(
     proof: protection.stamp,
     backedUp,
   });
+  // Each preview establishes a fresh intent. A retry carries the same
+  // token, while a fresh preview after restoration has a new nonce.
+  const planId = intent + commitment.slice(0, 32);
   return {
     backedUp,
     garbage,
@@ -459,7 +464,12 @@ export async function commitArtifactReclaim(
       return finalizeReclaim(snapshot, observed);
   }
   const proof = await readProtection();
-  const plan = await buildReclaimPlan(snapshot, requested, proof);
+  const plan = await buildReclaimPlan(
+    snapshot,
+    requested,
+    proof,
+    planId.slice(0, 32),
+  );
   if (planId !== plan.preview.planId || !plan.preview.revisions.length)
     conflict(snapshot.manifest.currentRevision);
   storage.requireEditable(snapshot.item.libraryID);
@@ -588,6 +598,17 @@ export async function restoreArtifactBackup(
       "Artifact revision history is full",
     );
   const root = localPlan(snapshot.item, selected.planId);
+  const backup = await readBackup(snapshot.item, selected.planId);
+  const archivedFile = backup?.garbage.find(
+    (file) => file.relative === `revisions/${revisionId}.json`,
+  );
+  if (!archivedFile)
+    incomplete("Artifact restore is missing its archived revision checksum");
+  const original = await checkedBytes(root, archivedFile).catch(() =>
+    incomplete(
+      "The archived artifact no longer matches its original revision bytes",
+    ),
+  );
   const archivedManifest = {
     ...snapshot.manifest,
     currentRevision: revisionId,
@@ -627,6 +648,9 @@ export async function restoreArtifactBackup(
     ".artifact-restore",
   );
   const pendingMain = PathUtils.join(staging, "artifact.json");
+  const revisionsDirectory = PathUtils.join(snapshot.directory, "revisions");
+  const created: string[] = [];
+  let originalRevisions: Set<string> | undefined;
   try {
     const content = storage.serialized(manifest);
     await IOUtils.writeUTF8(pendingMain, content, { flush: true });
@@ -644,15 +668,15 @@ export async function restoreArtifactBackup(
         storage.requireEditable(snapshot.item.libraryID);
         if (!(await IOUtils.exists(pendingMain)))
           conflict(snapshot.manifest.currentRevision);
-        const original = await storage.readBounded(
-          storage.revisionPath(root, revisionId),
-          MAX_JSON_BYTES,
+        originalRevisions = new Set(
+          await IOUtils.getChildren(revisionsDirectory),
         );
+        storage.requireEditable(snapshot.item.libraryID);
         await storage.writeRevisionPackage(
           snapshot.directory,
           revision,
           prepared,
-          [],
+          created,
           original,
         );
         const installed = await storage.readBounded(
@@ -669,6 +693,39 @@ export async function restoreArtifactBackup(
           await storage.readAsset(snapshot.directory, descriptor);
       },
     );
+  } catch (error) {
+    const previous = originalRevisions;
+    if (created.length && previous) {
+      try {
+        if (await IOUtils.exists(pendingMain)) {
+          const independent = (
+            await IOUtils.getChildren(revisionsDirectory)
+          ).filter((file) => !created.includes(file));
+          if (
+            independent.length === previous.size &&
+            independent.every((file) => previous.has(file)) &&
+            (await IOUtils.readUTF8(snapshot.path)) === snapshot.source
+          ) {
+            for (const [index, file] of created.reverse().entries()) {
+              if (!(await IOUtils.exists(file))) continue;
+              // The destination is private to the original package. It also
+              // disappears if a download replaces the package during rollback.
+              await IOUtils.move(
+                file,
+                PathUtils.join(staging, `rollback-${index}`),
+                { noOverwrite: true },
+              );
+            }
+          }
+        }
+      } catch (cleanupError) {
+        ztoolkit.log(
+          "Could not roll back unpublished artifact restore",
+          cleanupError,
+        );
+      }
+    }
+    throw error;
   } finally {
     await storage.removeOwnedPaths([staging], true);
   }

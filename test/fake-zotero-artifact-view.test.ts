@@ -94,6 +94,7 @@ async function openFixture(t: TestContext) {
     loadDataType: async () => undefined,
     getFilePathAsync: async () => manifestPath,
     isStoredFileAttachment: () => true,
+    isEditable: () => true,
     attachmentSyncState: 2,
   }) as unknown as Zotero.Item;
 

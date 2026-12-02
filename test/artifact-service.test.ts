@@ -1066,3 +1066,194 @@ test("a selected revision changing after backup invalidates exact reclamation be
     [current.currentRevision, first.currentRevision],
   );
 });
+
+test("a new confirmed plan can reclaim the same revision again after it was restored", async (t) => {
+  const f = await setup(t);
+  const first = await artifactApi.create(report());
+  await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("Current"),
+    source,
+  });
+  const request = { revisionIds: [first.currentRevision] };
+  const firstPlan = await artifactService.planReclaim(first.ref, request);
+  const initial = await artifactService.commitReclaim(first.ref, {
+    ...request,
+    planId: firstPlan.planId,
+  });
+  await artifactService.restoreReclaimed(first.ref, first.currentRevision);
+  assert.deepEqual(
+    await artifactService.commitReclaim(first.ref, {
+      ...request,
+      planId: firstPlan.planId,
+    }),
+    initial,
+  );
+  assert.ok(await artifactApi.getRevision(first.ref, first.currentRevision));
+
+  const newPlan = await artifactService.planReclaim(first.ref, request);
+  assert.notEqual(newPlan.planId, firstPlan.planId);
+  assert.deepEqual(
+    await artifactService.commitReclaim(first.ref, {
+      ...request,
+      planId: newPlan.planId,
+    }),
+    initial,
+  );
+  await assert.rejects(
+    artifactApi.getRevision(first.ref, first.currentRevision),
+    { code: "REVISION_NOT_FOUND" },
+  );
+  const directory = f.directory(f.items.get(first.itemID)!);
+  await assert.rejects(
+    fs.access(
+      path.join(directory, "revisions", first.currentRevision + ".json"),
+    ),
+  );
+});
+
+async function historyWithUniqueImage(t: TestContext) {
+  const f = await setup(t);
+  const first = await artifactApi.create({ ...report(), libraryID: 2 });
+  await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: {
+      blocks: [
+        {
+          id: "summary",
+          type: "markdown",
+          markdown: "Current without the older figure",
+        },
+      ],
+    },
+    source,
+    assetIds: [],
+  });
+  const directory = f.directory(f.items.get(first.itemID)!);
+  const revisionFile = path.join(
+    directory,
+    "revisions",
+    first.currentRevision + ".json",
+  );
+  const assetDir = path.join(directory, "assets");
+  const image = (await fs.readdir(assetDir))[0];
+  const imageFile = path.join(assetDir, image);
+  const oldBytes = await fs.readFile(revisionFile);
+  const imageBytes = await fs.readFile(imageFile);
+  const request = { revisionIds: [first.currentRevision] };
+  const plan = await artifactService.planReclaim(first.ref, request);
+  await artifactService.commitReclaim(first.ref, {
+    ...request,
+    planId: plan.planId,
+  });
+  return {
+    f,
+    first,
+    directory,
+    revisionFile,
+    imageFile,
+    oldBytes,
+    imageBytes,
+    plan,
+  };
+}
+
+test("a denied restore rolls back its own revision and image before exposing them through the package", async (t) => {
+  const { f, first, directory, revisionFile, imageFile } =
+    await historyWithUniqueImage(t);
+  const manifest = path.join(directory, "artifact.json");
+  const before = await fs.readFile(manifest, "utf8");
+  const contents = Zotero.File.getContentsAsync;
+  const guard = t.mock.method(
+    Zotero.File,
+    "getContentsAsync",
+    async (file: string) => {
+      if (file === manifest && (await IOUtils.exists(revisionFile)))
+        f.setGroupEditable(false);
+      return await contents(file);
+    },
+  );
+  await assert.rejects(
+    artifactService.restoreReclaimed(first.ref, first.currentRevision),
+    { code: "READ_ONLY" },
+  );
+  assert.equal(await fs.readFile(manifest, "utf8"), before);
+  await assert.rejects(fs.access(revisionFile));
+  await assert.rejects(fs.access(imageFile));
+  await assert.rejects(
+    artifactApi.getRevision(first.ref, first.currentRevision),
+    { code: "REVISION_NOT_FOUND" },
+  );
+
+  guard.mock.restore();
+  f.setGroupEditable(true);
+  await artifactService.restoreReclaimed(first.ref, first.currentRevision);
+  assert.equal(
+    (await artifactApi.getAsset(first.ref, "figure", first.currentRevision))
+      .base64,
+    png.base64,
+  );
+});
+
+test("a denied restore preserves a downloaded package that owns matching revision and image files", async (t) => {
+  const { f, first, directory, revisionFile, imageFile, oldBytes, imageBytes } =
+    await historyWithUniqueImage(t);
+  const manifest = path.join(directory, "artifact.json");
+  const before = await fs.readFile(manifest, "utf8");
+  const downloaded = path.join(f.root, "remote");
+  await fs.cp(directory, downloaded, { recursive: true });
+  const remoteImage = path.join(
+    downloaded,
+    path.relative(directory, imageFile),
+  );
+  await fs.mkdir(path.dirname(remoteImage), { recursive: true });
+  await fs.writeFile(remoteImage, imageBytes);
+  await fs.writeFile(
+    path.join(downloaded, path.relative(directory, revisionFile)),
+    oldBytes,
+  );
+  const contents = Zotero.File.getContentsAsync;
+  let swapped = false;
+  t.mock.method(Zotero.File, "getContentsAsync", async (file: string) => {
+    if (!swapped && file === manifest && (await IOUtils.exists(revisionFile))) {
+      swapped = true;
+      await fs.rename(directory, path.join(f.root, "before-download"));
+      await fs.rename(downloaded, directory);
+      f.setGroupEditable(false);
+    }
+    return await contents(file);
+  });
+  await assert.rejects(
+    artifactService.restoreReclaimed(first.ref, first.currentRevision),
+    { code: "READ_ONLY" },
+  );
+  assert.ok(swapped);
+  assert.equal(await fs.readFile(manifest, "utf8"), before);
+  assert.deepEqual(await fs.readFile(revisionFile), oldBytes);
+  assert.deepEqual(await fs.readFile(imageFile), imageBytes);
+});
+
+test("restore checks the original archived bytes even when modified JSON is semantically identical", async (t) => {
+  const { f, first, directory, revisionFile, plan } =
+    await historyWithUniqueImage(t);
+  const manifest = path.join(directory, "artifact.json");
+  const before = await fs.readFile(manifest, "utf8");
+  const archive = path.join(
+    f.root,
+    "scholar-sketch",
+    "artifacts",
+    "reclaimed",
+    "2",
+    first.ref.key,
+    plan.planId,
+    "revisions",
+    first.currentRevision + ".json",
+  );
+  await fs.appendFile(archive, "\n");
+  await assert.rejects(
+    artifactService.restoreReclaimed(first.ref, first.currentRevision),
+    { code: "INCOMPLETE_PACKAGE" },
+  );
+  assert.equal(await fs.readFile(manifest, "utf8"), before);
+  await assert.rejects(fs.access(revisionFile));
+});
