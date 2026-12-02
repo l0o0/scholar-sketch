@@ -4,7 +4,7 @@ import {
   requestAttachmentSync,
 } from "../attachment-sync";
 import { createWhiteboardSourceGateway } from "./source-file-open";
-import { canvasAllowsArtifactWrites, liveCanvasSession } from "./api";
+import { canvasAllowsArtifactWrites } from "./api";
 import {
   bindCanvasArtifactPreviews,
   handleCanvasArtifactAction,
@@ -63,7 +63,11 @@ import {
 import { WhiteboardSaveCoordinator } from "./save-coordinator";
 import { bindWhiteboardSourceVisibility } from "./source-visibility";
 import { captureWhiteboardSurfaceTransfer } from "./surface-transfer";
-import { whiteboardRegistry, type WhiteboardSession } from "./session-registry";
+import {
+  liveCanvasSession,
+  whiteboardRegistry,
+  type WhiteboardSession,
+} from "./session-registry";
 import { WHITEBOARD_TAB_TYPE } from "./tabHooks";
 import { isWhiteboardAttachment } from "./detect";
 import { SourceGatewayError, type ZoteroSourceGateway } from "./source-gateway";

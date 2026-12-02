@@ -249,7 +249,7 @@ function checkLink(path: string): void {
     incomplete("Artifact cannot use symbolic links");
 }
 
-async function checkDirectory(path: string): Promise<void> {
+export async function checkDirectory(path: string): Promise<void> {
   checkLink(path);
   if (
     !(await IOUtils.exists(path)) ||
@@ -365,7 +365,7 @@ export async function readManifest(path: string): Promise<{
   }
 }
 
-function revisionPath(directory: string, revisionId: string) {
+export function revisionPath(directory: string, revisionId: string) {
   return PathUtils.join(directory, "revisions", `${revisionId}.json`);
 }
 
@@ -380,7 +380,7 @@ export async function readRevision(
       "Artifact revision is unavailable",
     );
   await checkDirectory(PathUtils.join(directory, "revisions"));
-  const { value } = await readJSON(revisionPath(directory, revisionId));
+  const { value, source } = await readJSON(revisionPath(directory, revisionId));
   const issues: ArtifactRevision["issues"] = [];
   let revision: StoredRevision;
   try {
@@ -393,7 +393,7 @@ export async function readRevision(
   const { revisionId: storedID, ...body } = revision;
   if (!issues.length && storedID !== (await digestJSON(body)))
     incomplete("Artifact revision contents have changed");
-  return { revision, issues };
+  return { revision, issues, source };
 }
 
 function storageName(asset: StoredAsset) {
@@ -405,6 +405,12 @@ function packageAssetDirectory(directory: string, asset: StoredAsset) {
     directory,
     ASSET_TYPES[asset.mimeType].preview === "image" ? "assets" : "files",
   );
+}
+
+export function assetRelativePath(asset: StoredAsset): string {
+  const folder =
+    ASSET_TYPES[asset.mimeType].preview === "image" ? "assets" : "files";
+  return `${folder}/${storageName(asset)}`;
 }
 
 export async function readAsset(
@@ -445,6 +451,7 @@ export async function writeRevisionPackage(
   revision: StoredRevision,
   prepared: readonly PreparedAsset[],
   createdPaths: string[] = [],
+  revisionBytes?: Uint8Array<ArrayBuffer>,
 ) {
   const byID = new Map(prepared.map((asset) => [asset.descriptor.id, asset]));
   let storedSize = await storedAssetSize(directory);
@@ -475,7 +482,10 @@ export async function writeRevisionPackage(
     if (serialized(parseRevision(value)) !== serialized(revision))
       incomplete("Existing revision does not match its identifier");
   } else {
-    await writeExclusive(path, new TextEncoder().encode(serialized(revision)));
+    await writeExclusive(
+      path,
+      revisionBytes ?? new TextEncoder().encode(serialized(revision)),
+    );
     createdPaths.push(path);
   }
 }

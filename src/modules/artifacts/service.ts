@@ -5,6 +5,21 @@ import {
 } from "../attachment-sync";
 import * as storage from "./repository";
 import {
+  readArtifactPins,
+  withArtifactPinGuard,
+} from "../whiteboard/artifact-revision-pins";
+import {
+  ARTIFACT_RECOMMENDED_KEEP,
+  buildReclaimPlan,
+  commitArtifactReclaim,
+  listArtifactBackups,
+  parseReclaimIDs,
+  restoreArtifactBackup,
+  type ConfirmReclaimOptions,
+  type ReclaimOptions,
+} from "./reclaim";
+export { ARTIFACT_RECOMMENDED_KEEP };
+import {
   ARTIFACT_SCHEMA_VERSION,
   ArtifactError,
   MAX_ASSETS,
@@ -910,6 +925,125 @@ async function listFeedback(
   ];
 }
 
+function draftWriteKey(item: Zotero.Item) {
+  return `artifact-drafts/${item.libraryID}/${item.key}`;
+}
+
+async function reclamationProtection(snapshot: Snapshot) {
+  const pins = await readArtifactPins(snapshot.ref);
+  if (!pins.complete)
+    throw new ArtifactError(
+      "WRITE_CONFLICT",
+      "Some whiteboard revision references could not be verified",
+      true,
+      snapshot.manifest.currentRevision,
+    );
+  const { feedback, source } = await readFeedback(snapshot);
+  const reviewed = new Set(
+    feedback.flatMap((entry) => [
+      entry.baseRevision,
+      ...entry.replies.flatMap((reply) =>
+        reply.suggestedRevision ? [reply.suggestedRevision] : [],
+      ),
+    ]),
+  );
+  const draftsRoot = storage.localPath("drafts");
+  if (await IOUtils.exists(draftsRoot)) {
+    for (const account of await IOUtils.getChildren(draftsRoot)) {
+      if (!/^(?:local|[1-9]\d*)$/.test(PathUtils.filename(account))) continue;
+      if (Zotero.File.pathToFile(account).isSymlink())
+        throw new ArtifactError(
+          "INCOMPLETE_PACKAGE",
+          "Artifact draft account storage is invalid",
+          true,
+        );
+      const path = PathUtils.join(
+        account,
+        String(snapshot.item.libraryID),
+        snapshot.item.key,
+        "feedback.json",
+      );
+      for (const draft of await readDrafts(snapshot, path))
+        reviewed.add(draft.baseRevision);
+    }
+  }
+  const revisions = [...reviewed].sort();
+  return {
+    pinned: pins.revisionIds,
+    reviewed: revisions,
+    stamp: await storage.digestJSON({
+      feedback: source ?? null,
+      pins: pins.stamp,
+      drafts: revisions,
+    }),
+  };
+}
+
+async function planReclaim(ref: ArtifactIdentifier, options: ReclaimOptions) {
+  const input = record(options, ["revisionIds"], "artifact reclaim options");
+  const requested = parseReclaimIDs(input.revisionIds);
+  const snapshot = await load(ref);
+  storage.requireEditable(snapshot.item.libraryID);
+  return (
+    await buildReclaimPlan(
+      snapshot,
+      requested,
+      await reclamationProtection(snapshot),
+    )
+  ).preview;
+}
+
+async function commitReclaim(
+  ref: ArtifactIdentifier,
+  options: ConfirmReclaimOptions,
+) {
+  const input = record(
+    options,
+    ["revisionIds", "planId"],
+    "artifact reclaim confirmation",
+  );
+  const requested = parseReclaimIDs(input.revisionIds);
+  const planId = hashId(input.planId, "artifact reclaim plan ID");
+  const item = await storage.readArtifactItem(ref);
+  return withArtifactPinGuard(storage.itemRef(item), () =>
+    withLocalWrite(draftWriteKey(item), () =>
+      withAttachmentWrite(
+        item,
+        async () => {
+          storage.requireEditable(item.libraryID);
+          const snapshot = await loadItem(item);
+          const result = await commitArtifactReclaim(
+            snapshot,
+            requested,
+            planId,
+            () => reclamationProtection(snapshot),
+          );
+          publish(await currentSummary(await loadItem(item)));
+          return result;
+        },
+        undefined,
+        { waitForSync: false },
+      ),
+    ),
+  );
+}
+
+async function restoreReclaimed(ref: ArtifactIdentifier, revisionId: string) {
+  const revision = hashId(revisionId, "reclaimed revision ID");
+  const item = await storage.readArtifactItem(ref);
+  return withAttachmentWrite(
+    item,
+    async () => {
+      storage.requireEditable(item.libraryID);
+      const snapshot = await loadItem(item);
+      const manifest = await restoreArtifactBackup(snapshot, revision);
+      return publish(await currentSummary({ ...snapshot, manifest }));
+    },
+    undefined,
+    { waitForSync: false },
+  );
+}
+
 async function saveDraft(ref: ArtifactIdentifier, options: SaveDraftOptions) {
   const input = record(
     options,
@@ -943,7 +1077,7 @@ async function saveDraft(ref: ArtifactIdentifier, options: SaveDraftOptions) {
 
   const item = await storage.readArtifactItem(ref);
   const path = storage.draftsPath(item);
-  return await withLocalWrite(path, async () => {
+  return await withLocalWrite(draftWriteKey(item), async () => {
     const snapshot = await loadItem(item);
     const { feedback } = await readFeedback(snapshot);
     const drafts = await readDrafts(snapshot, path);
@@ -1010,8 +1144,9 @@ async function saveDraft(ref: ArtifactIdentifier, options: SaveDraftOptions) {
 
 async function submitFeedback(ref: ArtifactIdentifier, feedbackId: string) {
   id(feedbackId, "feedback ID");
-  const path = storage.draftsPath(await storage.readArtifactItem(ref));
-  return await withLocalWrite(path, () =>
+  const item = await storage.readArtifactItem(ref);
+  const path = storage.draftsPath(item);
+  return await withLocalWrite(draftWriteKey(item), () =>
     mutateFeedback(
       ref,
       async (snapshot, feedback) => {
@@ -1187,6 +1322,14 @@ export const artifactService = {
     artifactOperation(() => getRevision(ref, revisionId)),
   listRevisions: (ref: ArtifactIdentifier) =>
     artifactOperation(() => listRevisions(ref)),
+  planReclaim: (ref: ArtifactIdentifier, options: ReclaimOptions) =>
+    artifactOperation(() => planReclaim(ref, options)),
+  commitReclaim: (ref: ArtifactIdentifier, options: ConfirmReclaimOptions) =>
+    artifactOperation(() => commitReclaim(ref, options)),
+  listReclaimed: (ref: ArtifactIdentifier) =>
+    artifactOperation(async () => listArtifactBackups(await load(ref))),
+  restoreReclaimed: (ref: ArtifactIdentifier, revisionId: string) =>
+    artifactOperation(() => restoreReclaimed(ref, revisionId)),
   addRevision: (ref: ArtifactIdentifier, options: AddRevisionOptions) =>
     artifactOperation(() => addRevision(ref, options)),
   putAsset: (ref: ArtifactIdentifier, options: Omit<AssetInput, "id">) =>

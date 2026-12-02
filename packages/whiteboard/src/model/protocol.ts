@@ -577,6 +577,12 @@ export interface PdfSelectionTransferPayload {
 
 export type ArtifactCanvasCommand =
   | { command: "place"; placement: CanvasArtifactPlacement }
+  | {
+      command: "pin";
+      nodeId: string;
+      ref: CanvasArtifactRef;
+      preview: CanvasArtifactPreview;
+    }
   | { command: "ask"; question: string; nodeIds: string[] };
 
 export interface ArtifactCanvasRequest {
@@ -1992,6 +1998,14 @@ function isCanvasArtifactPreview(
 
 function isArtifactCanvasCommand(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
+  if (value.command === "pin") {
+    return (
+      hasExactKeys(value, ["command", "nodeId", "ref", "preview"]) &&
+      isNonEmptyString(value.nodeId) &&
+      isCanvasArtifactRef(value.ref) &&
+      isCanvasArtifactPreview(value.preview)
+    );
+  }
   if (value.command === "ask") {
     return (
       hasExactKeys(value, ["command", "question", "nodeIds"]) &&
@@ -2131,6 +2145,20 @@ function validateWhiteboardToParentMessageForChannel(
         return (
           hasExactKeys(payload, ["action", "generation", "nodeId"]) &&
           isNonEmptyString(payload.nodeId)
+        );
+      }
+      if (payload.action === "pin") {
+        return (
+          hasExactKeys(payload, [
+            "action",
+            "generation",
+            "nodeId",
+            "ref",
+            "preview",
+          ]) &&
+          isNonEmptyString(payload.nodeId) &&
+          isCanvasArtifactRef(payload.ref) &&
+          isCanvasArtifactPreview(payload.preview)
         );
       }
       if (payload.action === "ask") {

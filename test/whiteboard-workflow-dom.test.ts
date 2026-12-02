@@ -2565,6 +2565,40 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       "preview updates preserve persisted geometry and references",
     );
 
+    await dispatch(reportCard, "contextmenu");
+    const pinButton = [
+      ...container.querySelectorAll(".zmd-board-context-menu button"),
+    ].find(
+      (button) => button.textContent?.trim() === "Pin displayed revision",
+    )!;
+    await dispatch(pinButton, "click");
+    const pin = artifactActions.at(-1);
+    assert.ok(pin?.action === "pin");
+    assert.equal(pin.preview.revisionId, "latest");
+    assert.deepEqual(runtime!.getSnapshot(), added);
+    await act(async () => {
+      assert.deepEqual(
+        runtime!.applyArtifactCommand(pin.generation, {
+          command: "pin",
+          nodeId: pin.nodeId,
+          ref: pin.ref,
+          preview: pin.preview,
+        }),
+        { status: "placed", nodeIds: [report.id] },
+      );
+    });
+    const pinnedReport = () =>
+      readCanvasArtifact(
+        runtime!.getSnapshot().nodes.find(({ id }) => id === report.id)!,
+      );
+    assert.equal(pinnedReport()?.pinned, true);
+    assert.equal(pinnedReport()?.snapshot.revisionId, "latest");
+    await act(async () => runtime!.undo());
+    assert.equal(pinnedReport()?.pinned, undefined);
+    await act(async () => runtime!.redo());
+    assert.equal(pinnedReport()?.snapshot.revisionId, "latest");
+    await act(async () => runtime!.undo());
+
     const serialized = canvasDocumentToFile(added);
     assert.equal(serialized.nodes.at(-1)?.bamboo?.node?.kind, "text");
     assert.equal(serialized.bamboo.extensions?.artifactPlacements, undefined);

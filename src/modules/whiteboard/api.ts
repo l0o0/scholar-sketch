@@ -23,6 +23,7 @@ import {
   type ArtifactRef,
   type ArtifactSummary,
 } from "../artifacts/schema";
+import { withArtifactPinGuards } from "./artifact-revision-pins";
 import type { WhiteboardSession } from "./session-registry";
 /** Public in-process JSON Canvas API: Zotero.ScholarSketch.api.canvas. */
 import {
@@ -39,7 +40,7 @@ import { createWhiteboardAttachment } from "./create";
 import { isWhiteboardAttachment } from "./detect";
 import { readCanvasFile } from "./file-io";
 import { persistCanvasAttachment } from "./persist";
-import { whiteboardRegistry } from "./session-registry";
+import { liveCanvasSession, whiteboardRegistry } from "./session-registry";
 import { createZoteroSourceGateway } from "./source-gateway";
 
 export type CanvasApiErrorCode =
@@ -269,16 +270,6 @@ function assertArtifactPlacement(result: CanvasPlacementResult) {
   throw new CanvasApiError(result.code, messages[result.code]);
 }
 
-export function liveCanvasSession(session: WhiteboardSession) {
-  return (
-    whiteboardRegistry.findByItem(session.itemID) === session &&
-    !session.win.closed &&
-    !session.closing &&
-    !session.closePromise &&
-    !session.transitioning
-  );
-}
-
 async function liveArtifactSnapshot(session: WhiteboardSession) {
   const editor = session.editor;
   if (!editor || !liveCanvasSession(session))
@@ -354,7 +345,10 @@ export async function placeCanvasArtifacts(
       ]);
       const receiptPath = await canvasPlacementPath(item, idempotencyKey);
 
-      return whiteboardRegistry.withItemLock(itemID, async () => {
+      const pinnedRefs = requests.flatMap(({ ref, revisionId }) =>
+        revisionId ? [ref] : [],
+      );
+      const place = async () => {
         let receipt = await readCanvasPlacement(receiptPath).catch(() => {
           throw new CanvasApiError(
             "OPERATION_FAILED",
@@ -525,7 +519,10 @@ export async function placeCanvasArtifacts(
         }
         await completeArtifactPlacement(receiptPath, receipt);
         return result;
-      });
+      };
+      return withArtifactPinGuards(pinnedRefs, () =>
+        whiteboardRegistry.withItemLock(itemID, place),
+      );
     },
     { sanitize: true },
   );

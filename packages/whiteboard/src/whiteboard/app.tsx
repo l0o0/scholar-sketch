@@ -4344,6 +4344,28 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         return { status: "failed", code: "READ_ONLY" };
 
       const document = workingSnapshot();
+      if (input.command === "pin") {
+        const node = document.nodes.find(({ id }) => id === input.nodeId);
+        const card = node && readCanvasArtifact(node);
+        if (
+          !card ||
+          card.pinned ||
+          canvasArtifactIdentity(card.ref) !== canvasArtifactIdentity(input.ref)
+        )
+          return { status: "failed", code: "SELECTION_CHANGED" };
+        updateNode(input.nodeId, (current) =>
+          updateFlowNodeModel(current, (model) =>
+            model.kind === "text"
+              ? updateCanvasArtifact(model, {
+                  ref: card.ref,
+                  snapshot: input.preview,
+                  pinned: true,
+                })
+              : model,
+          ),
+        );
+        return { status: "placed", nodeIds: [input.nodeId] };
+      }
       let additions: CanvasNode[];
       let result: CanvasPlacementResult;
       if (input.command === "place") {
@@ -4397,7 +4419,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       bump();
       return result;
     },
-    [bump, nodesRef, pushHistory, setNodes, workingSnapshot],
+    [bump, nodesRef, pushHistory, setNodes, updateNode, workingSnapshot],
   );
 
   useEffect(() => {
@@ -6047,7 +6069,10 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                     <span>{labels.editText}</span>
                   </button>
                 )}
-                {menuArtifact && editable && artifactWritable ? (
+                {menuArtifact &&
+                editable &&
+                artifactWritable &&
+                props.onArtifactAction ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -6056,16 +6081,26 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                       const latest =
                         artifactPreviews.get(canvasArtifactIdentity(ref)) ??
                         snapshot;
+                      const preview = {
+                        ...latest,
+                        ...(snapshot.ai ? { ai: true } : {}),
+                      };
+                      if (!pinned) {
+                        propsRef.current.onArtifactAction?.({
+                          action: "pin",
+                          generation: sourceGenerationRef.current,
+                          nodeId: menuNode.id,
+                          ref,
+                          preview,
+                        });
+                        return;
+                      }
                       updateNode(menuNode.id, (current) =>
                         updateFlowNodeModel(current, (model) =>
                           model.kind === "text"
                             ? updateCanvasArtifact(model, {
                                 ref,
-                                snapshot: {
-                                  ...latest,
-                                  ...(snapshot.ai ? { ai: true } : {}),
-                                },
-                                ...(!pinned ? { pinned: true } : {}),
+                                snapshot: preview,
                               })
                             : model,
                         ),

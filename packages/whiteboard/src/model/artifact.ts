@@ -45,6 +45,13 @@ export type CanvasPlacementResult =
 
 export type CanvasArtifactAction =
   | { action: "open"; nodeId: string; generation: number }
+  | {
+      action: "pin";
+      nodeId: string;
+      generation: number;
+      ref: CanvasArtifactRef;
+      preview: CanvasArtifactPreview;
+    }
   | { action: "create-slides"; generation: number }
   | { action: "add" | "import"; position: CanvasPoint; generation: number }
   | { action: "ask"; nodeIds: string[]; generation: number };

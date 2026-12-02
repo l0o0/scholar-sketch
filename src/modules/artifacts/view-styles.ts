@@ -63,6 +63,25 @@ export const readerStyles = `
 }
 .sketch-artifact header select { max-width: min(40vw, 30rem); }
 .sketch-artifact-status:not(:empty) { margin-top: 6px; }
+.sketch-artifact-reclaim {
+  width: min(34rem, 88vw);
+  max-height: 82vh;
+  color: CanvasText;
+  background: Canvas;
+  border: 1px solid var(--artifact-line);
+  border-radius: 9px;
+  padding: 14px 18px;
+}
+.sketch-artifact-reclaim::backdrop { background: #19243566; }
+.sketch-artifact-reclaim h2, .sketch-artifact-reclaim h3 { margin-block: 0 8px; }
+.sketch-artifact-reclaim fieldset { border: 1px solid var(--artifact-line); min-width: 0; }
+.sketch-artifact-reclaim-list { display: grid; gap: 5px; max-height: 28vh; overflow: auto; }
+.sketch-artifact-reclaim section { margin-block: 8px; }
+.sketch-artifact-reclaim ul { margin-block: 6px; max-height: 18vh; overflow: auto; overflow-wrap: anywhere; }
+.sketch-artifact-reclaim p[role="status"]:empty { display: none; }
+.sketch-artifact-reclaim details { margin-block: 10px; }
+.sketch-artifact-reclaim details summary { cursor: pointer; }
+.sketch-artifact-reclaim > .sketch-artifact-controls { justify-content: flex-end; }
 .sketch-artifact-layout {
   display: flex;
   flex: 1;

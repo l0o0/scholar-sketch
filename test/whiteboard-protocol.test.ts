@@ -1909,6 +1909,43 @@ test("artifact placement messages bind the batch to a request and document gener
     ),
     false,
   );
+  const pin = {
+    nodeId: placement.nodeIds[0],
+    ref: item.ref,
+    preview: item.snapshot,
+  };
+  assert.equal(
+    isWhiteboardToParentMessageForChannel(
+      {
+        ...envelope,
+        type: "artifactCanvasAction",
+        payload: { action: "pin", generation: 3, ...pin },
+      },
+      envelope.channel,
+    ),
+    true,
+  );
+  const pinRequest = (ref: unknown) => ({
+    ...request,
+    payload: {
+      ...request.payload,
+      input: { command: "pin", ...pin, ref },
+    },
+  });
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(
+      pinRequest(item.ref),
+      envelope.channel,
+    ),
+    true,
+  );
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(
+      pinRequest({ key: item.ref.key }),
+      envelope.channel,
+    ),
+    false,
+  );
   const reply = {
     ...envelope,
     type: "artifactCanvasReply",
