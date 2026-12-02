@@ -8,6 +8,8 @@ export const MAX_STORED_ASSET_BYTES = 120 * 1024 * 1024;
 export const MAX_JSON_BYTES = 5 * 1024 * 1024;
 export const MAX_ASSETS = 64;
 export const MAX_REPORT_ROWS = 2_000;
+export const MAX_CHART_POINTS = 300;
+export const MAX_REPORT_CHART_POINTS = 2_000;
 export const MAX_REPORT_BLOCKS = 128;
 export const MAX_REVISIONS = 200;
 export const MAX_FEEDBACK = 1_000;
@@ -40,21 +42,39 @@ interface Block {
 
 export type ArtifactCell = string | number | boolean | null;
 
-export type ReportBlock = Block &
-  (
-    | { type: "markdown"; markdown: string }
-    | {
-        type: "table";
-        columns: { id: string; label: string }[];
-        rows: {
-          id: string;
-          cells: Record<string, ArtifactCell>;
-          sourceIds?: string[];
-        }[];
-      }
-    | { type: "image"; assetId: string; caption?: string }
-    | { type: "mermaid"; text: string; caption?: string }
-  );
+export interface ChartPoint {
+  id: string;
+  label?: string;
+  x?: number;
+  y: number;
+}
+
+export interface ChartBlock extends Block {
+  type: "chart";
+  chartType: "bar" | "scatter";
+  caption?: string;
+  xLabel?: string;
+  yLabel?: string;
+  points: ChartPoint[];
+}
+
+export type ReportBlock =
+  | ChartBlock
+  | (Block &
+      (
+        | { type: "markdown"; markdown: string }
+        | {
+            type: "table";
+            columns: { id: string; label: string }[];
+            rows: {
+              id: string;
+              cells: Record<string, ArtifactCell>;
+              sourceIds?: string[];
+            }[];
+          }
+        | { type: "image"; assetId: string; caption?: string }
+        | { type: "mermaid"; text: string; caption?: string }
+      ));
 
 export interface ReportContent {
   blocks: ReportBlock[];
@@ -130,6 +150,7 @@ export type ArtifactAnchor =
   | { type: "artifact" }
   | { type: "block"; blockId: string }
   | { type: "row"; blockId: string; rowId: string }
+  | { type: "point"; blockId: string; pointId: string }
   | {
       type: "region";
       blockId?: string;
@@ -465,6 +486,63 @@ function reportBlock(value: unknown, sources: Set<string>): ReportBlock {
       );
       return { ...base(input), type: value.type, columns, rows };
     }
+    case "chart": {
+      const input = record(
+        value,
+        [...common, "chartType", "caption", "xLabel", "yLabel", "points"],
+        "chart block",
+      );
+      const chartType = input.chartType;
+      if (chartType !== "bar" && chartType !== "scatter") invalid("chart type");
+      const points = unique(
+        array(input.points, "chart points", MAX_CHART_POINTS).map(
+          (point): ChartPoint => {
+            const entry = record(
+              point,
+              chartType === "scatter"
+                ? ["id", "label", "x", "y"]
+                : ["id", "label", "y"],
+              "chart point",
+            );
+            const { x, y } = entry;
+            if (typeof y !== "number" || !Number.isFinite(y))
+              invalid("chart Y value");
+            if (
+              chartType === "scatter" &&
+              (typeof x !== "number" || !Number.isFinite(x))
+            )
+              invalid("chart X value");
+            return {
+              id: id(entry.id, "chart point ID"),
+              ...(entry.label === undefined
+                ? {}
+                : { label: text(entry.label, "chart point label", 200) }),
+              ...(typeof x === "number" ? { x } : {}),
+              y,
+            };
+          },
+        ),
+        (point) => point.id,
+        "duplicate chart point ID",
+      );
+      if (!points.length) invalid("chart points");
+      const { caption, xLabel, yLabel } = input;
+      return {
+        ...base(input),
+        type: value.type,
+        chartType,
+        ...(caption === undefined
+          ? {}
+          : { caption: text(caption, "chart caption", 4_000) }),
+        ...(xLabel === undefined
+          ? {}
+          : { xLabel: text(xLabel, "chart X label", 200) }),
+        ...(yLabel === undefined
+          ? {}
+          : { yLabel: text(yLabel, "chart Y label", 200) }),
+        points,
+      };
+    }
     case "image": {
       const input = record(
         value,
@@ -541,6 +619,7 @@ export function parseBody(
   const seen = new Set<string>();
   const blocks: ReportBlock[] = [];
   let rows = 0;
+  let chartPoints = 0;
   for (const [index, block] of array(
     input.blocks,
     "report blocks",
@@ -554,6 +633,14 @@ export function parseBody(
         if (rows + parsed.rows.length > MAX_REPORT_ROWS)
           throw new ArtifactError("LIMIT_EXCEEDED", "Report exceeds row limit");
         rows += parsed.rows.length;
+      }
+      if (parsed.type === "chart") {
+        if (chartPoints + parsed.points.length > MAX_REPORT_CHART_POINTS)
+          throw new ArtifactError(
+            "LIMIT_EXCEEDED",
+            "Report exceeds chart point limit",
+          );
+        chartPoints += parsed.points.length;
       }
       seen.add(parsed.id);
       blocks.push(parsed);
@@ -644,6 +731,18 @@ export function parseAnchor(value: unknown): ArtifactAnchor {
         type: "row",
         blockId: id(input.blockId, "anchor block ID"),
         rowId: id(input.rowId, "anchor row ID"),
+      };
+    }
+    case "point": {
+      const input = record(
+        value,
+        ["type", "blockId", "pointId"],
+        "chart point anchor",
+      );
+      return {
+        type: "point",
+        blockId: id(input.blockId, "anchor block ID"),
+        pointId: id(input.pointId, "anchor point ID"),
       };
     }
     case "region": {

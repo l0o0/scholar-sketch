@@ -6,16 +6,24 @@ import {
 } from "./artifact-placement-state";
 import {
   applyCanvasArtifactPlacement,
+  artifactExcerptAnchor,
   canvasArtifactIdentity,
   canvasContextNodes,
   MAX_ARTIFACTS_PER_PLACEMENT,
+  MAX_ARTIFACT_EXCERPT_CHARS,
   readCanvasArtifact,
+  readCanvasArtifactPin,
   readCanvasQuestion,
-  type CanvasArtifactCard,
+  type CanvasArtifactExcerptAnchor,
+  type CanvasArtifactPlacementItem,
   type CanvasArtifactPreview,
   type CanvasPlacementResult,
 } from "../../../packages/whiteboard/src/model/artifact";
-import type { CanvasNode } from "../../../packages/whiteboard/src/model/academic";
+import {
+  isNoteType,
+  type CanvasNode,
+  type NoteType,
+} from "../../../packages/whiteboard/src/model/academic";
 import type { CanvasPoint } from "../../../packages/whiteboard/src/model/core";
 import { digestJSON, itemRef, readArtifactItem } from "../artifacts/repository";
 import {
@@ -24,6 +32,10 @@ import {
   type ArtifactRef,
   type ArtifactSummary,
 } from "../artifacts/schema";
+import {
+  markAttachmentForUpload,
+  withAttachmentWrite,
+} from "../attachment-sync";
 import { withArtifactPinGuards } from "./artifact-revision-pins";
 import type { WhiteboardSession } from "./session-registry";
 /** Public in-process JSON Canvas API: Zotero.ScholarSketch.api.canvas. */
@@ -168,6 +180,12 @@ function validated(value: unknown) {
 export interface CanvasArtifactInput {
   target: ArtifactRef | number;
   revisionId?: string;
+  extract?: {
+    noteType: NoteType;
+    anchor: CanvasArtifactExcerptAnchor;
+    quote: string;
+    title?: string;
+  };
 }
 
 export interface CanvasArtifactOptions {
@@ -221,26 +239,15 @@ function pinsByTarget(document: CanvasDocument, libraryID: number) {
     { ref: ArtifactRef; revisions: Set<string> }
   >();
   for (const node of document.nodes) {
-    const card = readCanvasArtifact(node);
-    if (!card?.pinned || !canvasAllowsArtifactRef(libraryID, card.ref))
-      continue;
-    const { library, key } = card.ref;
-    const id = canvasArtifactIdentity(card.ref);
+    const pin = readCanvasArtifactPin(node);
+    if (!pin || !canvasAllowsArtifactRef(libraryID, pin.ref)) continue;
+    const id = canvasArtifactIdentity(pin.ref);
     let target = targets.get(id);
     if (!target) {
-      target = {
-        ref: {
-          library:
-            library.type === "group"
-              ? { type: library.type, groupID: library.groupID }
-              : { type: library.type },
-          key,
-        },
-        revisions: new Set(),
-      };
+      target = { ref: pin.ref, revisions: new Set() };
       targets.set(id, target);
     }
-    target.revisions.add(card.snapshot.revisionId);
+    target.revisions.add(pin.revisionId);
   }
   return targets;
 }
@@ -293,6 +300,48 @@ export async function assertPinsNotReclaimed(
         "Restore the reclaimed revision from the artifact's local history, then retry saving the Canvas",
       );
   }
+}
+
+function excerptInput(value: unknown, revisionId: string | undefined) {
+  if (value === undefined) return;
+  if (!revisionId || !/^[a-f0-9]{64}$/.test(revisionId))
+    invalid("Extracted notes require an exact artifact revisionId");
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).some(
+      (key) => !["noteType", "anchor", "quote", "title"].includes(key),
+    )
+  )
+    invalid("Expected an artifact excerpt");
+  const { noteType, quote, title, anchor } = value as Record<string, unknown>;
+  if (
+    !isNoteType(noteType) ||
+    !artifactExcerptAnchor(anchor) ||
+    typeof quote !== "string" ||
+    !quote.trim() ||
+    quote.length > MAX_ARTIFACT_EXCERPT_CHARS ||
+    (title !== undefined && (typeof title !== "string" || title.length > 512))
+  )
+    invalid("Invalid artifact excerpt or anchor");
+  // Normalize key order for the placement receipt across equivalent retries.
+  const normalized =
+    anchor.type === "row"
+      ? { type: anchor.type, blockId: anchor.blockId, rowId: anchor.rowId }
+      : anchor.type === "point"
+        ? {
+            type: anchor.type,
+            blockId: anchor.blockId,
+            pointId: anchor.pointId,
+          }
+        : { type: anchor.type, blockId: anchor.blockId };
+  return {
+    noteType,
+    quote,
+    anchor: normalized,
+    ...(title?.trim() ? { title: title.trim() } : {}),
+  };
 }
 
 function placementOptions(options: CanvasArtifactOptions) {
@@ -385,12 +434,17 @@ export async function placeCanvasArtifacts(
   return apiCall(
     async () => {
       const item = canvasItem(itemID);
-      if (!canvasAllowsArtifactWrites(item))
-        throw new CanvasApiError(
-          "UNSUPPORTED_ATTACHMENT",
-          "Place artifacts on an imported Canvas attachment",
-        );
-      requireEditable(item.libraryID);
+      const assertCanPlace = () => {
+        const target = canvasItem(itemID);
+        if (!canvasAllowsArtifactWrites(target))
+          throw new CanvasApiError(
+            "UNSUPPORTED_ATTACHMENT",
+            "Place artifacts on an imported Canvas attachment",
+          );
+        requireEditable(target.libraryID);
+        assertAtCommit?.();
+      };
+      assertCanPlace();
       placementOptions(options);
       const initialSession = whiteboardRegistry.findByItem(itemID);
       if (origin && origin.session !== initialSession)
@@ -410,6 +464,7 @@ export async function placeCanvasArtifacts(
             invalid("Expected an artifact reference");
           if (input.revisionId !== undefined && !validNodeId(input.revisionId))
             invalid("revisionId must be a non-empty string");
+          const extract = excerptInput(input.extract, input.revisionId);
           const ref = await stableArtifactTarget(input.target);
           if (!canvasAllowsArtifactRef(item.libraryID, ref))
             throw new CanvasApiError(
@@ -421,6 +476,7 @@ export async function placeCanvasArtifacts(
             ...(input.revisionId !== undefined
               ? { revisionId: input.revisionId }
               : {}),
+            ...(extract ? { extract } : {}),
           };
         }),
       );
@@ -441,7 +497,7 @@ export async function placeCanvasArtifacts(
         revisionId ? [ref] : [],
       );
       const place = async () => {
-        assertAtCommit?.();
+        assertCanPlace();
         let receipt = await readCanvasPlacement(receiptPath).catch(() => {
           throw new CanvasApiError(
             "OPERATION_FAILED",
@@ -479,6 +535,19 @@ export async function placeCanvasArtifacts(
           );
         if (receipt && canvasContextNodes(document, receipt.nodeIds).length) {
           if (live && initialSession) await confirmArtifactSave(initialSession);
+          else if (saved) {
+            // Writing the nodes and registering their upload can fail independently.
+            await withAttachmentWrite(item, async () => {
+              if ((await readSavedCanvas(item)).source !== saved.source)
+                throw new CanvasApiError(
+                  "WRITE_CONFLICT",
+                  "The canvas changed before its upload could be registered",
+                );
+              requireClosed(itemID);
+              assertCanPlace();
+              await markAttachmentForUpload(item);
+            });
+          }
           await completeArtifactPlacement(receiptPath, receipt);
           return { status: "reused" as const, nodeIds: receipt.nodeIds };
         }
@@ -517,13 +586,41 @@ export async function placeCanvasArtifacts(
             ]
           : requestedNear;
 
-        const { artifactService, projectRevision } =
+        const { artifactService, projectRevision, assertArtifactAnchor } =
           await import("../artifacts/service");
         const cards = await Promise.all(
           requests.map(
-            async ({ ref, revisionId }): Promise<CanvasArtifactCard> => {
+            async ({
+              ref,
+              revisionId,
+              extract,
+            }): Promise<CanvasArtifactPlacementItem> => {
               try {
                 const summary = await artifactService.get(ref);
+                if (extract && revisionId) {
+                  const revision = await artifactService.getRevision(
+                    ref,
+                    revisionId,
+                  );
+                  try {
+                    assertArtifactAnchor(extract.anchor, revision);
+                  } catch {
+                    invalid(
+                      "The excerpt anchor is unavailable in this artifact revision",
+                    );
+                  }
+                  return {
+                    excerpt: {
+                      ref: summary.ref,
+                      revisionId,
+                      anchor: extract.anchor,
+                      quote: extract.quote,
+                      title: summary.title.slice(0, 512),
+                    },
+                    noteType: extract.noteType,
+                    noteTitle: extract.title ?? summary.title.slice(0, 512),
+                  };
+                }
                 let preview = previewFromArtifact(summary);
                 if (revisionId && revisionId !== summary.currentRevision) {
                   const revision = await artifactService.getRevision(
@@ -543,7 +640,8 @@ export async function placeCanvasArtifacts(
                   snapshot: { ...preview, ...(answerTo ? { ai: true } : {}) },
                   ...(revisionId ? { pinned: true } : {}),
                 };
-              } catch {
+              } catch (error) {
+                if (error instanceof CanvasApiError) throw error;
                 throw new CanvasApiError(
                   "ARTIFACT_UNAVAILABLE",
                   "Could not read an artifact or requested revision",
@@ -552,7 +650,7 @@ export async function placeCanvasArtifacts(
             },
           ),
         );
-        assertAtCommit?.();
+        assertCanPlace();
         receipt ??= await reserveCanvasPlacement(
           receiptPath,
           fingerprint,
@@ -580,7 +678,7 @@ export async function placeCanvasArtifacts(
               "CANVAS_CHANGED",
               "The canvas session changed",
             );
-          assertAtCommit?.();
+          assertCanPlace();
           const reply = await live.editor
             .requestArtifactCommand(live.artifactState.generation, {
               command: "place",
@@ -612,7 +710,7 @@ export async function placeCanvasArtifacts(
               revision: { content: saved.source },
               writeUTF8: (target, content, writeOptions) => {
                 requireClosed(itemID);
-                assertAtCommit?.();
+                assertCanPlace();
                 return IOUtils.writeUTF8(target, content, writeOptions);
               },
             },

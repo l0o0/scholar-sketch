@@ -6,6 +6,7 @@ import {
   type CanvasNode,
   type NoteAttachment,
 } from "../model/academic";
+import { readCanvasArtifactExcerpt } from "../model/artifact";
 import type { CanvasDocument } from "../model/document";
 import { isSafeAttachmentDataUrl } from "../model/file-attachment";
 import { originalImagePreview } from "./file-import";
@@ -173,6 +174,29 @@ export function buildCanvasMarkdown(
         );
       } else if (node.kind === "note" && /\r?\n/.test(node.content)) {
         lines.push(node.content, "");
+      }
+      const excerpt = readCanvasArtifactExcerpt(node);
+      if (excerpt) {
+        const { ref, revisionId, anchor, title } = excerpt;
+        const href = attachmentSourceHref({
+          library: ref.library,
+          attachmentKey: ref.key,
+        });
+        const ids = [
+          anchor.blockId,
+          anchor.type === "row"
+            ? anchor.rowId
+            : anchor.type === "point"
+              ? anchor.pointId
+              : undefined,
+        ]
+          .filter(Boolean)
+          .map((id) => `\`${id}\``)
+          .join(" / ");
+        lines.push(
+          `[${escapeMarkdownImageAlt(inlineText(title))}](${href}) · \`${revisionId}\` · ${ids}`,
+          "",
+        );
       }
       if (node.kind === "note" && node.references?.length) {
         lines.push(

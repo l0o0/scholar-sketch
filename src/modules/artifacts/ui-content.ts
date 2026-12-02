@@ -1,12 +1,14 @@
 import MarkdownIt from "markdown-it";
 import { mountMermaidBlock } from "../markdown/mermaid-view";
 import { mountRenderedMarkdown } from "../markdown/preview-dom";
+import { chartGeometry, chartPointText } from "./chart";
 import { artifactString as label } from "./i18n";
 import type {
   ArtifactAnchor,
   ArtifactCitation,
   ArtifactRevision,
   ArtifactAsset,
+  ChartBlock,
   ReportBlock,
 } from "./schema";
 
@@ -51,10 +53,16 @@ export interface TableView {
   sort?: { column: string; descending: boolean };
 }
 
+interface ChartView {
+  zoom: number;
+  pointId?: string;
+}
+
 export interface ReadingState {
   scrollTop: number;
   tables: Map<string, TableView>;
   zoom: Map<string, number>;
+  charts?: Map<string, ChartView>;
   location?: ArtifactAnchor;
 }
 
@@ -69,6 +77,7 @@ type Asset = {
 
 interface ContentActions {
   addFeedback(anchor: ArtifactAnchor, quote?: string): void;
+  extract?(anchor: ArtifactAnchor, quote?: string): void;
   fetchAsset(id: string): Promise<Asset>;
   exportAsset(id: string, filename?: string): void;
   canOpenSource(citation: ArtifactCitation): Promise<boolean>;
@@ -110,7 +119,7 @@ function reportTable(
   parent: HTMLElement,
   block: TableBlock,
   state: TableView,
-  addFeedback: ContentActions["addFeedback"],
+  actions: ContentActions,
   sourceLinks: (ids?: string[]) => HTMLElement | undefined,
 ) {
   const doc = parent.ownerDocument;
@@ -175,7 +184,7 @@ function reportTable(
       tr.tabIndex = -1;
       values.forEach((value) => tr.append(element(doc, "td", value)));
       const annotate = button(doc, "+", () =>
-        addFeedback(
+        actions.addFeedback(
           { type: "row", blockId: block.id, rowId: row.id },
           values.join(" · "),
         ),
@@ -185,6 +194,17 @@ function reportTable(
       annotate.title = rowLabel;
       const controls = element(doc, "td");
       controls.append(annotate);
+      if (actions.extract)
+        controls.append(
+          button(doc, label("extract-note"), () =>
+            actions.extract?.(
+              { type: "row", blockId: block.id, rowId: row.id },
+              block.columns
+                .map((column, index) => column.label + ": " + values[index])
+                .join(" · "),
+            ),
+          ),
+        );
       const sourceList = sourceLinks(row.sourceIds);
       if (sourceList) controls.append(sourceList);
       tr.append(controls);
@@ -210,6 +230,250 @@ function reportTable(
       render();
     }
     return rowNodes.get(id);
+  };
+}
+
+function reportChart(
+  parent: HTMLElement,
+  block: ChartBlock,
+  state: ReadingState,
+  { addFeedback, extract }: Pick<ContentActions, "addFeedback" | "extract">,
+) {
+  const doc = parent.ownerDocument;
+  const charts = (state.charts ??= new Map());
+  const view = charts.get(block.id) ?? { zoom: 1 };
+  charts.set(block.id, view);
+  const geometry = chartGeometry(block);
+  const percent = (value: number) => `${100 * value}%`;
+  const format = new Intl.NumberFormat(undefined, {
+    maximumSignificantDigits: 4,
+  });
+  const figure = element(doc, "figure");
+  if (block.caption) figure.append(element(doc, "figcaption", block.caption));
+  const tools = element(doc, "div");
+  tools.className = "sketch-artifact-controls";
+  const plot = element(doc, "div");
+  plot.className = "sketch-artifact-chart";
+  plot.setAttribute("role", "group");
+  plot.setAttribute(
+    "aria-label",
+    label(block.chartType === "bar" ? "chart-bar" : "chart-scatter"),
+  );
+  const horizontal = element(doc, "div");
+  horizontal.className = "sketch-artifact-chart-x";
+  const vertical = element(doc, "div");
+  vertical.className = "sketch-artifact-chart-y";
+  horizontal.setAttribute("aria-hidden", "true");
+  vertical.setAttribute("aria-hidden", "true");
+  const marksLayer = element(doc, "div");
+  marksLayer.className = "sketch-artifact-chart-marks";
+  const baseline = element(doc, "div");
+  baseline.className = "sketch-artifact-chart-baseline";
+  plot.append(horizontal, vertical, baseline, marksLayer);
+  const output = element(doc, "output");
+  output.setAttribute("aria-live", "polite");
+  const indexByID = new Map(block.points.map(({ id }, i) => [id, i]));
+  const zoomIn = button(doc, label("chart-zoom-in"), () => {
+    view.zoom *= 2;
+    render();
+  });
+  const zoomOut = button(doc, label("chart-zoom-out"), () => {
+    view.zoom /= 2;
+    render();
+  });
+  const reset = button(doc, label("chart-reset"), () => {
+    view.zoom = 1;
+    render();
+  });
+  function actOnPoint(action: ContentActions["addFeedback"]) {
+    const index =
+      view.pointId === undefined ? undefined : indexByID.get(view.pointId);
+    if (index === undefined) return;
+    const point = block.points[index];
+    action(
+      { type: "point", blockId: block.id, pointId: point.id },
+      chartPointText(block, point),
+    );
+  }
+  const annotate = button(doc, label("feedback-point"), () =>
+    actOnPoint(addFeedback),
+  );
+  tools.append(zoomIn, zoomOut, reset, annotate);
+  const extractButton = extract
+    ? button(doc, label("extract-note"), () => actOnPoint(extract))
+    : undefined;
+  if (extractButton) tools.append(extractButton);
+  function select(index: number) {
+    const { id } = block.points[index];
+    view.pointId = id;
+    state.location = { type: "point", blockId: block.id, pointId: id };
+    render();
+    return marks[index];
+  }
+  const marks = block.points.map((point, index) => {
+    const name = chartPointText(block, point);
+    const mark = button(doc, "", () => select(index));
+    mark.title = name;
+    mark.setAttribute("aria-label", name);
+    mark.className = "sketch-artifact-chart-mark";
+    mark.dataset.shape = block.chartType;
+    mark.addEventListener("keydown", (event) => {
+      const next =
+        event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? index - 1
+          : event.key === "ArrowRight" || event.key === "ArrowDown"
+            ? index + 1
+            : event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? marks.length - 1
+                : undefined;
+      if (next === undefined) return;
+      event.preventDefault();
+      select(Math.max(0, Math.min(marks.length - 1, next))).focus();
+    });
+    marksLayer.append(mark);
+    return mark;
+  });
+
+  const details = element(doc, "details");
+  details.append(element(doc, "summary", label("chart-data")));
+  const scroller = element(doc, "div");
+  scroller.className = "sketch-artifact-table";
+  const table = element(doc, "table");
+  const head = element(doc, "thead");
+  const header = element(doc, "tr");
+  const scatter = block.chartType === "scatter";
+  for (const name of [
+    label("chart-point"),
+    ...(scatter ? [block.xLabel ?? "X"] : []),
+    block.yLabel ?? "Y",
+  ]) {
+    const th = element(doc, "th", name);
+    th.scope = "col";
+    header.append(th);
+  }
+  head.append(header);
+  const body = element(doc, "tbody");
+  for (const [index, point] of block.points.entries()) {
+    const row = element(doc, "tr");
+    const name = element(doc, "th");
+    name.scope = "row";
+    name.append(button(doc, point.label ?? point.id, () => select(index)));
+    row.append(name);
+    if (scatter) row.append(element(doc, "td", String(point.x)));
+    row.append(element(doc, "td", String(point.y)));
+    body.append(row);
+  }
+  table.append(head, body);
+  scroller.append(table);
+  details.append(scroller);
+  figure.append(tools, plot, output, details);
+  parent.append(figure);
+
+  function ticks(
+    layer: HTMLElement,
+    read: (position: number) => number,
+    offset: number,
+    width: number,
+    axis: "x" | "y",
+    title: string | undefined,
+  ) {
+    const positions =
+      read(offset) === read(offset + width) ? [0.5] : [0, 0.25, 0.5, 0.75, 1];
+    layer.replaceChildren(
+      ...positions.map((position) => {
+        const value = read(offset + width * position);
+        const magnitude = Math.abs(value);
+        const tick = element(
+          doc,
+          "span",
+          magnitude >= 1_000_000 || (magnitude !== 0 && magnitude < 0.001)
+            ? value.toExponential(2)
+            : format.format(value),
+        );
+        tick.style.setProperty(
+          axis === "x" ? "left" : "top",
+          percent(position),
+        );
+        return tick;
+      }),
+    );
+    if (title) layer.dataset.axis = title;
+  }
+
+  function render() {
+    const selected =
+      view.pointId === undefined ? undefined : indexByID.get(view.pointId);
+    const pivot = geometry.points[selected ?? 0];
+    const width = 1 / view.zoom;
+    const start = (center: number) =>
+      Math.max(0, Math.min(1 - width, center - width / 2));
+    const left = start(pivot.x);
+    const top = start(pivot.y);
+    const project = (value: number, offset: number) =>
+      Math.max(0, Math.min(1, (value - offset) * view.zoom));
+    const zero = project(geometry.baseline, top);
+    baseline.hidden =
+      block.chartType !== "bar" ||
+      geometry.baseline < top ||
+      geometry.baseline > top + width;
+    baseline.style.top = percent(zero);
+    if (geometry.xAt)
+      ticks(horizontal, geometry.xAt, left, width, "x", block.xLabel);
+    ticks(vertical, geometry.yAt, top, width, "y", block.yLabel);
+    let firstVisible: HTMLButtonElement | undefined;
+    for (const [index, { x, y }] of geometry.points.entries()) {
+      const mark = marks[index];
+      const bar = block.chartType === "bar";
+      const yEnd = project(y, top);
+      mark.hidden =
+        x < left || x > left + width || (!bar && (y < top || y > top + width));
+      mark.style.left = percent(project(x, left));
+      mark.style.top = bar
+        ? `clamp(0px, ${percent(Math.min(yEnd, zero))}, calc(100% - 5px))`
+        : percent(yEnd);
+      if (bar) {
+        mark.style.width = percent((0.72 * view.zoom) / marks.length);
+        mark.style.height = percent(Math.abs(yEnd - zero));
+        if (yEnd === zero && y !== geometry.baseline) mark.hidden = true;
+      }
+      if (!mark.hidden) firstVisible ??= mark;
+      mark.tabIndex = -1;
+      mark.setAttribute("aria-pressed", String(index === selected));
+    }
+    if (!geometry.xAt) {
+      const visible = geometry.points.filter(
+        ({ x }) => x >= left && x <= left + width,
+      );
+      const categories =
+        visible.length <= 8
+          ? visible.map(({ point, x }) => {
+              const tick = element(doc, "span", point.label ?? point.id);
+              tick.className = "sketch-artifact-chart-category";
+              tick.style.left = percent(project(x, left));
+              return tick;
+            })
+          : [];
+      horizontal.replaceChildren(...categories);
+      if (block.xLabel) horizontal.dataset.axis = block.xLabel;
+    }
+    const entry = selected === undefined ? firstVisible : marks[selected];
+    if (entry) entry.tabIndex = 0;
+    output.textContent =
+      selected === undefined
+        ? ""
+        : chartPointText(block, block.points[selected]);
+    annotate.disabled = selected === undefined;
+    if (extractButton) extractButton.disabled = annotate.disabled;
+    zoomIn.disabled = view.zoom >= 8;
+    zoomOut.disabled = reset.disabled = view.zoom === 1;
+  }
+  render();
+
+  return (id: string) => {
+    const index = indexByID.get(id);
+    return index === undefined ? undefined : select(index);
   };
 }
 
@@ -554,6 +818,10 @@ export function mountArtifactContent(
     string,
     (rowId: string, reveal: boolean) => HTMLElement | undefined
   >();
+  const charts = new Map<
+    string,
+    (pointId: string) => HTMLElement | undefined
+  >();
   const images = new Map<string | undefined, (region: Region) => HTMLElement>();
 
   if (revision.kind === "report") {
@@ -629,8 +897,10 @@ export function mountArtifactContent(
         state.tables.set(block.id, table);
         tables.set(
           block.id,
-          reportTable(body, block, table, actions.addFeedback, sourceLinks),
+          reportTable(body, block, table, actions, sourceLinks),
         );
+      } else if (block.type === "chart") {
+        charts.set(block.id, reportChart(body, block, state, actions));
       } else if (block.type === "image") {
         images.set(
           block.id,
@@ -677,6 +947,23 @@ export function mountArtifactContent(
       );
       annotate.setAttribute("aria-label", label("feedback-block"));
       controls.append(annotate);
+      if (block.type === "markdown" && actions.extract) {
+        const excerpt = button(doc, label("extract-note"), () => {
+          const selection = doc.getSelection();
+          const quote =
+            selection &&
+            !selection.isCollapsed &&
+            body.contains(selection.anchorNode) &&
+            body.contains(selection.focusNode)
+              ? selection.toString()
+              : block.markdown;
+          actions.extract?.({ type: "block", blockId: block.id }, quote);
+        });
+        excerpt.addEventListener("mousedown", (event) =>
+          event.preventDefault(),
+        );
+        controls.append(excerpt);
+      }
       const links = sourceLinks(block.sourceIds);
       if (links) controls.append(links);
       section.append(controls);
@@ -740,11 +1027,13 @@ export function mountArtifactContent(
       const target =
         anchor.type === "row"
           ? tables.get(anchor.blockId)?.(anchor.rowId, focus)
-          : anchor.type === "block"
-            ? blocks.get(anchor.blockId)
-            : anchor.type === "region"
-              ? images.get(anchor.blockId)?.(anchor)
-              : article;
+          : anchor.type === "point"
+            ? charts.get(anchor.blockId)?.(anchor.pointId)
+            : anchor.type === "block"
+              ? blocks.get(anchor.blockId)
+              : anchor.type === "region"
+                ? images.get(anchor.blockId)?.(anchor)
+                : article;
       if (!target) return false;
       if (focus) {
         target.scrollIntoView({ block: "center" });
@@ -782,7 +1071,29 @@ export function transferReadingState(
           .map((block) => [block.id, block])
       : [],
   );
+  const nextCharts = new Map(
+    next.kind === "report"
+      ? next.content.blocks
+          .filter((block) => block.type === "chart")
+          .map((block) => [block.id, block])
+      : [],
+  );
   let changed = false;
+  if (current.charts) {
+    target.charts = new Map();
+    for (const [id, view] of current.charts) {
+      const chart = nextCharts.get(id);
+      const point =
+        view.pointId === undefined ||
+        chart?.points.some(({ id }) => id === view.pointId);
+      if (chart)
+        target.charts.set(id, {
+          zoom: view.zoom,
+          ...(point && view.pointId ? { pointId: view.pointId } : {}),
+        });
+      if (!point) changed = true;
+    }
+  }
   for (const [id, view] of current.tables) {
     if (!view.query && !view.sort) continue;
     const table = reportTables.get(id);
@@ -827,6 +1138,10 @@ export function transferReadingState(
             reportTables
               .get(anchor.blockId)
               ?.rows.some((row) => row.id === anchor.rowId)) ||
+          (anchor.type === "point" &&
+            nextCharts
+              .get(anchor.blockId)
+              ?.points.some((point) => point.id === anchor.pointId)) ||
           (anchor.type === "region" &&
             next.content.blocks.some(
               (block) => block.id === anchor.blockId && block.type === "image",

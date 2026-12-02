@@ -439,7 +439,27 @@ function AcademicTextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
       kindLabel={noteTypeLabel(labels, getNoteType(model))}
       badge={getNoteTitle(model)}
       actions={
-        sources.length ? <NoteSourceAction sources={sources} /> : undefined
+        data.openArtifactExcerpt || sources.length ? (
+          <>
+            {data.openArtifactExcerpt ? (
+              <span className="zmd-board-note-source-actions">
+                <button
+                  className="zmd-board-note-source-button nodrag nopan"
+                  type="button"
+                  title={data.openArtifactExcerpt.title}
+                  aria-label={`${labels.openSource} ${data.openArtifactExcerpt.title}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    data.openArtifactExcerpt?.open();
+                  }}
+                >
+                  <IconOpen />
+                </button>
+              </span>
+            ) : null}
+            {sources.length ? <NoteSourceAction sources={sources} /> : null}
+          </>
+        ) : undefined
       }
       selected={selected}
       nodeStyle={model.style}

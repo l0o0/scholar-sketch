@@ -1,5 +1,7 @@
+import { MAX_ARTIFACT_EXCERPT_CHARS } from "../../../packages/whiteboard/src/model/artifact";
 import { getString } from "../../utils/locale";
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
+import { chooseExcerptTarget, type ExtractAnchor } from "./extract-dialog";
 import { mountReclaimDialog } from "./reclaim-dialog";
 import { requestAttachmentSync } from "../attachment-sync";
 import { artifactString as label } from "./i18n";
@@ -53,6 +55,13 @@ interface ReaderPorts {
   onRevisionSelected?(id: string): void;
   onLeave?(): void;
   canReclaim?(): boolean;
+  extract?(
+    host: HTMLElement,
+    revision: string,
+    anchor: ExtractAnchor,
+    quote: string,
+    onSaved: () => void,
+  ): void;
   exportPackage(revisionId: string): Promise<void>;
   exportFeedback(revisionId: string): Promise<void>;
   exportAsset(
@@ -88,6 +97,7 @@ interface ArtifactViewState {
 interface OpenOptions {
   win?: MainWindow;
   revisionId?: string;
+  anchor?: ArtifactAnchor;
   tabIndex?: number;
   select?: boolean;
   returnToCanvas?: () => void;
@@ -209,6 +219,7 @@ export async function openArtifactView(
       if (!current() || active !== entry || !selected) return undefined;
       entry.view.setReturn(options.returnToCanvas);
       if (options.select !== false) win.Zotero_Tabs.select(entry.id);
+      if (options.anchor) entry.view.showAnchor(options.anchor);
       return entry.id;
     }
     const revision = await artifactService.getRevision(
@@ -248,6 +259,23 @@ export async function openArtifactView(
         state,
         {
           service: artifactService,
+          extract: (host, revisionId, anchor, quote, onSaved) => {
+            const item = Zotero.Items.get(summary.itemID);
+            if (!item || item.deleted)
+              return notifyArtifact("extract-failed", "fail");
+            chooseExcerptTarget(
+              host,
+              {
+                target: summary.ref,
+                title: String(item.getField("title") || summary.title),
+                libraryID: item.libraryID,
+                revisionId,
+                anchor,
+                quote,
+              },
+              onSaved,
+            );
+          },
           canReclaim: () => {
             const item = Zotero.Items.get(summary.itemID);
             if (!item || item.deleted || !item.isEditable()) return false;
@@ -320,6 +348,7 @@ export async function openArtifactView(
       artifactRevision: revision.revisionId,
     });
     if (options.select !== false) win.Zotero_Tabs.select(tab.id);
+    if (options.anchor) view.showAnchor(options.anchor);
     return tab.id;
   } finally {
     if (opening === request) opening = undefined;
@@ -472,6 +501,13 @@ export function mountArtifactReader(
   let goBack = ports.returnToCanvas;
   let content: ReturnType<typeof mountArtifactContent> | undefined;
   let disposed = false;
+  // Zotero may invoke its tab refocus hook after the source anchor received focus.
+  let sourceFocus: HTMLElement | undefined;
+  const releaseSourceFocus = () => {
+    sourceFocus = undefined;
+  };
+  root.addEventListener("pointerdown", releaseSourceFocus, true);
+  root.addEventListener("keydown", releaseSourceFocus, true);
   let revisionRequest = 0;
   let summaryRequest = 0;
   let revisionListRequest = 0;
@@ -593,6 +629,23 @@ export function mountArtifactReader(
           .openCitation(citation, ref)
           .catch((error) => reportError("source-failed", error));
       },
+      extract:
+        ports.extract &&
+        ((anchor, quote) => {
+          if (!quote?.trim() || quote.length > MAX_ARTIFACT_EXCERPT_CHARS) {
+            status.textContent = label("extract-length");
+            return;
+          }
+          if (
+            anchor.type !== "block" &&
+            anchor.type !== "row" &&
+            anchor.type !== "point"
+          )
+            return;
+          ports.extract!(root, revision.revisionId, anchor, quote, () => {
+            if (!disposed) status.textContent = label("extract-saved");
+          });
+        }),
       addFeedback: startComposer,
       mountDiagram: ports.mountDiagram,
     });
@@ -963,8 +1016,17 @@ export function mountArtifactReader(
 
   return {
     focus() {
-      title.focus();
+      if (sourceFocus?.isConnected) sourceFocus.focus({ preventScroll: true });
+      else title.focus();
       refreshSummary();
+    },
+    showAnchor(anchor: ArtifactAnchor) {
+      if (content?.locate(anchor, true)) {
+        view.reading.location = anchor;
+        const focused = doc.activeElement as HTMLElement | null;
+        sourceFocus =
+          focused && article.contains(focused) ? focused : undefined;
+      } else status.textContent = label("feedback-location-gone");
     },
     revisionId: () => revision.revisionId,
     selectRevision,

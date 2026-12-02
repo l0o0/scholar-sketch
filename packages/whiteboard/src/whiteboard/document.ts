@@ -16,8 +16,8 @@ import type {
 } from "../model/connection";
 import {
   canvasArtifactIdentity,
-  hasCanvasArtifactExtension,
-  readCanvasArtifact,
+  hasUnrecognizedCanvasArtifactSource,
+  readCanvasArtifactPin,
   type CanvasArtifactPin,
 } from "../model/artifact";
 import type { CanvasNodeStyle } from "../model/core";
@@ -459,25 +459,11 @@ export class CanvasDocumentHistory {
     const pins = new Map<string, CanvasArtifactPin>();
     for (const document of [...this.history, ...this.future]) {
       for (const node of document.nodes) {
-        const card = readCanvasArtifact(node);
-        if (!card) {
-          if (hasCanvasArtifactExtension(node)) return undefined;
-          continue;
-        }
-        if (!card.pinned) continue;
-        const { library, key } = card.ref;
-        const ref = {
-          key,
-          library:
-            library.type === "group"
-              ? { type: library.type, groupID: library.groupID }
-              : { type: library.type },
-        };
-        const { revisionId } = card.snapshot;
-        pins.set(`${canvasArtifactIdentity(ref)}:${revisionId}`, {
-          ref,
-          revisionId,
-        });
+        if (hasUnrecognizedCanvasArtifactSource(node)) return undefined;
+        const pin = readCanvasArtifactPin(node);
+        if (!pin) continue;
+        const { ref, revisionId } = pin;
+        pins.set(`${canvasArtifactIdentity(ref)}:${revisionId}`, pin);
       }
     }
     return [...pins.values()];
