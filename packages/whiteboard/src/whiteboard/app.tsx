@@ -930,8 +930,8 @@ function embeddedImageInfo(model: CanvasNode): EmbeddedFileInfo | undefined {
   };
 }
 
-function dataUrlBlob(value: string): Blob | undefined {
-  if (!/^data:[^,]+,/i.test(value)) return undefined;
+function dataUrlBlob(value: string | undefined): Blob | undefined {
+  if (value === undefined || !/^data:[^,]+,/i.test(value)) return undefined;
   const comma = value.indexOf(",");
   const metadata = value.slice(5, comma);
   const body = value.slice(comma + 1);

@@ -1,6 +1,14 @@
 /** Maximum amount of original attachment data persisted in a canvas file. */
 export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 
+/** Files under the canvas package are addressed by their SHA-256 digest. */
+export function isWhiteboardAssetPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^assets\/f-[0-9a-f]{64}\.[a-z0-9]{1,12}$/u.test(value)
+  );
+}
+
 const MIME_BY_EXTENSION: Record<string, string> = {
   avif: "image/avif",
   bmp: "image/bmp",

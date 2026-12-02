@@ -1,0 +1,212 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "type": "text",
+      "width": 240,
+      "height": 96,
+      "id": "figure",
+      "x": 0,
+      "y": 0,
+      "text": "figure.png",
+      "bamboo": {
+        "node": {
+          "kind": "attachment",
+          "data": {
+            "title": "figure.png",
+            "subtitle": "File",
+            "contentType": "image/png",
+            "fileAsset": "assets/f-889393fb69a5b305188405f66dd58ca1fefad6cef46cfbf85236146e633f2a66.png",
+            "thumbnailAsset": "assets/f-889393fb69a5b305188405f66dd58ca1fefad6cef46cfbf85236146e633f2a66.png",
+            "size": 678
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "width": 240,
+      "height": 96,
+      "id": "table",
+      "x": 320,
+      "y": 0,
+      "text": "table.csv",
+      "bamboo": {
+        "node": {
+          "kind": "attachment",
+          "data": {
+            "title": "table.csv",
+            "subtitle": "File",
+            "preview": "a,b",
+            "contentType": "text/csv",
+            "fileAsset": "assets/f-0d4fc4a78d3706edccafb665a8b2fdd9309e82c78625bb0f2b8e7bb9e1c4d21c.csv",
+            "size": 8
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "width": 260,
+      "height": 152,
+      "id": "note",
+      "x": 0,
+      "y": 300,
+      "text": "Results",
+      "bamboo": {
+        "node": {
+          "kind": "note",
+          "content": "Results\n\n![Figure](assets/f-889393fb69a5b305188405f66dd58ca1fefad6cef46cfbf85236146e633f2a66.png)",
+          "attachments": [
+            {
+              "id": "note-table",
+              "title": "table.csv",
+              "size": 8,
+              "contentType": "text/csv",
+              "preview": "a,b",
+              "fileAsset": "assets/f-0d4fc4a78d3706edccafb665a8b2fdd9309e82c78625bb0f2b8e7bb9e1c4d21c.csv"
+            },
+            {
+              "id": "note-paper",
+              "title": "paper.pdf",
+              "contentType": "application/pdf",
+              "size": 15728641,
+              "source": {
+                "library": {
+                  "type": "user"
+                },
+                "attachmentKey": "ATTACH01"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "text",
+      "width": 240,
+      "height": 96,
+      "id": "paper",
+      "x": 320,
+      "y": 300,
+      "text": "paper.pdf",
+      "bamboo": {
+        "node": {
+          "kind": "attachment",
+          "data": {
+            "title": "paper.pdf",
+            "subtitle": "application/pdf",
+            "source": {
+              "library": {
+                "type": "user"
+              },
+              "attachmentKey": "ATTACH01"
+            },
+            "availability": "available",
+            "contentType": "application/pdf",
+            "size": 15728641
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "width": 240,
+      "height": 96,
+      "id": "legacy-figure",
+      "x": 0,
+      "y": 600,
+      "text": "legacy.png",
+      "bamboo": {
+        "node": {
+          "kind": "attachment",
+          "data": {
+            "title": "legacy.png",
+            "contentType": "image/png",
+            "size": 32
+          }
+        },
+        "extensions": {
+          "data": {
+            "fileAsset": "assets/f-889393fb69a5b305188405f66dd58ca1fefad6cef46cfbf85236146e633f2a66.png",
+            "thumbnailAsset": "assets/f-889393fb69a5b305188405f66dd58ca1fefad6cef46cfbf85236146e633f2a66.png",
+            "description": "Keep this extension"
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "width": 260,
+      "height": 152,
+      "id": "future",
+      "x": 320,
+      "y": 600,
+      "text": "Future card",
+      "bamboo": {
+        "node": {
+          "kind": "future-card",
+          "data": {
+            "fileAsset": "assets/f-ebb3de8a3d9a40366132eb5deb5af44e4c96c11696f8fc34ea2c1d8bd8399171.bin",
+            "nested": {
+              "flag": true
+            }
+          }
+        },
+        "extensions": {
+          "provider": {
+            "format": 3
+          }
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-1",
+      "fromNode": "figure",
+      "toNode": "table",
+      "bamboo": {
+        "kind": "basic"
+      }
+    },
+    {
+      "id": "edge-2",
+      "fromNode": "table",
+      "toNode": "note",
+      "bamboo": {
+        "kind": "basic"
+      }
+    },
+    {
+      "id": "edge-3",
+      "fromNode": "note",
+      "toNode": "paper",
+      "bamboo": {
+        "kind": "basic"
+      }
+    },
+    {
+      "id": "edge-4",
+      "fromNode": "paper",
+      "toNode": "legacy-figure",
+      "bamboo": {
+        "kind": "basic"
+      }
+    },
+    {
+      "id": "edge-5",
+      "fromNode": "legacy-figure",
+      "toNode": "future",
+      "bamboo": {
+        "kind": "basic"
+      }
+    }
+  ],
+  "bamboo": {
+    "schemaVersion": 2,
+    "createdAt": "2026-12-01T00:00:00.000Z",
+    "updatedAt": "2026-12-01T00:00:00.000Z",
+    "viewport": { "x": 0, "y": 0, "zoom": 1 }
+  }
+}

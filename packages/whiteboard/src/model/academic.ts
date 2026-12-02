@@ -3,10 +3,6 @@ import type { CanvasNodeBase, CanvasNodeStyle, CanvasPoint } from "./core";
 import type { WhiteboardTheme } from "./protocol";
 import { automaticShapeFontSize, type CanvasTextLayout } from "./text-layout";
 export type { CanvasTextLayout } from "./text-layout";
-import {
-  isValidAttachmentDataUrl,
-  MAX_ATTACHMENT_BYTES,
-} from "./file-attachment";
 
 export type AcademicNodeKind = "literature" | "quote" | "note" | "frame";
 
@@ -192,44 +188,13 @@ export interface NoteAttachment {
   title: string;
   contentType: string;
   size: number;
-  fileData: string;
+  fileData?: string;
+  fileAsset?: string;
+  source?: AttachmentSource;
   preview?: string;
 }
 
 export const MAX_NOTE_ATTACHMENTS = 100;
-
-export function isValidNoteAttachment(value: unknown): value is NoteAttachment {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const attachment = value as Record<string, unknown>;
-  if (
-    Object.keys(attachment).some(
-      (key) =>
-        !["id", "title", "contentType", "size", "fileData", "preview"].includes(
-          key,
-        ),
-    )
-  ) {
-    return false;
-  }
-  return (
-    typeof attachment.id === "string" &&
-    attachment.id.length > 0 &&
-    attachment.id.length <= 160 &&
-    typeof attachment.title === "string" &&
-    attachment.title.length <= 512 &&
-    typeof attachment.contentType === "string" &&
-    attachment.contentType.length > 0 &&
-    attachment.contentType.length <= 160 &&
-    Number.isSafeInteger(attachment.size) &&
-    (attachment.size as number) >= 0 &&
-    (attachment.size as number) <= MAX_ATTACHMENT_BYTES &&
-    typeof attachment.fileData === "string" &&
-    isValidAttachmentDataUrl(attachment.fileData, MAX_ATTACHMENT_BYTES) &&
-    (attachment.preview === undefined ||
-      (typeof attachment.preview === "string" &&
-        attachment.preview.length <= 2000))
-  );
-}
 
 export interface LiteratureNode extends CanvasNodeBase<"literature"> {
   source: LiteratureSource;
