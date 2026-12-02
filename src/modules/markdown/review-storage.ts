@@ -42,14 +42,22 @@ import { assertReviewAuthor, matchesReviewAuthor } from "./review-identity";
 
 const FILE_NAME = "markdown-review.json";
 
-export function parseReviewAnchor(value: unknown): ReviewAnchor {
+export function parseReviewAnchor(
+  value: unknown,
+  allowEmpty = false,
+): ReviewAnchor {
   const input = record(
     value,
     ["from", "to", "quote", "prefix", "suffix", "heading"],
     "review anchor",
   );
   const { from, to } = input;
-  const quote = text(input.quote, "review quote", MAX_REVIEW_QUOTE_LENGTH);
+  const quote = text(
+    input.quote,
+    "review quote",
+    MAX_REVIEW_QUOTE_LENGTH,
+    allowEmpty,
+  );
   if (
     typeof from !== "number" ||
     typeof to !== "number" ||

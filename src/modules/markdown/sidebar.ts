@@ -21,6 +21,7 @@ import { createMarkdownAttachment } from "./create";
 import { openMarkdownTab } from "./tab";
 import { openMarkdownWindow } from "./window";
 import { documentSyncRegistry } from "./document-sync";
+import { registerRangeEditSurface } from "./collab-transaction";
 import { stripFrontmatter } from "./frontmatter";
 import {
   resolveImageAssetEntry,
@@ -969,7 +970,7 @@ class SidebarController {
     const unregister = documentSyncRegistry.register({
       sourceID,
       itemID: item.id,
-      hasLocalWork: () => save.dirty || save.writing,
+      hasLocalWork: () => save.dirty || save.writing || save.rangeEditReserved,
       isComposing: () => editor.isComposing(),
       flush: async () => {
         await save.request({ force: true });
@@ -988,6 +989,7 @@ class SidebarController {
           this.save !== save ||
           save.dirty ||
           save.writing ||
+          save.rangeEditReserved ||
           editor.getValue() === value
         ) {
           return;
@@ -1000,6 +1002,20 @@ class SidebarController {
       },
     });
 
+    const unregisterRangeEdit = registerRangeEditSurface(item.id, {
+      sourceID,
+      editor,
+      save,
+      diskBase: () => this.fileRevision.content,
+      adopt: (disk, dirty) => {
+        this.fileRevision.content = disk;
+        save.adoptRangeEdit(dirty);
+        documentSyncRegistry.markSaved(sourceID);
+        this.updateSummary();
+        void this.refreshImages(item, editor.getValue());
+      },
+    });
+
     const onFocus = () => {
       void this.refreshFromDocumentSync();
     };
@@ -1008,6 +1024,7 @@ class SidebarController {
     this.unbindDocumentSync = () => {
       this.editorHost.removeEventListener("focusin", onFocus);
       this.win.removeEventListener("focus", onFocus);
+      unregisterRangeEdit();
       unregister();
       if (this.documentSyncSourceID === sourceID) {
         this.documentSyncSourceID = null;

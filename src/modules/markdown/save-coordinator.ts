@@ -35,9 +35,15 @@ export class SaveCoordinator {
   lastError: Error | null = null;
 
   private pending: NormalizedSaveRequest | null = null;
+  private draining = 0;
+  private rangeEditDone: Promise<void> | undefined;
   private tail: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: SaveCoordinatorOptions) {}
+
+  get rangeEditReserved() {
+    return this.rangeEditDone !== undefined;
+  }
 
   get dirty() {
     return this.currentRev !== this.savedRev;
@@ -63,11 +69,36 @@ export class SaveCoordinator {
   }
 
   idle(): Promise<void> {
-    this.tail = this.tail.then(
-      () => this.drain(),
-      () => this.drain(),
-    );
+    if (this.rangeEditDone) return this.rangeEditDone.then(() => this.idle());
+    this.draining++;
+    const drain = async () => {
+      try {
+        await this.drain();
+      } finally {
+        this.draining--;
+      }
+    };
+    this.tail = this.tail.then(drain, drain);
     return this.tail;
+  }
+
+  /** The attachment writer must never wait for a save that needs the same lock. */
+  reserveRangeEdit(): (() => void) | undefined {
+    if (this.draining || this.rangeEditDone) return;
+    let done!: () => void;
+    this.rangeEditDone = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    return () => {
+      this.rangeEditDone = undefined;
+      done();
+    };
+  }
+
+  /** Retain any live human draft while advancing its disk comparison base. */
+  adoptRangeEdit(dirty: boolean) {
+    this.adoptPersistedSnapshot();
+    if (dirty) this.markChanged();
   }
 
   private enqueue(request: SaveRequest) {

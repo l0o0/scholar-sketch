@@ -21,6 +21,7 @@ import {
   type CreateManuscriptOptions,
 } from "./create-manuscript";
 import { sessionRegistry } from "./session-registry";
+import { liveEditorSessions, assertCleanEditors } from "./live-editors";
 import { applyFrontmatterPatch, parseFrontmatter } from "./frontmatter";
 import {
   renderMarkdown,
@@ -37,10 +38,10 @@ import type { MarkdownEditorHandle } from "./editor";
 import type { SaveCoordinator } from "./save-coordinator";
 import { ArtifactError } from "../artifacts/schema";
 import { reviewService } from "./review";
+import { collabService } from "./collab-service";
 import type {
   PostReviewQuestion,
   ReplyReviewThread,
-  ReviewBundle,
   ReviewThread,
 } from "./review-model";
 
@@ -192,7 +193,10 @@ export interface MarkdownApi {
   sessions(): SessionSummary[];
   /** Force-save open sessions (optionally for one item). Returns count. */
   flush(itemID?: number): Promise<number>;
-  getReviewBundle(itemID: number): Promise<ReviewBundle>;
+  getReviewBundle: typeof collabService.getReviewBundle;
+  submitEdit: typeof collabService.suggest;
+  suggest: typeof collabService.suggest;
+  postSummary: typeof collabService.postSummary;
   postQuestion(
     itemID: number,
     input: PostReviewQuestion,
@@ -359,56 +363,6 @@ async function currentContent(item: Zotero.Item): Promise<string> {
   return readContent(item);
 }
 
-/** All live editor sessions (tabs across windows + sidebar editors) for an item. */
-function liveEditorSessions(
-  item: Zotero.Item,
-): Array<{ editor: MarkdownEditorHandle; save: SaveCoordinator }> {
-  const sessions: Array<{
-    editor: MarkdownEditorHandle;
-    save: SaveCoordinator;
-  }> = [];
-  for (const tab of sessionRegistry.all()) {
-    if (tab.itemID === item.id && tab.editor) {
-      sessions.push({ editor: tab.editor, save: tab.save });
-    }
-  }
-  for (const sidebar of findSidebarSessions(item.id)) {
-    sessions.push(sidebar);
-  }
-  return sessions;
-}
-
-async function assertCleanReviewEditors(
-  item: Zotero.Item,
-  content: string,
-  refresh = false,
-) {
-  function conflict() {
-    return new ArtifactError(
-      "WRITE_CONFLICT",
-      "Save or reload the open Markdown editors before changing review",
-      true,
-    );
-  }
-  if (refresh) {
-    await Promise.all(
-      liveEditorSessions(item).map(async ({ editor, save }) => {
-        if (save.dirty || editor.isComposing()) throw conflict();
-        const snapshot = await editor.requestSnapshot();
-        if (snapshot.replace(/\r\n?/g, "\n") !== content) throw conflict();
-      }),
-    );
-  }
-  for (const { editor, save } of liveEditorSessions(item)) {
-    if (
-      save.dirty ||
-      editor.isComposing() ||
-      editor.getValue().replace(/\r\n?/g, "\n") !== content
-    )
-      throw conflict();
-  }
-}
-
 async function writeContent(
   item: Zotero.Item,
   content: string,
@@ -541,7 +495,9 @@ async function createManuscript(
   options: CreateManuscriptOptions,
 ): Promise<MarkdownAttachmentInfo> {
   try {
-    return await attachmentInfo(await createManuscriptAttachment(options));
+    return await attachmentInfo(
+      await createManuscriptAttachment(options, true),
+    );
   } catch (error) {
     if (error instanceof ArtifactError) throw error;
     ztoolkit.log("Markdown manuscript creation failed", error);
@@ -793,7 +749,7 @@ function documentTitle(source: string): string {
 }
 
 export const markdownApi: MarkdownApi = {
-  version: 3,
+  version: 4,
   list,
   stat,
   read,
@@ -808,11 +764,14 @@ export const markdownApi: MarkdownApi = {
   closeTab,
   sessions,
   flush,
-  getReviewBundle: reviewService.getReviewBundle,
+  getReviewBundle: collabService.getReviewBundle,
+  submitEdit: (itemID, input) => collabService.submitEdit(itemID, input),
+  suggest: collabService.suggest,
+  postSummary: collabService.postSummary,
   postQuestion: (itemID, input) =>
-    reviewService.postQuestion(itemID, input, assertCleanReviewEditors),
+    reviewService.postQuestion(itemID, input, assertCleanEditors),
   replyThread: (itemID, input) =>
-    reviewService.replyThread(itemID, input, assertCleanReviewEditors),
+    reviewService.replyThread(itemID, input, assertCleanEditors),
   toHtml,
   render,
   documentTitle,

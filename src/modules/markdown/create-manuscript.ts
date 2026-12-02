@@ -1,5 +1,12 @@
 import { reserveItemKey, removeOwnedPaths } from "../artifacts/repository";
-import { ArtifactError, invalid, record } from "../artifacts/schema";
+import {
+  ArtifactError,
+  invalid,
+  record,
+  type ArtifactSource,
+} from "../artifacts/schema";
+import { parseCollabSource } from "./collab-model";
+import { initializeAutoDraft } from "./collab-storage";
 import { invalidateNoteLibrary } from "./note-library";
 
 export interface CreateManuscriptOptions {
@@ -7,18 +14,21 @@ export interface CreateManuscriptOptions {
   content: string;
   libraryID?: number;
   collectionID?: number;
+  source?: ArtifactSource;
 }
 
 /** Publish the manuscript container and its stored Markdown as one native transaction. */
 export async function createManuscriptAttachment(
   options: CreateManuscriptOptions,
+  externalDraft = false,
 ): Promise<Zotero.Item> {
   record(
     options,
-    ["title", "content", "libraryID", "collectionID"],
+    ["title", "content", "libraryID", "collectionID", "source"],
     "manuscript options",
   );
-  const { title, content, collectionID } = options;
+  const { title, content, collectionID, source } = options;
+  if (source !== undefined) parseCollabSource(source);
   const libraryID = options.libraryID ?? Zotero.Libraries.userLibraryID;
   if (typeof title !== "string" || !title.trim()) invalid("manuscript title");
   if (typeof content !== "string") invalid("manuscript content");
@@ -57,6 +67,8 @@ export async function createManuscriptAttachment(
     await IOUtils.writeUTF8(PathUtils.join(staging, filename), content, {
       flush: true,
     });
+    if (externalDraft || source !== undefined)
+      await initializeAutoDraft(staging);
     await IOUtils.move(staging, destination, { noOverwrite: true });
     placed = true;
     const manuscript = new Zotero.Item("manuscript");

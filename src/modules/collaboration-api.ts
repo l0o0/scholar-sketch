@@ -14,10 +14,24 @@ import {
   MAX_REVIEW_THREADS,
 } from "./markdown/review-model";
 
+import {
+  MAX_CANDIDATES,
+  MAX_REPLACEMENT_LENGTH,
+  MAX_COLLAB_RECORDS,
+} from "./markdown/collab-model";
 export function getCapabilities() {
   return {
     ...getArtifactCapabilities(),
     markdown: {
+      collaboration: {
+        modes: ["human", "auto"],
+        rangeOffsets: "utf16-lf",
+        limits: {
+          candidates: MAX_CANDIDATES,
+          replacementLength: MAX_REPLACEMENT_LENGTH,
+          records: MAX_COLLAB_RECORDS,
+        },
+      },
       review: {
         schemaVersion: REVIEW_SCHEMA_VERSION,
         anchors: ["text-range"],

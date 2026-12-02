@@ -134,6 +134,7 @@ export const testSuites = {
     runtime: "node",
     patterns: [
       "test/fake-zotero-*.test.ts",
+      "test/manuscript-collaboration-ui.test.ts",
       "packages/fake-zotero/test/*.test.js",
     ],
   },

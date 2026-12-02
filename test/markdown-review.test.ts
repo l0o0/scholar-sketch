@@ -4,6 +4,8 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { collabService } from "../src/modules/markdown/collab-service.ts";
+import { persistMarkdownContent } from "../src/modules/markdown/persist.ts";
 import { markdownApi } from "../src/modules/markdown/api.ts";
 import {
   createReviewAnchor,
@@ -39,16 +41,24 @@ async function setup(t: TestContext) {
   let onReadSidecar: (() => Promise<void>) | undefined;
   let onSaveItem: (() => void | Promise<void>) | undefined;
   let sequence = 0;
+  let failWrite: ((target: string) => boolean) | undefined;
+  let title = "Manuscript.md";
   const item = {
     id: 1,
     libraryID: 5,
     key: "TESTNOTE",
     attachmentFilename: "Manuscript.md",
+    attachmentContentType: "text/markdown",
+    isEditable: () => library.editable,
     attachmentLinkMode: 0,
     attachmentSyncState: 2,
     isAttachment: () => true,
     isStoredFileAttachment: () => item.attachmentLinkMode < 2,
     getFilePathAsync: async () => file,
+    getField: () => title,
+    setField: (_key: string, value: string) => {
+      title = value;
+    },
     saveTx: async () => {
       await onSaveItem?.();
       if (failUpload) throw new Error("Could not mark attachment");
@@ -59,6 +69,7 @@ async function setup(t: TestContext) {
     bytes: string | Uint8Array,
     options?: { tmpPath?: string },
   ) => {
+    if (failWrite?.(target)) throw new Error("Simulated file write failure");
     await fs.writeFile(options?.tmpPath ?? target, bytes);
     if (options?.tmpPath) await fs.rename(options.tmpPath, target);
   };
@@ -108,7 +119,10 @@ async function setup(t: TestContext) {
         set: (key: string, value: unknown) => prefs.set(key, value),
       },
       DataDirectory: { dir: root },
-      Items: { getAsync: async (id: number) => (id === 1 ? item : false) },
+      Items: {
+        getAsync: async (id: number) => (id === 1 ? item : false),
+        getByLibraryAndKeyAsync: async () => false,
+      },
       Libraries: { userLibraryID: 1, get: () => library },
       Groups: { getGroupIDFromLibraryID: () => 17 },
       Users: {
@@ -168,7 +182,13 @@ async function setup(t: TestContext) {
     });
   return {
     file,
+    storage,
     review,
+    from,
+    to,
+    setWriteFailure: (fail?: (target: string) => boolean) => {
+      failWrite = fail;
+    },
     revision,
     draft,
     question,
@@ -528,4 +548,194 @@ test("first account binding keeps offline drafts, while an in-flight publication
     reviewService.withdraw(1, remaining.id, remaining.messages[0].id),
     { code: "INVALID_STATE" },
   );
+});
+
+test("human-authored edits queue alternatives, verify feedback and citations, and accept one reversible contribution", async (t) => {
+  const f = await setup(t);
+  const draft = await f.draft("Check the true sample size");
+  const feedbackID = draft.messages[0].id;
+  const payload = {
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    feedbackIds: [feedbackID],
+    candidates: [
+      { replacement: "thirteen mice", reason: "Change from count sheet" },
+      { replacement: "14 mice [@zotero-user-ABC12345]", reason: "Cite source" },
+    ],
+    summary: "Reviewed samples",
+  };
+  await assert.rejects(markdownApi.submitEdit(1, payload), {
+    code: "FEEDBACK_NOT_FOUND",
+  });
+  await reviewService.submit(1, draft.id, feedbackID);
+  const result = await markdownApi.submitEdit(1, payload);
+  assert.equal(result.kind, "suggestion");
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  const state = await collabService.getState(1);
+  const suggestion = state.suggestions[0];
+  assert.equal(suggestion.source.sessionId, source.sessionId);
+  assert.deepEqual(suggestion.feedbackIds, [feedbackID]);
+  assert.equal(state.summaries[0].body, "Reviewed samples");
+  assert.equal(suggestion.candidates[1].citations[0].exists, false);
+  assert.equal(suggestion.candidates[1].reason, "Cite source");
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages[0].id,
+    feedbackID,
+  );
+  await collabService.rejectCandidate(
+    1,
+    suggestion.id,
+    suggestion.candidates[0].id,
+  );
+  const contribution = await collabService.acceptCandidate(
+    1,
+    suggestion.id,
+    suggestion.candidates[1].id,
+  );
+  assert.equal(
+    await fs.readFile(f.file, "utf8"),
+    doc.replace("twelve mice", suggestion.candidates[1].replacement),
+  );
+  assert.deepEqual(
+    (await collabService.getState(1)).suggestions[0].candidates.map(
+      (entry) => entry.status,
+    ),
+    ["rejected", "accepted"],
+  );
+  assert.deepEqual(
+    (await markdownApi.getReviewBundle(1, f.revision)).changes?.changes,
+    [],
+  );
+  await collabService.revertContribution(1, contribution.id);
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  assert.equal(
+    (await collabService.getState(1)).contributions[0].reverted,
+    true,
+  );
+});
+
+test("the human checkpoint outlives history rotation, and new edits reject old revisions", async (t) => {
+  const f = await setup(t);
+  assert.equal(await collabService.setMode(1, "auto"), "auto");
+  const checkpoint = await collabService.readCheckpoint(1);
+  assert.equal(checkpoint?.content, doc);
+  const payload = {
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    candidates: [
+      { replacement: "thirteen mice", reason: "Use recorded count" },
+    ],
+  };
+  const suggestion = await markdownApi.suggest(1, payload);
+  assert.equal(suggestion.kind, "suggestion");
+  const direct = await markdownApi.submitEdit(1, payload);
+  assert.equal(direct.kind, "applied");
+  assert.equal(
+    await fs.readFile(f.file, "utf8"),
+    doc.replace("twelve mice", "thirteen mice"),
+  );
+  const currentDoc = await fs.readFile(f.file, "utf8");
+  await assert.rejects(markdownApi.submitEdit(1, payload), {
+    code: "WRITE_CONFLICT",
+    currentRevision: await reviewRevision(currentDoc),
+  });
+  await assert.rejects(markdownApi.suggest(1, payload), {
+    code: "WRITE_CONFLICT",
+  });
+  const pending = (await collabService.getState(1)).suggestions;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].stale, true);
+
+  let previous = await fs.readFile(f.file, "utf8");
+  for (let count = 0; count < 51; count++) {
+    const next =
+      previous.replace(/draft count \d+\n$/, "") + `\ndraft count ${count}\n`;
+    await persistMarkdownContent(f.item as unknown as Zotero.Item, next, {
+      revision: { content: previous },
+    });
+    previous = next;
+  }
+  assert.equal(
+    (await markdownApi.getReviewBundle(1, f.revision)).changes?.available,
+    false,
+  );
+  assert.equal((await collabService.readCheckpoint(1))?.revision, f.revision);
+  await collabService.restoreCheckpoint(
+    1,
+    await reviewRevision(previous),
+    undefined,
+    f.revision,
+  );
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  await collabService.setMode(1, "human");
+  await collabService.setMode(1, "auto");
+  assert.deepEqual(await collabService.readCheckpoint(1), checkpoint);
+});
+
+test("staged images survive explicit cleanup and acceptance recovers a post-commit sidecar failure", async (t) => {
+  const f = await setup(t);
+  const base64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=";
+  const result = await markdownApi.suggest(1, {
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    assets: [{ id: "figure", mimeType: "image/png", base64 }],
+    candidates: [
+      {
+        replacement: "![Figure](review/figure)",
+        reason: "Show the measurement",
+      },
+    ],
+  });
+  assert.equal(result.kind, "suggestion");
+  if (result.kind !== "suggestion") return;
+  const { suggestion } = result;
+  const candidate = suggestion.candidates[0];
+  const staged = candidate.replacement.match(/review\/[a-f0-9]{64}\.png/)?.[0];
+  assert.ok(staged);
+  const promoted = staged.replace("review/", "assets/");
+  assert.deepEqual(
+    await fs.readFile(path.join(f.storage, staged)),
+    Buffer.from(base64, "base64"),
+  );
+  await persistMarkdownContent(f.item as unknown as Zotero.Item, doc, {
+    cleanupImages: true,
+    revision: { content: doc },
+  });
+  await assert.rejects(fs.access(path.join(f.storage, promoted)));
+  assert.deepEqual(
+    await fs.readFile(path.join(f.storage, staged)),
+    Buffer.from(base64, "base64"),
+  );
+
+  f.setWriteFailure((target) => target.endsWith("markdown-collaboration.json"));
+  await assert.rejects(
+    collabService.acceptCandidate(1, suggestion.id, candidate.id),
+    { code: "OPERATION_FAILED" },
+  );
+  const edited = doc.replace("twelve mice", `![Figure](${promoted})`);
+  assert.equal(await fs.readFile(f.file, "utf8"), edited);
+  assert.deepEqual(
+    await fs.readFile(path.join(f.storage, promoted)),
+    Buffer.from(base64, "base64"),
+  );
+  f.setWriteFailure();
+  const recovered = await collabService.acceptCandidate(
+    1,
+    suggestion.id,
+    candidate.id,
+  );
+  assert.equal(recovered.kind, "accepted");
+  assert.equal((await collabService.getState(1)).contributions.length, 1);
+  assert.equal(await fs.readFile(f.file, "utf8"), edited);
+  await assert.rejects(fs.access(path.join(f.storage, staged)));
 });

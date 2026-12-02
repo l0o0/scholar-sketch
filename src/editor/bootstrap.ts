@@ -1,3 +1,4 @@
+import { showSuggestions, suggestionDecorations } from "./suggestion-widgets";
 import {
   MARKDOWN_COMMAND_ACTIONS,
   defaultMarkdownCommandShortcuts,
@@ -61,6 +62,7 @@ import {
   Prec,
   StateEffect,
   StateField,
+  Transaction,
   type Extension,
 } from "@codemirror/state";
 import {
@@ -181,6 +183,11 @@ import {
   type TableMenuAction,
 } from "./table-menu";
 
+import {
+  paperCitationDecorations,
+  showPaperCitations,
+} from "./paper-citations";
+
 const themeCompartment = new Compartment();
 const topInsetCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
@@ -192,6 +199,8 @@ const insertShortcutsCompartment = new Compartment();
 const commandShortcutsCompartment = new Compartment();
 
 const fromParentAnnotation = Annotation.define<boolean>();
+const committedRangeAnnotation = Annotation.define<boolean>();
+let reservedRangeEdit: { requestId: number; view: EditorView } | undefined;
 
 type TableDragKind = "row" | "column";
 
@@ -581,7 +590,10 @@ function bindImageDoubleClick(host: HTMLElement) {
 }
 
 function editorEditableEffect() {
-  const editable = !runtime.view?.state.readOnly && !runtime.activeTableCell;
+  const editable =
+    !reservedRangeEdit &&
+    !runtime.view?.state.readOnly &&
+    !runtime.activeTableCell;
   return editorEditableCompartment.reconfigure(
     EditorView.editable.of(editable),
   );
@@ -1202,6 +1214,8 @@ function postToParent(message: {
     | "outlineActive"
     | "change"
     | "applyResult"
+    | "rangeEditSnapshot"
+    | "rangeEditCommitted"
     | "composition"
     | "viewState"
     | "snapshot"
@@ -1210,6 +1224,7 @@ function postToParent(message: {
     | "openLink"
     | "linkHover"
     | "textSelection"
+    | "suggestionAction"
     | "save"
     | "importImage"
     | "insertAnnotations"
@@ -1478,6 +1493,13 @@ function buildExtensions(
     drawSelection(),
     dropCursor(),
     history(),
+    EditorState.transactionFilter.of((transaction) =>
+      reservedRangeEdit &&
+      transaction.docChanged &&
+      !transaction.annotation(committedRangeAnnotation)
+        ? []
+        : transaction,
+    ),
     imageControls(init.imageLabels),
     editorTableLabels.of(init.tableLabels ?? {}),
     init.mermaidLabels ? editorMermaidLabels.of(init.mermaidLabels) : [],
@@ -1555,6 +1577,8 @@ function buildExtensions(
     readOnlyCompartment.of(EditorState.readOnly.of(!!init.readOnly)),
     editorEditableCompartment.of(EditorView.editable.of(!init.readOnly)),
     reviewDecorations,
+    paperCitationDecorations,
+    suggestionDecorations,
     EditorView.baseTheme({
       ".zmd-review-anchor": {
         backgroundColor: "color-mix(in srgb, #e3aa32 28%, transparent)",
@@ -2006,6 +2030,7 @@ function handleParentMessage(data: ParentToEditorMessage) {
   editorDebug("parent-message", { type: data.type, channel: editorChannel });
   switch (data.type) {
     case "init":
+      reservedRangeEdit = undefined;
       createOrResetEditor(data.payload);
       break;
     case "setValue": {
@@ -2021,12 +2046,72 @@ function handleParentMessage(data: ParentToEditorMessage) {
       });
       break;
     }
+    case "reserveRangeEdit": {
+      const { requestId } = data.payload;
+      const view = runtime.view;
+      let value: string | null = null;
+      if (
+        view &&
+        !reservedRangeEdit &&
+        !runtime.composing &&
+        !view.compositionStarted &&
+        !runtime.activeTableCell
+      ) {
+        reservedRangeEdit = { requestId, view };
+        view.dispatch({ effects: editorEditableEffect() });
+        value = view.state.doc.toString();
+      }
+      postToParent({
+        type: "rangeEditSnapshot",
+        payload: { requestId, value },
+      });
+      break;
+    }
+    case "commitRangeEdit": {
+      const { requestId, change, undo } = data.payload;
+      const view = runtime.view;
+      let applied = false;
+      if (
+        view &&
+        reservedRangeEdit?.view === view &&
+        reservedRangeEdit.requestId === requestId &&
+        change.to <= view.state.doc.length
+      ) {
+        const expected = view.state.doc.replace(
+          change.from,
+          change.to,
+          view.state.toText(change.insert),
+        );
+        view.dispatch({
+          changes: change,
+          annotations: [
+            committedRangeAnnotation.of(true),
+            undo
+              ? isolateHistory.of("full")
+              : Transaction.addToHistory.of(false),
+          ],
+        });
+        applied = view.state.doc.eq(expected);
+      }
+      postToParent({
+        type: "rangeEditCommitted",
+        payload: { requestId, applied },
+      });
+      break;
+    }
+    case "releaseRangeEdit":
+      if (reservedRangeEdit?.requestId === data.payload.requestId) {
+        reservedRangeEdit = undefined;
+        runtime.view?.dispatch({ effects: editorEditableEffect() });
+      }
+      break;
     case "applyIfUnchanged": {
       const view = runtime.view;
       const { requestId, expected, value, expiresAt } = data.payload;
       let applied = false;
       if (
         view &&
+        !reservedRangeEdit &&
         !runtime.composing &&
         !view.compositionStarted &&
         !view.state.readOnly &&
@@ -2095,6 +2180,26 @@ function handleParentMessage(data: ParentToEditorMessage) {
     case "prefixLine": {
       if (!runtime.view) return;
       prefixLineInView(runtime.view, data.payload.prefix);
+      break;
+    }
+    case "setSuggestionRanges": {
+      const view = runtime.view;
+      const { rev, ranges } = data.payload;
+      if (!view || rev !== runtime.docRev) return;
+      view.dispatch({
+        effects: showSuggestions(view.state.doc, ranges, (action) =>
+          postToParent({ type: "suggestionAction", payload: { rev, action } }),
+        ),
+      });
+      break;
+    }
+    case "setPaperCitations": {
+      if (runtime.view && data.payload.rev === runtime.docRev)
+        showPaperCitations(
+          runtime.view,
+          data.payload.marks,
+          data.payload.missing,
+        );
       break;
     }
     case "setReviewRanges": {
@@ -2263,7 +2368,9 @@ function handleParentMessage(data: ParentToEditorMessage) {
         effects: [
           readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
           editorEditableCompartment.reconfigure(
-            EditorView.editable.of(!readOnly && !runtime.activeTableCell),
+            EditorView.editable.of(
+              !reservedRangeEdit && !readOnly && !runtime.activeTableCell,
+            ),
           ),
           setLiveTableCellEdit.of(runtime.activeTableCell),
         ],
@@ -2331,6 +2438,7 @@ function handleParentMessage(data: ParentToEditorMessage) {
       break;
     }
     case "destroy": {
+      reservedRangeEdit = undefined;
       runtime.removeCompositionListeners?.();
       if (runtime.outlineTimer != null) {
         window.clearTimeout(runtime.outlineTimer);
@@ -2367,6 +2475,9 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "init",
   "setValue",
   "applyIfUnchanged",
+  "reserveRangeEdit",
+  "commitRangeEdit",
+  "releaseRangeEdit",
   "replaceRange",
   "insertText",
   "command",
@@ -2374,6 +2485,7 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "prefixLine",
   "revealPosition",
   "setReviewRanges",
+  "setPaperCitations",
   "focus",
   "requestMeasure",
   "setTopInset",

@@ -1,0 +1,405 @@
+import { markAttachmentForUpload } from "../attachment-sync";
+import { pluginDataDirectory } from "../data-directory";
+import {
+  attachmentLocation,
+  digest,
+  makeDirectory,
+  readBounded,
+  removeOwnedPaths,
+  serialized,
+  tryReadJSON,
+  writeExclusive,
+  writeJSON,
+  type PreparedAsset,
+} from "../artifacts/repository";
+import {
+  ASSET_TYPES,
+  ArtifactError,
+  MAX_ASSETS,
+  array,
+  date,
+  hashId,
+  id,
+  record,
+  text,
+  type StoredAsset,
+} from "../artifacts/schema";
+import {
+  preserveFileDraft,
+  readFileVersions,
+  writeProtectedFile,
+} from "../file-safety";
+import {
+  newCollabDocument,
+  parseCollabAsset,
+  parseCollabDocument,
+  type CollabCheckpoint,
+  type CollabDocument,
+} from "./collab-model";
+import { referencedAssets } from "./images/model";
+import { MAX_REVIEW_JSON_BYTES, reviewRevision } from "./review-model";
+
+const DOCUMENT_FILE = "markdown-collaboration.json";
+const MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024;
+const MAX_JOURNAL_BYTES = MAX_REVIEW_JSON_BYTES * 3;
+
+export async function readCollabContent(item: Zotero.Item) {
+  const { path } = await attachmentLocation(item);
+  if (Zotero.File.pathToFile(path).isSymlink())
+    throw new ArtifactError(
+      "INCOMPLETE_PACKAGE",
+      "Markdown collaboration cannot use a symbolic link",
+    );
+  return (await IOUtils.readUTF8(path)).replace(/\r\n?/g, "\n");
+}
+
+async function checkDirectory(path: string) {
+  if (
+    (await IOUtils.exists(path)) &&
+    (Zotero.File.pathToFile(path).isSymlink() ||
+      (await IOUtils.stat(path)).type !== "directory")
+  )
+    throw new ArtifactError(
+      "INCOMPLETE_PACKAGE",
+      "Markdown collaboration directory is invalid",
+    );
+}
+
+async function reviewDirectory(item: Zotero.Item) {
+  const { directory } = await attachmentLocation(item);
+  const review = PathUtils.join(directory, "review");
+  await checkDirectory(review);
+  return review;
+}
+
+function localDirectory(item: Zotero.Item) {
+  return PathUtils.join(
+    pluginDataDirectory(),
+    "markdown-collaboration",
+    String(item.libraryID),
+    id(item.key, "attachment key"),
+  );
+}
+
+function documentIdentity(item: Zotero.Item) {
+  return { libraryID: item.libraryID, key: `${item.key}-collaboration` };
+}
+
+export async function readCollabDocument(item: Zotero.Item) {
+  const directory = await reviewDirectory(item);
+  const file = await tryReadJSON(
+    PathUtils.join(directory, DOCUMENT_FILE),
+    MAX_REVIEW_JSON_BYTES,
+  );
+  return {
+    data: file ? parseCollabDocument(file.value) : newCollabDocument("human"),
+    source: file?.source,
+  };
+}
+
+export async function initializeAutoDraft(staging: string) {
+  const directory = PathUtils.join(staging, "review");
+  await makeDirectory(directory);
+  await writeJSON(
+    PathUtils.join(directory, DOCUMENT_FILE),
+    newCollabDocument("auto"),
+    MAX_REVIEW_JSON_BYTES,
+  );
+}
+
+export async function writeCollabDocument(
+  item: Zotero.Item,
+  expected: string | undefined,
+  data: CollabDocument,
+  assertCurrent?: () => Promise<void>,
+) {
+  const content = serialized(parseCollabDocument(data), MAX_REVIEW_JSON_BYTES);
+  const directory = await reviewDirectory(item);
+  const path = PathUtils.join(directory, DOCUMENT_FILE);
+  await makeDirectory(directory);
+  const current = await tryReadJSON(path, MAX_REVIEW_JSON_BYTES);
+  if (current?.source === content) return;
+  if (current?.source !== expected)
+    throw new ArtifactError(
+      "WRITE_CONFLICT",
+      "Markdown collaboration data changed concurrently",
+      true,
+    );
+  const identity = documentIdentity(item);
+  await preserveFileDraft(identity, content);
+  await markAttachmentForUpload(item, { packageChanged: true });
+  if (expected === undefined) {
+    await writeExclusive(
+      path,
+      new TextEncoder().encode(content),
+      assertCurrent,
+    );
+  } else {
+    await writeProtectedFile(
+      path,
+      content,
+      { content: expected },
+      identity,
+      () => writeJSON(path, data, MAX_REVIEW_JSON_BYTES),
+      undefined,
+      assertCurrent,
+    );
+  }
+}
+
+export async function readCheckpoint(
+  item: Zotero.Item,
+): Promise<CollabCheckpoint | null> {
+  const file = await tryReadJSON(
+    PathUtils.join(localDirectory(item), "checkpoint.json"),
+    MAX_CHECKPOINT_BYTES,
+  );
+  if (!file) return null;
+  const value = record(
+    file.value,
+    ["revision", "at", "content"],
+    "human checkpoint",
+  );
+  const content = text(
+    value.content,
+    "checkpoint content",
+    MAX_CHECKPOINT_BYTES,
+    true,
+  );
+  const revision = hashId(value.revision, "checkpoint revision");
+  if ((await reviewRevision(content)) !== revision)
+    throw new ArtifactError(
+      "INCOMPLETE_PACKAGE",
+      "Markdown checkpoint bytes do not match the pinned revision",
+    );
+  return { revision, at: date(value.at, "checkpoint timestamp"), content };
+}
+
+export async function pinCheckpoint(
+  item: Zotero.Item,
+  checkpoint: CollabCheckpoint,
+) {
+  if ((await readCheckpoint(item))?.revision === checkpoint.revision) return;
+  const directory = localDirectory(item);
+  await makeDirectory(directory);
+  await writeJSON(
+    PathUtils.join(directory, "checkpoint.json"),
+    checkpoint,
+    MAX_CHECKPOINT_BYTES,
+  );
+}
+
+export function assetName(descriptor: StoredAsset) {
+  return `${descriptor.hash}.${ASSET_TYPES[descriptor.mimeType].extension}`;
+}
+
+async function checkImage(path: string, descriptor: StoredAsset) {
+  const bytes = await readBounded(path, descriptor.size);
+  if (
+    bytes.length !== descriptor.size ||
+    (await digest(bytes)) !== descriptor.hash
+  )
+    throw new ArtifactError(
+      "INCOMPLETE_PACKAGE",
+      "Markdown suggestion image bytes do not match their recorded hash",
+    );
+  return bytes;
+}
+
+async function writeImage(path: string, { descriptor, bytes }: PreparedAsset) {
+  if (!(await IOUtils.exists(path))) await writeExclusive(path, bytes);
+  await checkImage(path, descriptor);
+}
+
+export async function stageImages(item: Zotero.Item, images: PreparedAsset[]) {
+  if (!images.length) return;
+  const directory = await reviewDirectory(item);
+  await makeDirectory(directory);
+  for (const image of images) {
+    await writeImage(
+      PathUtils.join(directory, assetName(image.descriptor)),
+      image,
+    );
+  }
+}
+
+export async function absentPromotionAssets(
+  item: Zotero.Item,
+  images: StoredAsset[],
+) {
+  if (!images.length) return [];
+  const review = await reviewDirectory(item);
+  const assets = PathUtils.join(PathUtils.parent(review)!, "assets");
+  await checkDirectory(assets);
+  const missing: StoredAsset[] = [];
+  for (const image of images) {
+    const path = PathUtils.join(assets, assetName(image));
+    if (!(await IOUtils.exists(path))) missing.push(image);
+  }
+  return missing;
+}
+
+export async function promoteImages(item: Zotero.Item, images: StoredAsset[]) {
+  if (!images.length) return;
+  const review = await reviewDirectory(item);
+  const assets = PathUtils.join(PathUtils.parent(review)!, "assets");
+  await checkDirectory(assets);
+  await makeDirectory(assets);
+  for (const descriptor of images) {
+    const name = assetName(descriptor);
+    const destination = PathUtils.join(assets, name);
+    if (await IOUtils.exists(destination)) {
+      await checkImage(destination, descriptor);
+      continue;
+    }
+    const bytes = await checkImage(PathUtils.join(review, name), descriptor);
+    await writeImage(destination, { descriptor, bytes });
+  }
+}
+
+/** Keep an image staged only while a pending candidate uses it. */
+export async function removeUnusedStaging(
+  item: Zotero.Item,
+  images: StoredAsset[],
+  data: CollabDocument,
+) {
+  if (!images.length) return;
+  const live = new Set(
+    data.suggestions.flatMap((suggestion) =>
+      suggestion.candidates.flatMap((candidate) =>
+        candidate.status === "pending" ? candidate.assets.map(assetName) : [],
+      ),
+    ),
+  );
+  const directory = await reviewDirectory(item);
+  const paths = [...new Set(images.map(assetName))]
+    .filter((name) => !live.has(name))
+    .map((name) => PathUtils.join(directory, name));
+  await removeOwnedPaths(paths);
+}
+
+interface CollabJournal {
+  before: string;
+  after: string;
+  expected?: string;
+  data: CollabDocument;
+  at: string;
+  uncommitted: StoredAsset[];
+  assets: StoredAsset[];
+  cleanup: StoredAsset[];
+}
+
+function journalPath(item: Zotero.Item) {
+  return PathUtils.join(localDirectory(item), "transaction.json");
+}
+
+export async function hasPendingCollabCommit(item: Zotero.Item) {
+  return IOUtils.exists(journalPath(item));
+}
+
+export async function persistCollabJournal(
+  item: Zotero.Item,
+  journal: CollabJournal,
+) {
+  serialized(parseCollabDocument(journal.data), MAX_REVIEW_JSON_BYTES);
+  await makeDirectory(localDirectory(item));
+  await writeJSON(journalPath(item), journal, MAX_JOURNAL_BYTES);
+}
+
+export async function finishCollabCommit(
+  item: Zotero.Item,
+  journal: CollabJournal,
+) {
+  await promoteImages(item, journal.assets);
+  await writeCollabDocument(item, journal.expected, journal.data);
+  await removeUnusedStaging(item, journal.cleanup, journal.data);
+  await removeOwnedPaths([journalPath(item)]);
+}
+
+/**
+ * Body and sidecars have separate atomic renames. A local write-ahead record
+ * distinguishes an interrupted body commit from a failed write. Later normal
+ * saves preserve the committed body in file history for crash recovery.
+ */
+export async function recoverCollabCommit(item: Zotero.Item) {
+  const file = await tryReadJSON(journalPath(item), MAX_JOURNAL_BYTES);
+  if (!file) return;
+  const input = record(
+    file.value,
+    [
+      "before",
+      "after",
+      "expected",
+      "data",
+      "at",
+      "uncommitted",
+      "assets",
+      "cleanup",
+    ],
+    "collaboration transaction",
+  );
+  const journal: CollabJournal = {
+    before: hashId(input.before, "transaction original revision"),
+    after: hashId(input.after, "transaction committed revision"),
+    expected:
+      input.expected === undefined
+        ? undefined
+        : text(
+            input.expected,
+            "transaction expected metadata",
+            MAX_REVIEW_JSON_BYTES,
+          ),
+    data: parseCollabDocument(input.data),
+    at: date(input.at, "transaction timestamp"),
+    uncommitted: array(
+      input.uncommitted,
+      "transaction new images",
+      MAX_ASSETS,
+    ).map(parseCollabAsset),
+    assets: array(input.assets, "transaction images", MAX_ASSETS).map(
+      parseCollabAsset,
+    ),
+    cleanup: array(
+      input.cleanup,
+      "transaction staging cleanup",
+      MAX_ASSETS * 10,
+    ).map(parseCollabAsset),
+  };
+  const doc = await readCollabContent(item);
+  const current = await reviewRevision(doc);
+  if (current === journal.after) {
+    await finishCollabCommit(item, journal);
+    return;
+  }
+  for (const version of await readFileVersions(item)) {
+    if (
+      version.kind === "saved" &&
+      Date.parse(version.created) >= Date.parse(journal.at) &&
+      (await reviewRevision(version.content)) === journal.after
+    ) {
+      await finishCollabCommit(item, journal);
+      return;
+    }
+  }
+  if (journal.uncommitted.length) {
+    const referenced = new Set(referencedAssets(doc));
+    const assets = PathUtils.join(
+      PathUtils.parent(await reviewDirectory(item))!,
+      "assets",
+    );
+    await checkDirectory(assets);
+    for (const image of journal.uncommitted) {
+      const name = assetName(image);
+      if (referenced.has("assets/" + name) || referenced.has(name)) continue;
+      const path = PathUtils.join(assets, name);
+      if (!(await IOUtils.exists(path))) continue;
+      // Never remove a path another writer replaced with different bytes.
+      const bytes = await readBounded(path, image.size);
+      if (bytes.length === image.size && (await digest(bytes)) === image.hash)
+        await IOUtils.remove(path, { ignoreAbsent: true });
+    }
+  }
+  const { data } = await readCollabDocument(item);
+  await removeUnusedStaging(item, journal.cleanup, data);
+  await removeOwnedPaths([journalPath(item)]);
+}

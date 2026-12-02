@@ -461,6 +461,16 @@ ${sidebarResizeCSS()}
   margin: 8px 0 4px;
   font: inherit;
 }
+.zotero-markdown-btn.zmd-collab-mode { flex: 0 0 auto; width: auto; white-space: nowrap; padding-inline: 6px; }
+.zmd-collab-suggestions:empty { display: none; }
+.zmd-collab-card { display: grid; gap: 6px; margin-block: 8px; }
+.zmd-collab-card > section { border-block-start: 1px solid color-mix(in srgb, CanvasText 15%, transparent); padding-block-start: 6px; }
+.zmd-collab-byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 0.9em; }
+.zmd-suggestion-diff { white-space: pre-wrap; overflow-wrap: anywhere; }
+.zmd-suggestion-diff del { background: color-mix(in srgb, #d54242 20%, transparent); }
+.zmd-suggestion-diff ins { background: color-mix(in srgb, #38945a 22%, transparent); }
+.zmd-suggestion-warning { color: light-dark(#9f1414, #ff9e9e); }
+.zmd-paper-reference-missing { color: var(--fill-critical, #b22d37); }
 .zmd-review-secondary { display: grid; gap: 6px; }
 .zmd-review-secondary details > div > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin-block: 6px; }
 .zmd-review-session { display: grid; gap: 5px; padding-block: 8px; }

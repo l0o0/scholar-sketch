@@ -33,6 +33,9 @@ export async function persistMarkdownContent(
     /** Known file path (skips `getFilePathAsync`). */
     path?: string;
     revision?: FileRevision;
+    beforeReplace?: () => Promise<void>;
+    validateReplacement?: () => void;
+    onReplaced?: () => void;
     /** Remove embedded image assets that are no longer referenced. */
     cleanupImages?: boolean;
     /** Recheck live editors after waits and before each image deletion. */
@@ -63,7 +66,8 @@ export async function persistMarkdownContent(
   }
 }
 
-async function persistMarkdownContentNow(
+/** The caller already holds the attachment write gate. */
+export async function persistMarkdownContentNow(
   item: Zotero.Item,
   value: string,
   opts: NonNullable<Parameters<typeof persistMarkdownContent>[2]>,
@@ -92,22 +96,32 @@ async function persistMarkdownContentNow(
     }
   }
   if (opts.revision) {
-    await writeProtectedFile(path, value, opts.revision, item, (content) => {
-      // History I/O and queued writes may have allowed another editor to change.
-      checkCleanup();
-      return IOUtils.writeUTF8(path, content, {
-        // Zotero's ZIP writer skips dotfiles. A failed atomic write must not
-        // leave a second visible document inside the synced attachment.
-        tmpPath: PathUtils.join(
-          PathUtils.parent(path)!,
-          `.${path.split(/[\\/]/).pop()}.scholar-sketch.tmp`,
-        ),
-        flush: true,
-      });
-    });
+    await writeProtectedFile(
+      path,
+      value,
+      opts.revision,
+      item,
+      (content) => {
+        opts.validateReplacement?.();
+        // History I/O and queued writes may have allowed another editor to change.
+        checkCleanup();
+        return IOUtils.writeUTF8(path, content, {
+          // Zotero's ZIP writer skips dotfiles. A failed atomic write must not
+          // leave a second visible document inside the synced attachment.
+          tmpPath: PathUtils.join(
+            PathUtils.parent(path)!,
+            `.${path.split(/[\\/]/).pop()}.scholar-sketch.tmp`,
+          ),
+          flush: true,
+        });
+      },
+      undefined,
+      opts.beforeReplace,
+    );
   } else {
     await Zotero.File.putContentsAsync(path, value);
   }
+  opts.onReplaced?.();
 
   if (opts.syncFile) {
     // Mark before cleanup so even a partially failed removal is uploaded.
