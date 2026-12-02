@@ -377,6 +377,7 @@ async function writeRevision(
   directory: string,
   revision: SlidesRevision,
   prepared: PreparedAsset[],
+  created?: string[],
 ) {
   const revisions = PathUtils.join(directory, "revisions");
   await makeDirectory(revisions);
@@ -414,6 +415,7 @@ async function writeRevision(
             "Slides stored images exceed the attachment limit",
           );
         await writeExclusive(path, bytes);
+        created?.push(path);
       }
       await readAsset(directory, descriptor);
     }
@@ -422,6 +424,7 @@ async function writeRevision(
     await readRevision(directory, revision.revision);
   } else {
     await writeExclusive(path, new TextEncoder().encode(serialized(revision)));
+    created?.push(path);
   }
 }
 
@@ -595,14 +598,17 @@ async function updateSlides(
           current.revision,
           feedbackIds,
         );
-        const pendingMain = await IOUtils.createUniqueFile(
+        const staging = await IOUtils.createUniqueDirectory(
           directory,
-          ".slides-main",
+          ".slides-update",
         );
+        const pendingMain = PathUtils.join(staging, SLIDES_FILENAME);
+        const revisions = PathUtils.join(directory, "revisions");
+        const created: string[] = [];
+        let originalRevisions: Set<string> | undefined;
         try {
           const content = serialized(mainContent(revision));
           await IOUtils.writeUTF8(pendingMain, content, { flush: true });
-          await writeRevision(directory, revision, resources.prepared);
           await markAttachmentForUpload(item, { packageChanged: true });
           await writeProtectedFile(
             path,
@@ -611,9 +617,8 @@ async function updateSlides(
             item,
             () => {
               assertEditable();
-              // If an on-demand download replaced this directory after the
-              // checks, this uniquely staged file is also gone. The move
-              // then fails without publishing a dangling main revision.
+              // Zotero can replace the whole attachment while we prepare it.
+              // The private staged main then disappears and cannot be moved.
               return IOUtils.move(pendingMain, path, { noOverwrite: false });
             },
             undefined,
@@ -621,23 +626,62 @@ async function updateSlides(
               assertEditable();
               if (!(await IOUtils.exists(pendingMain)))
                 throw conflict(expected);
-              await readRevision(directory, revision.revision);
               await assertPublishedSlideFeedback(item, feedbackIds);
+              originalRevisions = new Set(await IOUtils.getChildren(revisions));
+              assertEditable();
+              await writeRevision(
+                directory,
+                revision,
+                resources.prepared,
+                created,
+              );
+              await readRevision(directory, revision.revision);
               for (const asset of revision.assets)
                 await readAsset(directory, asset);
             },
           );
         } catch (error) {
-          if ((error as { code?: string })?.code === "WRITE_CONFLICT") {
-            const latest = await readCurrent(item).catch(() => undefined);
-            if (latest) throw conflict(latest.current.revision);
+          const latest = await readCurrent(item).catch(() => undefined);
+          // Remove our files only in the surviving package, with the untouched
+          // base main and without independent revision changes that could have
+          // adopted the new immutable resources.
+          const baseline = originalRevisions;
+          if (created.length && baseline && latest?.source === source) {
+            try {
+              if (await IOUtils.exists(pendingMain)) {
+                const independent = (
+                  await IOUtils.getChildren(revisions)
+                ).filter((file) => !created.includes(file));
+                if (
+                  independent.length === baseline.size &&
+                  independent.every((file) => baseline.has(file)) &&
+                  (await IOUtils.readUTF8(path)) === source
+                ) {
+                  for (const file of created.reverse()) {
+                    if (await IOUtils.exists(file)) {
+                      // A replaced package lacks this unique destination, so
+                      // rollback cannot move bytes from the downloaded folder.
+                      await IOUtils.move(
+                        file,
+                        PathUtils.join(staging, PathUtils.filename(file)),
+                        { noOverwrite: true },
+                      );
+                    }
+                  }
+                }
+              }
+            } catch (cleanupError) {
+              ztoolkit.log(
+                "Could not identify unpublished Slides files for cleanup",
+                cleanupError,
+              );
+            }
           }
+          if (latest && (error as { code?: string })?.code === "WRITE_CONFLICT")
+            throw conflict(latest.current.revision);
           throw error;
         } finally {
-          // A replacement package can reference immutable records or assets
-          // just written here even when its main document is still the base.
-          // Only the private, uniquely named pending main is safe to remove.
-          await removeOwnedPaths([pendingMain]);
+          await removeOwnedPaths([staging], true);
         }
         const title = item.getField("title");
         if (title !== revision.deck.title) {

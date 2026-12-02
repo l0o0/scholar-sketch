@@ -310,20 +310,23 @@ test("lost permission preserves the base main and immutable resources in the dow
   const item = f.item(first.itemID);
   const main = await item.getFilePathAsync();
   const directory = path.dirname(main);
-  let downloadedRevision = "";
   const before = await fs.readFile(main, "utf8");
+  const remote = await slidesService.update(first.itemID, {
+    expectedRevision: first.revision,
+    deck: withImage(),
+    assets: [figure()],
+    source: sampleSource,
+  });
+  const downloaded = path.join(f.root, "downloaded-history");
+  await fs.cp(directory, downloaded, { recursive: true });
+  await fs.writeFile(path.join(downloaded, path.basename(main)), before);
+  await fs.writeFile(main, before);
+  await fs.unlink(path.join(directory, "revisions", remote.revision + ".json"));
+  await fs.rm(path.join(directory, "assets"), { recursive: true });
+  item.attachmentSyncState = 2;
   t.mock.method(item, "saveTx", async () => {
-    const displaced = path.join(f.root, "displaced-with-snapshot");
-    await fs.rename(directory, displaced);
-    await fs.mkdir(directory);
-    for (const name of ["revisions", "assets", path.basename(main)])
-      await fs.cp(path.join(displaced, name), path.join(directory, name), {
-        recursive: true,
-      });
-    const files = await fs.readdir(path.join(directory, "revisions"));
-    downloadedRevision = files
-      .map((name) => path.basename(name, ".json"))
-      .find((id) => id !== first.revision)!;
+    await fs.rename(directory, path.join(f.root, "displaced-without-snapshot"));
+    await fs.cp(downloaded, directory, { recursive: true });
     f.library.filesEditable = false;
   });
   await assert.rejects(
@@ -337,14 +340,13 @@ test("lost permission preserves the base main and immutable resources in the dow
   );
   assert.equal(await fs.readFile(main, "utf8"), before);
   assert.equal((await slidesService.read(first.ref)).revision, first.revision);
-  assert.ok(downloadedRevision);
-  const historical = await slidesService.read(first.ref, downloadedRevision);
+  const historical = await slidesService.read(first.ref, remote.revision);
   assert.equal(
     (
       await slidesService.getAsset(
         first.ref,
         imagePath(historical.deck),
-        downloadedRevision,
+        remote.revision,
       )
     ).base64,
     png,
@@ -361,13 +363,15 @@ test("publication verifies the prepared revision even when the staged main and a
   const main = await item.getFilePathAsync();
   const revisions = path.join(path.dirname(main), "revisions");
   const before = await fs.readFile(main, "utf8");
-  t.mock.method(item, "saveTx", async () => {
-    const prepared = (await fs.readdir(revisions)).find(
-      (name) => name !== first.revision + ".json",
-    );
-    assert.ok(prepared);
-    await fs.unlink(path.join(revisions, prepared));
-  });
+  const move = IOUtils.move;
+  t.mock.method(
+    IOUtils,
+    "move",
+    async (from: string, to: string, options?: { noOverwrite?: boolean }) => {
+      await move(from, to, options);
+      if (path.dirname(to) === revisions) await fs.unlink(to);
+    },
+  );
   await assert.rejects(
     slidesService.update(first.itemID, {
       expectedRevision: first.revision,
@@ -382,4 +386,86 @@ test("publication verifies the prepared revision even when the staged main and a
     (await slidesService.getAsset(first.ref, imagePath(first.deck))).base64,
     png,
   );
+});
+
+test("permission loss during upload reservation leaves the original package byte-for-byte unchanged", async (t) => {
+  const f = await setupSlides(t);
+  const first = await slidesService.create({ deck: sampleDeck, libraryID: 5 });
+  const item = f.item(first.itemID);
+  const directory = path.dirname(await item.getFilePathAsync());
+  async function files() {
+    const entries = await fs.readdir(directory, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    return Promise.all(
+      entries
+        .filter((entry) => entry.isFile())
+        .map(async ({ name, parentPath }) => {
+          const absolute = path.join(parentPath, name);
+          return [
+            path.relative(directory, absolute),
+            await fs.readFile(absolute),
+          ] as const;
+        }),
+    );
+  }
+  const before = await files();
+  t.mock.method(item, "saveTx", async () => {
+    f.group.filesEditable = false;
+  });
+  await assert.rejects(
+    slidesService.update(first.itemID, {
+      expectedRevision: first.revision,
+      deck: { ...withImage(), title: "Unpublished methods" },
+      assets: [figure()],
+      source: sampleSource,
+    }),
+    { code: "READ_ONLY" },
+  );
+  assert.deepEqual(await files(), before);
+  assert.equal(
+    (await slidesService.read(first.ref)).deck.title,
+    sampleDeck.title,
+  );
+});
+
+test("permission loss after the prepared files reach the original package rolls them back", async (t) => {
+  const f = await setupSlides(t);
+  const first = await slidesService.create({ deck: sampleDeck, libraryID: 5 });
+  const directory = path.dirname(await f.item(first.itemID).getFilePathAsync());
+  const before = (await fs.readdir(directory, { recursive: true })).sort();
+  const move = IOUtils.move;
+  let attempted = "";
+  t.mock.method(
+    IOUtils,
+    "move",
+    async (from: string, to: string, options?: { noOverwrite?: boolean }) => {
+      await move(from, to, options);
+      if (path.dirname(to) === path.join(directory, "revisions")) {
+        attempted = path.basename(to, ".json");
+        f.group.filesEditable = false;
+      }
+    },
+  );
+  await assert.rejects(
+    slidesService.update(first.itemID, {
+      expectedRevision: first.revision,
+      deck: { ...withImage(), title: "Rejected update after preparation" },
+      assets: [figure()],
+      source: sampleSource,
+    }),
+    { code: "READ_ONLY" },
+  );
+  assert.ok(attempted);
+  assert.deepEqual(
+    (await fs.readdir(directory, { recursive: true }))
+      .filter((entry) => entry !== "assets")
+      .sort(),
+    before,
+  );
+  await assert.rejects(slidesService.read(first.ref, attempted), {
+    code: "REVISION_NOT_FOUND",
+  });
+  assert.equal((await slidesService.read(first.ref)).revision, first.revision);
 });

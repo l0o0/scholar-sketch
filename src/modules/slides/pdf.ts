@@ -7,7 +7,7 @@ import type { SlidesSnapshot } from "./service";
 import { slideLayout } from "./styles";
 
 const printStyle = `
-@page { margin: 0; }
+@page { size: 1280px 720px; margin: 0; }
 :root { color-scheme: light; }
 html, body { margin: 0; padding: 0; }
 .zmd-slides-page {
@@ -52,11 +52,11 @@ function settings(title: string, destination: string) {
   result.printBGColors = true;
   result.printBGImages = true;
   result.paperSizeUnit = flags.kPaperSizeInches!;
-  // Supply one paper size via Gecko. CSS page sizing would override it in
-  // Gecko while macOS independently applies the print orientation.
+  // Let the CSS page set the landscape size. The native base paper uses
+  // portrait orientation so Cocoa does not rotate that landscape canvas.
   result.paperWidth = 7.5;
   result.paperHeight = 1280 / 96;
-  result.orientation = flags.kLandscapeOrientation!;
+  result.orientation = flags.kPortraitOrientation!;
   result.marginTop =
     result.marginRight =
     result.marginBottom =
@@ -65,7 +65,7 @@ function settings(title: string, destination: string) {
   result.headerStrLeft = result.headerStrCenter = result.headerStrRight = "";
   result.footerStrLeft = result.footerStrCenter = result.footerStrRight = "";
   result.honorPageRuleMargins = true;
-  result.usePageRuleSizeAsPaperSize = false;
+  result.usePageRuleSizeAsPaperSize = true;
   result.ignoreUnwriteableMargins = true;
   result.scaling = 1;
   result.unwriteableMarginTop =
