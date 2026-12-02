@@ -116,6 +116,8 @@ async function openFixture(t: TestContext) {
   const write = (target: string, bytes: Uint8Array) => {
     fileMap.set(target, { bytes, lastModified: Date.now() });
   };
+  const exists = (target: string) =>
+    fileMap.has(target) || directories.has(target);
   let temporarySequence = 0;
   const io = {
     createUniqueFile: async (parent: string, prefix: string) => {
@@ -123,8 +125,12 @@ async function openFixture(t: TestContext) {
       write(target, new Uint8Array());
       return target;
     },
-    exists: async (target: string) =>
-      fileMap.has(target) || directories.has(target),
+    createUniqueDirectory: async (parent: string, prefix: string) => {
+      const target = path.join(parent, `${prefix}-${++temporarySequence}`);
+      directories.add(target);
+      return target;
+    },
+    exists: async (target: string) => exists(target),
     stat: async (target: string) => {
       if (directories.has(target)) return { type: "directory" };
       const { bytes, lastModified } = read(target);
@@ -159,6 +165,7 @@ async function openFixture(t: TestContext) {
     getChildren: async (target: string) =>
       [...fileMap.keys()].filter((file) => path.dirname(file) === target),
     remove: async (target: string) => {
+      directories.delete(target);
       fileMap.delete(target);
     },
   };
@@ -244,7 +251,10 @@ async function openFixture(t: TestContext) {
       },
       File: {
         getContentsAsync: io.readUTF8,
-        pathToFile: () => ({ isSymlink: () => false }),
+        pathToFile: (target: string) => ({
+          isSymlink: () => false,
+          exists: () => exists(target),
+        }),
       },
       Attachments: {
         LINK_MODE_IMPORTED_FILE: 0,
