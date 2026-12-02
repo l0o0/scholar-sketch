@@ -66,6 +66,7 @@ whiteboard-artifact-question-too-long = Keep the question under 2,000 characters
 whiteboard-artifact-placement-failed = Could not place cards. Check the selected attachments and available space, then retry.
 whiteboard-artifact-import-placed-failed = The artifact was saved. Use Add artifact to retry placement.
 whiteboard-artifact-open-failed = Could not open this artifact. Check whether the attachment is available.
+whiteboard-artifact-paste-failed = Could not copy the cards. Check whether their fixed revisions and files are still available.
 whiteboard-artifact-pin-failed = Could not pin this revision. Check whether the artifact and revision are still available.
 whiteboard-artifact-save-pending = The card is in the canvas. Use Save to retry writing it to disk.
 whiteboard-artifact-scope = A shared canvas can only use artifacts from its own group library.

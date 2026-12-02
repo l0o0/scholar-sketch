@@ -15,6 +15,7 @@ import {
   whiteboardRegistry,
   type WhiteboardSession,
 } from "../src/modules/whiteboard/session-registry.ts";
+import { canvasApi } from "../src/modules/whiteboard/api.ts";
 import { artifactApi } from "../src/modules/artifacts/api.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
 import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
@@ -1036,6 +1037,138 @@ test("a whiteboard Undo after the last pin scan restores a revision that remains
     (await artifactApi.getRevision(first.ref, first.currentRevision))
       .revisionId,
     first.currentRevision,
+  );
+});
+
+test("whole Canvas create and update wait for cleanup before publishing new fixed revisions", async (t) => {
+  const f = await setup(t);
+  const first = await artifactApi.create(report());
+  await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("Current"),
+    source,
+  });
+  const empty: CanvasDocument = { version: 2, nodes: [], connections: [] };
+  const pinned = (key: string) => {
+    const placement = applyCanvasArtifactPlacement(empty, {
+      nodeIds: ["pinned"],
+      items: [
+        {
+          ref: { ...first.ref, key },
+          snapshot: {
+            revisionId: first.currentRevision,
+            title: "Pinned version",
+            preview: "",
+            sourceCount: 0,
+            unresolvedCount: 0,
+          },
+          pinned: true,
+        },
+      ],
+    });
+    return serializeCanvasDocument({ ...empty, nodes: placement.nodes! });
+  };
+  const saved = serializeCanvasDocument(empty);
+
+  let sequence = 100;
+  const makeCanvas = async (filename: string, content: string) => {
+    const Item = Zotero.Item as unknown as new (
+      type: string,
+    ) => NonNullable<ReturnType<typeof f.items.get>>;
+    const item = new Item("attachment");
+    item.id = ++sequence;
+    item.key = String(item.id).padStart(8, "Z");
+    item.attachmentFilename = filename;
+    item.attachmentContentType = "application/json";
+    item.titleLoaded = true;
+    f.items.set(item.id, item);
+    await fs.mkdir(f.directory(item));
+    await fs.writeFile(path.join(f.directory(item), filename), content);
+    return item as unknown as Zotero.Item;
+  };
+  const board = await makeCanvas("existing.canvas", saved);
+  Object.assign(Zotero, {
+    getActiveZoteroPane: () => undefined,
+    getTempDirectory: () => ({ path: f.root }),
+  });
+  Object.assign(Zotero.File, {
+    getValidFileName: (name: string) => name,
+    putContentsAsync: (file: string, content: string) =>
+      fs.writeFile(file, content),
+  });
+  Object.assign(Zotero.Attachments, {
+    importFromFile: async ({ file, title }: { file: string; title: string }) =>
+      makeCanvas(title, await fs.readFile(file, "utf8")),
+  });
+
+  const request = { revisionIds: [first.currentRevision] };
+  const plan = await artifactService.planReclaim(first.ref, request);
+  const manifest = path.join(
+    f.directory(f.items.get(first.itemID)!),
+    "artifact.json",
+  );
+  const move = IOUtils.move;
+  let signalManifestMove!: () => void;
+  const moving = new Promise<void>((resolve) => {
+    signalManifestMove = resolve;
+  });
+  let releaseMove!: () => void;
+  const moveReleased = new Promise<void>((resolve) => {
+    releaseMove = resolve;
+  });
+  t.mock.method(IOUtils, "move", async (from: string, to: string, options) => {
+    if (to === manifest && from.includes(".artifact-reclaim-main")) {
+      signalManifestMove();
+      await moveReleased;
+    }
+    return await move(from, to, options);
+  });
+
+  const cleanup = artifactService.commitReclaim(first.ref, {
+    ...request,
+    planId: plan.planId,
+  });
+  await Promise.race([moving, cleanup]);
+  const proposed = pinned(first.ref.key);
+  const outcomes = Promise.allSettled([
+    canvasApi.create({ canvas: proposed, filename: "new.canvas" }),
+    canvasApi.update(board.id, proposed, { expectedRevision: saved }),
+  ]);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  releaseMove();
+  assert.deepEqual((await cleanup).reclaimedRevisionIds, request.revisionIds);
+  for (const result of await outcomes) {
+    assert.equal(result.status, "rejected");
+    if (result.status === "rejected") {
+      assert.equal(result.reason.code, "ARTIFACT_UNAVAILABLE");
+      assert.match(result.reason.message, /Restore the reclaimed revision/);
+    }
+  }
+  assert.equal((await canvasApi.read(board.id)).revision, saved);
+  assert.equal((await canvasApi.list()).length, 1);
+
+  const offline = await canvasApi.create({ canvas: pinned("OFFLINE1") });
+  assert.match((await canvasApi.read(offline.itemID)).revision, /OFFLINE1/);
+  // A previously saved, disconnected fixed card can still be edited in place.
+  const boardPath = await board.getFilePathAsync();
+  assert.ok(boardPath);
+  await fs.writeFile(boardPath, proposed);
+  const changed = JSON.parse(proposed);
+  changed.nodes[0].x += 120;
+  await canvasApi.update(board.id, changed, { expectedRevision: proposed });
+  assert.equal(
+    (await canvasApi.read(board.id)).canvas.nodes[0].x,
+    changed.nodes[0].x,
+  );
+
+  await artifactService.restoreReclaimed(first.ref, first.currentRevision);
+  const retried = await canvasApi.create({
+    canvas: proposed,
+    filename: "new.canvas",
+  });
+  assert.match(
+    (await canvasApi.read(retried.itemID)).revision,
+    new RegExp(first.currentRevision),
   );
 });
 

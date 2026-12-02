@@ -68,6 +68,7 @@ whiteboard-artifact-question-too-long = Длина вопроса не долж�
 whiteboard-artifact-placement-failed = Не удалось разместить карточки. Проверьте выбранные вложения и свободное место и повторите попытку.
 whiteboard-artifact-import-placed-failed = Материал сохранён. Выберите «Добавить материал», чтобы повторить размещение.
 whiteboard-artifact-open-failed = Не удалось открыть материал. Проверьте доступность вложения.
+whiteboard-artifact-paste-failed = Не удалось скопировать карточки. Проверьте доступность закреплённых версий и файлов.
 whiteboard-artifact-pin-failed = Не удалось закрепить эту редакцию. Проверьте, доступны ли ещё материал и редакция.
 whiteboard-artifact-save-pending = Карточка уже на доске. Нажмите «Сохранить», чтобы повторить запись.
 whiteboard-artifact-scope = На общей доске можно использовать материалы только из той же групповой библиотеки.

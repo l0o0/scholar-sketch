@@ -610,6 +610,9 @@ export interface WhiteboardAppProps {
   onOpenSettings?: () => void;
   onDeletedCanvasAssets?: (paths: string[]) => void;
   onCopyAssets?: (token: string, paths: string[]) => void;
+  onPastePins?: (
+    request: import("../model/protocol").CanvasPinnedPaste,
+  ) => Promise<boolean>;
   onPasteAssets?: (token: string, paths: string[]) => Promise<boolean>;
   onSaveNoteTemplate?: (template: NoteTemplate) => void;
   onDeleteNoteTemplate?: (templateId: string) => void;
@@ -3488,6 +3491,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const cancelEdgeEdit = useCallback(() => setEditingEdge(null), []);
 
+  const pendingPinnedPastes = useRef(
+    new Map<string, { document: CanvasDocument; center: boolean }>(),
+  );
   const pasteSelection = useCallback(
     (document: CanvasDocument, center = false) => {
       if (!document.nodes.length) return;
@@ -3517,8 +3523,52 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         ...flow.edges,
       ]);
       bump();
+      return flow.nodes.map(({ id }) => id);
     },
     [pushHistory, setNodes, setEdges, bump],
+  );
+
+  const requestPinnedPaste = useCallback(
+    (
+      document: CanvasDocument,
+      center = false,
+      assets?: { token: string; paths: string[] },
+    ) => {
+      const pins = document.nodes.flatMap((node) => {
+        const card = readCanvasArtifact(node);
+        return card?.pinned
+          ? [{ ref: card.ref, revisionId: card.snapshot.revisionId }]
+          : [];
+      });
+      if (!pins.length) return false;
+      const requestId = crypto.randomUUID();
+      const generation = sourceGenerationRef.current;
+      pendingPinnedPastes.current.set(requestId, { document, center });
+      void Promise.resolve(
+        propsRef.current.onPastePins?.({
+          requestId,
+          generation,
+          pins,
+          ...(assets ? { assets } : {}),
+        }),
+      )
+        .catch(() => false)
+        .then((ok) => {
+          pendingPinnedPastes.current.delete(requestId);
+          if (
+            !ok &&
+            mountedRef.current &&
+            editableRef.current &&
+            generation === sourceGenerationRef.current
+          )
+            setFileNotice(
+              labels.artifactPasteFailed ??
+                "Could not copy cards with unavailable fixed revisions.",
+            );
+        });
+      return true;
+    },
+    [labels.artifactPasteFailed],
   );
 
   const copyNode = useCallback(
@@ -3527,9 +3577,10 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         .filter((node) => node.selected)
         .map((node) => node.id);
       const ids = nodeId && !selected.includes(nodeId) ? [nodeId] : selected;
-      pasteSelection(selectedDocument(snapshotNow(), ids));
+      const document = selectedDocument(snapshotNow(), ids);
+      if (!requestPinnedPaste(document)) pasteSelection(document);
     },
-    [nodesRef, snapshotNow, pasteSelection],
+    [nodesRef, snapshotNow, pasteSelection, requestPinnedPaste],
   );
 
   useEffect(() => {
@@ -3578,6 +3629,17 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       if (!selection) return;
       event.preventDefault();
       const paths = canvasAssetReferences(selection.document);
+      if (
+        (!paths.length || selection.assetToken) &&
+        requestPinnedPaste(
+          selection.document,
+          true,
+          paths.length && selection.assetToken
+            ? { token: selection.assetToken, paths }
+            : undefined,
+        )
+      )
+        return;
       if (!paths.length) {
         pasteSelection(selection.document, true);
         return;
@@ -3621,6 +3683,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     nodesRef,
     snapshotNow,
     pasteSelection,
+    requestPinnedPaste,
   ]);
 
   const deleteNode = useCallback(
@@ -4340,7 +4403,20 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     ): CanvasPlacementResult => {
       if (generation !== sourceGenerationRef.current)
         return { status: "failed", code: "CANVAS_CHANGED" };
-      if (!editableRef.current || !artifactWritableRef.current)
+      if (!editableRef.current) return { status: "failed", code: "READ_ONLY" };
+
+      if (input.command === "paste") {
+        const selection = pendingPinnedPastes.current.get(input.pasteId);
+        if (!selection || Date.now() >= input.expiresAt || !mountedRef.current)
+          return { status: "failed", code: "CANVAS_CHANGED" };
+        pendingPinnedPastes.current.delete(input.pasteId);
+        const nodeIds = pasteSelection(selection.document, selection.center);
+        return nodeIds
+          ? { status: "placed", nodeIds }
+          : { status: "failed", code: "SELECTION_CHANGED" };
+      }
+
+      if (!artifactWritableRef.current)
         return { status: "failed", code: "READ_ONLY" };
 
       const document = workingSnapshot();
@@ -4419,7 +4495,15 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       bump();
       return result;
     },
-    [bump, nodesRef, pushHistory, setNodes, updateNode, workingSnapshot],
+    [
+      bump,
+      nodesRef,
+      pasteSelection,
+      pushHistory,
+      setNodes,
+      updateNode,
+      workingSnapshot,
+    ],
   );
 
   useEffect(() => {

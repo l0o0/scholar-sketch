@@ -4,7 +4,12 @@ import {
   requestAttachmentSync,
 } from "../attachment-sync";
 import { createWhiteboardSourceGateway } from "./source-file-open";
-import { canvasAllowsArtifactWrites } from "./api";
+import {
+  assertPinsNotReclaimed,
+  canvasAllowsArtifactRef,
+  canvasAllowsArtifactWrites,
+} from "./api";
+import { withArtifactPinGuards } from "./artifact-revision-pins";
 import {
   bindCanvasArtifactPreviews,
   handleCanvasArtifactAction,
@@ -1200,6 +1205,7 @@ function mountWhiteboardUI(
       artifactOpen: getString("whiteboard-artifact-open"),
       artifactAsk: getString("whiteboard-artifact-ask"),
       artifactPin: getString("whiteboard-artifact-pin"),
+      artifactPasteFailed: getString("whiteboard-artifact-paste-failed"),
       artifactFollow: getString("whiteboard-artifact-follow"),
       artifactNewRevision: getString("whiteboard-artifact-new"),
       artifactSources: getString("whiteboard-artifact-sources"),
@@ -1671,6 +1677,56 @@ function mountWhiteboardUI(
     },
     onCopyAssets(token, paths) {
       rememberCopiedCanvasAssets(session.itemID, token, paths);
+    },
+    async onPastePins({ requestId, generation, pins, assets }) {
+      const editor = session.editor;
+      const current = () =>
+        editor &&
+        session.editor === editor &&
+        whiteboardRegistry.get(session.tabID) === session &&
+        !session.closing &&
+        !session.closePromise &&
+        !session.transitioning;
+      if (!editor || !current()) return false;
+      const item = Zotero.Items.get(session.itemID);
+      if (!item) return false;
+      const targets = pins
+        .filter(({ ref }) => canvasAllowsArtifactRef(item.libraryID, ref))
+        .map(({ ref, revisionId }) => ({
+          ref,
+          revisions: new Set([revisionId]),
+        }));
+      const editable = () => {
+        const library = Zotero.Libraries.get(item.libraryID);
+        return (
+          current() && item.isEditable() && library && library.filesEditable
+        );
+      };
+      return withArtifactPinGuards(
+        targets.map(({ ref }) => ref),
+        async () => {
+          if (!editable()) return false;
+          await assertPinsNotReclaimed(targets);
+          if (
+            assets &&
+            !(await copySelectionAssets(
+              session.itemID,
+              assets.token,
+              assets.paths,
+              () => !!editable(),
+            ))
+          )
+            return false;
+          if (!editable()) return false;
+          const result = await editor.requestArtifactCommand(generation, {
+            command: "paste",
+            pasteId: requestId,
+            // Ignore any delivery after the host acknowledgement window.
+            expiresAt: Date.now() + 7500,
+          });
+          return result.status === "placed";
+        },
+      );
     },
     onPasteAssets(token, paths) {
       return copySelectionAssets(

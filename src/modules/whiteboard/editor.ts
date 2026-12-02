@@ -492,6 +492,9 @@ export function createWhiteboardEditor(
     ) => void;
     onDeletedCanvasAssets?: (paths: string[]) => void;
     onCopyAssets?: (token: string, paths: string[]) => void;
+    onPastePins?: (
+      request: import("./protocol").CanvasPinnedPaste,
+    ) => Promise<boolean>;
     onPasteAssets?: (token: string, paths: string[]) => Promise<boolean>;
     onExportFile?: (payload: {
       requestId: string;
@@ -813,9 +816,14 @@ export function createWhiteboardEditor(
       case "canvasCopyAssets":
         options.onCopyAssets?.(data.payload.token, data.payload.paths);
         break;
+      case "canvasPastePins":
       case "canvasPasteAssets": {
-        const { requestId, token, paths } = data.payload;
-        void Promise.resolve(options.onPasteAssets?.(token, paths))
+        const { requestId } = data.payload;
+        const prepared =
+          data.type === "canvasPastePins"
+            ? options.onPastePins?.(data.payload)
+            : options.onPasteAssets?.(data.payload.token, data.payload.paths);
+        void Promise.resolve(prepared)
           .catch((error) => {
             ztoolkit.log("Could not prepare copied canvas files", error);
             return false;

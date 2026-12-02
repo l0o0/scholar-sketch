@@ -66,6 +66,7 @@ whiteboard-artifact-question-too-long = 请将问题控制在 2,000 字以内。
 whiteboard-artifact-placement-failed = 无法放置卡片。请检查所选附件和可用空间后重试。
 whiteboard-artifact-import-placed-failed = 产物已保存。可通过「添加产物」重试放置。
 whiteboard-artifact-open-failed = 无法打开产物。请检查附件是否可用。
+whiteboard-artifact-paste-failed = 无法复制这些卡片。请检查固定修订和关联文件是否仍可用。
 whiteboard-artifact-pin-failed = 无法固定此修订。请检查产物和修订是否仍可用。
 whiteboard-artifact-save-pending = 卡片已在白板中。请点击「保存」重试写入。
 whiteboard-artifact-scope = 群组白板只能引用同一群组文库的产物。

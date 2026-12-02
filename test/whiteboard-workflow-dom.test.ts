@@ -6,6 +6,7 @@ import { Window } from "happy-dom";
 import {
   readCanvasArtifact,
   readCanvasQuestion,
+  updateCanvasArtifact,
   type CanvasArtifactAction,
   type CanvasArtifactPlacement,
 } from "../packages/whiteboard/src/model/artifact.ts";
@@ -139,6 +140,12 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     const openedSources: unknown[] = [];
     const pickedSources: [string, string][] = [];
     let finishPaste: ((ok: boolean) => void) | undefined;
+    let pinnedPaste:
+      | {
+          request: import("../packages/whiteboard/src/model/protocol.ts").CanvasPinnedPaste;
+          resolve(ok: boolean): void;
+        }
+      | undefined;
     const fileImports: { store?: StoreCanvasFile } = {};
     const revisions: number[] = [];
     await act(async () =>
@@ -175,6 +182,10 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
           onChange: (revision) => revisions.push(revision),
           onSave: noop,
           getFileStore: () => fileImports.store,
+          onPastePins: (request) =>
+            new Promise((resolve) => {
+              pinnedPaste = { request, resolve };
+            }),
           onPasteAssets: () =>
             new Promise((resolve) => {
               finishPaste = resolve;
@@ -2662,6 +2673,67 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     });
     await act(async () => runtime!.undo());
     assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
+    assert.equal(protocol.kind, "text");
+    const fixedRevision = "a".repeat(64);
+    const fixedNode = updateCanvasArtifact(
+      { ...protocol, frameId: undefined },
+      {
+        ...placement.items[1],
+        snapshot: { ...placement.items[1].snapshot, revisionId: fixedRevision },
+      },
+    );
+    const fixedClipping = new window.Event("paste", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(fixedClipping, "clipboardData", {
+      value: {
+        items: [],
+        getData: () =>
+          JSON.stringify({
+            type: "scholar-canvas-selection",
+            document: { version: 2, nodes: [fixedNode], connections: [] },
+          }),
+      },
+    });
+    await act(async () => boardHost.dispatchEvent(fixedClipping));
+    assert.equal(fixedClipping.defaultPrevented, true);
+    assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
+    assert.equal(pinnedPaste?.request.pins[0].revisionId, fixedRevision);
+    await act(async () => pinnedPaste!.resolve(false));
+    assert.deepEqual(
+      runtime!.getSnapshot().nodes,
+      added.nodes,
+      "the rejected clipboard revision never enters the active document",
+    );
+    await act(async () => boardHost.dispatchEvent(fixedClipping));
+    const { requestId, generation: pasteGeneration } = pinnedPaste!.request;
+    await act(async () => {
+      assert.deepEqual(
+        runtime!.applyArtifactCommand(pasteGeneration, {
+          command: "paste",
+          pasteId: requestId,
+          expiresAt: 0,
+        }),
+        { status: "failed", code: "CANVAS_CHANGED" },
+      );
+      assert.equal(
+        runtime!.applyArtifactCommand(pasteGeneration, {
+          command: "paste",
+          pasteId: requestId,
+          expiresAt: Date.now() + 1000,
+        }).status,
+        "placed",
+      );
+      assert.equal(runtime!.getSnapshot().nodes.length, added.nodes.length + 1);
+      pinnedPaste!.resolve(true);
+    });
+    await act(async () => runtime!.undo());
+    assert.deepEqual(
+      runtime!.getSnapshot().nodes,
+      added.nodes,
+      "a guarded paste is one ordinary undo step",
+    );
     const attachment = {
       id: "copied-file",
       kind: "attachment",
@@ -2674,6 +2746,45 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
         fileAsset: "assets/f-" + "a".repeat(64) + ".txt",
       },
     };
+    const mixed = new window.Event("paste", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(mixed, "clipboardData", {
+      value: {
+        items: [],
+        getData: () =>
+          JSON.stringify({
+            type: "scholar-canvas-selection",
+            assetToken: "mixed-board",
+            document: {
+              version: 2,
+              nodes: [fixedNode, attachment],
+              connections: [],
+            },
+          }),
+      },
+    });
+    await act(async () => boardHost.dispatchEvent(mixed));
+    assert.deepEqual(pinnedPaste?.request.assets, {
+      token: "mixed-board",
+      paths: [attachment.data.fileAsset],
+    });
+    assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
+    await act(async () => {
+      assert.equal(
+        runtime!.applyArtifactCommand(pinnedPaste!.request.generation, {
+          command: "paste",
+          pasteId: pinnedPaste!.request.requestId,
+          expiresAt: Date.now() + 1000,
+        }).status,
+        "placed",
+      );
+      assert.equal(runtime!.getSnapshot().nodes.length, added.nodes.length + 2);
+      pinnedPaste!.resolve(true);
+    });
+    await act(async () => runtime!.undo());
+    assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
     const paste = new window.Event("paste", {
       bubbles: true,
       cancelable: true,

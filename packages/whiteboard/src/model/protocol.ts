@@ -83,6 +83,7 @@ export interface WhiteboardLabels {
   artifactOpen?: string;
   artifactAsk?: string;
   artifactPin?: string;
+  artifactPasteFailed?: string;
   artifactFollow?: string;
   artifactNewRevision?: string;
   artifactSources?: string;
@@ -576,7 +577,15 @@ export interface PdfSelectionTransferPayload {
   editing?: PdfSelectionEditingTarget;
 }
 
+export interface CanvasPinnedPaste {
+  requestId: string;
+  generation: number;
+  pins: CanvasArtifactPin[];
+  assets?: { token: string; paths: string[] };
+}
+
 export type ArtifactCanvasCommand =
+  | { command: "paste"; pasteId: string; expiresAt: number }
   | { command: "place"; placement: CanvasArtifactPlacement }
   | {
       command: "pin";
@@ -852,6 +861,7 @@ export type WhiteboardToParentBody =
       };
     }
   | { type: "deletedCanvasAssets"; payload: { paths: string[] } }
+  | { type: "canvasPastePins"; payload: CanvasPinnedPaste }
   | { type: "canvasCopyAssets"; payload: { token: string; paths: string[] } }
   | {
       type: "canvasPasteAssets";
@@ -893,6 +903,7 @@ const activeWhiteboardToParentTypes = {
   deletedCanvasAssets: true,
   canvasCopyAssets: true,
   canvasPasteAssets: true,
+  canvasPastePins: true,
   exportFile: true,
   saveNoteTemplate: true,
   deleteNoteTemplate: true,
@@ -1136,6 +1147,7 @@ const whiteboardLabelStringKeys: Record<
   artifactOpen: true,
   artifactAsk: true,
   artifactPin: true,
+  artifactPasteFailed: true,
   artifactFollow: true,
   artifactNewRevision: true,
   artifactSources: true,
@@ -1434,6 +1446,7 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
     "artifactOpen",
     "artifactAsk",
     "artifactPin",
+    "artifactPasteFailed",
     "artifactFollow",
     "artifactNewRevision",
     "artifactSources",
@@ -2003,6 +2016,12 @@ function isCanvasArtifactPreview(
 
 function isArtifactCanvasCommand(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
+  if (value.command === "paste")
+    return (
+      hasExactKeys(value, ["command", "pasteId", "expiresAt"]) &&
+      isNonEmptyString(value.pasteId) &&
+      Number.isSafeInteger(value.expiresAt)
+    );
   if (value.command === "pin") {
     return (
       hasExactKeys(value, ["command", "nodeId", "ref", "preview"]) &&
@@ -2310,6 +2329,35 @@ function validateWhiteboardToParentMessageForChannel(
         Array.isArray(payload.paths) &&
         payload.paths.length > 0 &&
         payload.paths.every(isWhiteboardAssetPath)
+      );
+    case "canvasPastePins":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(
+          payload,
+          ["requestId", "generation", "pins"],
+          ["assets"],
+        ) &&
+        isNonEmptyString(payload.requestId) &&
+        isArtifactGeneration(payload.generation) &&
+        Array.isArray(payload.pins) &&
+        payload.pins.length > 0 &&
+        isArrayOf(
+          payload.pins,
+          (pin) =>
+            isPlainRecord(pin) &&
+            hasExactKeys(pin, ["ref", "revisionId"]) &&
+            isCanvasArtifactRef(pin.ref) &&
+            isNonEmptyString(pin.revisionId) &&
+            pin.revisionId.length <= 200,
+        ) &&
+        (!hasOwn(payload, "assets") ||
+          (isPlainRecord(payload.assets) &&
+            hasExactKeys(payload.assets, ["token", "paths"]) &&
+            isNonEmptyString(payload.assets.token) &&
+            Array.isArray(payload.assets.paths) &&
+            payload.assets.paths.length > 0 &&
+            payload.assets.paths.every(isWhiteboardAssetPath)))
       );
     case "canvasCopyAssets":
     case "canvasPasteAssets":

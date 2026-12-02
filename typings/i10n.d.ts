@@ -961,6 +961,7 @@ export type FluentMessageId =
   | 'whiteboard-artifact-new'
   | 'whiteboard-artifact-open'
   | 'whiteboard-artifact-open-failed'
+  | 'whiteboard-artifact-paste-failed'
   | 'whiteboard-artifact-pin'
   | 'whiteboard-artifact-pin-failed'
   | 'whiteboard-artifact-placement-failed'
