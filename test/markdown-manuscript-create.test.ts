@@ -61,13 +61,20 @@ test("manuscript creation publishes the Zotero parent and Markdown together and 
     )?.id;
   }
   const env = {
-    PathUtils: { parent: path.dirname, join: path.join },
+    PathUtils: {
+      parent: path.dirname,
+      join: path.join,
+      filename: path.basename,
+    },
     IOUtils: {
       exists: async (file: string) =>
         fs.stat(file).then(
           () => true,
           () => false,
         ),
+      stat: async (file: string) => ({
+        type: (await fs.stat(file)).isDirectory() ? "directory" : "regular",
+      }),
       makeDirectory: (directory: string) =>
         fs.mkdir(directory, { recursive: true }),
       createUniqueDirectory: (directory: string, prefix: string) =>
@@ -80,6 +87,7 @@ test("manuscript creation publishes the Zotero parent and Markdown together and 
     },
     Zotero: {
       Item,
+      File: { pathToFile: () => ({ isSymlink: () => false }) },
       Libraries: {
         userLibraryID: 1,
         get: (id: number) =>
@@ -127,6 +135,11 @@ test("manuscript creation publishes the Zotero parent and Markdown together and 
     content: "# Field notes\n\nDraft text.",
     libraryID: 2,
     collectionID: 11,
+    source: {
+      agent: "Drafting Agent",
+      sessionId: "manuscript-1",
+      at: "2026-12-01T14:30:00.000Z",
+    },
   };
   const result = await markdownApi.createManuscript(options);
   assert.equal(result.title, options.title);
@@ -138,6 +151,18 @@ test("manuscript creation publishes the Zotero parent and Markdown together and 
   assert.deepEqual(parent.collections, [11]);
   assert.equal(await fs.readFile(result.path, "utf8"), options.content);
 
+  const collaboration = JSON.parse(
+    await fs.readFile(
+      path.join(
+        path.dirname(result.path),
+        "review",
+        "markdown-collaboration.json",
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(collaboration.mode, "auto");
+  assert.deepEqual(collaboration.origin, options.source);
   failAttachment = true;
   await assert.rejects(
     markdownApi.createManuscript({ ...options, title: "Failed draft" }),

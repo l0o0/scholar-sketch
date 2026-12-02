@@ -128,6 +128,7 @@ import { getPref, setPref } from "../../utils/prefs";
 import type { EditorOutlineItem, EditorTheme } from "./editor-protocol";
 import { mountOutlineSidebar } from "./outline-sidebar";
 import { documentSyncRegistry } from "./document-sync";
+import { registerRangeEditSurface } from "./collab-transaction";
 import {
   navigateDocumentLink,
   revealPdfAnnotationItem,
@@ -502,7 +503,10 @@ function bindSessionDocumentSync(session: OpenSession) {
   const unregister = documentSyncRegistry.register({
     sourceID,
     itemID: session.itemID,
-    hasLocalWork: () => session.save.dirty || session.save.writing,
+    hasLocalWork: () =>
+      session.save.dirty ||
+      session.save.writing ||
+      session.save.rangeEditReserved,
     isComposing: () => editor.isComposing(),
     flush: async () => {
       await requestSave(session, { force: true });
@@ -518,6 +522,21 @@ function bindSessionDocumentSync(session: OpenSession) {
     applyPersisted: (value) => applyPersistedToSession(session, value),
   });
 
+  const unregisterRangeEdit = registerRangeEditSurface(session.itemID, {
+    sourceID,
+    editor,
+    save: session.save,
+    diskBase: () => session.fileRevision?.content,
+    adopt(disk, dirty) {
+      session.fileRevision = { content: disk };
+      session.save.adoptRangeEdit(dirty);
+      documentSyncRegistry.markSaved(sourceID);
+      session.updateTitle();
+      if (session.mode === "preview") void showReadOnlyPreview(session);
+      else void refreshImageAssets(session);
+    },
+  });
+
   const editorHost = session.view?.editorHost;
   const onEditorFocus = () => {
     void refreshMarkdownSessionOnFocus(session);
@@ -531,6 +550,7 @@ function bindSessionDocumentSync(session: OpenSession) {
   session.unbindDocumentSync = () => {
     editorHost?.removeEventListener("focusin", onEditorFocus);
     session.win.removeEventListener("focus", onWindowFocus);
+    unregisterRangeEdit();
     unregister();
     if (session.documentSyncSourceID === sourceID) {
       session.documentSyncSourceID = undefined;
@@ -583,7 +603,13 @@ export function refreshMarkdownSessionOnFocus(
 
 function applyPersistedToSession(session: OpenSession, value: string) {
   const editor = session.editor;
-  if (!editor || session.save.dirty || session.save.writing) return;
+  if (
+    !editor ||
+    session.save.dirty ||
+    session.save.writing ||
+    session.save.rangeEditReserved
+  )
+    return;
   session.fileRevision = { content: value };
   if (editor.getValue() === value) return;
 
@@ -1372,6 +1398,7 @@ function mountEditorUI(
   linkPreview.bindLinks(root);
   const review = mountMarkdownReview({
     item,
+    sourceID: session.sourceID,
     initialContent: content,
     root,
     toggle: root.querySelector<HTMLButtonElement>(
@@ -1380,6 +1407,8 @@ function mountEditorUI(
     preview: view.previewEl,
     editor: () => session.editor,
     reveal: (position) => revealMarkdownSessionPosition(session, position),
+    save: () => session.save.request(),
+    openReference: navigateLink,
     isCurrent: () => sessionRegistry.get(session.tabID) === session,
     isClosing: () => !!session.closing,
   });
@@ -1578,6 +1607,7 @@ function mountEditorUI(
         if (session.save.dirty) scheduleAutosave(session);
       }
     },
+    onSuggestionAction: review.suggestionAction,
     onDocumentReplace: review.replaced,
     onChange: (value, deletedImages, changes) => {
       review.edited(value, changes);
@@ -1637,6 +1667,7 @@ function mountEditorUI(
       }),
     onOpenLink: navigateLink,
     onLinkHover: (target) => linkPreview.show(target),
+    onPaperCitations: review.setPaperCitations,
     onTextSelection: (selection) =>
       readingSelection.showEditorSelection(selection),
   });
@@ -3295,7 +3326,7 @@ function applyTitleSync(
 function prepareSessionSave(session: OpenSession) {
   // Forced save/close/sync may snapshot the current draft, but must never
   // dispatch a title replacement into an active native composition.
-  if (session.editor?.isComposing()) return;
+  if (session.save.rangeEditReserved || session.editor?.isComposing()) return;
   if (session.titleSyncPending) flushTitleSync(session, { save: false });
   if (session.applyingTitleSync && !titleSaveOwners.has(session))
     titleSaveOwners.set(session, {});

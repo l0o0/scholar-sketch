@@ -193,4 +193,46 @@ test("style changes preserve the active editor and its editing state", async (t)
       );
     },
   );
+  await t.test(
+    "reserves a real view and accepts a range as a standalone undo",
+    () => {
+      const view = init("Human.\n\nCandidate.");
+      view.dispatch({
+        changes: { from: 6, insert: " Draft." },
+        userEvent: "input.type",
+      });
+      const human = view.state.doc.toString();
+      messages.length = 0;
+      send("reserveRangeEdit", { requestId: 1 });
+      assert.deepEqual(
+        messages.find((m) => m.type === "rangeEditSnapshot")?.payload,
+        {
+          requestId: 1,
+          value: human,
+        },
+      );
+      view.dispatch({
+        changes: { from: 0, insert: "Typing" },
+        userEvent: "input.type",
+      });
+      send("setValue", { value: "Overwritten" });
+      assert.equal(view.state.doc.toString(), human);
+      const from = human.indexOf("Candidate");
+      send("commitRangeEdit", {
+        requestId: 1,
+        change: { from, to: from + 9, insert: "Accepted" },
+        undo: true,
+      });
+      assert.equal(
+        messages.find((m) => m.type === "rangeEditCommitted")?.payload.applied,
+        true,
+      );
+      assert.equal(view.state.doc.toString(), "Human. Draft.\n\nAccepted.");
+      send("releaseRangeEdit", { requestId: 1 });
+      send("command", { command: "undo" });
+      assert.equal(view.state.doc.toString(), human);
+      send("command", { command: "undo" });
+      assert.equal(view.state.doc.toString(), "Human.\n\nCandidate.");
+    },
+  );
 });

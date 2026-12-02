@@ -303,8 +303,9 @@ export function isGeneratedAsset(path: string): boolean {
 export function planUnusedImageCleanup(
   children: string[],
   markdown: string,
+  retained: Iterable<string> = [],
 ): { remove: string[]; removeDirectory: boolean } {
-  const referenced = new Set(referencedAssets(markdown));
+  const referenced = new Set([...referencedAssets(markdown), ...retained]);
   const remove = children.filter(
     (path) =>
       isGeneratedAsset(path) &&

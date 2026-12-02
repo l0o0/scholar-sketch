@@ -177,9 +177,37 @@ export interface EditorImageLabels {
   resize: string;
 }
 
+export interface EditorPaperCitation {
+  from: number;
+  to: number;
+  id: string;
+  href?: string;
+}
+
 export interface EditorReviewRange {
   from: number;
   to: number;
+}
+
+export interface EditorSuggestionAction {
+  suggestionID: string;
+  candidateID: string;
+  action: "accept" | "reject";
+}
+
+export interface EditorSuggestionRange extends EditorReviewRange {
+  id: string;
+  label: string;
+  before: string;
+  editable: boolean;
+  acceptLabel: string;
+  rejectLabel: string;
+  candidates: {
+    id: string;
+    replacement: string;
+    reason: string;
+    warning: string;
+  }[];
 }
 
 export interface EditorDocChange {
@@ -205,6 +233,16 @@ export type ParentToEditorMessage = (
       source: typeof EDITOR_MESSAGE_SOURCE;
       type: "setValue";
       payload: { value: string };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "reserveRangeEdit" | "releaseRangeEdit";
+      payload: { requestId: number };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "commitRangeEdit";
+      payload: { requestId: number; change: EditorDocChange; undo: boolean };
     }
   | {
       source: typeof EDITOR_MESSAGE_SOURCE;
@@ -251,7 +289,17 @@ export type ParentToEditorMessage = (
       type: "setReviewRanges";
       payload: { rev: number; ranges: EditorReviewRange[] };
     }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "setPaperCitations";
+      payload: { rev: number; marks: EditorPaperCitation[]; missing: string };
+    }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "focus" }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "setSuggestionRanges";
+      payload: { rev: number; ranges: EditorSuggestionRange[] };
+    }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "requestMeasure" }
   | {
       source: typeof EDITOR_MESSAGE_SOURCE;
@@ -345,6 +393,16 @@ export type ParentToEditorMessage = (
 export type EditorToParentMessage = (
   | {
       source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "rangeEditSnapshot";
+      payload: { requestId: number; value: string | null };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "rangeEditCommitted";
+      payload: { requestId: number; applied: boolean };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
       type: "applyResult";
       payload: { requestId: number; applied: boolean };
     }
@@ -357,6 +415,11 @@ export type EditorToParentMessage = (
       source: typeof EDITOR_MESSAGE_SOURCE;
       type: "viewState";
       payload: DocumentViewState;
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "suggestionAction";
+      payload: { rev: number; action: EditorSuggestionAction };
     }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "ready" }
   | {
@@ -544,6 +607,49 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
     data.type === "insertTable"
   )
     return data.payload === undefined;
+  if (data.type === "reserveRangeEdit" || data.type === "releaseRangeEdit") {
+    const payload = data.payload as { requestId?: unknown } | null;
+    return !!payload && validRequestID(payload.requestId);
+  }
+  if (data.type === "commitRangeEdit") {
+    const payload = data.payload as Partial<{
+      requestId: number;
+      change: EditorDocChange;
+      undo: boolean;
+    }> | null;
+    const change = payload?.change;
+    return (
+      !!change &&
+      validRequestID(payload.requestId) &&
+      validRequestID(change.from) &&
+      validRequestID(change.to) &&
+      change.to >= change.from &&
+      typeof change.insert === "string" &&
+      typeof payload.undo === "boolean"
+    );
+  }
+  if (data.type === "rangeEditSnapshot") {
+    const payload = data.payload as {
+      requestId?: unknown;
+      value?: unknown;
+    } | null;
+    return (
+      !!payload &&
+      validRequestID(payload.requestId) &&
+      (payload.value === null || typeof payload.value === "string")
+    );
+  }
+  if (data.type === "rangeEditCommitted") {
+    const payload = data.payload as {
+      requestId?: unknown;
+      applied?: unknown;
+    } | null;
+    return (
+      !!payload &&
+      validRequestID(payload.requestId) &&
+      typeof payload.applied === "boolean"
+    );
+  }
   if (data.type === "applyIfUnchanged") {
     const payload = data.payload as Record<string, unknown> | null;
     return (
@@ -594,6 +700,32 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
     );
   }
   if (data.type === "viewState") return validViewState(data.payload);
+  if (data.type === "setPaperCitations") {
+    const p = data.payload as {
+      rev?: unknown;
+      missing?: unknown;
+      marks?: unknown;
+    } | null;
+    return (
+      !!p &&
+      validRequestID(p.rev) &&
+      typeof p.missing === "string" &&
+      Array.isArray(p.marks) &&
+      p.marks.every(
+        (m) =>
+          m &&
+          validRequestID(m.from) &&
+          validRequestID(m.to) &&
+          m.from < m.to &&
+          typeof m.id === "string" &&
+          (m.href === undefined ||
+            (typeof m.href === "string" &&
+              /^zotero:\/\/select\/(?:library|groups\/[1-9]\d*)\/items\/[A-Z0-9]{8}$/.test(
+                m.href,
+              ))),
+      )
+    );
+  }
   if (data.type === "setReviewRanges") {
     const payload = data.payload as { rev?: unknown; ranges?: unknown } | null;
     return (
@@ -607,6 +739,54 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
           validRequestID(range.to) &&
           range.from < range.to,
       )
+    );
+  }
+  if (data.type === "setSuggestionRanges") {
+    const payload = data.payload as { rev?: unknown; ranges?: unknown } | null;
+    return (
+      !!payload &&
+      validRequestID(payload.rev) &&
+      Array.isArray(payload.ranges) &&
+      payload.ranges.every(
+        (range) =>
+          range &&
+          validRequestID(range.from) &&
+          validRequestID(range.to) &&
+          range.from <= range.to &&
+          typeof range.id === "string" &&
+          typeof range.label === "string" &&
+          typeof range.before === "string" &&
+          typeof range.editable === "boolean" &&
+          typeof range.acceptLabel === "string" &&
+          typeof range.rejectLabel === "string" &&
+          Array.isArray(range.candidates) &&
+          range.candidates.every(
+            (candidate: unknown) =>
+              !!candidate &&
+              typeof candidate === "object" &&
+              "id" in candidate &&
+              typeof candidate.id === "string" &&
+              "replacement" in candidate &&
+              typeof candidate.replacement === "string" &&
+              "reason" in candidate &&
+              typeof candidate.reason === "string" &&
+              "warning" in candidate &&
+              typeof candidate.warning === "string",
+          ),
+      )
+    );
+  }
+  if (data.type === "suggestionAction") {
+    const payload = data.payload as {
+      rev?: unknown;
+      action?: Partial<EditorSuggestionAction>;
+    } | null;
+    return (
+      !!payload &&
+      validRequestID(payload.rev) &&
+      typeof payload.action?.suggestionID === "string" &&
+      typeof payload.action.candidateID === "string" &&
+      (payload.action.action === "accept" || payload.action.action === "reject")
     );
   }
   if (data.type === "textSelection") {

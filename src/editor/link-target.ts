@@ -6,6 +6,7 @@ import {
 } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
 import MarkdownIt from "markdown-it";
+import { paperLinkAt } from "./paper-citations";
 import { parseInlineL2 } from "./live-preview/inline";
 
 type EditorSyntaxNode = ReturnType<
@@ -115,6 +116,8 @@ export function linkRangeAt(
     return href ? { href, from: link!.from, to: link!.to } : null;
   }
 
+  const paper = paperLinkAt(state, position);
+  if (paper) return paper;
   const wiki = parseInlineL2(line.text).find(
     (range) =>
       range.kind === "link" &&

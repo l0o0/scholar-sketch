@@ -39,9 +39,14 @@ import {
   type EditorStats,
   type EditorTheme,
   type EditorToParentMessage,
+  type EditorSuggestionAction,
+  type EditorSuggestionRange,
   isEditorProtocolMessageForChannel,
   type ParentToEditorMessage,
 } from "./editor-protocol";
+
+import { watchPaperCitations } from "./paper/citation-monitor";
+import type { ManuscriptCitation } from "./paper/citations";
 
 export type { EditorMode };
 
@@ -49,6 +54,12 @@ const preferenceRefreshers = new Set<() => void>();
 
 export function applyMarkdownEditorPreferences() {
   for (const refresh of preferenceRefreshers) refresh();
+}
+
+export interface EditorRangeReservation {
+  value: string;
+  commit(change: EditorDocChange, undo: boolean): Promise<boolean>;
+  release(): void;
 }
 
 export interface MarkdownEditorHandle {
@@ -65,6 +76,7 @@ export interface MarkdownEditorHandle {
   setValue: (value: string) => void;
   /** Apply an asynchronous result only if the live editable buffer still matches. */
   applyIfUnchanged: (expected: string, value: string) => Promise<boolean>;
+  reserveRangeEdit: () => Promise<EditorRangeReservation | null>;
   replaceRange: (from: number, to: number, insert: string) => void;
   focus: () => void;
   destroy: () => void;
@@ -83,6 +95,7 @@ export interface MarkdownEditorHandle {
   prefixLine: (prefix: string) => void;
   revealPosition: (position: number) => void;
   setReviewRanges: (ranges: EditorReviewRange[]) => void;
+  setSuggestionRanges: (ranges: EditorSuggestionRange[]) => void;
   /** Push light/dark to the iframe CM theme (also auto-synced from OS/Zotero). */
   setTheme: (theme: EditorTheme) => void;
   /** Reserve viewport space covered by the host's floating toolbar. */
@@ -133,6 +146,8 @@ type PendingCommand = Extract<
       | "prefixLine"
       | "revealPosition"
       | "setReviewRanges"
+      | "setPaperCitations"
+      | "setSuggestionRanges"
       | "focus"
       | "requestMeasure"
       | "setTopInset"
@@ -192,6 +207,7 @@ export function createMarkdownEditor(
       changes: readonly EditorDocChange[],
     ) => void;
     onDocumentReplace?: (value: string) => void;
+    onPaperCitations?: (references: ManuscriptCitation[]) => void;
     onCompositionChange?: (active: boolean) => void;
     onOutline?: (
       items: readonly EditorOutlineItem[],
@@ -218,6 +234,7 @@ export function createMarkdownEditor(
     onLinkHover?: (target: LinkHoverTarget | null) => void;
     /** Selection snapshots are positioned in this host window's viewport. */
     onTextSelection?: (selection: EditorTextSelection | null) => void;
+    onSuggestionAction?: (action: EditorSuggestionAction) => void;
     win?: Window;
     channel?: string;
     surface?: EditorSurface;
@@ -330,6 +347,14 @@ export function createMarkdownEditor(
     { resolve: (value: string) => void; timer: number }
   >();
   let applySeq = 0;
+  let rangeEditSeq = 0;
+  let rangeEdit:
+    | {
+        requestId: number;
+        snapshot: (value: string | null) => void;
+        committed?: (applied: boolean) => void;
+      }
+    | undefined;
   const pendingApplies = new Map<
     number,
     { resolve: (applied: boolean) => void; timer: number }
@@ -509,6 +534,24 @@ export function createMarkdownEditor(
 
   applyTheme(currentTheme);
 
+  const citations = ownerWin
+    ? watchPaperCitations(
+        ownerWin,
+        () => lastValue,
+        (marks, references) => {
+          sendOrQueue({
+            source: EDITOR_MESSAGE_SOURCE,
+            type: "setPaperCitations",
+            payload: {
+              rev: lastRevision,
+              marks,
+              missing: getString("markdown-citations-missing"),
+            },
+          });
+          options.onPaperCitations?.(references);
+        },
+      )
+    : undefined;
   const onMessage = (event: MessageEvent) => {
     if (destroyed) return;
     // Only accept messages from our iframe
@@ -517,6 +560,11 @@ export function createMarkdownEditor(
 
     const data = event.data as EditorToParentMessage;
     switch (data.type) {
+      case "suggestionAction": {
+        if (data.payload.rev === lastRevision && !currentReadOnly)
+          options.onSuggestionAction?.(data.payload.action);
+        break;
+      }
       case "composition": {
         if (composing !== data.payload.active) {
           composing = data.payload.active;
@@ -630,6 +678,7 @@ export function createMarkdownEditor(
           },
         });
         flushPending();
+        citations?.schedule();
         resolveReady();
         break;
       }
@@ -650,8 +699,17 @@ export function createMarkdownEditor(
         lastValue = applyDocChanges(current, changes);
         lastStats = undefined;
         onChange?.(lastValue, data.payload.deletedImages, data.payload.changes);
+        citations?.schedule();
         break;
       }
+      case "rangeEditSnapshot":
+        if (rangeEdit?.requestId === data.payload.requestId)
+          rangeEdit.snapshot(data.payload.value);
+        break;
+      case "rangeEditCommitted":
+        if (rangeEdit?.requestId === data.payload.requestId)
+          rangeEdit.committed?.(data.payload.applied);
+        break;
       case "applyResult": {
         const pendingApply = pendingApplies.get(data.payload.requestId);
         if (pendingApply) {
@@ -978,6 +1036,7 @@ export function createMarkdownEditor(
       });
     },
     setValue: (value: string) => {
+      if (rangeEdit) throw new Error("Markdown is committing a range edit");
       onTextSelection?.(null);
       lastValue = value;
       lastStats = undefined;
@@ -987,6 +1046,78 @@ export function createMarkdownEditor(
         payload: { value },
       });
       onDocumentReplace?.(value);
+      citations?.schedule();
+    },
+    reserveRangeEdit: async () => {
+      if (
+        destroyed ||
+        !iframeReady ||
+        !ownerWin ||
+        rangeEdit ||
+        pendingApplies.size ||
+        imageImport ||
+        composing
+      )
+        return null;
+      const requestId = ++rangeEditSeq;
+      const release = () => {
+        if (rangeEdit?.requestId !== requestId) return;
+        const pending = rangeEdit;
+        rangeEdit = undefined;
+        pending.snapshot(null);
+        pending.committed?.(false);
+        post({
+          source: EDITOR_MESSAGE_SOURCE,
+          type: "releaseRangeEdit",
+          payload: { requestId },
+        });
+      };
+      const snapshot = Promise.withResolvers<string | null>();
+      const timer = ownerWin.setTimeout(release, 1500);
+      const state = {
+        requestId,
+        snapshot(value: string | null) {
+          ownerWin.clearTimeout(timer);
+          snapshot.resolve(value);
+        },
+      };
+      rangeEdit = state;
+      if (
+        !post({
+          source: EDITOR_MESSAGE_SOURCE,
+          type: "reserveRangeEdit",
+          payload: { requestId },
+        })
+      )
+        release();
+      const value = await snapshot.promise;
+      if (value === null || rangeEdit !== state) {
+        release();
+        return null;
+      }
+      return {
+        value,
+        async commit(change, undo) {
+          if (rangeEdit?.requestId !== requestId) return false;
+          const pending: { committed?: (applied: boolean) => void } = rangeEdit;
+          return new Promise<boolean>((resolve) => {
+            const timer = ownerWin.setTimeout(() => resolve(false), 1500);
+            pending.committed = (applied) => {
+              ownerWin.clearTimeout(timer);
+              resolve(applied);
+            };
+            if (
+              !post({
+                source: EDITOR_MESSAGE_SOURCE,
+                type: "commitRangeEdit",
+                payload: { requestId, change, undo },
+              })
+            )
+              pending.committed(false);
+          });
+        },
+        release,
+      };
     },
     applyIfUnchanged: (expected: string, value: string) => {
       if (
@@ -994,6 +1125,7 @@ export function createMarkdownEditor(
         !iframeReady ||
         !ownerWin ||
         currentReadOnly ||
+        rangeEdit ||
         composing ||
         lastValue !== expected
       ) {
@@ -1098,6 +1230,13 @@ export function createMarkdownEditor(
         payload: { rev: lastRevision, ranges },
       });
     },
+    setSuggestionRanges: (ranges) => {
+      sendOrQueue({
+        source: EDITOR_MESSAGE_SOURCE,
+        type: "setSuggestionRanges",
+        payload: { rev: lastRevision, ranges },
+      });
+    },
     applyPreferences,
     setTheme: (theme: EditorTheme) => {
       applyTheme(theme);
@@ -1139,6 +1278,10 @@ export function createMarkdownEditor(
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
+      rangeEdit?.snapshot(null);
+      rangeEdit?.committed?.(false);
+      rangeEdit = undefined;
+      citations?.dispose();
       onLinkHover?.(null);
       cancelImageImport();
       composing = false;

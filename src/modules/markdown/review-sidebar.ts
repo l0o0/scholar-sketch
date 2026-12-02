@@ -1,3 +1,4 @@
+import { mountCollaboration } from "./collab-panel";
 import { ChangeSet } from "@codemirror/state";
 import { writeExclusive } from "../artifacts/repository";
 import { getString } from "../../utils/locale";
@@ -23,6 +24,7 @@ import {
   matchesReviewAuthor,
   ownsReviewMessage,
 } from "./review-identity";
+import { citedReferences } from "./paper/cited-references";
 import { paintPreviewReview } from "./review-preview";
 import { reviewService } from "./review";
 
@@ -39,12 +41,15 @@ interface ReviewComposerDraft {
 
 export function mountMarkdownReview(options: {
   item: Zotero.Item;
+  sourceID: string;
   initialContent: string;
   root: HTMLElement;
   toggle: HTMLButtonElement;
   preview: HTMLElement;
   editor(): MarkdownEditorHandle | undefined;
   reveal(position: number): void;
+  save(): Promise<void>;
+  openReference(href: string): void;
   isCurrent(): boolean;
   isClosing(): boolean;
 }) {
@@ -183,9 +188,17 @@ export function mountMarkdownReview(options: {
     }
   }
   exportButton.hidden = true;
-  secondary.append(exportButton, sessions, history);
+  const cited = citedReferences(doc, options.openReference);
+  secondary.append(cited.details, exportButton, sessions, history);
   secondary.hidden = !supported;
-  panel.append(header, status, composer, list, secondary);
+  const suggestions = element("div");
+  suggestions.className = "zmd-collab-suggestions";
+  const collaborationDetails = element("details");
+  collaborationDetails.append(
+    element("summary", getString("markdown-collab-history")),
+  );
+  if (supported) secondary.insertBefore(collaborationDetails, history);
+  panel.append(header, status, composer, suggestions, list, secondary);
   workspace.after(panel);
 
   function setOpen(open: boolean) {
@@ -195,6 +208,25 @@ export function mountMarkdownReview(options: {
     if (open) render();
     options.editor()?.view.requestMeasure();
   }
+  const collab = supported
+    ? mountCollaboration({
+        itemID,
+        initialContent: content,
+        sourceID: options.sourceID,
+        editable,
+        toggle,
+        suggestions,
+        history: collaborationDetails,
+        editor: options.editor,
+        reveal: options.reveal,
+        save: options.save,
+        open: () => {
+          if (panel.hidden) setOpen(true);
+        },
+        isCurrent,
+        isClosing: options.isClosing,
+      })
+    : undefined;
   const togglePanel = () => setOpen(panel.hasAttribute("hidden"));
   toggle.addEventListener("click", togglePanel);
 
@@ -592,6 +624,7 @@ export function mountMarkdownReview(options: {
         for (const message of thread.messages) {
           const entry = element("section");
           entry.className = "zmd-review-message";
+          entry.dataset.messageId = message.id;
           const human = message.source.agent === "human";
           const own = ownsReviewMessage(message, author);
           const name = human
@@ -685,10 +718,14 @@ export function mountMarkdownReview(options: {
   }
   return {
     editable,
+    setPaperCitations: cited.update,
     openComment,
-    refresh,
+    async refresh() {
+      await Promise.all([refresh(), collab?.refresh()]);
+    },
+    suggestionAction: collab?.suggestionAction,
     async flush(saveComposer: boolean) {
-      await pending;
+      await Promise.all([pending, collab?.flush()]);
       if (!supported) return;
       refreshAuthor();
       rememberComposer();
@@ -748,6 +785,7 @@ export function mountMarkdownReview(options: {
         }
       }
       content = next;
+      collab?.setContent(content);
       if (statusChanged) {
         paint();
         render();
@@ -755,6 +793,7 @@ export function mountMarkdownReview(options: {
     },
     replaced(value: string) {
       content = normalize(value);
+      collab?.setContent(content);
       locations = new Map();
       for (const thread of threads) {
         const range = locateReviewAnchor(content, thread.anchor);
@@ -770,6 +809,7 @@ export function mountMarkdownReview(options: {
     dispose() {
       disposed = true;
       stop?.();
+      collab?.dispose();
       doc.defaultView?.removeEventListener("focus", onFocus);
       panel.removeEventListener("focusin", onFocus);
       toggle.removeEventListener("click", togglePanel);

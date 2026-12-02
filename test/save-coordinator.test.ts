@@ -188,4 +188,39 @@ describe("SaveCoordinator", () => {
     });
     assert.equal(save.dirty, false);
   });
+  it("holds ordinary close saves until a reserved collaboration edit settles", async () => {
+    let text = "human draft";
+    const writes: string[] = [];
+    const save = new SaveCoordinator({
+      getSnapshot: () => ({ rev: save.currentRev, value: text }),
+      write: async (value) => {
+        writes.push(value);
+      },
+    });
+    const release = save.reserveRangeEdit();
+    assert.ok(release);
+    save.markChanged();
+    const closing = save.request({ force: true });
+    await Promise.resolve();
+    assert.deepEqual(writes, []);
+    text += " and accepted suggestion";
+    save.adoptRangeEdit(true);
+    release();
+    await closing;
+    assert.deepEqual(writes, ["human draft and accepted suggestion"]);
+    assert.equal(save.dirty, false);
+  });
+
+  it("rejects overlap with a save already queued for the attachment lock", async () => {
+    const save = new SaveCoordinator({
+      getSnapshot: () => ({ rev: save.currentRev, value: "draft" }),
+      write: async () => {},
+    });
+    const pending = save.request({ force: true });
+    assert.equal(save.reserveRangeEdit(), undefined);
+    await pending;
+    const release = save.reserveRangeEdit();
+    assert.ok(release);
+    release();
+  });
 });

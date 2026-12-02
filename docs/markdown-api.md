@@ -53,7 +53,7 @@ Notes:
   editor and draft available for retry.
 - `rename` renames the underlying file; for linked attachments this renames
   the file on disk.
-- API version: `Zotero.ScholarSketch.api.version` (currently `5`).
+- API version: `Zotero.ScholarSketch.api.version` (currently `6`).
 
 See also the [Canvas API](canvas-api.md).
 
@@ -88,6 +88,28 @@ await api.sync.finishBatch([itemID]);
 `postQuestion(itemID, { expectedRevision, from, to, body, source })` starts a question at a nonempty text range. Offsets are UTF-16 positions in Markdown with LF line endings. Read the review bundle afresh when the document changes. Dirty open editors or a stale body revision cause the external write to fail; use the current text and its new revision to reconsider the question. `capabilities.get()` describes review anchors and limits.
 
 An offline profile keeps its private feedback when it first connects to a Zotero account. Pending submissions interrupted by an account change must be submitted again. Other accounts cannot withdraw the original author's messages.
+
+### Manuscript collaboration
+
+Existing notes and manuscripts created from the Zotero toolbar start in **Human-authored** mode. The toolbar shows the mode of the open document. To enable **Auto-draft**, save any other open editor for the attachment and confirm the change. This pins the manuscript as a local checkpoint. The latest checkpoint survives rotation of the 50 ordinary saved versions. You can restore it from the collaboration history. Manuscripts created through `api.markdown.createManuscript` start in Auto-draft. Pass `source` when creating an AI draft to record its origin.
+
+The Markdown API uses LF-normalized UTF-16 offsets. For a submitted thread, `getReviewBundle(itemID, sinceRevision?)` returns its current range, surrounding prose and cited items. Passing an earlier revision requests the intervening human changes. Check `available` and `truncated` before using the delta. Read the current state again after a conflict.
+
+| Operation                                                 | Behavior                                                                                                                                                                                 |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `suggest(itemID, edit)`                                   | Queues alternatives for the researcher's review. Each candidate has a replacement and a reason.                                                                                          |
+| `submitEdit(itemID, edit)`                                | In Human-authored mode, queues a suggestion. Auto-draft can apply one candidate to an unchanged paragraph. A competing edit in an open surface or multiple alternatives requires review. |
+| `postSummary(itemID, { expectedRevision, source, body })` | Adds a session summary alongside that agent's contributions.                                                                                                                             |
+
+Both edit calls require `expectedRevision`, `from`, `to`, the exact original `quote`, `source`, and `candidates`. Use `feedbackIds` to connect an edit to specific submitted message IDs in a thread. A zero-length range with an empty quote inserts text. A stale saved revision fails before changing the manuscript. When accepting a proposal, one Undo removes the accepted change. Review history also supports reverting individual AI revisions.
+
+The manuscript and its collaboration records are separate files. A local recovery journal records the contribution when the text is committed and the metadata write is interrupted. Concurrent sync decisions on other candidates are retained. A decision downloaded after the final metadata check can coexist with an already committed text change; review the recorded contribution to see or revert that change. Retrying acceptance returns the original contribution, including after an Undo.
+
+An optional raster image in `assets: [{ id, mimeType, base64 }]` is referenced in the proposed Markdown as `![description](review/ID)`. The attachment keeps pending images under `review/`. Acceptance verifies the selected bytes, puts the image in `assets/`, and rewrites the Markdown reference. A candidate may also reuse a raster file already in the manuscript’s `assets/` directory. Explicit image cleanup preserves files referenced by pending candidates. If a pending suggestion’s base differs from the current manuscript, cleanup retains the attachment’s existing images until all remaining candidates can be checked against the current text. If a newly referenced local image disappears before acceptance or Auto-draft writes the passage, the operation fails and the original text stays in place.
+
+The review panel's **Cited works** list opens each available reference in Zotero. In the editor, hovering over a portable citation opens its item details. Missing items are marked in the editor and in proposed text. The lookup checks the item's existence in the indicated library. Assessing whether the cited work supports a claim remains part of scholarly review. Word export continues to stop on unresolved references.
+
+The [in-process example](../examples/paper-writing/review-workflow.js) uses a submitted comment as the target, checks intervening human changes and proposes alternative versions. For programmatic collaboration, use the range operations above. The legacy `update({ force: true })` API performs an explicit whole-document replacement.
 
 ### File sync timing
 

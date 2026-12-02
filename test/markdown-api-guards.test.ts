@@ -4,6 +4,11 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import {
+  registerRangeEditSurface,
+  withDocumentRangeEdit,
+} from "../src/modules/markdown/collab-transaction.ts";
+import { reviewRevision } from "../src/modules/markdown/review-model.ts";
 import { markdownApi } from "../src/modules/markdown/api.ts";
 import { editorSnapshotChanged } from "../src/modules/markdown/api-guards.ts";
 import { SaveCoordinator } from "../src/modules/markdown/save-coordinator.ts";
@@ -49,6 +54,7 @@ test("Markdown update checks the caller's revision before writes and no-ops", as
   Object.assign(globals, {
     Zotero: {
       Items: { get: (id: number) => (id === item.id ? item : undefined) },
+      Libraries: { get: () => ({ editable: true, filesEditable: true }) },
       Attachments: { LINK_MODE_LINKED_URL: 3 },
       DataDirectory: { dir: root },
       File: { getContentsAsync: (file: string) => fs.readFile(file, "utf8") },
@@ -251,6 +257,173 @@ test("Markdown update checks the caller's revision before writes and no-ops", as
         await fs.readFile(target, "utf8"),
         "Explicitly updated buffer",
       );
+    },
+  );
+  await t.test(
+    "collaboration applies one saved range while preserving independent surface drafts",
+    async (test) => {
+      sessionRegistry.unregister("markdown-api-test");
+      const base =
+        "First paragraph.\n\nCandidate text here.\n\nThird paragraph.";
+      await fs.writeFile(target, base);
+      const makeSurface = (id: string, live: string) => {
+        let diskBase = base;
+        let held = false;
+        const edits: boolean[] = [];
+        const save = new SaveCoordinator({
+          getSnapshot: () => ({ rev: save.currentRev, value: live }),
+          write: async () => {},
+        });
+        if (live !== base) save.markChanged();
+        const editor = {
+          getValue: () => live,
+          reserveRangeEdit: async () => {
+            assert.equal(held, false);
+            held = true;
+            return {
+              value: live,
+              async commit(change, undo) {
+                assert.equal(held, true);
+                live =
+                  live.slice(0, change.from) +
+                  change.insert +
+                  live.slice(change.to);
+                edits.push(undo);
+                return true;
+              },
+              release: () => {
+                held = false;
+              },
+            };
+          },
+        } as MarkdownEditorHandle;
+        sessionRegistry.register({
+          tabID: id,
+          surface: "tab",
+          sourceID: id,
+          itemID: item.id,
+          path: target,
+          win: {} as Window,
+          isActive: () => true,
+          updateTitle: () => {},
+          storageLabel: "linked",
+          mode: "live",
+          save,
+          editor,
+        });
+        const unregister = registerRangeEditSurface(item.id, {
+          sourceID: id,
+          editor,
+          save,
+          diskBase: () => diskBase,
+          adopt(disk, dirty) {
+            diskBase = disk;
+            save.adoptRangeEdit(dirty);
+          },
+        });
+        test.after(() => {
+          unregister();
+          sessionRegistry.unregister(id);
+        });
+        return { save, edits, read: () => live };
+      };
+      const active = makeSurface(
+        "active",
+        base.replace("First", "Human's first"),
+      );
+      const peer = makeSurface("peer", base.replace("Third", "Human's third"));
+      const quote = "Candidate text";
+      const from = base.indexOf(quote);
+      const anchor = { from, to: from + quote.length, quote };
+      const expectedRevision = await reviewRevision(base);
+      const hooks: string[] = [];
+      const proposal = "Accepted text";
+      const result = await withDocumentRangeEdit(
+        item as unknown as Zotero.Item,
+        anchor,
+        proposal,
+        {
+          expectedRevision,
+          undoSourceID: "active",
+          async beforeCommit() {
+            hooks.push("before");
+            assert.equal(await fs.readFile(target, "utf8"), base);
+          },
+          async afterCommit() {
+            hooks.push("after");
+            assert.equal(
+              await fs.readFile(target, "utf8"),
+              base.replace(quote, proposal),
+            );
+          },
+        },
+      );
+      assert.deepEqual(result, {
+        kind: "committed",
+        revision: await reviewRevision(base.replace(quote, proposal)),
+      });
+      assert.deepEqual(hooks, ["before", "after"]);
+      assert.equal(
+        active.read(),
+        base.replace("First", "Human's first").replace(quote, proposal),
+      );
+      assert.equal(
+        peer.read(),
+        base.replace("Third", "Human's third").replace(quote, proposal),
+      );
+      assert.equal(active.save.dirty, true);
+      assert.equal(peer.save.dirty, true);
+      assert.deepEqual(active.edits, [true]);
+      assert.deepEqual(peer.edits, [false]);
+
+      const saved = base.replace(quote, proposal);
+      const nextFrom = saved.indexOf(proposal);
+      const nextAnchor = {
+        from: nextFrom,
+        to: nextFrom + proposal.length,
+        quote: proposal,
+      };
+      const expectedNext = await reviewRevision(saved);
+      await assert.rejects(
+        withDocumentRangeEdit(
+          item as unknown as Zotero.Item,
+          nextAnchor,
+          "Next proposal",
+          {
+            expectedRevision: expectedNext,
+            async beforeCommit() {
+              throw new Error("staging failed");
+            },
+            async afterCommit() {
+              assert.fail("staging failure cannot commit");
+            },
+          },
+        ),
+        /staging failed/,
+      );
+      assert.equal(await fs.readFile(target, "utf8"), saved);
+      assert.equal(active.read(), saved.replace("First", "Human's first"));
+      assert.equal(peer.read(), saved.replace("Third", "Human's third"));
+      const overlapText = "First";
+      const blocked = await withDocumentRangeEdit(
+        item as unknown as Zotero.Item,
+        {
+          from: 0,
+          to: overlapText.length,
+          quote: overlapText,
+        },
+        "External overwrite",
+        {
+          expectedRevision: await reviewRevision(saved),
+          async beforeCommit() {
+            assert.fail("overlap must not start publication");
+          },
+        },
+      );
+      assert.deepEqual(blocked, { kind: "conflict", reason: "overlap" });
+      assert.equal(await fs.readFile(target, "utf8"), saved);
+      assert.equal(active.read(), saved.replace("First", "Human's first"));
+      assert.equal(peer.read(), saved.replace("Third", "Human's third"));
     },
   );
 });
