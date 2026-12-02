@@ -36,6 +36,7 @@ export interface WhiteboardSession {
   unbindFeatureUpdates?: () => void;
   unbindSourceVisibility?: () => void;
   unsubscribeTemplates?: () => void;
+  unsubscribeArtifacts?: () => void;
 }
 
 export class WhiteboardSessionRegistry {
@@ -115,6 +116,7 @@ export class WhiteboardSessionRegistry {
     session.unbindSourceVisibility = undefined;
     session.sourceScheduler?.dispose();
     session.unsubscribeTemplates?.();
+    session.unsubscribeArtifacts?.();
     this.byTab.delete(tabID);
     this.byItem.delete(session.itemID);
     this.byWindow.get(session.win)?.delete(tabID);

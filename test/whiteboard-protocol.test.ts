@@ -1840,3 +1840,96 @@ test("PDF selection draft targets require an ordered in-bounds selection", () =>
       false,
     );
 });
+
+test("artifact placement messages bind the batch to a request and document generation", () => {
+  const envelope = {
+    source: WHITEBOARD_MESSAGE_SOURCE,
+    v: WHITEBOARD_PROTOCOL_VERSION,
+    channel: "artifact-canvas",
+  };
+  const item = {
+    ref: { library: { type: "group", groupID: 5 }, key: "REPORT05" },
+    snapshot: {
+      title: "Initial title",
+      preview: "A lightweight excerpt",
+      revisionId: "revision-1",
+      sourceCount: 1,
+      unresolvedCount: 2,
+    },
+  };
+  const placement = {
+    nodeIds: ["artifact-1"],
+    items: [item],
+  };
+  const request = {
+    ...envelope,
+    type: "artifactCanvasCommand",
+    payload: {
+      requestId: "request-1",
+      generation: 3,
+      input: { command: "place", placement },
+    },
+  };
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(request, envelope.channel),
+    true,
+  );
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(request, "other-channel"),
+    false,
+  );
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(
+      {
+        ...request,
+        payload: { ...request.payload, generation: 0 },
+      },
+      envelope.channel,
+    ),
+    false,
+  );
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(
+      {
+        ...request,
+        payload: {
+          ...request.payload,
+          input: {
+            command: "place",
+            placement: {
+              ...placement,
+              items: [{ ...item, snapshot: { ...item.snapshot, body: {} } }],
+            },
+          },
+        },
+      },
+      envelope.channel,
+    ),
+    false,
+  );
+  const reply = {
+    ...envelope,
+    type: "artifactCanvasReply",
+    payload: {
+      requestId: "request-1",
+      result: { status: "placed", nodeIds: ["artifact-1"] },
+    },
+  };
+  assert.equal(
+    isWhiteboardToParentMessageForChannel(reply, envelope.channel),
+    true,
+  );
+  assert.equal(
+    isWhiteboardToParentMessageForChannel(
+      {
+        ...reply,
+        payload: {
+          ...reply.payload,
+          result: { status: "placed", nodeIds: [] },
+        },
+      },
+      envelope.channel,
+    ),
+    false,
+  );
+});

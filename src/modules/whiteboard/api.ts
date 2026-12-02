@@ -1,3 +1,29 @@
+import {
+  canvasPlacementPath,
+  finishCanvasPlacement,
+  readCanvasPlacement,
+  reserveCanvasPlacement,
+} from "./artifact-placement-state";
+import {
+  applyCanvasArtifactPlacement,
+  canvasArtifactIdentity,
+  canvasContextNodes,
+  MAX_ARTIFACTS_PER_PLACEMENT,
+  readCanvasArtifact,
+  readCanvasQuestion,
+  type CanvasArtifactCard,
+  type CanvasArtifactPreview,
+  type CanvasPlacementResult,
+} from "../../../packages/whiteboard/src/model/artifact";
+import type { CanvasNode } from "../../../packages/whiteboard/src/model/academic";
+import type { CanvasPoint } from "../../../packages/whiteboard/src/model/core";
+import { digestJSON, itemRef, readArtifactItem } from "../artifacts/repository";
+import {
+  parseRef,
+  type ArtifactRef,
+  type ArtifactSummary,
+} from "../artifacts/schema";
+import type { WhiteboardSession } from "./session-registry";
 /** Public in-process JSON Canvas API: Zotero.ScholarSketch.api.canvas. */
 import {
   canvasFileToDocument,
@@ -20,17 +46,32 @@ export type CanvasApiErrorCode =
   | "INVALID_ARGUMENT"
   | "ITEM_NOT_FOUND"
   | "NOT_CANVAS"
+  | "UNSUPPORTED_ATTACHMENT"
   | "CANVAS_OPEN"
   | "WRITE_CONFLICT"
   | "READ_ONLY"
+  | "CANVAS_CHANGED"
+  | "FRAME_NOT_FOUND"
+  | "FRAME_FULL"
+  | "SELECTION_CHANGED"
+  | "IDEMPOTENCY_CONFLICT"
+  | "ARTIFACT_UNAVAILABLE"
+  | "ARTIFACT_SCOPE"
+  | "SAVE_FAILED"
   | "OPERATION_FAILED";
 export class CanvasApiError extends Error {
+  readonly retryable: boolean;
+
   constructor(
     readonly code: CanvasApiErrorCode,
     message: string,
   ) {
     super(message);
     this.name = "CanvasApiError";
+    this.retryable =
+      code === "WRITE_CONFLICT" ||
+      code === "CANVAS_CHANGED" ||
+      code === "SAVE_FAILED";
   }
 }
 function invalid(message: string): never {
@@ -87,17 +128,28 @@ function info(item: Zotero.Item) {
     open: !!whiteboardRegistry.findByItem(item.id),
   };
 }
-async function apiCall<T>(operation: () => T | Promise<T>): Promise<T> {
+async function apiCall<T>(
+  operation: () => T | Promise<T>,
+  options: { sanitize?: boolean } = {},
+): Promise<T> {
   try {
     return await operation();
   } catch (error) {
     if (error instanceof CanvasApiError) throw error;
     const code = (error as { code?: string })?.code;
+    const conflict =
+      code === "WRITE_CONFLICT" || code === "ATTACHMENT_SYNC_CONFLICT";
+    if (options.sanitize && typeof ztoolkit !== "undefined")
+      ztoolkit.log("Canvas artifact operation failed", error);
     throw new CanvasApiError(
-      code === "WRITE_CONFLICT" || code === "ATTACHMENT_SYNC_CONFLICT"
-        ? "WRITE_CONFLICT"
-        : "OPERATION_FAILED",
-      error instanceof Error ? error.message : String(error),
+      conflict ? "WRITE_CONFLICT" : "OPERATION_FAILED",
+      options.sanitize
+        ? conflict
+          ? "The Canvas changed. Read its latest revision before retrying"
+          : "The Canvas operation failed"
+        : error instanceof Error
+          ? error.message
+          : String(error),
     );
   }
 }
@@ -107,6 +159,472 @@ function validated(value: unknown) {
   } catch (error) {
     invalid(error instanceof Error ? error.message : String(error));
   }
+}
+
+export interface CanvasArtifactInput {
+  target: ArtifactRef | number;
+  revisionId?: string;
+}
+
+export interface CanvasArtifactOptions {
+  idempotencyKey: string;
+  expectedRevision?: string;
+  frameId?: string;
+  nearNodeIds?: string[];
+  answerTo?: string;
+  position?: CanvasPoint;
+}
+
+interface PlacementOrigin {
+  session: WhiteboardSession;
+  generation: number;
+}
+
+function validNodeId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 200;
+}
+
+async function stableArtifactTarget(target: CanvasArtifactInput["target"]) {
+  try {
+    return typeof target === "number"
+      ? itemRef(await readArtifactItem(target))
+      : parseRef(target);
+  } catch {
+    throw new CanvasApiError(
+      "ARTIFACT_UNAVAILABLE",
+      "The artifact attachment is unavailable",
+    );
+  }
+}
+
+export function canvasAllowsArtifactWrites(item: Zotero.Item) {
+  return item.attachmentLinkMode === Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
+}
+
+export function canvasAllowsArtifactRef(libraryID: number, ref: ArtifactRef) {
+  return (
+    libraryID === Zotero.Libraries.userLibraryID ||
+    (ref.library.type === "group" &&
+      Zotero.Groups.get(ref.library.groupID)?.libraryID === libraryID)
+  );
+}
+
+function placementOptions(options: CanvasArtifactOptions) {
+  if (!options || !validNodeId(options.idempotencyKey))
+    invalid("idempotencyKey is required and must be at most 200 characters");
+  if (
+    options.expectedRevision !== undefined &&
+    typeof options.expectedRevision !== "string"
+  )
+    invalid("expectedRevision must be a string");
+  if (options.frameId !== undefined && !validNodeId(options.frameId))
+    invalid("frameId must be a node ID");
+  if (
+    options.answerTo !== undefined &&
+    (!validNodeId(options.answerTo) || options.nearNodeIds !== undefined)
+  )
+    invalid(
+      "answerTo must be a question node ID and cannot be combined with nearNodeIds",
+    );
+  if (
+    options.nearNodeIds !== undefined &&
+    (!Array.isArray(options.nearNodeIds) ||
+      !options.nearNodeIds.length ||
+      options.nearNodeIds.length > 100 ||
+      ![...options.nearNodeIds].every(validNodeId) ||
+      new Set(options.nearNodeIds).size !== options.nearNodeIds.length)
+  )
+    invalid("nearNodeIds must contain 1–100 distinct node IDs");
+  if (
+    options.position !== undefined &&
+    (!options.position ||
+      !Number.isFinite(options.position.x) ||
+      !Number.isFinite(options.position.y))
+  )
+    invalid("position must contain finite x and y coordinates");
+}
+
+export function previewFromArtifact(
+  summary: ArtifactSummary,
+): CanvasArtifactPreview {
+  return {
+    revisionId: summary.currentRevision,
+    title: summary.title.slice(0, 512),
+    preview: summary.preview.slice(0, 800),
+    sourceCount: summary.sourceCount,
+    unresolvedCount: summary.unresolvedCount,
+  };
+}
+
+function assertArtifactPlacement(result: CanvasPlacementResult) {
+  if (result.status !== "failed") return result;
+  const messages = {
+    CANVAS_CHANGED:
+      "The canvas session changed. Retry placement on the intended canvas",
+    READ_ONLY: "The canvas cannot be edited",
+    FRAME_NOT_FOUND: "The target frame is unavailable",
+    FRAME_FULL: "The frame has insufficient space for the batch",
+    SELECTION_CHANGED: "The selected cards are no longer available",
+  } as const;
+  throw new CanvasApiError(result.code, messages[result.code]);
+}
+
+export function liveCanvasSession(session: WhiteboardSession) {
+  return (
+    whiteboardRegistry.findByItem(session.itemID) === session &&
+    !session.win.closed &&
+    !session.closing &&
+    !session.closePromise &&
+    !session.transitioning
+  );
+}
+
+async function liveArtifactSnapshot(session: WhiteboardSession) {
+  const editor = session.editor;
+  if (!editor || !liveCanvasSession(session))
+    throw new CanvasApiError("CANVAS_CHANGED", "The canvas session changed");
+  const shot = await editor.requestSnapshot().catch(() => undefined);
+  if (
+    !shot?.artifactState ||
+    session.editor !== editor ||
+    !liveCanvasSession(session)
+  )
+    throw new CanvasApiError("CANVAS_CHANGED", "The canvas session changed");
+  return { ...shot, editor, artifactState: shot.artifactState };
+}
+
+export async function placeCanvasArtifacts(
+  itemID: number,
+  items: CanvasArtifactInput[],
+  options: CanvasArtifactOptions,
+  origin?: PlacementOrigin,
+) {
+  return apiCall(
+    async () => {
+      const item = canvasItem(itemID);
+      if (!canvasAllowsArtifactWrites(item))
+        throw new CanvasApiError(
+          "UNSUPPORTED_ATTACHMENT",
+          "Place artifacts on an imported Canvas attachment",
+        );
+      requireEditable(item.libraryID);
+      placementOptions(options);
+      const initialSession = whiteboardRegistry.findByItem(itemID);
+      if (origin && origin.session !== initialSession)
+        throw new CanvasApiError(
+          "CANVAS_CHANGED",
+          "The canvas session changed",
+        );
+      if (
+        !Array.isArray(items) ||
+        !items.length ||
+        items.length > MAX_ARTIFACTS_PER_PLACEMENT
+      )
+        invalid("items must contain 1–32 artifact references");
+      const requests = await Promise.all(
+        Array.from(items, async (input) => {
+          if (!input || typeof input !== "object")
+            invalid("Expected an artifact reference");
+          if (input.revisionId !== undefined && !validNodeId(input.revisionId))
+            invalid("revisionId must be a non-empty string");
+          const ref = await stableArtifactTarget(input.target);
+          if (!canvasAllowsArtifactRef(item.libraryID, ref))
+            throw new CanvasApiError(
+              "ARTIFACT_SCOPE",
+              "A shared canvas may only reference artifacts from its own group library",
+            );
+          return {
+            ref,
+            ...(input.revisionId !== undefined
+              ? { revisionId: input.revisionId }
+              : {}),
+          };
+        }),
+      );
+      const { answerTo, expectedRevision, frameId, idempotencyKey, position } =
+        options;
+      const requestedNear = options.nearNodeIds?.slice();
+      const point = position ? { x: position.x, y: position.y } : undefined;
+      const fingerprint = await digestJSON([
+        requests,
+        frameId ?? null,
+        requestedNear?.slice().sort() ?? null,
+        answerTo ?? null,
+        point ? [point.x, point.y] : null,
+      ]);
+      const receiptPath = await canvasPlacementPath(item, idempotencyKey);
+
+      return whiteboardRegistry.withItemLock(itemID, async () => {
+        let receipt = await readCanvasPlacement(receiptPath).catch(() => {
+          throw new CanvasApiError(
+            "OPERATION_FAILED",
+            "The local Canvas placement receipt is unavailable",
+          );
+        });
+        if (receipt && receipt.fingerprint !== fingerprint)
+          throw new CanvasApiError(
+            "IDEMPOTENCY_CONFLICT",
+            "The placement key was already used for a different batch",
+          );
+        if (receipt?.state === "done")
+          return { status: "reused" as const, nodeIds: receipt.nodeIds };
+        const live = initialSession
+          ? await liveArtifactSnapshot(initialSession)
+          : undefined;
+        if (origin && live?.artifactState.generation !== origin.generation)
+          throw new CanvasApiError(
+            "CANVAS_CHANGED",
+            "The canvas session changed",
+          );
+        if (!live) requireClosed(itemID);
+
+        const saved = live ? undefined : await readSavedCanvas(item);
+        const document = live?.snapshot ?? saved?.document;
+        if (!document)
+          throw new CanvasApiError(
+            "CANVAS_CHANGED",
+            "The canvas session changed",
+          );
+        if (saved?.issues.length)
+          throw new CanvasApiError(
+            "INVALID_ARGUMENT",
+            "The canvas has malformed records",
+          );
+        if (receipt && canvasContextNodes(document, receipt.nodeIds).length) {
+          if (live && initialSession) await confirmArtifactSave(initialSession);
+          await completeArtifactPlacement(receiptPath, receipt);
+          return { status: "reused" as const, nodeIds: receipt.nodeIds };
+        }
+        if (
+          !live &&
+          (expectedRevision === undefined || expectedRevision !== saved?.source)
+        )
+          throw new CanvasApiError(
+            "WRITE_CONFLICT",
+            "Read the closed canvas and provide its expected revision",
+          );
+
+        const question = answerTo
+          ? document.nodes
+              .map(readCanvasQuestion)
+              .find((candidate) => candidate?.id === answerTo)
+          : undefined;
+        if (answerTo && !question)
+          throw new CanvasApiError(
+            "SELECTION_CHANGED",
+            "The question is no longer available",
+          );
+        const nearNodeIds = question
+          ? [
+              ...new Set([
+                question.id,
+                ...canvasContextNodes(document, question.nodeIds).map(
+                  (node) => node.id,
+                ),
+              ]),
+            ]
+          : requestedNear;
+
+        const { artifactService, projectRevision } =
+          await import("../artifacts/service");
+        const cards = await Promise.all(
+          requests.map(
+            async ({ ref, revisionId }): Promise<CanvasArtifactCard> => {
+              try {
+                const summary = await artifactService.get(ref);
+                let preview = previewFromArtifact(summary);
+                if (revisionId && revisionId !== summary.currentRevision) {
+                  const revision = await artifactService.getRevision(
+                    ref,
+                    revisionId,
+                  );
+                  const project = projectRevision(revision);
+                  preview = {
+                    ...preview,
+                    revisionId,
+                    preview: project.preview.slice(0, 800),
+                    sourceCount: project.sourceCount,
+                  };
+                }
+                return {
+                  ref: summary.ref,
+                  snapshot: { ...preview, ...(answerTo ? { ai: true } : {}) },
+                  ...(revisionId ? { pinned: true } : {}),
+                };
+              } catch {
+                throw new CanvasApiError(
+                  "ARTIFACT_UNAVAILABLE",
+                  "Could not read an artifact or requested revision",
+                );
+              }
+            },
+          ),
+        );
+        receipt ??= await reserveCanvasPlacement(
+          receiptPath,
+          fingerprint,
+          cards.length,
+        ).catch(() => {
+          throw new CanvasApiError(
+            "OPERATION_FAILED",
+            "The local Canvas placement receipt could not be saved",
+          );
+        });
+        const input = {
+          nodeIds: receipt.nodeIds,
+          items: cards,
+          ...(frameId ? { frameId } : {}),
+          ...(point ? { position: point } : {}),
+          ...(nearNodeIds ? { nearNodeIds } : {}),
+        };
+        if (live) {
+          if (
+            !initialSession ||
+            !liveCanvasSession(initialSession) ||
+            initialSession.editor !== live.editor
+          )
+            throw new CanvasApiError(
+              "CANVAS_CHANGED",
+              "The canvas session changed",
+            );
+          const reply = await live.editor
+            .requestArtifactCommand(live.artifactState.generation, {
+              command: "place",
+              placement: input,
+            })
+            .catch(() => {
+              throw new CanvasApiError(
+                "CANVAS_CHANGED",
+                "The canvas session changed. Retry with the same placement key",
+              );
+            });
+          const result = assertArtifactPlacement(reply);
+          await confirmArtifactSave(initialSession);
+          await completeArtifactPlacement(receiptPath, receipt);
+          return result;
+        }
+
+        requireClosed(itemID);
+        const planned = applyCanvasArtifactPlacement(document, input);
+        const result = assertArtifactPlacement(planned.result);
+        if (planned.nodes && saved) {
+          await persistCanvasAttachment(
+            item,
+            {
+              ...document,
+              nodes: [...document.nodes, ...planned.nodes],
+            },
+            {
+              revision: { content: saved.source },
+              writeUTF8: (target, content, writeOptions) => {
+                requireClosed(itemID);
+                return IOUtils.writeUTF8(target, content, writeOptions);
+              },
+            },
+          );
+        }
+        await completeArtifactPlacement(receiptPath, receipt);
+        return result;
+      });
+    },
+    { sanitize: true },
+  );
+}
+
+async function completeArtifactPlacement(
+  path: string,
+  receipt: Parameters<typeof finishCanvasPlacement>[1],
+) {
+  await finishCanvasPlacement(path, receipt).catch(() => {
+    throw new CanvasApiError(
+      "SAVE_FAILED",
+      "The Canvas was saved but the local placement receipt is pending. Retry with the same placement key",
+    );
+  });
+}
+
+async function confirmArtifactSave(session: WhiteboardSession) {
+  const coordinator = session.saveCoordinator;
+  if (!coordinator)
+    throw new CanvasApiError("CANVAS_CHANGED", "The canvas session changed");
+  await coordinator.request({ force: true }).catch(() => {
+    throw new CanvasApiError(
+      "SAVE_FAILED",
+      "Placement is pending save. Retry with the same placement key",
+    );
+  });
+}
+
+async function readSavedCanvas(item: Zotero.Item) {
+  const path = await item.getFilePathAsync();
+  if (!path)
+    throw new CanvasApiError("OPERATION_FAILED", "Canvas file is unavailable");
+  return readCanvasFile(path);
+}
+
+function canvasContextReader(libraryID: number) {
+  const previews = new Map<
+    string,
+    Promise<CanvasArtifactPreview | undefined>
+  >();
+
+  return async (node: CanvasNode) => {
+    const artifact = readCanvasArtifact(node);
+    if (artifact) {
+      if (!canvasAllowsArtifactRef(libraryID, artifact.ref))
+        return { id: node.id, kind: "artifact", previewStatus: "unavailable" };
+      let latest: CanvasArtifactPreview | undefined;
+      if (!artifact.pinned) {
+        const key = canvasArtifactIdentity(artifact.ref);
+        let pending = previews.get(key);
+        if (!pending) {
+          pending = import("../artifacts/service")
+            .then(({ artifactService }) => artifactService.get(artifact.ref))
+            .then(previewFromArtifact, () => undefined);
+          previews.set(key, pending);
+        }
+        latest = await pending;
+      }
+      const preview = latest ?? artifact.snapshot;
+      return {
+        id: node.id,
+        kind: "artifact",
+        title: preview.title,
+        text: preview.preview,
+        target: artifact.ref,
+        revisionId: preview.revisionId,
+        previewStatus: artifact.pinned
+          ? "pinned"
+          : latest
+            ? "current"
+            : "snapshot",
+      };
+    }
+    if (node.kind === "note")
+      return {
+        id: node.id,
+        kind: node.kind,
+        text: node.content,
+        source: node.source,
+      };
+    if (node.kind === "literature")
+      return {
+        id: node.id,
+        kind: node.kind,
+        title: node.snapshot.title,
+        source: node.source,
+      };
+    if (node.kind === "quote")
+      return {
+        id: node.id,
+        kind: node.kind,
+        text: node.snapshot.text,
+        source: node.source,
+      };
+    if (node.kind === "frame")
+      return { id: node.id, kind: node.kind, title: node.title };
+    return { id: node.id, kind: node.kind, title: node.data.title };
+  };
 }
 
 export const canvasApi = {
@@ -130,6 +648,92 @@ export const canvasApi = {
         )
         .map(info);
     });
+  },
+  listTargets(options: { libraryID?: number; parentItemID?: number } = {}) {
+    return apiCall(
+      async () => {
+        const candidates = (await canvasApi.list(options)).filter(
+          ({ itemID }) => canvasAllowsArtifactWrites(canvasItem(itemID)),
+        );
+        return Promise.all(
+          candidates.map(async (entry) => {
+            try {
+              const session = whiteboardRegistry.findByItem(entry.itemID);
+              const item = canvasItem(entry.itemID);
+              const document = session
+                ? (await liveArtifactSnapshot(session)).snapshot
+                : (await readSavedCanvas(item)).document;
+              return {
+                ...entry,
+                available: true,
+                frames: document.nodes.flatMap((node) =>
+                  node.kind === "frame"
+                    ? [{ id: node.id, title: node.title }]
+                    : [],
+                ),
+              };
+            } catch {
+              return { ...entry, available: false, frames: [] };
+            }
+          }),
+        );
+      },
+      { sanitize: true },
+    );
+  },
+  addArtifacts(
+    itemID: number,
+    items: CanvasArtifactInput[],
+    options: CanvasArtifactOptions,
+  ) {
+    return placeCanvasArtifacts(itemID, items, options);
+  },
+  getCardSelection(itemID: number) {
+    return apiCall(
+      async () => {
+        const item = canvasItem(itemID);
+        const session = whiteboardRegistry.findByItem(itemID);
+        if (!session)
+          throw new CanvasApiError(
+            "CANVAS_CHANGED",
+            "Open the target canvas to read selected cards",
+          );
+        const { snapshot, artifactState } = await liveArtifactSnapshot(session);
+        return {
+          itemID,
+          cards: await Promise.all(
+            canvasContextNodes(snapshot, artifactState.selectedNodeIds).map(
+              canvasContextReader(item.libraryID),
+            ),
+          ),
+        };
+      },
+      { sanitize: true },
+    );
+  },
+  listQuestions(itemID: number) {
+    return apiCall(
+      async () => {
+        const item = canvasItem(itemID);
+        const session = whiteboardRegistry.findByItem(itemID);
+        const document = session
+          ? (await liveArtifactSnapshot(session)).snapshot
+          : (await readSavedCanvas(item)).document;
+        const readContext = canvasContextReader(item.libraryID);
+        const questions = document.nodes
+          .map(readCanvasQuestion)
+          .filter((question) => question !== undefined);
+        return Promise.all(
+          questions.map(async (question) => ({
+            ...question,
+            cards: await Promise.all(
+              canvasContextNodes(document, question.nodeIds).map(readContext),
+            ),
+          })),
+        );
+      },
+      { sanitize: true },
+    );
   },
   /** Reads saved disk contents, not an open editor's unsaved state. */
   read(itemID: number) {

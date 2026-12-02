@@ -1,3 +1,8 @@
+import { canvasAllowsArtifactWrites, liveCanvasSession } from "./api";
+import {
+  bindCanvasArtifactPreviews,
+  handleCanvasArtifactAction,
+} from "./artifact-surface";
 import { readWhiteboardShortcuts } from "./shortcut-preferences";
 import { pdfSelectionTransferMarkdown } from "../pdf-selection";
 import { pickZoteroItems as pickZoteroItem } from "../item-picker";
@@ -1040,6 +1045,10 @@ function mountWhiteboardUI(
   session.editor = createWhiteboardEditor(host, {
     sidebar: session.surface === "sidebar",
     sidebarFocused: session.sidebar?.focused ?? false,
+    artifactWritable: (() => {
+      const attachment = Zotero.Items.get(session.itemID);
+      return Boolean(attachment && canvasAllowsArtifactWrites(attachment));
+    })(),
     editable: (() => {
       const attachment = Zotero.Items.get(session.itemID);
       const library =
@@ -1091,6 +1100,16 @@ function mountWhiteboardUI(
       addFrame: getString("whiteboard-add-frame"),
       addPdf: getString("whiteboard-add-pdf"),
       addFile: getString("whiteboard-add-file"),
+      artifactAdd: getString("whiteboard-artifact-add"),
+      artifactImport: getString("whiteboard-artifact-import"),
+      artifactOpen: getString("whiteboard-artifact-open"),
+      artifactAsk: getString("whiteboard-artifact-ask"),
+      artifactPin: getString("whiteboard-artifact-pin"),
+      artifactFollow: getString("whiteboard-artifact-follow"),
+      artifactNewRevision: getString("whiteboard-artifact-new"),
+      artifactSources: getString("whiteboard-artifact-sources"),
+      artifactUnresolved: getString("whiteboard-artifact-unresolved"),
+      artifactAi: getString("whiteboard-artifact-ai"),
       attachFile: getString("whiteboard-attach-file"),
       fileImage: getString("whiteboard-file-image"),
       filePdf: getString("whiteboard-file-pdf"),
@@ -1431,6 +1450,9 @@ function mountWhiteboardUI(
       const item = Zotero.Items.get(session.itemID);
       if (item) navigateDocumentLink(item, win, href);
     },
+    onArtifactAction(action) {
+      void handleCanvasArtifactAction(session, action, focusWhiteboard, toast);
+    },
     onOpenFile(payload) {
       void openEmbeddedFile(
         session,
@@ -1543,6 +1565,7 @@ function mountWhiteboardUI(
 type SurfaceOptions = {
   win?: _ZoteroTypes.MainWindow;
   shouldOpen?: () => boolean;
+  select?: boolean;
   surface?: "tab" | "window" | "sidebar";
   container?: HTMLElement;
   onClose?: () => void;
@@ -1554,6 +1577,7 @@ export function openWhiteboardTab(
   options: {
     win?: _ZoteroTypes.MainWindow;
     shouldOpen?: () => boolean;
+    select?: boolean;
   } = {},
 ): Promise<string | null> {
   // Opening an attachment again focuses its current surface.
@@ -1619,7 +1643,7 @@ async function mountWhiteboardSurface(
   existing = whiteboardRegistry.findByItem(item.id);
   if (existing && !existing.win.closed) {
     if (!options.surface || options.surface === (existing.surface ?? "tab")) {
-      focusWhiteboard(existing);
+      if (options.select !== false) focusWhiteboard(existing);
       return existing.tabID;
     }
   } else if (existing) {
@@ -1799,10 +1823,15 @@ async function mountWhiteboardSurface(
     if (surface !== "sidebar")
       rememberDocument(item.id, { kind: "canvas", surface, open: true });
     session.transitioning = false;
+    const openedSession = session;
+    void bindCanvasArtifactPreviews(openedSession).catch((error) => {
+      if (liveCanvasSession(openedSession))
+        ztoolkit.log("Canvas artifact previews unavailable", error);
+    });
     session.view!.root.inert = false;
     refreshTabTitle(session);
-    if (surface !== "sidebar") focusWhiteboard(session);
-    const openedSession = session;
+    if (surface !== "sidebar" && options.select !== false)
+      focusWhiteboard(session);
     openedSession.unbindFeatureUpdates = bindFeatureUpdates({
       win,
       root: openedSession.view!.root,

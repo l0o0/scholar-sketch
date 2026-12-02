@@ -1,9 +1,15 @@
 import { isMarkdownAttachment } from "./markdown/detect";
 import { isWhiteboardAttachment } from "./whiteboard/detect";
+import { isArtifactAttachment } from "./artifacts/repository";
 
 type UploadUtilities = {
   getItemFromRequest(request: unknown): Zotero.Item;
   createUploadFile(...args: unknown[]): Promise<boolean>;
+};
+
+type ZfsMode = {
+  uploadFile(request: unknown, ...args: unknown[]): Promise<unknown>;
+  _isZipUpload(item: Zotero.Item): Promise<boolean>;
 };
 
 type ZipEntry = {
@@ -14,22 +20,15 @@ type ZipEntry = {
 
 type PlannedEntry = ZipEntry & { target: string };
 
-let registration:
-  | {
-      utilities: UploadUtilities;
-      original: UploadUtilities["createUploadFile"];
-      wrapper: UploadUtilities["createUploadFile"];
-      active: boolean;
-    }
-  | undefined;
+let registration: { enable(): void; disable(): void } | undefined;
 
-/** Only normalize the known assets directory, never arbitrary backslashes. */
+/** Only normalize the plugin's portable attachment subdirectories. */
 export function planZipAssetPathRepair(entries: ZipEntry[]): PlannedEntry[] {
   const plan = entries
     .filter((entry) => !entry.isSynthetic)
     .map((entry) => ({
       ...entry,
-      target: entry.name.startsWith("assets\\")
+      target: /^(?:assets|files|review|revisions)\\/.test(entry.name)
         ? entry.name.replace(/\\/g, "/")
         : entry.name,
     }));
@@ -40,7 +39,7 @@ export function planZipAssetPathRepair(entries: ZipEntry[]): PlannedEntry[] {
     const target = entry.isDirectory
       ? entry.target.replace(/\/$/, "")
       : entry.target;
-    // A changed asset must remain a relative, portable descendant of assets.
+    // A changed entry must remain a relative, portable descendant.
     // Never let path cleanup silently change a filename or resolve traversal.
     if (
       entry.name !== entry.target &&
@@ -85,7 +84,9 @@ function isSupportedAttachment(item: Zotero.Item): boolean {
   return (
     !!item &&
     !!item.isStoredFileAttachment?.() &&
-    (isMarkdownAttachment(item) || isWhiteboardAttachment(item))
+    (isMarkdownAttachment(item) ||
+      isWhiteboardAttachment(item) ||
+      isArtifactAttachment(item))
   );
 }
 
@@ -232,46 +233,102 @@ export async function normalizeAttachmentUploadZip(
   }
 }
 
-/** Keep the host packer and other plugins intact; only wrap its completion. */
 export function registerAttachmentZipCompatibility(): void {
-  if (registration?.active) return;
+  if (registration) {
+    registration.enable();
+    return;
+  }
   const utilities = Zotero.Sync?.Storage?.Utilities as unknown as
     UploadUtilities | undefined;
   if (
     typeof utilities?.createUploadFile !== "function" ||
-    typeof utilities?.getItemFromRequest !== "function"
+    typeof utilities.getItemFromRequest !== "function"
   ) {
     Zotero.logError(
       new Error("Attachment upload ZIP compatibility unavailable"),
     );
     return;
   }
-  const original = utilities.createUploadFile;
-  const installed = {
-    utilities,
-    original,
-    wrapper: undefined as unknown as UploadUtilities["createUploadFile"],
-    active: true,
-  };
-  installed.wrapper = async function (this: UploadUtilities, ...args) {
-    const result = await original.apply(this, args);
-    if (result && installed.active) {
-      await normalizeAttachmentUploadZip(utilities.getItemFromRequest(args[0]));
+  let enabled = true;
+  const uploads = new Map<Zotero.Item, number>();
+  const originalPack = utilities.createUploadFile;
+  const pack = async function (this: UploadUtilities, ...args: unknown[]) {
+    const startedEnabled = enabled;
+    const result = await originalPack.apply(this, args);
+    if (result && (startedEnabled || uploads.size)) {
+      const item = utilities.getItemFromRequest(args[0]);
+      if (startedEnabled || uploads.has(item))
+        await normalizeAttachmentUploadZip(item);
     }
     return result;
   };
-  utilities.createUploadFile = installed.wrapper;
-  registration = installed;
+  utilities.createUploadFile = pack;
+
+  let restoreZfs: (() => void) | undefined;
+  const restoreIfIdle = () => {
+    if (enabled || uploads.size) return;
+    restoreZfs?.();
+    if (utilities.createUploadFile === pack)
+      utilities.createUploadFile = originalPack;
+    registration = undefined;
+  };
+
+  const modes = Zotero.Sync.Storage.Mode as unknown as
+    { ZFS?: { prototype: ZfsMode } } | undefined;
+  const proto = modes?.ZFS?.prototype;
+  if (
+    proto &&
+    typeof proto._isZipUpload === "function" &&
+    typeof proto.uploadFile === "function"
+  ) {
+    const originalDecision = proto._isZipUpload;
+    const originalUpload = proto.uploadFile;
+    // Zotero asks the same question when packing, authorizing, sending and cleaning
+    // up. Only requests that start with the plugin enabled opt in to a package.
+    const decision = async function (this: ZfsMode, item: Zotero.Item) {
+      return uploads.has(item) || originalDecision.call(this, item);
+    };
+    const upload = async function (
+      this: ZfsMode,
+      request: unknown,
+      ...args: unknown[]
+    ) {
+      const item = enabled && utilities.getItemFromRequest(request);
+      if (!item || !isSupportedAttachment(item))
+        return originalUpload.call(this, request, ...args);
+      uploads.set(item, (uploads.get(item) || 0) + 1);
+      try {
+        return await originalUpload.call(this, request, ...args);
+      } finally {
+        const remaining = uploads.get(item)! - 1;
+        if (remaining) uploads.set(item, remaining);
+        else uploads.delete(item);
+        restoreIfIdle();
+      }
+    };
+    proto._isZipUpload = decision;
+    proto.uploadFile = upload;
+    restoreZfs = () => {
+      // A later plugin may still call our wrappers. Leave its hooks in place.
+      if (proto._isZipUpload === decision)
+        proto._isZipUpload = originalDecision;
+      if (proto.uploadFile === upload) proto.uploadFile = originalUpload;
+    };
+  } else {
+    Zotero.logError(new Error("Zotero Storage package uploads unavailable"));
+  }
+
+  registration = {
+    enable() {
+      enabled = true;
+    },
+    disable() {
+      enabled = false;
+      restoreIfIdle();
+    },
+  };
 }
 
 export function unregisterAttachmentZipCompatibility(): void {
-  const installed = registration;
-  if (!installed) return;
-  installed.active = false;
-  // A later plugin may wrap ours. Leave its method in place; our retained
-  // wrapper becomes a pass-through instead of undoing somebody else's patch.
-  if (installed.utilities.createUploadFile === installed.wrapper) {
-    installed.utilities.createUploadFile = installed.original;
-  }
-  registration = undefined;
+  registration?.disable();
 }

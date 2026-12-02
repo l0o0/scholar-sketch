@@ -1,3 +1,12 @@
+import type {
+  CanvasArtifactAction,
+  CanvasPlacementResult,
+} from "../../../packages/whiteboard/src/model/artifact";
+import type {
+  ArtifactCanvasCommand,
+  ArtifactCanvasState,
+  CanvasArtifactUpdate,
+} from "./protocol";
 import type { WhiteboardShortcuts } from "../../../packages/whiteboard/src/model/shortcuts";
 /**
  * Parent-side canvas: mounts a chrome:// iframe and bridges via postMessage.
@@ -35,6 +44,18 @@ import type { CanvasDocument } from "./snapshot";
 import type { AnnotationListSource, NoteSource } from "./snapshot";
 import type { NoteTemplate } from "../../../packages/whiteboard/src/model/note-template";
 
+interface WhiteboardSnapshot {
+  rev: number;
+  snapshot: CanvasDocument;
+  artifactState?: ArtifactCanvasState;
+}
+
+interface MessageWaiter<T> {
+  resolve: (value: T) => void;
+  reject: (reason: Error) => void;
+  timeoutId?: number;
+}
+
 export interface WhiteboardHandle {
   ready: Promise<void>;
   focus: () => void;
@@ -46,10 +67,12 @@ export interface WhiteboardHandle {
   setSidebarFocus: (focused: boolean) => void;
   setTemplates: (templates: NoteTemplate[]) => void;
   loadSnapshot: (snapshot: CanvasDocument) => void;
-  requestSnapshot: () => Promise<{
-    rev: number;
-    snapshot: CanvasDocument;
-  }>;
+  requestSnapshot: () => Promise<WhiteboardSnapshot>;
+  requestArtifactCommand: (
+    generation: number,
+    input: ArtifactCanvasCommand,
+  ) => Promise<CanvasPlacementResult>;
+  updateArtifactPreview: (update: CanvasArtifactUpdate) => void;
   command: (command: "undo" | "redo") => void;
   resolveAcademicAcquisitionBatch: (
     requestId: string,
@@ -352,6 +375,8 @@ type PendingCommand = Extract<
       | "command"
       | "focus"
       | "destroy"
+      | "artifactCanvasCommand"
+      | "artifactCanvasUpdate"
       | "academicSourcesAcquired"
       | "academicDropStarted"
       | "academicDropRejected"
@@ -375,6 +400,7 @@ export function createWhiteboardEditor(
     channel?: string;
     snapshot?: CanvasDocument | null;
     editable?: boolean;
+    artifactWritable?: boolean;
     sidebar?: boolean;
     sidebarFocused?: boolean;
     labels?: WhiteboardLabels;
@@ -397,6 +423,7 @@ export function createWhiteboardEditor(
       kind: "literature",
     ) => void;
     onOpenLink?: (href: string) => void;
+    onArtifactAction?: (action: CanvasArtifactAction) => void;
     onOpenFile?: (payload: { nodeId: string; attachmentId?: string }) => void;
     onOpenItem?: (payload: {
       itemID?: number;
@@ -492,14 +519,12 @@ export function createWhiteboardEditor(
   let iframeReady = false;
   let pendingSnapshot = options.snapshot ?? null;
   const pending: PendingCommand[] = [];
-  const snapshotWaiters = new Map<
+  const snapshotWaiters = new Map<string, MessageWaiter<WhiteboardSnapshot>>();
+  const artifactWaiters = new Map<
     string,
-    {
-      resolve: (value: { rev: number; snapshot: CanvasDocument }) => void;
-      reject: (reason: Error) => void;
-      timeoutId?: number;
-    }
+    MessageWaiter<CanvasPlacementResult>
   >();
+  let artifactSequence = 0;
 
   let resolveReady!: () => void;
   const ready = new Promise<void>((resolve) => {
@@ -560,6 +585,9 @@ export function createWhiteboardEditor(
             ...(options.editable !== undefined
               ? { editable: options.editable }
               : {}),
+            ...(options.artifactWritable !== undefined
+              ? { artifactWritable: options.artifactWritable }
+              : {}),
             ...(options.sidebar !== undefined
               ? { sidebar: options.sidebar }
               : {}),
@@ -592,10 +620,26 @@ export function createWhiteboardEditor(
           waiter.resolve({
             rev: data.payload.rev,
             snapshot: data.payload.snapshot,
+            ...(data.payload.artifactState
+              ? { artifactState: data.payload.artifactState }
+              : {}),
           });
         }
         break;
       }
+      case "artifactCanvasReply": {
+        const waiter = artifactWaiters.get(data.payload.requestId);
+        if (waiter) {
+          artifactWaiters.delete(data.payload.requestId);
+          if (waiter.timeoutId !== undefined)
+            ownerWin?.clearTimeout(waiter.timeoutId);
+          waiter.resolve(data.payload.result);
+        }
+        break;
+      }
+      case "artifactCanvasAction":
+        options.onArtifactAction?.(data.payload);
+        break;
       case "openSettings":
         options.onOpenSettings?.();
         break;
@@ -821,13 +865,17 @@ export function createWhiteboardEditor(
       detachDropListeners();
       detachPasteListener();
       detachOuterDropListeners();
-      for (const waiter of snapshotWaiters.values()) {
+      for (const waiter of [
+        ...snapshotWaiters.values(),
+        ...artifactWaiters.values(),
+      ]) {
         if (waiter.timeoutId !== undefined) {
           ownerWin?.clearTimeout(waiter.timeoutId);
         }
         waiter.reject(new Error("whiteboard destroyed"));
       }
       snapshotWaiters.clear();
+      artifactWaiters.clear();
       post({ source: WHITEBOARD_MESSAGE_SOURCE, type: "destroy" });
       iframe.remove();
       wrap.remove();
@@ -882,11 +930,7 @@ export function createWhiteboardEditor(
           reject(new Error("whiteboard destroyed"));
           return;
         }
-        const waiter = { resolve, reject } as {
-          resolve: (value: { rev: number; snapshot: CanvasDocument }) => void;
-          reject: (reason: Error) => void;
-          timeoutId?: number;
-        };
+        const waiter: MessageWaiter<WhiteboardSnapshot> = { resolve, reject };
         snapshotWaiters.set(requestId, waiter);
         post({
           source: WHITEBOARD_MESSAGE_SOURCE,
@@ -898,6 +942,36 @@ export function createWhiteboardEditor(
             reject(new Error("snapshot timeout"));
           }
         }, 8000);
+      });
+    },
+    requestArtifactCommand(generation, input) {
+      const requestId = `artifact-${++artifactSequence}`;
+      return new Promise((resolve, reject) => {
+        if (destroyed || !iframeReady) {
+          reject(new Error("Canvas editor is unavailable"));
+          return;
+        }
+        const waiter: MessageWaiter<CanvasPlacementResult> = {
+          resolve,
+          reject,
+        };
+        artifactWaiters.set(requestId, waiter);
+        post({
+          source: WHITEBOARD_MESSAGE_SOURCE,
+          type: "artifactCanvasCommand",
+          payload: { requestId, generation, input },
+        });
+        waiter.timeoutId = ownerWin?.setTimeout?.(() => {
+          if (artifactWaiters.delete(requestId))
+            reject(new Error("Canvas command timeout"));
+        }, 8000);
+      });
+    },
+    updateArtifactPreview(payload) {
+      sendOrQueue({
+        source: WHITEBOARD_MESSAGE_SOURCE,
+        type: "artifactCanvasUpdate",
+        payload,
       });
     },
     command(command) {

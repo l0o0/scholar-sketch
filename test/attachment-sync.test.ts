@@ -520,3 +520,20 @@ test("a host without Runner still supports a stored write", async (context) => {
   assert.equal(mock.pauses, 0);
   assert.equal(mock.item.attachmentSyncState, states.SYNC_STATE_TO_UPLOAD);
 });
+
+test("an upload marker whose item save fails can be persisted on retry", async (context) => {
+  const { item, saveOptions } = fixture(context);
+  const saveTx = item.saveTx.bind(item);
+  item.saveTx = async () => {
+    throw new Error("Database unavailable");
+  };
+  await assert.rejects(
+    withAttachmentWrite(item, () => markAttachmentForUpload(item)),
+    /Database unavailable/,
+  );
+  assert.equal(item.attachmentSyncState, states.SYNC_STATE_IN_SYNC);
+  item.saveTx = saveTx;
+  await withAttachmentWrite(item, () => markAttachmentForUpload(item));
+  assert.equal(item.attachmentSyncState, states.SYNC_STATE_TO_UPLOAD);
+  assert.equal(saveOptions.length, 1);
+});

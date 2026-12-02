@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { posix } from "node:path";
+import {
+  ARTIFACT_MIME_TYPE,
+  digestJSON,
+} from "../src/modules/artifacts/repository.ts";
 import { canvasApi } from "../src/modules/whiteboard/api.ts";
 import { whiteboardRegistry } from "../src/modules/whiteboard/session-registry.ts";
 import { openWhiteboardTab } from "../src/modules/whiteboard/tab.ts";
@@ -80,25 +85,34 @@ test("public canvas API validates, creates, reads and protects replacement write
     annotationText: "Evidence",
     annotationPageLabel: "3",
   };
-  const items = new Map<number, unknown>([
-    [1, board],
-    [2, paper],
-    [3, attachment],
-    [4, note],
-    [5, quote],
-  ]);
+  const items = new Map<number, { id: number; key: string; libraryID: number }>(
+    [
+      [1, board],
+      [2, paper],
+      [3, attachment],
+      [4, note],
+      [5, quote],
+    ],
+  );
+  const findItemByKey = (libraryID: number, key: string) =>
+    [...items.values()].find(
+      (item) => item.libraryID === libraryID && item.key === key,
+    );
   Object.assign(globals, {
     Zotero: {
+      logError: (error: Error) => {
+        throw error;
+      },
       Utilities: {
         cleanTags: (html: string) => html.replace(/<[^>]+>/g, ""),
         unescapeHTML: (text: string) => text,
       },
       Items: {
         get: (id: number) => items.get(id),
-        getByLibraryAndKey: (libraryID: number, key: string) =>
-          [paper, attachment, note, quote].find(
-            (item) => item.libraryID === libraryID && item.key === key,
-          ),
+        getAsync: async (id: number) => items.get(id),
+        getByLibraryAndKey: findItemByKey,
+        getByLibraryAndKeyAsync: async (libraryID: number, key: string) =>
+          findItemByKey(libraryID, key),
         getAll: async () => [board],
       },
       Libraries: {
@@ -404,6 +418,233 @@ test("public canvas API validates, creates, reads and protects replacement write
           io.writeUTF8 = originalWrite;
           zotero.File.getContentsAsync = originalRead;
           zotero.getMainWindow = originalMainWindow;
+        }
+      },
+    );
+    await t.test(
+      "artifact placement guards linked canvases and shared-library boundaries",
+      async () => {
+        const before = disk.get("/board.canvas");
+        const personal = {
+          target: { library: { type: "user" as const }, key: "REPORT01" },
+        };
+        const otherGroup = {
+          target: {
+            library: { type: "group" as const, groupID: 7 },
+            key: "REPORT02",
+          },
+        };
+        const zotero = globals.Zotero as typeof Zotero;
+        const savedGroups = zotero.Groups;
+        try {
+          board.attachmentLinkMode = 2;
+          await assert.rejects(
+            canvasApi.addArtifacts(1, [personal], { idempotencyKey: "linked" }),
+            {
+              code: "UNSUPPORTED_ATTACHMENT",
+            },
+          );
+          assert.deepEqual(await canvasApi.listTargets(), []);
+          board.attachmentLinkMode = 0;
+          board.libraryID = 2;
+          zotero.Groups = {
+            get: () => ({ libraryID: 7 }),
+          } as unknown as typeof Zotero.Groups;
+          for (const input of [personal, otherGroup]) {
+            await assert.rejects(
+              canvasApi.addArtifacts(1, [input], {
+                idempotencyKey: "different-library",
+              }),
+              {
+                code: "ARTIFACT_SCOPE",
+              },
+            );
+          }
+          assert.equal(disk.get("/board.canvas"), before);
+        } finally {
+          board.attachmentLinkMode = 0;
+          board.libraryID = 1;
+          zotero.Groups = savedGroups;
+        }
+      },
+    );
+
+    await t.test(
+      "artifact placement repairs a pending local receipt without duplicating or exporting it",
+      async () => {
+        const directory = "/storage/REPORT01";
+        const artifact = {
+          ...board,
+          id: 6,
+          key: "REPORT01",
+          loadDataType: async () => {},
+          getField: () => "Research Report",
+          attachmentFilename: "artifact.json",
+          attachmentContentType: ARTIFACT_MIME_TYPE,
+          getFilePathAsync: async () => `${directory}/artifact.json`,
+        };
+        items.set(artifact.id, artifact);
+        const zotero = globals.Zotero as typeof Zotero;
+        const originalGlobals = {
+          io: globals.IOUtils,
+          path: globals.PathUtils,
+        };
+        const originalFile = zotero.File;
+        const originalAttachments = zotero.Attachments;
+        const io = globals.IOUtils as typeof IOUtils;
+        const directories = new Set([directory, `${directory}/revisions`]);
+        let failReceipt = true;
+        globals.IOUtils = {
+          ...io,
+          exists: async (path: string) =>
+            disk.has(path) || directories.has(path),
+          stat: async (path: string) => ({
+            type: directories.has(path) ? "directory" : "regular",
+            size: Buffer.byteLength(disk.get(path) ?? ""),
+          }),
+          read: async (path: string) =>
+            new TextEncoder().encode(disk.get(path)),
+          readUTF8: async (path: string) => disk.get(path),
+          getChildren: async (dir: string) =>
+            [...disk.keys()].filter((path) => posix.dirname(path) === dir),
+          makeDirectory: async (path: string) => directories.add(path),
+          writeUTF8: async (path: string, content: string) => {
+            if (
+              failReceipt &&
+              path.includes("/canvas-placements/") &&
+              JSON.parse(content).state === "done"
+            ) {
+              throw new Error(
+                "Injected local receipt write failure /private/scratch",
+              );
+            }
+            disk.set(path, content);
+          },
+        };
+        globals.PathUtils = {
+          join: posix.join,
+          parent: posix.dirname,
+          filename: posix.basename,
+        };
+        zotero.File = {
+          ...originalFile,
+          pathToFile: () => ({ isSymlink: () => false }),
+        } as unknown as typeof Zotero.File;
+        zotero.Attachments = {
+          ...originalAttachments,
+          getStorageDirectory: () => ({ path: directory }),
+        } as unknown as typeof Zotero.Attachments;
+        try {
+          const now = "2026-12-01T00:00:00.000Z";
+          const revision = {
+            kind: "report",
+            content: {
+              blocks: [
+                {
+                  id: "intro",
+                  type: "markdown",
+                  markdown: "Filter results by cohort.",
+                },
+              ],
+            },
+            createdAt: now,
+            source: { agent: "human", sessionId: "test-session", at: now },
+            assets: [],
+          };
+          const revisionId = await digestJSON(revision);
+          disk.set(
+            `${directory}/revisions/${revisionId}.json`,
+            JSON.stringify({ ...revision, revisionId }),
+          );
+          disk.set(
+            `${directory}/artifact.json`,
+            JSON.stringify({
+              schemaVersion: 1,
+              title: "Research Report",
+              kind: "report",
+              currentRevision: revisionId,
+              revisions: [revisionId],
+            }),
+          );
+          const { artifactService } =
+            await import("../src/modules/artifacts/service.ts");
+          assert.equal(
+            (await artifactService.get(artifact.id)).currentRevision,
+            revisionId,
+          );
+          const before = await canvasApi.read(1);
+          const entries = [{ target: artifact.id }];
+          const options = {
+            idempotencyKey: "unshared-caller-key",
+            expectedRevision: before.revision,
+          };
+          await assert.rejects(
+            canvasApi.addArtifacts(1, entries, options),
+            (error: unknown) => {
+              assert.match(String(error), /local placement receipt is pending/);
+              assert.doesNotMatch(String(error), /private\/scratch/);
+              return true;
+            },
+          );
+          const after = await canvasApi.read(1);
+          assert.equal(
+            after.canvas.nodes.length,
+            before.canvas.nodes.length + 1,
+          );
+          assert.equal(after.canvas.nodes.at(-1)?.bamboo?.node?.kind, "text");
+          assert.match(
+            after.canvas.nodes.at(-1)!.text!,
+            /Filter results by cohort/,
+          );
+          assert.doesNotMatch(
+            after.revision,
+            /unshared-caller-key|artifactPlacements/,
+          );
+          const [receiptPath] = [...disk.keys()].filter((path) =>
+            path.includes("/canvas-placements/"),
+          );
+          assert.match(
+            receiptPath,
+            /^\/data\/scholar-sketch\/artifacts\/canvas-placements\//,
+          );
+          assert.equal(JSON.parse(disk.get(receiptPath)!).state, "pending");
+
+          failReceipt = false;
+          assert.deepEqual(await canvasApi.addArtifacts(1, entries, options), {
+            status: "reused",
+            nodeIds: [after.canvas.nodes.at(-1)!.id],
+          });
+          assert.equal(JSON.parse(disk.get(receiptPath)!).state, "done");
+          await assert.rejects(
+            canvasApi.addArtifacts(1, entries, {
+              ...options,
+              position: { x: 10, y: 20 },
+            }),
+            { code: "IDEMPOTENCY_CONFLICT" },
+          );
+          await canvasApi.update(1, before.canvas, {
+            expectedRevision: after.revision,
+          });
+          const afterRemoval = await canvasApi.read(1);
+          assert.equal(
+            afterRemoval.canvas.nodes.length,
+            before.canvas.nodes.length,
+          );
+          assert.equal(
+            (await canvasApi.addArtifacts(1, entries, options)).status,
+            "reused",
+          );
+          assert.equal(
+            (await canvasApi.read(1)).revision,
+            afterRemoval.revision,
+          );
+          assert.equal((await canvasApi.listTargets())[0].available, true);
+        } finally {
+          items.delete(artifact.id);
+          globals.IOUtils = originalGlobals.io;
+          globals.PathUtils = originalGlobals.path;
+          zotero.File = originalFile;
+          zotero.Attachments = originalAttachments;
         }
       },
     );

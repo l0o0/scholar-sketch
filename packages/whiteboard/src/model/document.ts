@@ -11,7 +11,7 @@ import {
   type NoteReference,
   type NoteSource,
   type NoteSourceSnapshot,
-  isValidNoteAttachment,
+  type NoteAttachment,
   MAX_NOTE_ATTACHMENTS,
   type QuoteSnapshot,
   type QuoteSource,
@@ -35,6 +35,7 @@ import type {
 } from "./core";
 import {
   isValidAttachmentDataUrl,
+  isWhiteboardAssetPath,
   isSafeImagePreview,
   MAX_ATTACHMENT_BYTES,
 } from "./file-attachment";
@@ -386,17 +387,74 @@ function parseNoteReferences(value: unknown): NoteReference[] | undefined {
   return references;
 }
 
-function parseNoteAttachments(
-  value: unknown,
-): NoteNode["attachments"] | undefined {
+function parseNoteAttachment(value: unknown): NoteAttachment | undefined {
+  if (!isRecord(value)) return undefined;
+  const { id, title, contentType, size, fileData, fileAsset, preview } = value;
+  const source = parseAttachmentSource(value.source);
   if (
-    !Array.isArray(value) ||
-    value.length > MAX_NOTE_ATTACHMENTS ||
-    !value.every(isValidNoteAttachment)
+    Object.keys(value).some(
+      (key) =>
+        ![
+          "id",
+          "title",
+          "contentType",
+          "size",
+          "fileData",
+          "fileAsset",
+          "source",
+          "preview",
+        ].includes(key),
+    )
   ) {
     return undefined;
   }
-  return value.map((attachment) => ({ ...attachment }));
+  if (
+    typeof id !== "string" ||
+    id.length === 0 ||
+    id.length > 160 ||
+    typeof title !== "string" ||
+    title.length > 512 ||
+    typeof contentType !== "string" ||
+    contentType.length === 0 ||
+    contentType.length > 160 ||
+    typeof size !== "number" ||
+    !Number.isSafeInteger(size) ||
+    size < 0 ||
+    ["source", "fileAsset", "fileData"].filter((key) => has(value, key))
+      .length !== 1 ||
+    (preview !== undefined &&
+      (typeof preview !== "string" || preview.length > 2000))
+  ) {
+    return undefined;
+  }
+  const metadata = {
+    id,
+    title,
+    contentType,
+    size,
+    ...(preview !== undefined ? { preview } : {}),
+  };
+  if (source) return { ...metadata, source };
+  if (size > MAX_ATTACHMENT_BYTES) return undefined;
+  if (isWhiteboardAssetPath(fileAsset)) return { ...metadata, fileAsset };
+  if (isValidAttachmentDataUrl(fileData, MAX_ATTACHMENT_BYTES))
+    return { ...metadata, fileData };
+  return undefined;
+}
+
+function parseNoteAttachments(
+  value: unknown,
+): NoteNode["attachments"] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_NOTE_ATTACHMENTS) {
+    return undefined;
+  }
+  const attachments: NoteAttachment[] = [];
+  for (const entry of value) {
+    const attachment = parseNoteAttachment(entry);
+    if (!attachment) return undefined;
+    attachments.push(attachment);
+  }
+  return attachments;
 }
 
 function parseNodeBase(
@@ -565,6 +623,8 @@ function parseAttachmentFields(value: Record<string, unknown>) {
   ] as const);
   const contentType = parseOptionalString(value, "contentType");
   const fileData = parseOptionalString(value, "fileData");
+  const fileAsset = value.fileAsset;
+  const thumbnailAsset = value.thumbnailAsset;
   const image = parseOptionalString(value, "image");
   const size = parseOptionalNumber(value, "size");
   const imageWidth = parseOptionalNumber(value, "imageWidth");
@@ -575,6 +635,11 @@ function parseAttachmentFields(value: Record<string, unknown>) {
     availability === INVALID ||
     contentType === INVALID ||
     fileData === INVALID ||
+    (fileAsset !== undefined &&
+      (!isWhiteboardAssetPath(fileAsset) ||
+        fileData !== undefined ||
+        source !== undefined)) ||
+    (thumbnailAsset !== undefined && !isWhiteboardAssetPath(thumbnailAsset)) ||
     image === INVALID ||
     size === INVALID ||
     imageWidth === INVALID ||
@@ -588,7 +653,8 @@ function parseAttachmentFields(value: Record<string, unknown>) {
     (size !== undefined &&
       (!Number.isSafeInteger(size) ||
         size < 0 ||
-        size > MAX_ATTACHMENT_BYTES)) ||
+        ((!source || fileData !== undefined) &&
+          size > MAX_ATTACHMENT_BYTES))) ||
     (imageWidth !== undefined &&
       (!Number.isSafeInteger(imageWidth) ||
         imageWidth <= 0 ||
@@ -608,6 +674,8 @@ function parseAttachmentFields(value: Record<string, unknown>) {
     ...(availability !== undefined ? { availability } : {}),
     ...(contentType !== undefined ? { contentType } : {}),
     ...(fileData !== undefined ? { fileData } : {}),
+    ...(fileAsset !== undefined ? { fileAsset } : {}),
+    ...(thumbnailAsset !== undefined ? { thumbnailAsset } : {}),
     ...(image !== undefined ? { image } : {}),
     ...(size !== undefined ? { size } : {}),
     ...(imageWidth !== undefined ? { imageWidth } : {}),

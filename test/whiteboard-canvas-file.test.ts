@@ -13,6 +13,13 @@ import {
   parseCanvasDocument,
 } from "../packages/whiteboard/src/model/document.ts";
 
+import {
+  WHITEBOARD_MESSAGE_SOURCE,
+  WHITEBOARD_PROTOCOL_VERSION,
+  isParentToWhiteboardMessageForChannel,
+  isWhiteboardToParentMessageForChannel,
+} from "../packages/whiteboard/src/model/protocol.ts";
+
 const document = parseCanvasDocument({
   version: 2,
   viewport: { x: 12, y: -8, zoom: 1.25 },
@@ -567,11 +574,11 @@ test("reports Bamboo projection and canonical node-kind mismatches", () => {
         },
       },
       {
-        id: "group-as-claim",
+        id: "group-as-note",
         type: "group",
         ...geometry,
         label: "Boundary",
-        bamboo: { node: { kind: "claim", content: "Boundary" } },
+        bamboo: { node: { kind: "note", content: "Boundary" } },
       },
       {
         id: "text-as-frame",
@@ -607,6 +614,76 @@ test("reports Bamboo projection and canonical node-kind mismatches", () => {
     parsed.issues.map((issue) => issue.code),
     Array.from({ length: 4 }, () => "malformed-node"),
   );
+});
+
+test("preserves an unknown Bamboo node and its connections after an unrelated edit", () => {
+  const geometry = { x: 0, y: 0, width: 240, height: 96 };
+  const future = {
+    id: "future",
+    type: "text",
+    ...geometry,
+    text: "Portable fallback",
+    custom: ["future"],
+    bamboo: {
+      node: { kind: "future-card", data: { nested: ["preserve", { n: 7 }] } },
+      extensions: { extra: true },
+      futureField: { preserve: true },
+    },
+  };
+  const source = {
+    nodes: [
+      future,
+      { id: "ordinary", type: "text", ...geometry, text: "Ordinary" },
+    ],
+    edges: [{ id: "edge", fromNode: "ordinary", toNode: "future" }],
+  };
+  const parsed = canvasFileToDocument(source);
+  assert.deepEqual(parsed.issues, []);
+  const [placeholder, ordinary] = parsed.document.nodes;
+  assert.equal(placeholder.kind, "text");
+  assert.equal(
+    placeholder.kind === "text" && placeholder.data.title,
+    future.text,
+  );
+  ordinary.position = { x: 300, y: 0 };
+  const saved = canvasDocumentToFile(parsed.document);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.nodes[0])), future);
+  assert.equal(saved.nodes[1].x, 300);
+  assert.equal(saved.edges[0].toNode, "future");
+  assert.deepEqual(canvasFileToDocument(saved).issues, []);
+});
+
+test("preserves a known child inside an opaque Bamboo group", () => {
+  const futureGroup = {
+    id: "future-group",
+    type: "group",
+    x: 0,
+    y: 0,
+    width: 500,
+    height: 500,
+    bamboo: { node: { kind: "future-frame", extra: ["memo"] } },
+  };
+  const child = {
+    id: "child",
+    type: "text",
+    x: 20,
+    y: 20,
+    width: 240,
+    height: 96,
+    text: "Bounded child",
+    bamboo: {
+      node: { kind: "text", data: { title: "Bounded child" } },
+      frameId: "future-group",
+    },
+  };
+  const parsed = canvasFileToDocument({ nodes: [futureGroup, child] });
+  assert.deepEqual(parsed.issues, []);
+  const saved = canvasDocumentToFile(parsed.document);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.nodes)), [
+    futureGroup,
+    child,
+  ]);
+  assert.deepEqual(canvasFileToDocument(saved).issues, []);
 });
 
 test("reports malformed standard file and link nodes without dropping valid peers", () => {
@@ -1196,4 +1273,100 @@ test("connection text formatting survives save and reload", () => {
   };
   const restored = parseStoredCanvas(serializeCanvasDocument(doc));
   assert.deepEqual(restored.document.connections[0].textStyle, textStyle);
+});
+
+const migratedAttachments = readFileSync(
+  new URL("./fixtures/migrated-attachments.canvas", import.meta.url),
+  "utf8",
+);
+
+test("edits and saves a migrated canvas with all six cards and five edges", () => {
+  const fixture = JSON.parse(migratedAttachments);
+  const { document, issues } = parseStoredCanvas(migratedAttachments);
+  assert.deepEqual(issues, []);
+  assert.equal(document.nodes.length, 6);
+  assert.equal(document.connections.length, 5);
+
+  const note = document.nodes.find((node) => node.id === "note");
+  assert.ok(note?.kind === "note");
+  note.content += "\n\nEdited in the compatibility release.";
+
+  const channel = "migrated-fixture";
+  const protocol = {
+    source: WHITEBOARD_MESSAGE_SOURCE,
+    v: WHITEBOARD_PROTOCOL_VERSION,
+    channel,
+  };
+  assert.ok(
+    isParentToWhiteboardMessageForChannel(
+      {
+        ...protocol,
+        type: "init",
+        payload: { theme: "light", snapshot: document },
+      },
+      channel,
+    ),
+  );
+  assert.ok(
+    isWhiteboardToParentMessageForChannel(
+      {
+        ...protocol,
+        type: "snapshot",
+        payload: { requestId: "save-1", rev: 1, snapshot: document },
+      },
+      channel,
+    ),
+  );
+
+  const saved = serializeCanvasDocument(document);
+  const reopened = parseStoredCanvas(saved);
+  assert.deepEqual(reopened.issues, []);
+  assert.deepEqual(reopened.document.nodes, document.nodes);
+  assert.deepEqual(reopened.document.connections, document.connections);
+
+  const disk = JSON.parse(saved);
+  assert.deepEqual(disk.edges, fixture.edges);
+  for (const [index, original] of fixture.nodes.entries()) {
+    const card = disk.nodes[index];
+    assert.equal(card.id, original.id);
+    const expected = structuredClone(original.bamboo);
+    if (card.id === "note") expected.node.content = note.content;
+    if (card.id === "legacy-figure") {
+      const { fileAsset, thumbnailAsset, description } =
+        expected.extensions.data;
+      Object.assign(expected.node.data, { fileAsset, thumbnailAsset });
+      expected.extensions.data = { description };
+    }
+    assert.deepEqual(card.bamboo, expected);
+  }
+});
+
+test("rejects arbitrary asset paths and oversized embedded cards", () => {
+  const file = JSON.parse(migratedAttachments);
+  const [figure, table, note, paper] = file.nodes;
+  figure.bamboo.node.data.thumbnailAsset = "../figure.png";
+  table.bamboo.node.data.fileAsset = "/tmp/table.csv";
+  note.bamboo.node.attachments[0].fileAsset = "../table.csv";
+  paper.bamboo.node.data.fileData = "data:application/pdf;base64,JVBERi0=";
+
+  const parsed = canvasFileToDocument(file);
+  assert.deepEqual(
+    parsed.issues
+      .filter((issue) => issue.code === "malformed-node")
+      .map((issue) => issue.id),
+    ["figure", "table", "note", "paper"],
+  );
+});
+
+test("rejects a note attachment with both a Zotero source and embedded bytes", () => {
+  const file = JSON.parse(migratedAttachments);
+  const note = file.nodes.find((node: { id: string }) => node.id === "note");
+  note.bamboo.node.attachments[1].fileData =
+    "data:application/pdf;base64,JVBERi0=";
+  assert.deepEqual(
+    canvasFileToDocument(file)
+      .issues.filter((issue) => issue.code === "malformed-node")
+      .map((issue) => issue.id),
+    ["note"],
+  );
 });

@@ -172,7 +172,8 @@ function fixture(context: TestContext, source: Record<string, string>) {
     }
   }
   const utilities = {
-    getItemFromRequest: (_request: unknown) => selected,
+    getItemFromRequest: (request: unknown) =>
+      (request as { document?: Zotero.Item }).document ?? selected,
     async createUploadFile(this: unknown, ...args: unknown[]) {
       assert.equal(this, utilities);
       events.push("host-create");
@@ -180,9 +181,26 @@ function fixture(context: TestContext, source: Record<string, string>) {
       return true;
     },
   };
+  class ZFS {
+    async uploadFile(request: {
+      document: Zotero.Item;
+      afterDecision?: () => Promise<void>;
+    }) {
+      const pack = await this._isZipUpload(request.document);
+      await request.afterDecision?.();
+      if (pack && request.afterDecision) {
+        await utilities.createUploadFile("request", "preserved-extra-argument");
+      }
+      return [pack, await this._isZipUpload(request.document)];
+    }
+    async _isZipUpload(attachment: Zotero.Item) {
+      assert.ok(this instanceof ZFS);
+      return attachment.attachmentContentType === "text/html";
+    }
+  }
   globals.Zotero = {
     Attachments: { LINK_MODE_LINKED_URL: 3 },
-    Sync: { Storage: { Utilities: utilities } },
+    Sync: { Storage: { Utilities: utilities, Mode: { ZFS } } },
     getTempDirectory: () => new File("/tmp/zotero"),
     logError() {},
   };
@@ -222,18 +240,22 @@ function fixture(context: TestContext, source: Record<string, string>) {
     settings,
     utilities,
     openedReaders,
+    ZFS,
     streams,
     select: (next: Zotero.Item) => (selected = next),
   };
 }
 
-test("normalizes only explicit assets backslash hierarchy", () => {
+test("normalizes only supported attachment subdirectories", () => {
   const plan = planZipAssetPathRepair(
     [
       "note.md",
       "assets\\图.png",
       "assets\\nested\\b.png",
       "assets/c.png",
+      "review\\threads.json",
+      "revisions\\r1.json",
+      "files\\data.csv",
       "unrelated\\literal.png",
     ].map((name) => ({ name, isDirectory: false })),
   );
@@ -244,6 +266,9 @@ test("normalizes only explicit assets backslash hierarchy", () => {
       "assets/图.png",
       "assets/nested/b.png",
       "assets/c.png",
+      "review/threads.json",
+      "revisions/r1.json",
+      "files/data.csv",
       "unrelated\\literal.png",
     ],
   );
@@ -252,6 +277,7 @@ test("normalizes only explicit assets backslash hierarchy", () => {
 test("rejects traversal, invalid components and target collisions", () => {
   for (const name of [
     "assets\\..\\secret.png",
+    "review\\..\\secret.json",
     "assets\\.\\a.png",
     "assets\\\\a.png",
     "assets\\C:\\a.png",
@@ -323,7 +349,7 @@ test("also handles older Gecko's three-argument ZIP queue observer", async (cont
   assert.equal(await normalizeAttachmentUploadZip(item()), true);
 });
 
-test("only stored Markdown or Canvas attachments are inspected", async (context) => {
+test("unrelated and linked files skip ZIP inspection", async (context) => {
   const mock = fixture(context, {
     "note.md": "note",
     "assets\\a.png": "image",
@@ -335,6 +361,23 @@ test("only stored Markdown or Canvas attachments are inspected", async (context)
   );
   assert.equal(await normalizeAttachmentUploadZip(item("board.canvas")), true);
   assert.equal(mock.archives.size, 1);
+});
+
+test("normalizes review, revision and data files for a renamed Artifact attachment", async (context) => {
+  const mock = fixture(context, {
+    "results.json": "{}",
+    "review\\feedback.json": "comments",
+    "revisions\\first.json": "revision",
+    "files\\source.csv": "data",
+  });
+  const attachment = item("results.json");
+  attachment.attachmentContentType =
+    "application/vnd.scholar-sketch.artifact+json";
+  assert.equal(await normalizeAttachmentUploadZip(attachment), true);
+  const entries = mock.archives.get(mock.zipPath)!;
+  assert.equal(entries.get("review/feedback.json")?.data, "comments");
+  assert.equal(entries.get("revisions/first.json")?.data, "revision");
+  assert.equal(entries.get("files/source.csv")?.data, "data");
 });
 
 test("untrusted item keys cannot address files outside the host temp directory", async (context) => {
@@ -396,6 +439,84 @@ test("normalization failure rejects the upload rather than passing the broken ZI
     mock.utilities.createUploadFile("request", "preserved-extra-argument"),
   );
   assert.equal(mock.archives.get(mock.zipPath), mock.initial);
+});
+
+test("Zotero Storage uploads managed document packages and preserves native choices", async (context) => {
+  const { ZFS } = fixture(context, {});
+  const mode = new ZFS();
+  const artifact = item("renamed.json");
+  artifact.attachmentContentType =
+    "application/vnd.scholar-sketch.artifact+json";
+  const html = item("snapshot.html");
+  html.attachmentContentType = "text/html";
+  const native = mode._isZipUpload;
+  registerAttachmentZipCompatibility();
+  registerAttachmentZipCompatibility();
+  for (const doc of [artifact, item("board.canvas"), item("note.md"), html]) {
+    assert.deepEqual(await mode.uploadFile({ document: doc }), [true, true]);
+  }
+  for (const doc of [
+    item("paper.pdf"),
+    item("ordinary.json"),
+    item("board.canvas", false),
+  ]) {
+    assert.deepEqual(await mode.uploadFile({ document: doc }), [false, false]);
+  }
+  unregisterAttachmentZipCompatibility();
+  assert.equal(mode._isZipUpload, native);
+});
+
+test("disabling between packing and sending finishes the original ZIP and leaves new uploads native", async (context) => {
+  const mock = fixture(context, {
+    "board.canvas": "{}",
+    "assets\\a.png": "picture",
+  });
+  const board = item("board.canvas");
+  mock.select(board);
+  const mode = new mock.ZFS();
+  const originalUpload = mode.uploadFile;
+  let entered!: () => void;
+  let resume!: () => void;
+  const started = new Promise<void>((resolve) => (entered = resolve));
+  const gate = new Promise<void>((resolve) => (resume = resolve));
+  registerAttachmentZipCompatibility();
+  const pending = mode.uploadFile({
+    document: board,
+    afterDecision: () => {
+      entered();
+      return gate;
+    },
+  });
+  await started;
+  unregisterAttachmentZipCompatibility();
+  assert.deepEqual(await mode.uploadFile({ document: item("new.canvas") }), [
+    false,
+    false,
+  ]);
+  resume();
+  assert.deepEqual(await pending, [true, true]);
+  assert.equal(
+    mock.archives.get(mock.zipPath)!.get("assets/a.png")?.data,
+    "picture",
+  );
+  assert.equal(mode.uploadFile, originalUpload);
+});
+
+test("a later Zotero Storage wrapper survives unload and delegates to the native decision", async (context) => {
+  const { ZFS } = fixture(context, {});
+  registerAttachmentZipCompatibility();
+  const wrapped = ZFS.prototype._isZipUpload;
+  const later = async function (
+    this: InstanceType<typeof ZFS>,
+    doc: Zotero.Item,
+  ) {
+    return wrapped.call(this, doc);
+  };
+  ZFS.prototype._isZipUpload = later;
+  unregisterAttachmentZipCompatibility();
+  const mode = new ZFS();
+  assert.equal(mode._isZipUpload, later);
+  assert.equal(await mode._isZipUpload(item("board.canvas")), false);
 });
 
 test("empty host uploads skip ZIP inspection", async (context) => {

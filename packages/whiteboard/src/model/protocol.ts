@@ -1,3 +1,14 @@
+import {
+  artifactCard,
+  artifactPreview,
+  artifactRef,
+  MAX_ARTIFACTS_PER_PLACEMENT,
+  type CanvasArtifactAction,
+  type CanvasArtifactPlacement,
+  type CanvasArtifactPreview,
+  type CanvasArtifactRef,
+  type CanvasPlacementResult,
+} from "./artifact";
 import { isWhiteboardShortcuts, type WhiteboardShortcuts } from "./shortcuts";
 /**
  * postMessage protocol between the Zotero tab (parent) and the
@@ -58,6 +69,16 @@ export interface WhiteboardProtocolMessage {
 }
 
 export interface WhiteboardLabels {
+  artifactAdd?: string;
+  artifactImport?: string;
+  artifactOpen?: string;
+  artifactAsk?: string;
+  artifactPin?: string;
+  artifactFollow?: string;
+  artifactNewRevision?: string;
+  artifactSources?: string;
+  artifactUnresolved?: string;
+  artifactAi?: string;
   searchCanvas?: string;
   annotationColorFilter?: string;
   annotationAllColors?: string;
@@ -339,6 +360,7 @@ export interface WhiteboardLabels {
 export interface WhiteboardInitPayload {
   theme: WhiteboardTheme;
   editable?: boolean;
+  artifactWritable?: boolean;
   sidebar?: boolean;
   sidebarFocused?: boolean;
   colorScheme?: ColorSchemeID;
@@ -531,6 +553,32 @@ export interface PdfSelectionTransferPayload {
   editing?: PdfSelectionEditingTarget;
 }
 
+export type ArtifactCanvasCommand =
+  | { command: "place"; placement: CanvasArtifactPlacement }
+  | { command: "ask"; question: string; nodeIds: string[] };
+
+export interface ArtifactCanvasRequest {
+  requestId: string;
+  generation: number;
+  input: ArtifactCanvasCommand;
+}
+
+export interface ArtifactCanvasReply {
+  requestId: string;
+  result: CanvasPlacementResult;
+}
+
+export interface ArtifactCanvasState {
+  generation: number;
+  selectedNodeIds: string[];
+}
+
+export interface CanvasArtifactUpdate {
+  generation: number;
+  ref: CanvasArtifactRef;
+  preview: CanvasArtifactPreview;
+}
+
 export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
   (
     | { type: "init"; payload: WhiteboardInitPayload }
@@ -544,6 +592,8 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
         payload: { snapshot: CanvasDocument };
       }
     | { type: "requestSnapshot"; payload: { requestId: string } }
+    | { type: "artifactCanvasCommand"; payload: ArtifactCanvasRequest }
+    | { type: "artifactCanvasUpdate"; payload: CanvasArtifactUpdate }
     | { type: "command"; payload: { command: WhiteboardCommand } }
     | { type: "focus" }
     | { type: "destroy" }
@@ -657,8 +707,11 @@ export type WhiteboardToParentBody =
         requestId: string;
         rev: number;
         snapshot: CanvasDocument;
+        artifactState?: ArtifactCanvasState;
       };
     }
+  | { type: "artifactCanvasReply"; payload: ArtifactCanvasReply }
+  | { type: "artifactCanvasAction"; payload: CanvasArtifactAction }
   | { type: "save" }
   | { type: "switchWindow" }
   | { type: "openTab" }
@@ -745,6 +798,8 @@ const activeWhiteboardToParentTypes = {
   ready: true,
   change: true,
   snapshot: true,
+  artifactCanvasReply: true,
+  artifactCanvasAction: true,
   save: true,
   switchWindow: true,
   openTab: true,
@@ -774,6 +829,8 @@ const activeParentToWhiteboardTypes = {
   setColorScheme: true,
   loadSnapshot: true,
   requestSnapshot: true,
+  artifactCanvasCommand: true,
+  artifactCanvasUpdate: true,
   command: true,
   focus: true,
   destroy: true,
@@ -988,6 +1045,16 @@ const whiteboardLabelStringKeys: Record<
   Exclude<keyof WhiteboardLabels, "annotations" | "annotationTypeLabels">,
   true
 > = {
+  artifactAdd: true,
+  artifactImport: true,
+  artifactOpen: true,
+  artifactAsk: true,
+  artifactPin: true,
+  artifactFollow: true,
+  artifactNewRevision: true,
+  artifactSources: true,
+  artifactUnresolved: true,
+  artifactAi: true,
   openTab: true,
   sidebarFocus: true,
   sidebarExitFocus: true,
@@ -1266,6 +1333,16 @@ const whiteboardLabelStringKeys: Record<
 function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
   if (!isPlainRecord(value)) return false;
   const optional = [
+    "artifactAdd",
+    "artifactImport",
+    "artifactOpen",
+    "artifactAsk",
+    "artifactPin",
+    "artifactFollow",
+    "artifactNewRevision",
+    "artifactSources",
+    "artifactUnresolved",
+    "artifactAi",
     "shortcutPan",
     "shortcutNudgeUp",
     "shortcutNudgeDown",
@@ -1770,6 +1847,127 @@ function hasProtocolEnvelope(
 }
 
 /** Closed runtime validator for messages handled by the Zotero host. */
+const artifactPlacementFailures = {
+  FRAME_NOT_FOUND: true,
+  FRAME_FULL: true,
+  SELECTION_CHANGED: true,
+  CANVAS_CHANGED: true,
+  READ_ONLY: true,
+} satisfies Record<
+  Extract<CanvasPlacementResult, { status: "failed" }>["code"],
+  true
+>;
+
+function isArtifactNodeIds(value: unknown): value is string[] {
+  return isArrayOf(
+    value,
+    (id) => typeof id === "string" && id.length > 0 && id.length <= 200,
+  );
+}
+
+function isArtifactGeneration(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isArtifactPoint(value: unknown): boolean {
+  return (
+    isPlainRecord(value) &&
+    hasExactKeys(value, ["x", "y"]) &&
+    Number.isFinite(value.x) &&
+    Number.isFinite(value.y)
+  );
+}
+
+function isCanvasArtifactRef(value: unknown): value is CanvasArtifactRef {
+  return (
+    isPlainRecord(value) &&
+    hasExactKeys(value, ["library", "key"]) &&
+    artifactRef(value) &&
+    isPlainRecord(value.library) &&
+    hasExactKeys(
+      value.library,
+      value.library.type === "user" ? ["type"] : ["type", "groupID"],
+    )
+  );
+}
+
+function isCanvasArtifactPreview(
+  value: unknown,
+): value is CanvasArtifactPreview {
+  return (
+    isPlainRecord(value) &&
+    hasExactKeys(
+      value,
+      ["revisionId", "title", "preview", "sourceCount", "unresolvedCount"],
+      ["ai"],
+    ) &&
+    artifactPreview(value)
+  );
+}
+
+function isArtifactCanvasCommand(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  if (value.command === "ask") {
+    return (
+      hasExactKeys(value, ["command", "question", "nodeIds"]) &&
+      typeof value.question === "string" &&
+      value.question.trim().length > 0 &&
+      value.question.length <= 2000 &&
+      isArtifactNodeIds(value.nodeIds) &&
+      value.nodeIds.length > 0 &&
+      value.nodeIds.length <= 100
+    );
+  }
+  const placement = value.placement;
+  return (
+    value.command === "place" &&
+    hasExactKeys(value, ["command", "placement"]) &&
+    isPlainRecord(placement) &&
+    hasExactKeys(
+      placement,
+      ["nodeIds", "items"],
+      ["frameId", "nearNodeIds", "position"],
+    ) &&
+    isArtifactNodeIds(placement.nodeIds) &&
+    new Set(placement.nodeIds).size === placement.nodeIds.length &&
+    isArrayOf(
+      placement.items,
+      (item) =>
+        isPlainRecord(item) &&
+        hasExactKeys(item, ["ref", "snapshot"], ["pinned"]) &&
+        artifactCard(item) &&
+        isCanvasArtifactRef(item.ref) &&
+        isCanvasArtifactPreview(item.snapshot),
+    ) &&
+    Array.isArray(placement.items) &&
+    placement.items.length > 0 &&
+    placement.items.length <= MAX_ARTIFACTS_PER_PLACEMENT &&
+    placement.items.length === placement.nodeIds.length &&
+    (!hasOwn(placement, "frameId") || isNonEmptyString(placement.frameId)) &&
+    (!hasOwn(placement, "nearNodeIds") ||
+      (isArtifactNodeIds(placement.nearNodeIds) &&
+        placement.nearNodeIds.length <= 100)) &&
+    (!hasOwn(placement, "position") || isArtifactPoint(placement.position))
+  );
+}
+
+function isArtifactPlacementResult(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  if (value.status === "failed") {
+    return (
+      hasExactKeys(value, ["status", "code"]) &&
+      hasFiniteCode(artifactPlacementFailures, value.code)
+    );
+  }
+  return (
+    (value.status === "placed" || value.status === "reused") &&
+    hasExactKeys(value, ["status", "nodeIds"]) &&
+    isArtifactNodeIds(value.nodeIds) &&
+    value.nodeIds.length > 0 &&
+    value.nodeIds.length <= MAX_ARTIFACTS_PER_PLACEMENT
+  );
+}
+
 function validateWhiteboardToParentMessageForChannel(
   data: unknown,
   channel: string,
@@ -1798,11 +1996,57 @@ function validateWhiteboardToParentMessageForChannel(
       return (
         hasOwn(data, "payload") &&
         isPlainRecord(payload) &&
-        hasExactKeys(payload, ["requestId", "rev", "snapshot"]) &&
+        hasExactKeys(
+          payload,
+          ["requestId", "rev", "snapshot"],
+          ["artifactState"],
+        ) &&
         isNonEmptyString(payload.requestId) &&
         Number.isSafeInteger(payload.rev) &&
         (payload.rev as number) >= 0 &&
-        isCanvasDocument(payload.snapshot)
+        isCanvasDocument(payload.snapshot) &&
+        (!hasOwn(payload, "artifactState") ||
+          (isPlainRecord(payload.artifactState) &&
+            hasExactKeys(payload.artifactState, [
+              "generation",
+              "selectedNodeIds",
+            ]) &&
+            isArtifactGeneration(payload.artifactState.generation) &&
+            isArtifactNodeIds(payload.artifactState.selectedNodeIds)))
+      );
+    case "artifactCanvasReply":
+      return (
+        hasOwn(data, "payload") &&
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "result"]) &&
+        isNonEmptyString(payload.requestId) &&
+        isArtifactPlacementResult(payload.result)
+      );
+    case "artifactCanvasAction":
+      if (
+        !hasOwn(data, "payload") ||
+        !isPlainRecord(payload) ||
+        !isArtifactGeneration(payload.generation)
+      )
+        return false;
+      if (payload.action === "open") {
+        return (
+          hasExactKeys(payload, ["action", "generation", "nodeId"]) &&
+          isNonEmptyString(payload.nodeId)
+        );
+      }
+      if (payload.action === "ask") {
+        return (
+          hasExactKeys(payload, ["action", "generation", "nodeIds"]) &&
+          isArtifactNodeIds(payload.nodeIds) &&
+          payload.nodeIds.length > 0 &&
+          payload.nodeIds.length <= 100
+        );
+      }
+      return (
+        (payload.action === "add" || payload.action === "import") &&
+        hasExactKeys(payload, ["action", "generation", "position"]) &&
+        isArtifactPoint(payload.position)
       );
     case "error":
       return (
@@ -1968,6 +2212,7 @@ function validateParentToWhiteboardMessageForChannel(
             "colorScheme",
             "appearance",
             "editable",
+            "artifactWritable",
             "sidebar",
             "sidebarFocused",
           ],
@@ -1976,6 +2221,8 @@ function validateParentToWhiteboardMessageForChannel(
         (!hasOwn(payload, "editable") ||
           payload.editable === undefined ||
           typeof payload.editable === "boolean") &&
+        (!hasOwn(payload, "artifactWritable") ||
+          typeof payload.artifactWritable === "boolean") &&
         (!hasOwn(payload, "sidebar") ||
           payload.sidebar === undefined ||
           typeof payload.sidebar === "boolean") &&
@@ -2054,6 +2301,24 @@ function validateParentToWhiteboardMessageForChannel(
         isPlainRecord(payload) &&
         hasExactKeys(payload, ["requestId"]) &&
         isNonEmptyString(payload.requestId)
+      );
+    case "artifactCanvasCommand":
+      return (
+        hasOwn(data, "payload") &&
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "generation", "input"]) &&
+        isNonEmptyString(payload.requestId) &&
+        isArtifactGeneration(payload.generation) &&
+        isArtifactCanvasCommand(payload.input)
+      );
+    case "artifactCanvasUpdate":
+      return (
+        hasOwn(data, "payload") &&
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["generation", "ref", "preview"]) &&
+        isArtifactGeneration(payload.generation) &&
+        isCanvasArtifactRef(payload.ref) &&
+        isCanvasArtifactPreview(payload.preview)
       );
     case "command":
       return (

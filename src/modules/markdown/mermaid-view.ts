@@ -39,8 +39,14 @@ export function mountMermaidBlock(
   const doc = container.ownerDocument;
   const win = doc.defaultView;
   const labels = options.labels ?? DEFAULT_LABELS;
+  // The Zotero reader mounts in a chrome document, while Live Preview uses HTML.
+  const html = <K extends keyof HTMLElementTagNameMap>(tag: K) =>
+    doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      tag,
+    ) as HTMLElementTagNameMap[K];
   if (!doc.getElementById("zmd-mermaid-styles")) {
-    const style = doc.createElement("style");
+    const style = html("style");
     style.id = "zmd-mermaid-styles";
     style.textContent = mermaidStyles();
     (doc.head || doc.documentElement).appendChild(style);
@@ -48,12 +54,13 @@ export function mountMermaidBlock(
   container.classList.add("zmd-mermaid-block");
   container.classList.remove("is-error");
   container.replaceChildren();
-  const status = doc.createElement("div");
+  const status = html("div");
   status.className = "zmd-mermaid-status";
   status.textContent = labels.loading;
   status.setAttribute("role", "status");
   container.appendChild(status);
-  const controller = new AbortController();
+  const Controller = win?.AbortController ?? AbortController;
+  const controller = new Controller();
   let disposed = false;
   let started = false;
   let observer: IntersectionObserver | undefined;
@@ -86,7 +93,7 @@ export function mountMermaidBlock(
     }).then(
       (result) => {
         if (disposed) return;
-        const image = doc.createElement("img");
+        const image = html("img");
         image.className = "zmd-mermaid-image";
         image.alt = "Mermaid";
         image.addEventListener(
@@ -104,9 +111,9 @@ export function mountMermaidBlock(
         if (disposed || error?.name === "AbortError") return;
         container.classList.add("is-error");
         status.textContent = labels.error;
-        const pre = doc.createElement("pre");
+        const pre = html("pre");
         pre.className = "zmd-mermaid-source";
-        const code = doc.createElement("code");
+        const code = html("code");
         code.textContent = source;
         pre.appendChild(code);
         container.replaceChildren(status, pre);

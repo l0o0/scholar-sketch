@@ -1,0 +1,808 @@
+import assert from "node:assert/strict";
+import { posix as path } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import test, { type TestContext } from "node:test";
+import { createFakeZotero } from "@zotero-plugin/fake-zotero";
+import { Window } from "happy-dom";
+import { artifactApi } from "../src/modules/artifacts/api";
+import {
+  ARTIFACT_MIME_TYPE,
+  digestJSON,
+  prepareAssets,
+  writeJSON,
+  writeRevisionPackage,
+} from "../src/modules/artifacts/repository";
+import {
+  parseBody,
+  parseSource,
+  type AssetInput,
+  type ArtifactKind,
+  type ReportContent,
+  type StoredRevision,
+} from "../src/modules/artifacts/schema";
+import { artifactService } from "../src/modules/artifacts/service";
+import { openArtifactAttachment } from "../src/modules/artifacts/open";
+import {
+  artifactTabSave,
+  closeArtifactViews,
+  openArtifactView,
+  registerArtifactTabHooks,
+} from "../src/modules/artifacts/view";
+import { mountArtifactContent } from "../src/modules/artifacts/ui-content";
+
+const source = parseSource({
+  agent: "Study assistant",
+  sessionId: "screening",
+  at: "2026-12-01T12:00:00.000Z",
+});
+
+const citation = {
+  id: "paper",
+  ref: { library: { type: "user" as const }, key: "REF00001" },
+  title: "A Zotero paper",
+};
+const picture: AssetInput = {
+  id: "chart",
+  mimeType: "image/png",
+  base64:
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBi0AAAAASUVORK5CYII=",
+};
+
+function substitute(t: TestContext, globals: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+}
+
+async function openFixture(t: TestContext) {
+  const window = new Window({
+    settings: { disableJavaScriptEvaluation: true },
+  });
+  const fixture = createFakeZotero({
+    items: [
+      {
+        id: 20,
+        key: "ART00001",
+        itemType: "attachment",
+        attachmentLinkMode: 0,
+        attachmentContentType: ARTIFACT_MIME_TYPE,
+      },
+      {
+        id: 21,
+        key: "REF00001",
+        itemType: "journalArticle",
+        fields: { title: "A Zotero paper" },
+      },
+    ],
+  });
+  const fake = fixture.Zotero;
+  const pane = fake.getMainWindow().ZoteroPane;
+  const fakeItem = fake.Items.get(20);
+  assert.ok(fakeItem);
+  const directory = "/profile/storage/ART00001";
+  const manifestPath = path.join(directory, "artifact.json");
+  const item = Object.assign(fakeItem, {
+    loadDataType: async () => undefined,
+    getFilePathAsync: async () => manifestPath,
+    isStoredFileAttachment: () => true,
+    attachmentSyncState: 2,
+  }) as unknown as Zotero.Item;
+
+  const fileMap = new Map<
+    string,
+    { bytes: Uint8Array; lastModified: number }
+  >();
+  const directories = new Set(["/profile", "/profile/storage", directory]);
+  const read = (target: string) => {
+    const entry = fileMap.get(target);
+    if (!entry) throw Error("Missing file");
+    return entry;
+  };
+  const write = (target: string, bytes: Uint8Array) => {
+    fileMap.set(target, { bytes, lastModified: Date.now() });
+  };
+  let temporarySequence = 0;
+  const io = {
+    createUniqueFile: async (parent: string, prefix: string) => {
+      const target = path.join(parent, `${prefix}-${++temporarySequence}`);
+      write(target, new Uint8Array());
+      return target;
+    },
+    exists: async (target: string) =>
+      fileMap.has(target) || directories.has(target),
+    stat: async (target: string) => {
+      if (directories.has(target)) return { type: "directory" };
+      const { bytes, lastModified } = read(target);
+      return { type: "regular", size: bytes.length, lastModified };
+    },
+    read: async (target: string, { maxBytes }: { maxBytes: number }) =>
+      read(target).bytes.slice(0, maxBytes),
+    readUTF8: async (target: string) =>
+      new TextDecoder().decode(read(target).bytes),
+    write: async (
+      target: string,
+      bytes: Uint8Array,
+      opts?: { mode?: string },
+    ) => {
+      if (opts?.mode === "create" && fileMap.has(target))
+        throw Error("File exists");
+      write(target, bytes);
+    },
+    writeUTF8: async (target: string, content: string) =>
+      write(target, new TextEncoder().encode(content)),
+    move: async (from: string, to: string, opts: { noOverwrite: boolean }) => {
+      if (opts.noOverwrite && fileMap.has(to)) throw Error("File exists");
+      write(to, read(from).bytes);
+      fileMap.delete(from);
+    },
+    makeDirectory: async (target: string) => {
+      directories.add(target);
+    },
+    setModificationTime: async (target: string, lastModified: number) => {
+      read(target).lastModified = lastModified;
+    },
+    getChildren: async (target: string) =>
+      [...fileMap.keys()].filter((file) => path.dirname(file) === target),
+    remove: async (target: string) => {
+      fileMap.delete(target);
+    },
+  };
+  type TabRecord = {
+    type: string;
+    title: string;
+    data?: { itemID: number; artifactRevision?: string };
+  };
+  const tabEntries = new Map<
+    string,
+    TabRecord & {
+      container: HTMLElement;
+      onClose: () => void;
+    }
+  >();
+  let tabID = 0;
+  const tabs = {
+    tabHooks: {
+      undoClose: {} as Record<
+        string,
+        (tab: TabRecord, index: number) => Promise<boolean>
+      >,
+    },
+    order: ["library"],
+    closed: [] as Array<TabRecord & { index: number }>,
+    selectedID: "library",
+    add(options: TabRecord & { index?: number; onClose: () => void }) {
+      const id = `test-artifact-${++tabID}`;
+      const container = window.document.createElement("div");
+      window.document.body.append(container);
+      this.order.splice(options.index ?? this.order.length, 0, id);
+      tabEntries.set(id, {
+        ...options,
+        container: container as unknown as HTMLElement,
+      });
+      return { id, container };
+    },
+    rename() {},
+    select(id: string) {
+      this.selectedID = id;
+    },
+    close(id: string, options?: { skipHistory?: boolean }) {
+      const tab = tabEntries.get(id);
+      if (!tab) return;
+      const index = this.order.indexOf(id);
+      this.order.splice(index, 1);
+      if (this.selectedID === id) this.selectedID = "library";
+      tab.container.remove();
+      tabEntries.delete(id);
+      tab.onClose();
+      if (!options?.skipHistory) {
+        this.closed.push({
+          type: tab.type,
+          title: tab.title,
+          data: tab.data,
+          index,
+        });
+      }
+    },
+  };
+  const win = Object.assign(window, {
+    ZoteroPane: pane,
+    Zotero_Tabs: tabs,
+  }) as unknown as _ZoteroTypes.MainWindow;
+  const messages: string[] = [];
+  let saveDestination: string | null = null;
+  substitute(t, {
+    IOUtils: io,
+    PathUtils: {
+      join: path.join,
+      parent: path.dirname,
+      filename: path.basename,
+    },
+    Zotero: {
+      ...fake,
+      getMainWindow: () => win,
+      DataDirectory: { dir: "/profile" },
+      Items: {
+        ...fake.Items,
+        getAsync: async (id: number) => fake.Items.get(id),
+        getByLibraryAndKeyAsync: async (libraryID: number, key: string) =>
+          fake.Items.getByLibraryAndKey(libraryID, key),
+      },
+      File: {
+        getContentsAsync: io.readUTF8,
+        pathToFile: () => ({ isSymlink: () => false }),
+      },
+      Attachments: {
+        LINK_MODE_IMPORTED_FILE: 0,
+        getStorageDirectory: () => ({ path: directory }),
+      },
+      Libraries: {
+        ...fake.Libraries,
+        get: (id: number) => ({
+          ...fake.Libraries.get(id),
+          editable: true,
+          filesEditable: true,
+        }),
+      },
+      logError: (error: Error) => {
+        throw error;
+      },
+    },
+    ztoolkit: {
+      log: (...parts: unknown[]) => messages.push(parts.map(String).join(" ")),
+      FilePicker: class {
+        async open() {
+          return saveDestination;
+        }
+      },
+      ProgressWindow: class {
+        createLine() {
+          return this;
+        }
+        show() {
+          return this;
+        }
+      },
+    },
+    addon: { data: { config: { addonName: "Scholar Sketch" } } },
+  });
+
+  t.after(async () => {
+    await closeArtifactViews();
+    await window.close();
+  });
+  const unregisterTabHooks = registerArtifactTabHooks(win);
+  t.after(unregisterTabHooks);
+  return {
+    win,
+    tabs,
+    item,
+    messages,
+    fixture,
+    unregisterTabHooks,
+    selectSaveDestination(path: string) {
+      saveDestination = path;
+    },
+    output(path: string) {
+      const entry = fileMap.get(path);
+      return entry && new TextDecoder().decode(entry.bytes);
+    },
+    get reader() {
+      const tab = tabEntries.get(tabs.selectedID);
+      assert.ok(tab);
+      return tab.container;
+    },
+    async seed(
+      kind: ArtifactKind,
+      content: unknown,
+      inputs: AssetInput[] = [],
+    ) {
+      const prepared = await prepareAssets(inputs);
+      const assets = prepared.map((asset) => asset.descriptor);
+      const body = {
+        ...parseBody(kind, content, assets),
+        createdAt: source.at,
+        source,
+        assets,
+      };
+      const revisionId = await digestJSON(body);
+      const revision: StoredRevision = { ...body, revisionId };
+      await writeRevisionPackage(directory, revision, prepared);
+      await writeJSON(manifestPath, {
+        schemaVersion: 1,
+        title: "Research synthesis",
+        kind,
+        revisions: [revisionId],
+        currentRevision: revisionId,
+      });
+      return revisionId;
+    },
+  };
+}
+
+function report(bScore = 2.9): ReportContent {
+  return {
+    sources: [
+      citation,
+      {
+        id: "missing",
+        ref: { library: { type: "user" }, key: "NOREF001" },
+        title: "Unresolved snapshot",
+      },
+    ],
+    blocks: [
+      {
+        id: "overview",
+        type: "markdown",
+        markdown:
+          "**Evidence** <script>alert(1)</script> ![unsafe](https://host.invalid/remote.svg) [bad](javascript:alert(1))",
+        sourceIds: ["missing"],
+      },
+      {
+        id: "studies",
+        type: "table",
+        columns: [
+          { id: "study", label: "Study" },
+          { id: "score", label: "Score" },
+        ],
+        rows: [
+          { id: "beta", cells: { study: "Beta", score: bScore } },
+          {
+            id: "alpha",
+            cells: { study: "Alpha", score: 2.15 },
+            sourceIds: ["paper"],
+          },
+        ],
+      },
+      {
+        id: "figure",
+        type: "image",
+        assetId: picture.id,
+        caption: "Effect sizes",
+      },
+    ],
+  };
+}
+
+function click(root: HTMLElement, id: string) {
+  const target = Array.from(root.querySelectorAll("button")).find(
+    (node) => node.textContent === id || node.getAttribute("aria-label") === id,
+  );
+  assert.ok(target, id);
+  target.click();
+  return target;
+}
+
+async function waitFor(check: () => boolean | Promise<boolean>) {
+  const deadline = performance.now() + 3_000;
+  do {
+    if (await check()) return;
+    await delay(5);
+  } while (performance.now() < deadline);
+  assert.fail("Timed out waiting for the Zotero reader interaction");
+}
+
+function input(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  el.value = value;
+  const Event = el.ownerDocument.defaultView!.Event;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+test("revision history groups interleaved revisions by source session and selects the chosen revision", async (t) => {
+  const host = await openFixture(t);
+  const first = await host.seed("report", report(), [picture]);
+  const followUp = await artifactApi.addRevision(host.item.id, {
+    expectedRevision: first,
+    content: report(3.5),
+    source: { ...source, sessionId: "follow-up" },
+  });
+  const latest = await artifactApi.addRevision(host.item.id, {
+    expectedRevision: followUp.currentRevision,
+    content: report(4.5),
+    source,
+  });
+  await openArtifactView(host.item.id, { win: host.win, revisionId: first });
+  const select = host.reader.querySelector("header select");
+  assert.ok(select);
+  await waitFor(() => select.options.length === 3);
+  const groups = Array.from(select.querySelectorAll(":scope > optgroup"));
+  assert.deepEqual(
+    groups.map((group) =>
+      Array.from(group.querySelectorAll("option"), (option) => option.value),
+    ),
+    [[latest.currentRevision, first], [followUp.currentRevision]],
+  );
+  assert.equal(select.value, first);
+  select.value = followUp.currentRevision;
+  const Event = select.ownerDocument.defaultView!.Event;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitFor(() => select.value === followUp.currentRevision);
+  assert.match(host.reader.querySelector("tbody")?.textContent ?? "", /3\.5/);
+});
+
+test("opening an imported artifact sorts and filters the actual report and keeps feedback with the original revision", async (t) => {
+  const host = await openFixture(t);
+  const first = await host.seed("report", report(), [picture]);
+  const base = await artifactService.get(host.item.id);
+  assert.equal(await openArtifactAttachment(host.item, host.win), true);
+  const reader = host.reader;
+  assert.equal(reader.querySelector("h1")?.textContent, "Research synthesis");
+  assert.equal(reader.querySelector("strong")?.textContent, "Evidence");
+  assert.equal(reader.querySelector("script"), null);
+  assert.equal(reader.querySelector('a[href^="javascript"]'), null);
+  assert.equal(reader.querySelector('img[src^="https:"]'), null);
+  await waitFor(() =>
+    /Unresolved snapshot.*source-missing/s.test(reader.textContent ?? ""),
+  );
+  await waitFor(
+    () => reader.querySelector('img[src^="data:image/png;"]') !== null,
+  );
+  click(reader, "A Zotero paper");
+  await waitFor(() => {
+    const selected =
+      host.fixture.Zotero.getMainWindow().ZoteroPane.getSelectedItems(true);
+    return selected.length === 1 && selected[0] === 21;
+  });
+
+  const names = () =>
+    Array.from(reader.querySelectorAll("tbody tr")).map(
+      (row) => row.querySelector("td")?.textContent,
+    );
+  assert.deepEqual(names(), ["Beta", "Alpha"]);
+  click(reader, "Score");
+  assert.deepEqual(names(), ["Alpha", "Beta"]);
+  click(reader, "Score");
+  assert.deepEqual(names(), ["Beta", "Alpha"]);
+  const filter = reader.querySelector('input[type="search"]');
+  assert.ok(filter);
+  input(filter, "Beta");
+  assert.deepEqual(names(), ["Beta"]);
+  click(reader, "bamboo-artifact-feedback-row");
+  await waitFor(() => reader.querySelector("textarea") !== null);
+  input(reader.querySelector("textarea")!, "Confirm Beta data");
+  assert.deepEqual(await artifactApi.feedback.list(base.ref), []);
+
+  const next = await artifactApi.addRevision(base.ref, {
+    expectedRevision: first,
+    content: report(3.5),
+    source: { ...source, at: "2026-12-01T13:00:00.000Z" },
+  });
+  assert.match(reader.querySelector("tbody")!.textContent ?? "", /2\.9/);
+  assert.equal(reader.querySelector("textarea")?.value, "Confirm Beta data");
+  const update = click(reader, "bamboo-artifact-new-revision");
+  await waitFor(
+    () => reader.querySelector("header select")?.value === next.currentRevision,
+  );
+  assert.equal(update.hidden, true);
+  assert.equal(reader.querySelector('input[type="search"]')?.value, "Beta");
+  assert.match(reader.querySelector("tbody")!.textContent ?? "", /3\.5/);
+  const drafts = await artifactService.listFeedback(base.ref);
+  assert.equal(drafts[0]?.state, "draft");
+  assert.equal(drafts[0]?.baseRevision, first);
+  assert.deepEqual(drafts[0]?.anchor, {
+    type: "row",
+    blockId: "studies",
+    rowId: "beta",
+  });
+  assert.deepEqual(await artifactApi.feedback.list(base.ref), []);
+
+  assert.ok(
+    await openArtifactView(base.ref, { win: host.win, revisionId: first }),
+  );
+  assert.equal(reader.querySelector("textarea")?.value, "Confirm Beta data");
+  click(reader, "bamboo-artifact-feedback-submit");
+  await waitFor(
+    async () => (await artifactApi.feedback.list(base.ref)).length === 1,
+  );
+  const [submitted] = await artifactApi.feedback.list(base.ref);
+  assert.equal(submitted.message, "Confirm Beta data");
+  await waitFor(() => reader.querySelector("textarea") === null);
+  click(reader, "bamboo-artifact-feedback-locate");
+  assert.equal(host.win.document.activeElement?.tagName, "TR");
+  assert.equal(host.messages.length, 0, host.messages.join("\n"));
+});
+
+test("exports only submitted feedback for the revision open in the reader", async (t) => {
+  const host = await openFixture(t);
+  const first = await host.seed("report", report(), [picture]);
+  const { ref } = await artifactService.get(host.item.id);
+  async function feedback(
+    baseRevision: string,
+    message: string,
+    submitted: boolean,
+  ) {
+    const entry = await artifactService.saveDraft(ref, {
+      baseRevision,
+      anchor: { type: "artifact" },
+      kind: "comment",
+      message,
+    });
+    return submitted
+      ? await artifactService.submitFeedback(ref, entry.feedbackId)
+      : entry;
+  }
+  const selected = await feedback(
+    first,
+    "Comment on the selected revision",
+    true,
+  );
+  await feedback(first, "Private draft on the selected revision", false);
+  const next = await artifactApi.addRevision(ref, {
+    expectedRevision: first,
+    content: report(3.7),
+    source: { ...source, at: "2026-12-01T15:00:00.000Z" },
+  });
+  await feedback(next.currentRevision, "Submitted for another revision", true);
+  const response = await artifactApi.feedback.reply(ref, selected.feedbackId, {
+    expectedRevision: next.currentRevision,
+    suggestedRevision: next.currentRevision,
+    source,
+    message: "Addressed in the next revision",
+  });
+  await artifactService.resolveFeedback(ref, response.feedbackId);
+
+  await openArtifactView(ref, { win: host.win, revisionId: first });
+  click(host.reader, "bamboo-artifact-feedback");
+  const destination = "/profile/feedback-export.json";
+  host.selectSaveDestination(destination);
+  click(host.reader, "bamboo-artifact-feedback-export");
+  await waitFor(() => host.output(destination) !== undefined);
+  const json = host.output(destination)!;
+  assert.doesNotMatch(json, /Private draft|Submitted for another revision/);
+  const exported = JSON.parse(json);
+  assert.equal(exported.schemaVersion, 1);
+  assert.deepEqual(exported.target, ref);
+  assert.equal(exported.revisionId, first);
+  assert.equal(exported.feedback.length, 1);
+  const [entry] = exported.feedback;
+  assert.equal(entry.feedbackId, selected.feedbackId);
+  assert.equal(entry.message, "Comment on the selected revision");
+  assert.equal(entry.state, "resolved");
+  assert.equal(entry.replies[0].message, "Addressed in the next revision");
+  click(host.reader, "bamboo-artifact-feedback-export");
+  await waitFor(
+    () =>
+      host.reader.textContent?.includes(
+        "bamboo-artifact-feedback-export-exists",
+      ) === true,
+  );
+  assert.equal(host.output(destination), json);
+});
+
+test("submitting while a revision switch is saving publishes the latest edit", async (t) => {
+  const host = await openFixture(t);
+  const first = await host.seed("report", report(), [picture]);
+  const subject = await artifactService.get(host.item.id);
+  await openArtifactView(subject.ref, { win: host.win });
+  const reader = host.reader;
+  click(reader, "bamboo-artifact-feedback-row");
+  await waitFor(() => !!reader.querySelector("textarea"));
+  const composer = reader.querySelector("textarea")!;
+  input(composer, "First wording");
+  await artifactApi.addRevision(subject.ref, {
+    expectedRevision: first,
+    content: report(3.5),
+    source,
+  });
+  const save = artifactService.saveDraft;
+  let release!: () => void;
+  const writing = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const delayed = t.mock.method(
+    artifactService,
+    "saveDraft",
+    async (...args: Parameters<typeof save>) => {
+      await writing;
+      return save(...args);
+    },
+  );
+  click(reader, "bamboo-artifact-new-revision");
+  await waitFor(() => delayed.mock.callCount() === 1);
+  input(composer, "Final wording");
+  click(reader, "bamboo-artifact-feedback-submit");
+  release();
+  await waitFor(
+    async () => (await artifactApi.feedback.list(subject.ref)).length === 1,
+  );
+  const [entry] = await artifactApi.feedback.list(subject.ref);
+  assert.equal(entry.message, "Final wording");
+  assert.equal(entry.baseRevision, first);
+});
+
+test("native undo-close reopens the artifact's selected revision at its former index", async (t) => {
+  const host = await openFixture(t);
+  const first = await host.seed("report", report(), [picture]);
+  const followUp = await artifactApi.addRevision(host.item.id, {
+    expectedRevision: first,
+    content: report(3.5),
+    source,
+  });
+  const original = await openArtifactView(host.item.id, {
+    win: host.win,
+    revisionId: first,
+  });
+  assert.ok(original);
+  assert.equal(
+    await openArtifactView(host.item.id, {
+      win: host.win,
+      revisionId: followUp.currentRevision,
+    }),
+    original,
+  );
+  const permanentReader = host.tabs.add({
+    type: "reader",
+    title: "PDF",
+    onClose() {},
+  });
+  const latest = await artifactApi.addRevision(host.item.id, {
+    expectedRevision: followUp.currentRevision,
+    content: report(4.5),
+    source,
+  });
+  host.tabs.close(original);
+
+  const closed = host.tabs.closed.pop();
+  assert.ok(closed);
+  assert.equal(closed.index, 1);
+  assert.deepEqual(closed.data, {
+    itemID: host.item.id,
+    artifactRevision: followUp.currentRevision,
+  });
+  const replacement = await openArtifactView(host.item.id, { win: host.win });
+  assert.ok(replacement);
+  assert.equal(
+    host.reader.querySelector("header select")?.value,
+    latest.currentRevision,
+  );
+  host.tabs.select(permanentReader.id);
+
+  const undoClose = host.tabs.tabHooks.undoClose[closed.type];
+  assert.ok(undoClose);
+  assert.equal(await undoClose(closed, closed.index), true);
+  // The host picks the final focus target only after all reopened tabs mount.
+  assert.equal(host.tabs.selectedID, permanentReader.id);
+  const reopened = host.tabs.order[closed.index];
+  assert.notEqual(reopened, original);
+  assert.notEqual(reopened, replacement);
+  assert.deepEqual(host.tabs.order, ["library", reopened, permanentReader.id]);
+  host.tabs.select(reopened);
+  assert.equal(
+    host.reader.querySelector("header select")?.value,
+    followUp.currentRevision,
+  );
+  assert.match(host.reader.querySelector("tbody")?.textContent ?? "", /3\.5/);
+
+  await closeArtifactViews(host.win);
+  assert.deepEqual(host.tabs.closed, []);
+  host.unregisterTabHooks();
+  assert.equal(host.tabs.tabHooks.undoClose.artifact, undefined);
+  assert.equal(await undoClose(closed, closed.index), false);
+});
+
+test("native tab close saves a private draft and returning to the canvas reuses its existing selection callback", async (t) => {
+  const host = await openFixture(t);
+  const first = await host.seed("report", report(), [picture]);
+  let returned = 0;
+  const tab = await openArtifactView(host.item.id, {
+    win: host.win,
+    returnToCanvas: () => {
+      returned++;
+    },
+  });
+  assert.ok(tab);
+  click(host.reader, "bamboo-artifact-feedback-block");
+  await waitFor(() => host.reader.querySelector("textarea") !== null);
+  input(host.reader.querySelector("textarea")!, "A private draft");
+  host.tabs.close(tab);
+  await closeArtifactViews(host.win);
+  const summary = await artifactService.get(host.item.id);
+  const [draft] = await artifactService.listFeedback(summary.ref);
+  assert.equal(draft?.baseRevision, first);
+  assert.equal(draft?.message, "A private draft");
+  assert.deepEqual(await artifactApi.feedback.list(summary.ref), []);
+
+  assert.ok(
+    await openArtifactView(summary.ref, {
+      win: host.win,
+      returnToCanvas: () => {
+        returned++;
+      },
+    }),
+  );
+  click(host.reader, "bamboo-artifact-return");
+  await waitFor(() => returned === 1);
+  assert.equal(host.win.document.querySelector(".sketch-artifact"), null);
+  assert.equal(host.messages.length, 0, host.messages.join("\n"));
+});
+
+test("a failed draft write keeps the same editor available to retry closing", async (t) => {
+  const host = await openFixture(t);
+  await host.seed("report", report(), [picture]);
+  let returned = false;
+  const tab = await openArtifactView(host.item.id, {
+    win: host.win,
+    returnToCanvas: () => {
+      returned = true;
+    },
+  });
+  assert.ok(tab);
+  const reader = host.reader;
+  click(reader, "bamboo-artifact-feedback-block");
+  await waitFor(() => !!reader.querySelector("textarea"));
+  input(reader.querySelector("textarea")!, "Keep my work");
+  const failure = t.mock.method(artifactService, "saveDraft", async () => {
+    throw Error("disk full");
+  });
+  const guard = artifactTabSave(host.win, tab);
+  assert.ok(guard);
+  await assert.rejects(guard(), /disk full/);
+  click(reader, "bamboo-artifact-return");
+  await waitFor(
+    () =>
+      failure.mock.callCount() === 2 &&
+      !reader.querySelector(".sketch-artifact")!.hasAttribute("inert"),
+  );
+  assert.equal(reader.querySelector("textarea")!.value, "Keep my work");
+  assert.equal(returned, false);
+  failure.mock.restore();
+  click(reader, "bamboo-artifact-return");
+  await waitFor(() => returned);
+  assert.equal(
+    (await artifactService.listFeedback(host.item.id))[0].message,
+    "Keep my work",
+  );
+});
+
+test("the validated content delegates Mermaid to the isolated renderer and destroys its mount", async (t) => {
+  const host = await openFixture(t);
+  const id = await host.seed("report", {
+    blocks: [
+      {
+        id: "flow",
+        type: "mermaid",
+        text: "flowchart TD\n  A --> B",
+        caption: "Study flow",
+      },
+    ],
+  });
+  const revision = await artifactService.getRevision(host.item.id, id);
+  const article = host.win.document.createElement("article");
+  const invocations: string[] = [];
+  const content = mountArtifactContent(
+    article,
+    revision,
+    { scrollTop: 0, tables: new Map(), zoom: new Map() },
+    {
+      addFeedback() {},
+      fetchAsset: async () => {
+        throw Error("No asset");
+      },
+      exportAsset() {},
+      canOpenSource: async () => false,
+      openSource() {},
+      mountDiagram(container, text) {
+        invocations.push(text);
+        container.textContent = "Rendered diagram";
+        return () => {
+          invocations.push("Disposed diagram");
+        };
+      },
+    },
+  );
+  assert.match(article.textContent ?? "", /Rendered diagram.*Study flow/s);
+  content.dispose();
+  assert.deepEqual(invocations, [
+    "flowchart TD\n  A --> B",
+    "Disposed diagram",
+  ]);
+  assert.equal(article.childNodes.length, 0);
+});

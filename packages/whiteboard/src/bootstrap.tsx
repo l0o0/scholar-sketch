@@ -75,6 +75,7 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       runtime?.setShortcuts(shortcuts);
       editable = data.payload.editable ?? true;
       runtime?.setEditable(editable);
+      runtime?.setArtifactWritable(data.payload.artifactWritable ?? true);
       sidebar = data.payload.sidebar ?? false;
       sidebarFocused = data.payload.sidebarFocused ?? false;
       runtime?.setSidebar(sidebar);
@@ -120,16 +121,34 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       pendingSnapshot = data.payload.snapshot;
       runtime?.loadSnapshot(data.payload.snapshot);
       break;
-    case "requestSnapshot":
+    case "requestSnapshot": {
+      const artifactState = runtime?.getArtifactState();
       postToParent({
         type: "snapshot",
         payload: {
           requestId: data.payload.requestId,
           rev,
+          ...(artifactState ? { artifactState } : {}),
           snapshot:
             runtime?.getSnapshot() ?? pendingSnapshot ?? emptyCanvasDocument(),
         },
       });
+      break;
+    }
+    case "artifactCanvasCommand":
+      postToParent({
+        type: "artifactCanvasReply",
+        payload: {
+          requestId: data.payload.requestId,
+          result: runtime?.applyArtifactCommand(
+            data.payload.generation,
+            data.payload.input,
+          ) ?? { status: "failed", code: "CANVAS_CHANGED" },
+        },
+      });
+      break;
+    case "artifactCanvasUpdate":
+      runtime?.updateArtifactPreview(data.payload);
       break;
     case "command":
       if (data.payload.command === "undo") runtime?.undo();
@@ -200,17 +219,10 @@ function boot() {
       labels={deferredLabels.current}
       initialSnapshot={pendingSnapshot ?? emptyCanvasDocument()}
       onReady={(next) => {
+        const firstMount = runtime === null;
         runtime = next;
-        next.setShortcuts(shortcuts);
-        next.setEditable(editable);
-        next.setSidebar(sidebar);
-        next.setSidebarFocus(sidebarFocused);
         deferredLabels.attach(next);
-        if (pendingSnapshot) next.loadSnapshot(pendingSnapshot);
-        next.setTheme(theme);
-        next.setAppearance(appearance);
-        next.setColorScheme(colorScheme);
-        next.setTemplates(pendingTemplates);
+        if (firstMount) postToParent({ type: "ready" });
       }}
       onChange={(nextRev) => {
         rev = nextRev;
@@ -235,6 +247,9 @@ function boot() {
       }
       onOpenLink={(href) =>
         postToParent({ type: "openLink", payload: { href } })
+      }
+      onArtifactAction={(payload) =>
+        postToParent({ type: "artifactCanvasAction", payload })
       }
       onOpenFile={(payload) => postToParent({ type: "openFile", payload })}
       onOpenItem={(payload) => postToParent({ type: "openItem", payload })}
@@ -271,7 +286,6 @@ function boot() {
       onExportFile={(payload) => postToParent({ type: "exportFile", payload })}
     />,
   );
-  postToParent({ type: "ready" });
 }
 
 if (document.readyState === "loading") {

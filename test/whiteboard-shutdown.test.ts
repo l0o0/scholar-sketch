@@ -35,6 +35,12 @@ const bootstrapCode = readFileSync(
 const APP_SHUTDOWN = 2;
 const ADDON_DISABLE = 4;
 
+const applicationCleanup = [
+  "unregisterWorkspaceQuitObserver",
+  "clearNoteLibraries",
+  "closeNoteIndex",
+] as const;
+
 const operations = [
   "retainWorkspaceOnShutdown",
   "disposeFeatureUpdates",
@@ -47,10 +53,11 @@ const operations = [
   "unregisterItemPane",
   "closeAllWhiteboards",
   "disposeMarkdownRenderer",
-  "clearNoteLibraries",
-  "closeNoteIndex",
-  "unregisterFileOpenInterceptor",
+  ...applicationCleanup,
+  "closeArtifactViews",
+  "unregisterArtifactFileOpenInterceptor",
   "unregisterWhiteboardFileOpenInterceptor",
+  "unregisterFileOpenInterceptor",
   "unregisterMenus",
   "unregisterShortcuts",
 ] as const;
@@ -86,6 +93,7 @@ function setup(
     unregisterMarkdownTabCloseGuard: (win: object) => {
       markdownGuardWindows.push(win);
     },
+    unregisterArtifactMenus: () => {},
     unregisterWhiteboardMenus: (win: object) => {
       calls.push("unregisterWhiteboardMenus");
       menuWindows.push(win);
@@ -231,7 +239,7 @@ test("APP_SHUTDOWN calls the hook and waits for index close without destructing 
   try {
     await setImmediate();
     assert.equal(fixture.context.settingsPhase, "stopped");
-    assert.deepEqual(fixture.calls, ["clearNoteLibraries", "closeNoteIndex"]);
+    assert.deepEqual(fixture.calls, applicationCleanup);
     assert.equal(completed, false);
     assert.equal(fixture.context.chromeHandle, chromeHandle);
   } finally {
@@ -239,18 +247,22 @@ test("APP_SHUTDOWN calls the hook and waits for index close without destructing 
     await closing;
   }
   assert.equal(completed, true);
-  assert.deepEqual(fixture.calls, ["clearNoteLibraries", "closeNoteIndex"]);
+  assert.deepEqual(fixture.calls, applicationCleanup);
   assert.equal(fixture.context.chromeHandle, chromeHandle);
   assert.deepEqual(fixture.reports, []);
 });
 
-test("APP_SHUTDOWN still awaits index close when library cleanup fails", async () => {
+test("APP_SHUTDOWN still awaits index close when earlier cleanup fails", async () => {
+  const quitObserverError = new Error("quit observer cleanup failed");
   const libraryError = new Error("library observer cleanup failed");
   let finish!: () => void;
   const indexClosing = new Promise<void>((resolve) => {
     finish = resolve;
   });
   const fixture = setup({
+    unregisterWorkspaceQuitObserver: () => {
+      throw quitObserverError;
+    },
     clearNoteLibraries: () => {
       throw libraryError;
     },
@@ -262,9 +274,13 @@ test("APP_SHUTDOWN still awaits index close when library cleanup fails", async (
   });
   try {
     await setImmediate();
-    assert.deepEqual(fixture.calls, ["clearNoteLibraries", "closeNoteIndex"]);
+    assert.deepEqual(fixture.calls, applicationCleanup);
     assert.equal(completed, false);
     assert.deepEqual(fixture.reports, [
+      {
+        message: "Shutdown cleanup failed (workspaceQuitObserver)",
+        error: quitObserverError,
+      },
       {
         message: "Shutdown cleanup failed (noteLibraries)",
         error: libraryError,
@@ -275,7 +291,7 @@ test("APP_SHUTDOWN still awaits index close when library cleanup fails", async (
     await closing;
   }
   assert.equal(completed, true);
-  assert.deepEqual(fixture.calls, ["clearNoteLibraries", "closeNoteIndex"]);
+  assert.deepEqual(fixture.calls, applicationCleanup);
 });
 
 test("APP_SHUTDOWN does not wait for tutorial or window snapshot responses", async () => {
@@ -299,7 +315,7 @@ test("APP_SHUTDOWN does not wait for tutorial or window snapshot responses", asy
   try {
     await setImmediate();
     assert.equal(completed, true);
-    assert.deepEqual(fixture.calls, ["clearNoteLibraries", "closeNoteIndex"]);
+    assert.deepEqual(fixture.calls, applicationCleanup);
     assert.deepEqual(fixture.reports, []);
   } finally {
     // Release only for fixture cleanup if a regression entered the UI path.
@@ -408,6 +424,7 @@ test("hot reload unregisters whiteboard menus in every window despite individual
     "unregisterWhiteboardFileOpenInterceptor",
   );
   assert.deepEqual(fixture.calls.slice(whiteboardFileHandler + 1), [
+    "unregisterFileOpenInterceptor",
     "unregisterWhiteboardMenus",
     "unregisterWhiteboardMenus",
     "unregisterWhiteboardMenus",

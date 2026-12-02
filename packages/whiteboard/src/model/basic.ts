@@ -21,6 +21,8 @@ export interface ItemNodeData {
 interface AttachmentPreviewData extends Record<string, unknown> {
   /** Original bytes as a bounded base64 data URL for offline canvas round trips. */
   fileData?: string;
+  fileAsset?: string;
+  thumbnailAsset?: string;
   /** Safe raster (or legacy inert SVG) preview data URL. */
   image?: string;
   size?: number;

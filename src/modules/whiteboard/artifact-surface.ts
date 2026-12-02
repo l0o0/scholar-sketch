@@ -1,0 +1,242 @@
+import {
+  canvasArtifactIdentity,
+  readCanvasArtifact,
+  type CanvasArtifactAction,
+} from "../../../packages/whiteboard/src/model/artifact";
+import { getString } from "../../utils/locale";
+import { pickZoteroItems } from "../item-picker";
+import {
+  canvasAllowsArtifactRef,
+  canvasAllowsArtifactWrites,
+  liveCanvasSession,
+  placeCanvasArtifacts,
+  previewFromArtifact,
+} from "./api";
+import { whiteboardRegistry, type WhiteboardSession } from "./session-registry";
+
+export async function bindCanvasArtifactPreviews(session: WhiteboardSession) {
+  const { artifactService } = await import("../artifacts/service");
+  const editor = session.editor;
+  if (!editor || !liveCanvasSession(session)) return;
+  const canvas = Zotero.Items.get(session.itemID);
+  if (!canvas) return;
+  const current = () => session.editor === editor && liveCanvasSession(session);
+  const changes = new Map<string, number>();
+  const refresh = async () => {
+    if (!current()) return;
+    const shot = await editor.requestSnapshot();
+    if (!shot.artifactState || !current()) return;
+    const { generation } = shot.artifactState;
+    const refs = new Map(
+      shot.snapshot.nodes.flatMap((node) => {
+        const card = readCanvasArtifact(node);
+        return card && canvasAllowsArtifactRef(canvas.libraryID, card.ref)
+          ? [[canvasArtifactIdentity(card.ref), card.ref] as const]
+          : [];
+      }),
+    );
+    for (const [key, ref] of refs) {
+      if (!current()) return;
+      const serial = changes.get(key);
+      const summary = await artifactService.get(ref).catch(() => undefined);
+      if (summary && current() && serial === changes.get(key)) {
+        editor.updateArtifactPreview({
+          generation,
+          ref,
+          preview: previewFromArtifact(summary),
+        });
+      }
+    }
+  };
+  const reportRefresh = () => {
+    void refresh().catch((error) => {
+      if (current())
+        ztoolkit.log("Canvas artifact preview refresh failed", error);
+    });
+  };
+  const unsubscribe = artifactService.subscribe((summary) => {
+    if (!current() || !canvasAllowsArtifactRef(canvas.libraryID, summary.ref))
+      return;
+    const key = canvasArtifactIdentity(summary.ref);
+    const serial = (changes.get(key) ?? 0) + 1;
+    changes.set(key, serial);
+    void editor
+      .requestSnapshot()
+      .then((shot) => {
+        if (!shot.artifactState || !current() || changes.get(key) !== serial)
+          return;
+        if (
+          !shot.snapshot.nodes.some((node) => {
+            const card = readCanvasArtifact(node);
+            return card && canvasArtifactIdentity(card.ref) === key;
+          })
+        )
+          return;
+        editor.updateArtifactPreview({
+          generation: shot.artifactState.generation,
+          ref: summary.ref,
+          preview: previewFromArtifact(summary),
+        });
+      })
+      .catch((error) => {
+        if (current())
+          ztoolkit.log("Canvas artifact preview update failed", error);
+      });
+  });
+  session.win.addEventListener("focus", reportRefresh);
+  session.unsubscribeArtifacts = () => {
+    unsubscribe();
+    session.win.removeEventListener("focus", reportRefresh);
+  };
+  reportRefresh();
+}
+
+export async function handleCanvasArtifactAction(
+  session: WhiteboardSession,
+  action: CanvasArtifactAction,
+  focusCanvas: (session: WhiteboardSession) => void,
+  notify: (message: string) => void,
+) {
+  const editor = session.editor;
+  const canvas = Zotero.Items.get(session.itemID);
+  if (!canvas) return;
+  const current = () => editor === session.editor && liveCanvasSession(session);
+  if (!editor || !current()) return;
+  let imported = false;
+  try {
+    const shot = await editor.requestSnapshot();
+    if (!current() || shot.artifactState?.generation !== action.generation)
+      return;
+    if (action.action === "open") {
+      const node = shot.snapshot.nodes.find(
+        (node) => node.id === action.nodeId,
+      );
+      const card = node && readCanvasArtifact(node);
+      if (!card) return;
+      if (!canvasAllowsArtifactRef(canvas.libraryID, card.ref)) {
+        notify(getString("whiteboard-artifact-scope"));
+        return;
+      }
+      const { artifactService } = await import("../artifacts/service");
+      const { openArtifactView } = await import("../artifacts/view");
+      const win =
+        session.surface === "window"
+          ? Zotero.getMainWindow()
+          : (session.win as _ZoteroTypes.MainWindow);
+      if (!win || !current()) return;
+      const previousTab =
+        session.surface === "sidebar" ? win.Zotero_Tabs.selectedID : undefined;
+      const revisionId = card.pinned
+        ? card.snapshot.revisionId
+        : (await artifactService.get(card.ref)).currentRevision;
+      await openArtifactView(card.ref, {
+        revisionId,
+        win,
+        shouldOpen: current,
+        returnToCanvas: () => {
+          const target = whiteboardRegistry.findByItem(session.itemID);
+          if (!target || !liveCanvasSession(target)) return;
+          if (
+            target === session &&
+            previousTab &&
+            win.Zotero_Tabs._getTab(previousTab)?.tab
+          )
+            win.Zotero_Tabs.select(previousTab);
+          focusCanvas(target);
+        },
+      });
+      return;
+    }
+    if (!canvasAllowsArtifactWrites(canvas)) {
+      notify(getString("whiteboard-artifact-linked"));
+      return;
+    }
+    const library = Zotero.Libraries.get(canvas.libraryID);
+    if (!library || !library.editable || !library.filesEditable) return;
+    if (action.action === "ask") {
+      const { prompt } = ztoolkit.getGlobal("Services") as {
+        prompt: {
+          prompt(
+            parent: Window,
+            title: string,
+            message: string,
+            value: { value: string },
+            checkMsg: null,
+            checked: { value: boolean },
+          ): boolean;
+        };
+      };
+      const value = { value: "" };
+      if (
+        !prompt.prompt(
+          session.win,
+          getString("whiteboard-artifact-ask"),
+          getString("whiteboard-artifact-question-prompt"),
+          value,
+          null,
+          { value: false },
+        ) ||
+        !current()
+      )
+        return;
+      const question = value.value.trim();
+      if (!question) return;
+      if (question.length > 2000) {
+        notify(getString("whiteboard-artifact-question-too-long"));
+        return;
+      }
+      const result = await editor.requestArtifactCommand(action.generation, {
+        command: "ask",
+        question,
+        nodeIds: action.nodeIds,
+      });
+      if (result.status === "failed") {
+        notify(getString("whiteboard-artifact-placement-failed"));
+      } else if (current()) {
+        await session.saveCoordinator?.request({ force: true });
+      }
+      return;
+    }
+
+    let itemIDs: number[] | null;
+    if (action.action === "import") {
+      const { pickArtifactPackage } = await import("../artifacts/menu");
+      if (!current()) return;
+      const saved = await pickArtifactPackage(
+        session.win,
+        { libraryID: canvas.libraryID },
+        current,
+      );
+      if (!saved) return;
+      imported = true;
+      itemIDs = [saved.itemID];
+    } else {
+      itemIDs = pickZoteroItems(session.win);
+      if (!itemIDs?.length) return;
+    }
+    const { randomID } = await import("../artifacts/repository");
+    await placeCanvasArtifacts(
+      session.itemID,
+      itemIDs.map((target) => ({ target })),
+      {
+        idempotencyKey: randomID(),
+        position: action.position,
+      },
+      { session, generation: action.generation },
+    );
+  } catch (error) {
+    ztoolkit.log("Canvas artifact action failed", error);
+    const code = (error as { code?: unknown }).code;
+    notify(
+      getString(
+        code === "SAVE_FAILED" || action.action === "ask"
+          ? "whiteboard-artifact-save-pending"
+          : imported
+            ? "whiteboard-artifact-import-placed-failed"
+            : action.action === "open"
+              ? "whiteboard-artifact-open-failed"
+              : "whiteboard-artifact-placement-failed",
+      ),
+    );
+  }
+}

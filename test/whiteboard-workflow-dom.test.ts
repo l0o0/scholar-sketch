@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Window } from "happy-dom";
+import {
+  readCanvasArtifact,
+  readCanvasQuestion,
+  type CanvasArtifactAction,
+  type CanvasArtifactPlacement,
+} from "../packages/whiteboard/src/model/artifact.ts";
 import { act, createElement } from "react";
 import { createServer } from "../packages/whiteboard/node_modules/vite/dist/node/index.js";
 import type {
@@ -128,6 +134,7 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     const exportedFiles: { format: string; text?: string }[] = [];
     const openedItems: unknown[] = [];
     const openedFiles: unknown[] = [];
+    const artifactActions: CanvasArtifactAction[] = [];
     const openedSources: unknown[] = [];
     const pickedSources: [string, string][] = [];
     const revisions: number[] = [];
@@ -168,6 +175,7 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
             pickedSources.push([requestId, nodeId]),
           onOpenItem: (payload) => openedItems.push(payload),
           onOpenFile: (payload) => openedFiles.push(payload),
+          onArtifactAction: (payload) => artifactActions.push(payload),
           onOpenAcademicSource: (_requestId, _nodeId, source) =>
             openedSources.push(source),
           onDropAcademicSources: noop,
@@ -2425,6 +2433,184 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       beforeNudge,
       "shortcut updates preserve canvas undo history",
     );
+    const placement: CanvasArtifactPlacement = {
+      nodeIds: ["artifact-report", "artifact-protocol"],
+      frameId: "export-group",
+      items: [
+        {
+          ref: { library: { type: "user" }, key: "REPORT01" },
+          snapshot: {
+            revisionId: "published-r1",
+            title: "Evidence matrix",
+            preview: "Compared four cohorts",
+            sourceCount: 4,
+            unresolvedCount: 2,
+          },
+        },
+        {
+          ref: { library: { type: "group", groupID: 1 }, key: "REPORT02" },
+          snapshot: {
+            revisionId: "published-r2",
+            title: "Protocol notes",
+            preview: "Original protocol",
+            sourceCount: 1,
+            unresolvedCount: 0,
+          },
+          pinned: true,
+        },
+      ],
+    };
+    const oldGeneration = runtime!.getArtifactState().generation;
+    await act(async () => runtime!.loadSnapshot(runtime!.getSnapshot()));
+    const generation = runtime!.getArtifactState().generation;
+    assert.notEqual(generation, oldGeneration);
+    assert.deepEqual(
+      runtime!.applyArtifactCommand(oldGeneration, {
+        command: "place",
+        placement,
+      }),
+      { status: "failed", code: "CANVAS_CHANGED" },
+    );
+    await dispatch(
+      container.querySelector('[data-id="export-a"].react-flow__node')!,
+      "click",
+    );
+    await dispatch(
+      container.querySelector(".zmd-board-selection-edit")!,
+      "click",
+    );
+    const inProgress = container.querySelector<HTMLTextAreaElement>(
+      ".zmd-board-editor textarea",
+    )!;
+    assert.ok(inProgress);
+    const newText = "An existing unpublished note draft";
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(inProgress, newText);
+      inProgress.dispatchEvent(new window.Event("input", { bubbles: true }));
+      inProgress.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    const beforePlacement = runtime!.getSnapshot();
+    const edited = beforePlacement.nodes.find((node) => node.id === "export-a");
+    assert.equal(edited?.kind === "note" && edited.content, newText);
+    const countBeforePlacement = revisions.length;
+    let placed:
+      ReturnType<WhiteboardRuntime["applyArtifactCommand"]> | undefined;
+    await act(async () => {
+      placed = runtime!.applyArtifactCommand(generation, {
+        command: "place",
+        placement,
+      });
+    });
+    assert.ok(placed?.status === "placed");
+    assert.equal(revisions.length, countBeforePlacement + 1);
+    assert.equal(
+      container.querySelector(".zmd-board-editor textarea"),
+      inProgress,
+      "placing cards does not remount the current editor",
+    );
+    const added = runtime!.getSnapshot();
+    assert.deepEqual(
+      added.nodes.slice(0, beforePlacement.nodes.length),
+      beforePlacement.nodes,
+    );
+    const [report, protocol] = added.nodes.slice(-2);
+    assert.equal(report.frameId, "export-group");
+    assert.equal(protocol.frameId, "export-group");
+    assert.deepEqual(readCanvasArtifact(report), placement.items[0]);
+    const reportCard = container.querySelector(`[data-id="${report.id}"]`)!;
+    assert.match(reportCard.textContent!, /Evidence matrix/);
+    assert.match(reportCard.textContent!, /Compared four cohorts/);
+    assert.match(reportCard.textContent!, /Sources · 4/);
+    assert.match(reportCard.textContent!, /Open comments · 2/);
+    const reportButton = reportCard.querySelector("button")!;
+    await dispatch(reportButton, "click");
+    assert.deepEqual(artifactActions.at(-1), {
+      action: "open",
+      nodeId: report.id,
+      generation,
+    });
+
+    await act(async () => {
+      for (const card of placement.items) {
+        runtime!.updateArtifactPreview({
+          generation,
+          ref: card.ref,
+          preview: {
+            ...card.snapshot,
+            revisionId: "latest",
+            preview: "New preview",
+          },
+        });
+      }
+    });
+    assert.match(reportCard.textContent!, /New preview/);
+    assert.ok(reportCard.querySelector('[aria-label="New revision"]'));
+    const pinnedCard = container.querySelector(`[data-id="${protocol.id}"]`)!;
+    assert.match(pinnedCard.textContent!, /Original protocol/);
+    assert.ok(pinnedCard.querySelector('[aria-label="New revision"]'));
+    assert.deepEqual(
+      runtime!.getSnapshot(),
+      added,
+      "preview updates preserve persisted geometry and references",
+    );
+
+    const serialized = canvasDocumentToFile(added);
+    assert.equal(serialized.nodes.at(-1)?.bamboo?.node?.kind, "text");
+    assert.equal(serialized.bamboo.extensions?.artifactPlacements, undefined);
+    const reopened = canvasFileToDocument(serialized);
+    assert.deepEqual(reopened.issues, []);
+    assert.deepEqual(
+      readCanvasArtifact(reopened.document.nodes.at(-1)!),
+      placement.items[1],
+    );
+
+    await act(async () => runtime!.undo());
+    assert.deepEqual(runtime!.getSnapshot().nodes, beforePlacement.nodes);
+    const reused = runtime!.applyArtifactCommand(generation, {
+      command: "place",
+      placement,
+    });
+    assert.deepEqual(reused, { status: "reused", nodeIds: placed.nodeIds });
+    assert.equal(
+      runtime!.getSnapshot().nodes.length,
+      beforePlacement.nodes.length,
+    );
+    await act(async () => runtime!.redo());
+    assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
+
+    const selectedCard = container.querySelector(
+      '[data-id="export-a"].react-flow__node',
+    )!;
+    await dispatch(selectedCard, "click");
+    assert.deepEqual(runtime!.getArtifactState().selectedNodeIds, ["export-a"]);
+    await dispatch(selectedCard, "contextmenu");
+    const askButton = [
+      ...container.querySelectorAll(".zmd-board-context-menu button"),
+    ].find((button) => button.textContent?.trim() === "Ask about cards")!;
+    await dispatch(askButton, "click");
+    assert.deepEqual(artifactActions.at(-1), {
+      action: "ask",
+      generation,
+      nodeIds: ["export-a"],
+    });
+    await act(async () => {
+      runtime!.applyArtifactCommand(generation, {
+        command: "ask",
+        question: "Which cohort was largest?",
+        nodeIds: ["export-a"],
+      });
+    });
+    const question = runtime!.getSnapshot().nodes.at(-1)!;
+    assert.deepEqual(readCanvasQuestion(question), {
+      id: question.id,
+      question: "Which cohort was largest?",
+      nodeIds: ["export-a"],
+    });
+    await act(async () => runtime!.undo());
+    assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
     assert.deepEqual(errors, [], "workflow must render without React errors");
   } finally {
     console.error = previousConsoleError;
