@@ -140,6 +140,7 @@ export async function initializeAutoDraft(
   content: string,
   origin?: ArtifactSource,
 ) {
+  const normalized = content.replace(/\r\n?/g, "\n");
   const directory = PathUtils.join(staging, "review");
   await makeDirectory(directory);
   await writeJSON(
@@ -150,8 +151,8 @@ export async function initializeAutoDraft(
         ? {
             origin,
             originLocation: {
-              revision: await reviewRevision(content),
-              range: { from: 0, to: content.length },
+              revision: await reviewRevision(normalized),
+              range: { from: 0, to: normalized.length },
             },
           }
         : {}),

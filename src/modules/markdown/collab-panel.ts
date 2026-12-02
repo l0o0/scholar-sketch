@@ -13,7 +13,7 @@ type State = Awaited<ReturnType<typeof collabService.getState>>;
 type Mode = State["mode"];
 
 export function mountCollaboration(options: {
-  itemID: number;
+  item: Zotero.Item;
   initialContent: string;
   sourceID: string;
   editable: boolean;
@@ -27,7 +27,8 @@ export function mountCollaboration(options: {
   isCurrent(): boolean;
   isClosing(): boolean;
 }) {
-  const { itemID, toggle, suggestions, history, editable, sourceID } = options;
+  const { item, toggle, suggestions, history, editable, sourceID } = options;
+  const itemID = item.id;
   const doc = toggle.ownerDocument;
   const win = doc.defaultView!;
   const canAct = () => options.isCurrent() && !options.isClosing() && editable;
@@ -45,10 +46,8 @@ export function mountCollaboration(options: {
   const historyList = element("div");
   const tools = element("div");
   tools.className = "zmd-collab-byline";
-  const item = Zotero.Items.get(itemID);
   const isCurrent = () => options.isCurrent() && !options.isClosing();
-  const attach =
-    item && createSessionRecordButton(doc, item, status, isCurrent);
+  const attach = createSessionRecordButton(doc, item, status, isCurrent);
   if (attach) tools.append(attach);
   const exportAttribution = button(getString("source-history-export"), () => {
     if (!isCurrent() || exportAttribution.disabled) return;

@@ -211,7 +211,7 @@ export function mountMarkdownReview(options: {
   }
   const collab = supported
     ? mountCollaboration({
-        itemID,
+        item,
         initialContent: content,
         sourceID: options.sourceID,
         editable,

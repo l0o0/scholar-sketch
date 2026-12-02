@@ -1229,7 +1229,8 @@ test("explicit cleanup preserves a pending empty-range edit that turns a long li
 test("AI attribution preserves initial draft identity without copying text or inventing a legacy range", async (t) => {
   const f = await setup(t);
   const staging = path.dirname(f.file);
-  const original = "# Initial 🐁\n";
+  const original = "# Initial 🐁\r\nOne line.\r\n";
+  const normalized = "# Initial 🐁\nOne line.\n";
   await initializeAutoDraft(staging, original, source);
   const file = path.join(staging, "review", "markdown-collaboration.json");
   const output = path.join(staging, "initial-disclosure.json");
@@ -1238,7 +1239,7 @@ test("AI attribution preserves initial draft identity without copying text or in
   assert.deepEqual(data.origin, {
     source: { ...source, at: new Date(source.at).toISOString() },
     revision: await reviewRevision(original),
-    range: { from: 0, to: original.length },
+    range: { from: 0, to: normalized.length },
   });
   assert.deepEqual(data.contributions, []);
   const legacy = JSON.parse(await fs.readFile(file, "utf8"));
