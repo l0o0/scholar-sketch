@@ -1113,6 +1113,11 @@ feature-updates-annotation-hover-title = Quick actions for annotation links
 feature-updates-annotation-hover-body = Hover over an annotation citation to show its item or go to the annotation. Turn off PDF previews in Markdown settings to show just the actions.
 feature-updates-custom-shortcuts-title = Customize Markdown and whiteboard shortcuts
 feature-updates-custom-shortcuts-body = Edit shortcuts, including whiteboard keys you hold or use while dragging, and restore defaults from settings.
+feature-updates-research-artifacts-title = Research artifacts
+feature-updates-research-artifacts-body = Open reports from Zotero, review evidence, and send feedback to the agent.
+feature-updates-canvas-compatibility-title = Whiteboard compatibility and sync
+feature-updates-canvas-compatibility-body = Open and edit whiteboards saved by newer versions. Zotero Storage sync includes the files that belong to a whiteboard.
+
 feature-updates-russian-locale-title = Russian interface
 feature-updates-russian-locale-body = Choose Russian as Zotero’s interface language to use Scholar Sketch in Russian. Thanks to ashed for contributing the translation.
 selection-translate-title = Selection translation

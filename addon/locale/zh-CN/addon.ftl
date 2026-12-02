@@ -1113,6 +1113,11 @@ feature-updates-annotation-hover-title = 批注引注的悬停操作
 feature-updates-annotation-hover-body = 悬停引注可显示条目或跳到原批注。在 Markdown 设置中关闭 PDF 预览后，悬停仅显示操作。
 feature-updates-custom-shortcuts-title = 自定义 Markdown 和白板快捷键
 feature-updates-custom-shortcuts-body = 在设置中修改快捷键，包括白板的按住键和拖动修饰键，也可恢复默认。
+feature-updates-research-artifacts-title = 研究产物
+feature-updates-research-artifacts-body = 在 Zotero 中打开报告、审阅证据，并向智能体提交反馈。
+feature-updates-canvas-compatibility-title = 白板兼容与同步
+feature-updates-canvas-compatibility-body = 可打开和编辑由后续版本保存的白板。Zotero Storage 会同步白板及其资源文件。
+
 feature-updates-russian-locale-title = 俄语界面
 feature-updates-russian-locale-body = 将 Zotero 界面语言设为俄语，Scholar Sketch 也会显示俄语。感谢 ashed 贡献翻译。
 selection-translate-title = 划词翻译
