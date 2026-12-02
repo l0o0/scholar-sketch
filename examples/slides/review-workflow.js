@@ -1,7 +1,7 @@
 // Run in Zotero's JavaScript console. Select an imported slide attachment in the library first.
 // Pick a submitted comment. The output includes the immutable pre-edit revision.
 (async (itemID) => {
-  const { slides } = Zotero.ScholarSketch.api;
+  const { slides } = globalThis.Zotero.ScholarSketch.api;
   const bundle = await slides.getReviewBundle(itemID);
   const thread = bundle.threads.find(
     (entry) =>
@@ -41,4 +41,4 @@
     blockId,
     feedbackId: feedback.id,
   };
-})(Zotero.getActiveZoteroPane().getSelectedItems()[0]?.id);
+})(globalThis.Zotero.getActiveZoteroPane().getSelectedItems()[0]?.id);

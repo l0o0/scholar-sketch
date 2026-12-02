@@ -52,7 +52,11 @@ test("attachment icons distinguish file types and cleanly restore host rendering
   for (const [key, value] of Object.entries({
     Zotero: {
       Item,
-      Attachments: { LINK_MODE_IMPORTED_FILE: 0, LINK_MODE_LINKED_FILE: 2, LINK_MODE_LINKED_URL: 3 },
+      Attachments: {
+        LINK_MODE_IMPORTED_FILE: 0,
+        LINK_MODE_LINKED_FILE: 2,
+        LINK_MODE_LINKED_URL: 3,
+      },
       Notifier: { trigger: async (...args: unknown[]) => redraws.push(args) },
       Plugins: {
         addObserver: (observer: unknown) => observers.add(observer),

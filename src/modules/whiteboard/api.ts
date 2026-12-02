@@ -744,7 +744,7 @@ export const canvasApi = {
           ? (await liveArtifactSnapshot(session)).snapshot
           : (await readSavedCanvas(item)).document;
         const { buildCanvasMarkdown } =
-          await import("../../../packages/whiteboard/src/whiteboard/export");
+          await import("../../../packages/whiteboard/src/whiteboard/export-markdown");
         let markdown = buildCanvasMarkdown(document, {
           organization: "group",
           outlineOnly: true,
