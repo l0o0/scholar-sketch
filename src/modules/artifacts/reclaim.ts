@@ -55,6 +55,7 @@ interface Backup {
   revisions: ReclaimedRevision[];
   garbage: ReclaimFile[];
   pending: ReclaimFile[];
+  retainedRevisionBytes?: number;
   quarantine?: string;
   committed: boolean;
   completed: boolean;
@@ -134,6 +135,7 @@ async function readBackup(
       "revisions",
       "garbage",
       "pending",
+      "retainedRevisionBytes",
       "quarantine",
       "committed",
       "completed",
@@ -180,6 +182,20 @@ async function readBackup(
     )
   )
     invalid("pending reclamation files");
+  const retainedRevisionBytes = data.retainedRevisionBytes;
+  if (
+    retainedRevisionBytes !== undefined &&
+    (typeof retainedRevisionBytes !== "number" ||
+      !Number.isSafeInteger(retainedRevisionBytes) ||
+      retainedRevisionBytes < 0 ||
+      retainedRevisionBytes >
+        garbage.reduce(
+          (sum, file) =>
+            file.relative.startsWith("revisions/") ? sum + file.bytes : sum,
+          0,
+        ))
+  )
+    invalid("retained reclamation revision bytes");
   return {
     planId,
     requested: parseReclaimIDs(data.requested),
@@ -187,6 +203,7 @@ async function readBackup(
     revisions,
     garbage,
     pending,
+    retainedRevisionBytes,
     quarantine: data.quarantine,
     committed: data.committed,
     completed: data.completed,
@@ -351,13 +368,23 @@ async function storeBackupFile(
   await checkedBytes(root, { relative, bytes: bytes.length, hash });
 }
 
-function result(backup: Backup) {
+function result(
+  backup: Backup,
+  syncPending?: true,
+): {
+  reclaimedRevisionIds: string[];
+  bytes: number;
+  pendingFiles: number;
+  syncPending?: true;
+} {
   return {
     reclaimedRevisionIds: backup.revisions.map(({ revisionId }) => revisionId),
     bytes:
       backup.garbage.reduce((sum, file) => sum + file.bytes, 0) -
-      backup.pending.reduce((sum, file) => sum + file.bytes, 0),
+      backup.pending.reduce((sum, file) => sum + file.bytes, 0) -
+      (backup.retainedRevisionBytes ?? 0),
     pendingFiles: backup.pending.length,
+    ...(syncPending && { syncPending }),
   };
 }
 
@@ -365,22 +392,15 @@ async function finalizeReclaim(snapshot: ReclaimSnapshot, backup: Backup) {
   if (backup.completed) return result(backup);
   const latest = await storage.readManifest(snapshot.path);
   const retained = new Set(latest.manifest.revisions);
-  if (backup.revisions.some(({ revisionId }) => retained.has(revisionId)))
-    conflict(latest.manifest.currentRevision);
   if (!backup.committed) {
+    if (backup.revisions.some(({ revisionId }) => retained.has(revisionId)))
+      conflict(latest.manifest.currentRevision);
     backup.committed = true;
     await writeBackup(snapshot.item, backup);
   }
-  // A previous attempt may have uploaded the manifest while local deletion
-  // failed. Upload this physical cleanup as a new package change.
-  try {
-    await markAttachmentForUpload(snapshot.item, { packageChanged: true });
-  } catch (error) {
-    ztoolkit.log("Artifact physical cleanup remains pending", error);
-    return result(backup);
-  }
   const retainedFiles = new Set<string>();
   for (const revision of await allStoredRevisions({ ...snapshot, ...latest })) {
+    retainedFiles.add(`revisions/${revision.revisionId}.json`);
     for (const asset of revision.assets)
       retainedFiles.add(storage.assetRelativePath(asset));
   }
@@ -429,9 +449,14 @@ async function finalizeReclaim(snapshot: ReclaimSnapshot, backup: Backup) {
     backup.pending = backup.pending.filter(
       ({ relative }) => !completed.has(relative),
     );
-    const retainedPaths = new Set(
-      retainedShared.map(({ relative }) => relative),
-    );
+    // Keep recovery checksums for restored revisions that never left storage.
+    const retainedPaths = new Set<string>();
+    for (const { relative, bytes } of retainedShared) {
+      if (relative.startsWith("revisions/"))
+        backup.retainedRevisionBytes =
+          (backup.retainedRevisionBytes ?? 0) + bytes;
+      else retainedPaths.add(relative);
+    }
     backup.garbage = backup.garbage.filter(
       ({ relative }) => !retainedPaths.has(relative),
     );
@@ -439,8 +464,17 @@ async function finalizeReclaim(snapshot: ReclaimSnapshot, backup: Backup) {
   } catch (error) {
     ztoolkit.log("Artifact quarantine remains pending", error);
   }
-  backup.completed = backup.pending.length === 0;
   await writeBackup(snapshot.item, backup);
+  try {
+    await markAttachmentForUpload(snapshot.item, { packageChanged: true });
+  } catch (error) {
+    ztoolkit.log("Artifact cleanup upload registration remains pending", error);
+    return result(backup, true);
+  }
+  if (backup.pending.length === 0) {
+    backup.completed = true;
+    await writeBackup(snapshot.item, backup);
+  }
   return result(backup);
 }
 
@@ -458,7 +492,7 @@ export async function commitArtifactReclaim(
       conflict(snapshot.manifest.currentRevision);
     const attached = new Set(snapshot.manifest.revisions);
     if (
-      observed.completed ||
+      observed.committed ||
       observed.revisions.every(({ revisionId }) => !attached.has(revisionId))
     )
       return finalizeReclaim(snapshot, observed);
@@ -485,20 +519,21 @@ export async function commitArtifactReclaim(
   };
   storage.serialized(backup);
   const root = localPlan(snapshot.item, planId);
-  for (const file of plan.backedUp) {
-    const bytes = await checkedBytes(snapshot.directory, file);
-    await storeBackupFile(root, file.relative, bytes, file.hash);
-  }
-  await writeBackup(snapshot.item, backup);
-  const staging = await IOUtils.createUniqueDirectory(
-    snapshot.directory,
-    ".artifact-reclaim-main",
-  );
-  const pendingMain = PathUtils.join(staging, "artifact.json");
+  let staging: string | undefined;
+  let publicationAttempted = false;
   try {
+    for (const file of plan.backedUp) {
+      const bytes = await checkedBytes(snapshot.directory, file);
+      await storeBackupFile(root, file.relative, bytes, file.hash);
+    }
+    await writeBackup(snapshot.item, backup);
+    staging = await IOUtils.createUniqueDirectory(
+      snapshot.directory,
+      ".artifact-reclaim-main",
+    );
+    const pendingMain = PathUtils.join(staging, "artifact.json");
     const next = storage.serialized(plan.manifest);
     await IOUtils.writeUTF8(pendingMain, next, { flush: true });
-    await markAttachmentForUpload(snapshot.item, { packageChanged: true });
     await writeProtectedFile(
       snapshot.path,
       next,
@@ -506,6 +541,7 @@ export async function commitArtifactReclaim(
       snapshot.item,
       () => {
         storage.requireEditable(snapshot.item.libraryID);
+        publicationAttempted = true;
         return IOUtils.move(pendingMain, snapshot.path, { noOverwrite: false });
       },
       undefined,
@@ -524,36 +560,72 @@ export async function commitArtifactReclaim(
         }
       },
     );
+  } catch (error) {
+    // Keep the backup if publication succeeded but a later operation failed.
+    try {
+      if (
+        !publicationAttempted ||
+        (await storage.readManifest(snapshot.path)).source === snapshot.source
+      )
+        await storage.removeOwnedPaths([root], true);
+    } catch (cleanupError) {
+      ztoolkit.log(
+        "Could not check the artifact before releasing its backup",
+        cleanupError,
+      );
+    }
+    throw error;
   } finally {
-    await storage.removeOwnedPaths([staging], true);
+    if (staging) await storage.removeOwnedPaths([staging], true);
   }
   return finalizeReclaim(snapshot, backup);
 }
 
-async function availableBackups(snapshot: ReclaimSnapshot) {
+async function readAvailableBackups(snapshot: ReclaimSnapshot) {
   const root = localDirectory(snapshot.item);
   if (!(await IOUtils.exists(root))) return [];
+  await storage.checkDirectory(root);
+  const active = new Set(snapshot.manifest.revisions);
+  const backups: Backup[] = [];
+  for (const folder of await IOUtils.getChildren(root)) {
+    const planId = PathUtils.filename(folder);
+    if (!/^[a-f0-9]{64}$/.test(planId)) continue;
+    try {
+      await storage.checkDirectory(folder);
+      const backup = await readBackup(snapshot.item, planId);
+      if (
+        backup &&
+        (backup.committed ||
+          backup.revisions.every(({ revisionId }) => !active.has(revisionId)))
+      )
+        backups.push(backup);
+    } catch (error) {
+      ztoolkit.log(
+        "Ignoring unreadable artifact reclamation backup",
+        planId,
+        error,
+      );
+    }
+  }
+  return backups;
+}
+
+export async function listPendingArtifactReclaims(snapshot: ReclaimSnapshot) {
+  return (await readAvailableBackups(snapshot))
+    .filter((backup) => !backup.completed)
+    .map((backup) => ({
+      planId: backup.planId,
+      revisionIds: backup.requested,
+    }));
+}
+
+async function availableBackups(snapshot: ReclaimSnapshot) {
   const active = new Set(snapshot.manifest.revisions);
   const found = new Map<
     string,
-    {
-      planId: string;
-      revisionId: string;
-      createdAt: string;
-      reclaimedAt: string;
-    }
+    ReclaimedRevision & { planId: string; reclaimedAt: string }
   >();
-  for (const folder of await IOUtils.getChildren(root)) {
-    if (Zotero.File.pathToFile(folder).isSymlink()) continue;
-    const planId = PathUtils.filename(folder);
-    if (!/^[a-f0-9]{64}$/.test(planId)) continue;
-    const backup = await readBackup(snapshot.item, planId);
-    if (
-      !backup ||
-      (!backup.revisions.every(({ revisionId }) => !active.has(revisionId)) &&
-        !backup.completed)
-    )
-      continue;
+  for (const backup of await readAvailableBackups(snapshot)) {
     for (const entry of backup.revisions) {
       const existing = found.get(entry.revisionId);
       if (
@@ -562,7 +634,7 @@ async function availableBackups(snapshot: ReclaimSnapshot) {
       )
         found.set(entry.revisionId, {
           ...entry,
-          planId,
+          planId: backup.planId,
           reclaimedAt: backup.reclaimedAt,
         });
     }
@@ -598,7 +670,12 @@ export async function restoreArtifactBackup(
       "Artifact revision history is full",
     );
   const root = localPlan(snapshot.item, selected.planId);
+  // Record publication before restoring a member of a partially finalized plan.
   const backup = await readBackup(snapshot.item, selected.planId);
+  if (backup && !backup.committed) {
+    backup.committed = true;
+    await writeBackup(snapshot.item, backup);
+  }
   const archivedFile = backup?.garbage.find(
     (file) => file.relative === `revisions/${revisionId}.json`,
   );
@@ -642,7 +719,6 @@ export async function restoreArtifactBackup(
     ],
   });
   storage.requireEditable(snapshot.item.libraryID);
-  await markAttachmentForUpload(snapshot.item, { packageChanged: true });
   const staging = await IOUtils.createUniqueDirectory(
     snapshot.directory,
     ".artifact-restore",
@@ -728,6 +804,14 @@ export async function restoreArtifactBackup(
     throw error;
   } finally {
     await storage.removeOwnedPaths([staging], true);
+  }
+  try {
+    await markAttachmentForUpload(snapshot.item, { packageChanged: true });
+  } catch (error) {
+    ztoolkit.log(
+      "Restored artifact upload registration remains pending",
+      error,
+    );
   }
   return manifest;
 }

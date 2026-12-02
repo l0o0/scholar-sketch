@@ -1,8 +1,14 @@
+import { isMarkdownAttachment } from "../detect";
 import { getString } from "../../../utils/locale";
 
 export function exportParent(itemID: number) {
   const item = Zotero.Items.get(itemID);
-  if (!item || item.deleted) return undefined;
+  if (
+    !isMarkdownAttachment(item) ||
+    item.deleted ||
+    !item.isStoredFileAttachment()
+  )
+    return undefined;
   const parent = item.parentItem;
   if (
     !parent ||

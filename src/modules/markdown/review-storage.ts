@@ -1,3 +1,5 @@
+import { markAttachmentForUpload } from "../attachment-sync";
+import { localReviewOwner } from "./review-identity";
 import {
   ArtifactError,
   array,
@@ -245,8 +247,19 @@ export function createReviewStorage<
     return read(PathUtils.join(dir, filename), "submitted");
   }
 
+  async function currentDraftPath(item: Zotero.Item, author: ReviewAuthor) {
+    const path = draftPath(item, author);
+    if (!author.startsWith("local:")) return path;
+    // Once the signed-in file exists, the original local file is its
+    // migration source. Sign-out can still start new private drafts.
+    const owner = localReviewOwner();
+    return owner && (await IOUtils.exists(draftPath(item, owner)))
+      ? path.replace(/\.json$/, "-signed-out.json")
+      : path;
+  }
+
   async function readReviewDrafts(item: Zotero.Item, author: ReviewAuthor) {
-    const own = await read(draftPath(item, author), "draft");
+    const own = await read(await currentDraftPath(item, author), "draft");
     let threads = own.threads;
     if (own.source === undefined && author.startsWith("zotero:")) {
       const local: ReviewAuthor = `local:${Zotero.Users.getLocalUserKey()}`;
@@ -256,7 +269,8 @@ export function createReviewStorage<
         // an empty file when the final private draft is submitted.
         threads = prior.threads.flatMap((thread) => {
           const messages = thread.messages.filter(
-            (message) => message.author === local,
+            (message) =>
+              message.author === undefined || message.author === local,
           );
           return messages.length ? [{ ...thread, messages }] : [];
         });
@@ -283,7 +297,7 @@ export function createReviewStorage<
     drafts: Thread[],
     author: ReviewAuthor,
   ) {
-    const path = draftPath(item, author);
+    const path = await currentDraftPath(item, author);
     await makeDirectory(PathUtils.parent(path)!);
     assertReviewAuthor(author);
     await writeJSON(path, reviewData(drafts, "draft"), MAX_REVIEW_JSON_BYTES);
@@ -293,7 +307,6 @@ export function createReviewStorage<
     item: Zotero.Item,
     threads: Thread[],
     expected: string | undefined,
-    beforeWrite: () => Promise<void>,
     assertCurrentDocument: () => Promise<void>,
     author: ReviewAuthor,
     assertAtCommit?: () => void,
@@ -316,7 +329,7 @@ export function createReviewStorage<
     const identity = historyIdentity(item);
     // Preserve the latest local review even if Zotero later replaces the package.
     await preserveFileDraft(identity, content);
-    await beforeWrite();
+    await assertCurrentDocument();
     // Permissions and identity may change during the final disk read.
     const assertPublicationAllowed = () => {
       assertReviewAuthor(author);
@@ -343,6 +356,11 @@ export function createReviewStorage<
         undefined,
         assertCurrentDocument,
       );
+    }
+    try {
+      await markAttachmentForUpload(item, { packageChanged: true });
+    } catch (error) {
+      ztoolkit.log("Review published but upload registration failed", error);
     }
   }
 

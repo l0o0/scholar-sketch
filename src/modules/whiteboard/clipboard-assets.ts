@@ -1,5 +1,5 @@
 import { readWhiteboardAsset } from "./asset-files";
-import { withCanvasFileImport } from "./asset-migration";
+import { withCanvasImportBatch } from "./asset-migration";
 import { isWhiteboardAttachment } from "./detect";
 
 let copied: { token: string; itemID: number; paths: Set<string> } | undefined;
@@ -18,6 +18,7 @@ export async function copySelectionAssets(
   token: string,
   paths: string[],
   current: () => boolean,
+  accept: () => Promise<boolean> = async () => true,
 ) {
   const source = copied;
   if (
@@ -27,7 +28,6 @@ export async function copySelectionAssets(
     !current()
   )
     return false;
-  if (source.itemID === targetID) return true;
   const [origin, target] = await Promise.all([
     Zotero.Items.getAsync(source.itemID),
     Zotero.Items.getAsync(targetID),
@@ -40,13 +40,19 @@ export async function copySelectionAssets(
     !current()
   )
     return false;
-  await withCanvasFileImport(target, async (store) => {
-    for (const path of new Set(paths)) {
-      const bytes = await readWhiteboardAsset(origin, path);
-      await store.copyAsset(path, bytes);
-    }
-    if (!current())
-      throw new Error("Canvas paste target was closed or replaced");
-  });
-  return true;
+  if (source.itemID === targetID) {
+    for (const path of new Set(paths)) await readWhiteboardAsset(origin, path);
+    return current() && accept();
+  }
+  return withCanvasImportBatch(
+    target,
+    (stage) =>
+      stage(async (store) => {
+        for (const path of new Set(paths)) {
+          const bytes = await readWhiteboardAsset(origin, path);
+          await store.copyAsset(path, bytes);
+        }
+      }),
+    async () => current() && accept(),
+  );
 }

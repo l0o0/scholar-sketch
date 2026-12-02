@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test, { type TestContext } from "node:test";
 import {
   markAttachmentForUpload,
@@ -34,6 +37,8 @@ function fixture(
     autoSync?: boolean;
     mtime?: number;
     syncedMtime?: number;
+    prefs?: Map<string, boolean>;
+    account?: number;
   } = {},
 ) {
   const globals = globalThis as unknown as Record<string, unknown>;
@@ -116,8 +121,25 @@ function fixture(
       };
     },
   };
+  const prefs = options.prefs ?? new Map<string, boolean>();
   globals.Zotero = {
-    Prefs: { get: () => options.autoSync ?? true },
+    Users: {
+      getCurrentUserID: () => options.account ?? 42,
+      getLocalUserKey: () => "LOCALKEY",
+    },
+    Prefs: {
+      get: (key: string) =>
+        key === "sync.autoSync" ? (options.autoSync ?? true) : prefs.get(key),
+      set: (key: string, value: boolean, global: boolean) => {
+        assert.equal(global, true);
+        prefs.set(key, value);
+      },
+      clear: (key: string, global: boolean) => {
+        assert.equal(global, true);
+        prefs.delete(key);
+      },
+    },
+    logError() {},
     Attachments: {
       LINK_MODE_IMPORTED_FILE: 0,
       LINK_MODE_IMPORTED_URL: 1,
@@ -495,13 +517,101 @@ test("a failed package timestamp update keeps the sync baseline and releases the
   assert.deepEqual(mock.saveOptions, []);
   assert.equal(mock.releases, 1);
 
+  assert.equal(getAttachmentSyncStatus(mock.item), "pending");
   mock.io.setModificationTime = originalTouch;
-  await withAttachmentWrite(mock.item, async () => {
-    await markAttachmentForUpload(mock.item, { packageChanged: true });
-  });
+  assert.equal(await requestAttachmentSync(mock.item), true);
+  assert.deepEqual(mock.timeouts, [1]);
   assert.equal(mock.item.attachmentSyncState, states.SYNC_STATE_TO_UPLOAD);
   assert.equal(mock.touched.length, 1);
   assert.equal(mock.releases, 2);
+});
+
+test("a failed upload registration survives restart for the same account and attachment", async (t) => {
+  const prefs = new Map<string, boolean>();
+  const original = fixture(t, { prefs });
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), "sketch-upload-retry-"),
+  );
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const main = path.join(directory, "note.md");
+  const bytes = Buffer.from("# Original attachment\n");
+  await fs.writeFile(main, bytes);
+  await fs.utimes(main, 1_600_000_000, 1_600_000_000);
+  const mtime = (await fs.stat(main)).mtimeMs;
+  original.item.getFilePathAsync = async () => main;
+  original.io.setModificationTime = async () => {
+    throw new Error("Timestamp update failed");
+  };
+  await assert.rejects(
+    withAttachmentWrite(original.item, () =>
+      markAttachmentForUpload(original.item, { packageChanged: true }),
+    ),
+    /Timestamp update failed/,
+  );
+  assert.deepEqual(await fs.readFile(main), bytes);
+  assert.equal((await fs.stat(main)).mtimeMs, mtime);
+  assert.equal(original.item.attachmentSyncState, states.SYNC_STATE_IN_SYNC);
+
+  const restarted =
+    await import("../src/modules/attachment-sync.ts?pending-upload-restart");
+  const otherAccount = fixture(t, { prefs, account: 43 });
+  assert.equal(restarted.getAttachmentSyncStatus(otherAccount.item), "synced");
+  assert.equal(await restarted.requestAttachmentSync(otherAccount.item), false);
+
+  const current = fixture(t, { prefs });
+  const neighbor = { ...current.item, key: "NEIGHBOR" } as Zotero.Item;
+  assert.equal(restarted.getAttachmentSyncStatus(neighbor), "synced");
+  assert.equal(restarted.getAttachmentSyncStatus(current.item), "pending");
+  current.item.getFilePathAsync = async () => main;
+  const touch = current.io.setModificationTime;
+  current.io.setModificationTime = async (target, stamp) => {
+    const info = await fs.stat(target);
+    await fs.utimes(target, info.atime, new Date(stamp));
+    await touch(target, stamp);
+  };
+
+  const { syncApi } = await import("../src/modules/collaboration-api.ts");
+  Object.assign(current.item, {
+    isAttachment: () => true,
+    attachmentFilename: "note.md",
+  });
+  Object.assign(Zotero, { Items: { getAsync: async () => current.item } });
+  assert.deepEqual(await syncApi.finishBatch([current.item.id]), {
+    requested: true,
+  });
+  assert.equal(current.item.attachmentSyncState, states.SYNC_STATE_TO_UPLOAD);
+  assert.deepEqual(current.timeouts, [1]);
+  assert.equal(current.touched.length, 1);
+  assert.ok((await fs.stat(main)).mtimeMs > mtime);
+
+  const synced = fixture(t, { prefs });
+  assert.equal(restarted.getAttachmentSyncStatus(synced.item), "synced");
+  assert.equal(await restarted.requestAttachmentSync(synced.item), false);
+  assert.deepEqual(await fs.readFile(main), bytes);
+  assert.deepEqual(prefs, new Map());
+});
+
+test("the next write registers a pending main-file upload before changing the attachment", async (t) => {
+  const prefs = new Map<string, boolean>();
+  const original = fixture(t, { prefs });
+  original.item.saveTx = async () => {
+    throw new Error("Item unavailable");
+  };
+  await assert.rejects(
+    withAttachmentWrite(original.item, () =>
+      markAttachmentForUpload(original.item),
+    ),
+    /Item unavailable/,
+  );
+  const restarted =
+    await import("../src/modules/attachment-sync.ts?pending-main-restart");
+  const current = fixture(t, { prefs });
+  assert.equal(restarted.getAttachmentSyncStatus(current.item), "pending");
+  await restarted.withAttachmentWrite(current.item, async () => {
+    assert.equal(current.item.attachmentSyncState, states.SYNC_STATE_TO_UPLOAD);
+    assert.deepEqual(current.touched, []);
+    assert.deepEqual(prefs, new Map());
+  });
 });
 
 test("a linked file bypasses storage delays and never acquires upload metadata", async (context) => {
@@ -552,7 +662,7 @@ test("an upload marker whose item save fails can be persisted on retry", async (
 test("saves queue one delayed upload and leaving expedites pending work only", async (context) => {
   const { item, saveOptions, timeouts } = fixture(context);
   assert.equal(getAttachmentSyncStatus(item), "synced");
-  assert.equal(requestAttachmentSync(item), false);
+  assert.equal(await requestAttachmentSync(item), false);
   await markAttachmentForUpload(item);
   assert.equal(getAttachmentSyncStatus(item), "pending");
   assert.deepEqual(saveOptions[0].notifierData, { autoSyncDelay: 60 });
@@ -563,7 +673,7 @@ test("saves queue one delayed upload and leaving expedites pending work only", a
     autoSyncDelay: 60,
     skipAutoSync: true,
   });
-  assert.equal(requestAttachmentSync(item), true);
+  assert.equal(await requestAttachmentSync(item), true);
   assert.deepEqual(timeouts, [1]);
 });
 
@@ -577,6 +687,21 @@ test("an existing upload receives one timer after restart and respects autosync 
     autoSync: false,
   });
   await markAttachmentForUpload(offline.item);
-  assert.equal(requestAttachmentSync(offline.item), false);
+  assert.equal(await requestAttachmentSync(offline.item), false);
   assert.deepEqual(offline.timeouts, []);
+});
+
+test("a pending upload is scheduled again after the previous native timer elapsed", async (t) => {
+  const { item, timeouts } = fixture(t);
+  let now = 7000;
+  t.mock.method(Date, "now", () => now);
+  await markAttachmentForUpload(item);
+  now += 59_999;
+  await markAttachmentForUpload(item);
+  assert.deepEqual(timeouts, []);
+  now++;
+  assert.equal(titleSyncNotifierData(item).skipAutoSync, false);
+  await markAttachmentForUpload(item);
+  assert.deepEqual(timeouts, [60]);
+  assert.equal(titleSyncNotifierData(item).skipAutoSync, true);
 });

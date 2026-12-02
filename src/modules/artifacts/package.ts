@@ -1,5 +1,10 @@
-import { artifactApi } from "./api";
-import { digest, encodeBase64 } from "./repository";
+import {
+  assertRaster,
+  digest,
+  randomID,
+  type PreparedAsset,
+} from "./repository";
+import { artifactOperation, artifactService } from "./service";
 import {
   ArtifactError,
   ASSET_TYPES,
@@ -17,8 +22,8 @@ import {
   parseSource,
   record,
   text,
+  unique,
   type ArtifactIdentifier,
-  type AssetInput,
   type ArtifactAsset,
 } from "./schema";
 
@@ -38,6 +43,12 @@ function packageAssetPath(value: unknown): [string, string] {
 }
 
 async function fileInfo(path: string, type: "directory" | "regular") {
+  if (!(await IOUtils.exists(path)))
+    throw new ArtifactError(
+      "INCOMPLETE_PACKAGE",
+      "Package file is unavailable",
+      true,
+    );
   if (Zotero.File.pathToFile(path).isSymlink())
     invalid("symbolic link in package");
   const info = await IOUtils.stat(path);
@@ -67,16 +78,22 @@ async function readBounded(path: string, limit: number) {
   return new Uint8Array(bytes);
 }
 
-export async function importArtifactPackage(
+async function loadArtifactPackage(
   manifestPath: string,
-  options: PackageOptions = {},
+  options: PackageOptions,
 ) {
   const root = PathUtils.parent(manifestPath);
   if (!root) invalid("package directory");
   await fileInfo(root, "directory");
   const bytes = await readBounded(manifestPath, MAX_JSON_BYTES);
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    invalid("package manifest JSON");
+  }
   const manifest = record(
-    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+    value,
     ["schemaVersion", "title", "kind", "content", "source", "assets"],
     "package manifest",
   );
@@ -84,7 +101,7 @@ export async function importArtifactPackage(
   const title = text(manifest.title, "title", 300);
   const kind = parseKind(manifest.kind);
   const source = parseSource(manifest.source);
-  const assets: AssetInput[] = [];
+  const assets: PreparedAsset[] = [];
   let remaining = MAX_PACKAGE_BYTES;
   for (const raw of array(manifest.assets ?? [], "assets", MAX_ASSETS)) {
     const entry = record(
@@ -103,26 +120,47 @@ export async function importArtifactPackage(
       PathUtils.join(root, folder, name),
       Math.min(remaining, MAX_ASSET_BYTES),
     );
+    if (!data.length) invalid("asset bytes");
+    assertRaster(data, descriptor.mimeType);
+    const hash = await digest(data);
     if (
       entry.sha256 !== undefined &&
-      (await digest(data)) !== hashId(entry.sha256, "package asset checksum")
+      hash !== hashId(entry.sha256, "package asset checksum")
     )
       throw new ArtifactError(
         "INCOMPLETE_PACKAGE",
         "Package asset checksum mismatch",
       );
     remaining -= data.length;
-    assets.push({ ...descriptor, base64: encodeBase64(data) });
+    assets.push({
+      descriptor: {
+        id: descriptor.id,
+        mimeType: descriptor.mimeType,
+        size: data.length,
+        filename: descriptor.filename,
+        hash,
+      },
+      bytes: data,
+    });
   }
   // Import always creates a new identity; package authors cannot choose a library or an existing attachment.
-  return artifactApi.create({
-    ...options,
-    title,
-    kind,
-    content: manifest.content,
-    source,
-    assets,
-  });
+  return artifactService.createFromPackage(
+    {
+      ...options,
+      title,
+      kind,
+      content: manifest.content,
+      source,
+    },
+    unique(assets, (asset) => asset.descriptor.id, "duplicate asset ID"),
+  );
+}
+
+export function importArtifactPackage(
+  manifestPath: string,
+  options: PackageOptions = {},
+) {
+  return artifactOperation(() => loadArtifactPackage(manifestPath, options));
 }
 
 /** Publish a complete directory in one rename. A second export never replaces the first. */
@@ -131,22 +169,14 @@ export async function exportArtifactPackage(
   parentDirectory: string,
   revisionId?: string,
 ) {
-  const summary = await artifactApi.get(ref);
-  const revision = await artifactApi.getRevision(
-    ref,
-    revisionId ?? summary.currentRevision,
+  const { title, key, revision, readAsset } =
+    await artifactService.readPackageRevision(ref, revisionId);
+  const leaf = `artifact-${key}-${randomID()}`;
+  const staging = await IOUtils.createUniqueDirectory(
+    parentDirectory,
+    ".artifact-export",
+    0o700,
   );
-  if (revision.issues.length)
-    throw new ArtifactError(
-      "INCOMPLETE_PACKAGE",
-      "Cannot export a damaged revision",
-    );
-  const parent = Zotero.File.pathToFile(parentDirectory);
-  const staging = parent.clone();
-  const nonce = Zotero.Utilities.randomString();
-  const leaf = `artifact-${summary.ref.key}-${nonce}`;
-  staging.append(`.${leaf}.tmp`);
-  staging.create(Components.interfaces.nsIFile.DIRECTORY_TYPE ?? 1, 0o700);
   let published = false;
   try {
     const assets: Array<
@@ -156,20 +186,15 @@ export async function exportArtifactPackage(
       }
     > = [];
     for (const asset of revision.assets) {
-      const { base64 } = await artifactApi.getAsset(
-        ref,
-        asset.id,
-        revision.revisionId,
-      );
-      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-      const sha256 = await digest(bytes);
+      const { bytes } = await readAsset(asset);
+      const sha256 = asset.hash;
       const type = ASSET_TYPES[asset.mimeType];
       const folder = type.preview === "image" ? "assets" : "files";
       const name = `${sha256}.${type.extension}`;
-      await IOUtils.makeDirectory(PathUtils.join(staging.path, folder), {
+      await IOUtils.makeDirectory(PathUtils.join(staging, folder), {
         ignoreExisting: true,
       });
-      const path = PathUtils.join(staging.path, folder, name);
+      const path = PathUtils.join(staging, folder, name);
       if (!(await IOUtils.exists(path)))
         await IOUtils.write(path, bytes, { mode: "create", flush: true });
       assets.push({
@@ -183,7 +208,7 @@ export async function exportArtifactPackage(
     const manifest = JSON.stringify(
       {
         schemaVersion: 1,
-        title: summary.title,
+        title,
         kind: revision.kind,
         source: revision.source,
         content: revision.content,
@@ -198,17 +223,17 @@ export async function exportArtifactPackage(
         "Package manifest exceeds size limit",
       );
     await IOUtils.writeUTF8(
-      PathUtils.join(staging.path, "artifact.json"),
+      PathUtils.join(staging, "artifact.json"),
       manifest,
       { mode: "create", flush: true },
     );
     const destination = PathUtils.join(parentDirectory, leaf);
-    await IOUtils.move(staging.path, destination, { noOverwrite: true });
+    await IOUtils.move(staging, destination, { noOverwrite: true });
     published = true;
     return destination;
   } finally {
     if (!published)
-      await IOUtils.remove(staging.path, {
+      await IOUtils.remove(staging, {
         recursive: true,
         ignoreAbsent: true,
       });

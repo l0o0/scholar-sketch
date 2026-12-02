@@ -5,11 +5,14 @@ import {
 } from "./modules/item-pane";
 import {
   registerWorkspaceQuitObserver,
+  registerWorkspaceTabSerialization,
   retainWorkspaceOnShutdown,
   restoreWorkspace,
   resumeWorkspaceTracking,
   unregisterWorkspaceQuitObserver,
 } from "./modules/workspace-state";
+import { disposeDocumentMermaid } from "./modules/markdown/mermaid";
+import { cancelDocumentPrints } from "./modules/print-document";
 import { closeNoteIndex } from "./modules/markdown/note-index";
 import { disposeFeatureUpdates } from "./modules/feature-updates";
 import {
@@ -179,6 +182,12 @@ async function onStartup() {
   ztoolkit.log(`${addon.data.config.addonName} initialized`);
 }
 
+const workspaceSerializers = new Map<Window, () => void>();
+function unregisterWorkspaceSerializer(win: Window) {
+  workspaceSerializers.get(win)?.();
+  workspaceSerializers.delete(win);
+}
+
 async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   // Bootstrap can deliver new windows while startup is waiting or has failed.
   if (settingsPhase !== "ready") return;
@@ -201,6 +210,8 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
     (window, id) => artifactTabSave(window, id) ?? slidesTabSave(window, id),
   );
   registerWhiteboardTabHooks(win);
+  if (!workspaceSerializers.has(win))
+    workspaceSerializers.set(win, registerWorkspaceTabSerialization(win));
   registerCreationToolbar(win);
   registerItemContextMenu(win);
   registerWhiteboardMenus(win);
@@ -231,6 +242,8 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
   if (Zotero.getMainWindows().length <= 1) retainWorkspaceOnShutdown();
   await runShutdownSteps(
     [
+      ["workspaceSerializer", () => unregisterWorkspaceSerializer(_win)],
+      ["documentPrints", () => cancelDocumentPrints(_win)],
       ["creationToolbar", () => unregisterCreationToolbar(_win)],
       ["artifactMenus", () => unregisterArtifactMenus(_win)],
       ["artifactViews", () => closeArtifactViews(_win)],
@@ -242,6 +255,7 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
       ["whiteboardMenus", () => unregisterWhiteboardMenus(_win)],
       ["itemPane", () => disposeItemPaneForWindow(_win)],
       ["whiteboards", () => closeWhiteboardsForWindow(_win)],
+      ["mermaid", () => disposeDocumentMermaid(_win.document)],
     ],
     (step, error) => ztoolkit.log(`Window cleanup failed (${step})`, error),
   );
@@ -263,9 +277,20 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
     ["noteIndex", closeNoteIndex],
   ] as const;
   if (isAppShutdown) {
-    // Windows may already be destroyed. Release background resources without
-    // waiting for editor snapshots or timers owned by those windows.
-    await runShutdownSteps(noteIndexSteps, reportError);
+    // Windows may already be destroyed. Drain artifact draft writes and
+    // release background resources using state owned by the host.
+    await runShutdownSteps(
+      [
+        ["retainWorkspace", retainWorkspaceOnShutdown],
+        ["documentPrints", () => cancelDocumentPrints()],
+        [
+          "artifactDrafts",
+          () => closeArtifactViews(undefined, { closeTabs: false }),
+        ],
+        ...noteIndexSteps,
+      ],
+      reportError,
+    );
     return;
   }
   await runShutdownSteps(
@@ -310,6 +335,21 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
         async () => {
           await closeAllWhiteboards();
         },
+      ],
+      ["documentPrints", () => cancelDocumentPrints()],
+      [
+        "mermaid",
+        () =>
+          Zotero.getMainWindows().forEach((win) =>
+            disposeDocumentMermaid(win.document),
+          ),
+      ],
+      [
+        "workspaceSerializers",
+        () =>
+          [...workspaceSerializers.keys()].forEach(
+            unregisterWorkspaceSerializer,
+          ),
       ],
       ["markdownRenderer", disposeMarkdownRenderer],
       ...noteIndexSteps,

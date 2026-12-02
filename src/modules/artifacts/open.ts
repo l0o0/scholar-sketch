@@ -14,7 +14,7 @@ export async function openArtifactAttachment(
   if (!shouldOpen()) return true;
   if (item.attachmentLinkMode !== Zotero.Attachments.LINK_MODE_IMPORTED_FILE) {
     notifyArtifact("linked");
-    return false;
+    return true;
   }
   try {
     await openArtifactView(item.id, { win, shouldOpen });

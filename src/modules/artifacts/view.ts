@@ -16,7 +16,9 @@ import { artifactString as label } from "./i18n";
 import { exportArtifactPackage } from "./package";
 import { artifactService } from "./service";
 import {
+  ASSET_TYPES,
   ArtifactError,
+  type ArtifactAsset,
   type ArtifactAnchor,
   type ArtifactFeedback,
   type ArtifactRef,
@@ -30,11 +32,7 @@ import {
   transferReadingState,
   type ReadingState,
 } from "./ui-content";
-import {
-  forgetOpenDocument,
-  rememberDocument,
-  registerWorkspaceTabSerialization,
-} from "../workspace-state";
+import { forgetOpenDocument, rememberDocument } from "../workspace-state";
 import { readerStyles } from "./view-styles";
 
 const tabType = "artifact";
@@ -47,6 +45,7 @@ type ReaderService = Pick<
   | "planReclaim"
   | "commitReclaim"
   | "listReclaimed"
+  | "listPendingReclaims"
   | "restoreReclaimed"
   | "getAsset"
   | "listFeedback"
@@ -77,10 +76,9 @@ interface ReaderPorts {
   exportFeedback(revisionId: string): Promise<void>;
   exportAsset(
     revisionId: string,
-    assetId: string,
-    filename?: string,
+    asset: Pick<ArtifactAsset, "id" | "filename" | "mimeType">,
   ): Promise<void>;
-  returnToCanvas?: () => void;
+  returnToCanvas?: () => boolean;
   mountDiagram?: Parameters<typeof mountArtifactContent>[3]["mountDiagram"];
 }
 
@@ -106,12 +104,13 @@ interface ArtifactViewState {
 }
 
 interface OpenOptions {
+  workspaceRestore?: boolean;
   win?: MainWindow;
   revisionId?: string;
   anchor?: ArtifactAnchor;
   tabIndex?: number;
   select?: boolean;
-  returnToCanvas?: () => void;
+  returnToCanvas?: () => boolean;
   shouldOpen?: () => boolean;
 }
 
@@ -161,9 +160,8 @@ export function registerArtifactTabHooks(win: MainWindow) {
       >;
     };
   };
-  const unregisterState = registerWorkspaceTabSerialization(win);
   const hooks = tabs?.tabHooks;
-  if (!hooks) return unregisterState;
+  if (!hooks) return () => {};
   hooks.getTitle ??= {};
   hooks.refocus ??= {};
   hooks.focusFirst ??= {};
@@ -196,7 +194,6 @@ export function registerArtifactTabHooks(win: MainWindow) {
   };
   return () => {
     registered = false;
-    unregisterState();
     delete hooks.getTitle?.[tabType];
     delete hooks.refocus?.[tabType];
     delete hooks.focusFirst?.[tabType];
@@ -210,6 +207,8 @@ export async function openArtifactView(
 ): Promise<string | undefined> {
   const win = options.win ?? Zotero.getMainWindow();
   if (!win || win.closed || options.shouldOpen?.() === false) return undefined;
+  // The reader is shared across windows, including while a report is loading.
+  if (options.workspaceRestore && (active || opening)) return undefined;
   const request = { win };
   opening = request;
   const current = () =>
@@ -233,10 +232,22 @@ export async function openArtifactView(
       if (options.anchor) entry.view.showAnchor(options.anchor);
       return entry.id;
     }
-    const revision = await artifactService.getRevision(
-      summary.ref,
-      options.revisionId ?? summary.currentRevision,
-    );
+    const revision = await artifactService
+      .getRevision(summary.ref, options.revisionId ?? summary.currentRevision)
+      .catch((error) => {
+        if (
+          options.workspaceRestore &&
+          options.revisionId &&
+          options.revisionId !== summary.currentRevision &&
+          error instanceof ArtifactError &&
+          error.code === "REVISION_NOT_FOUND"
+        )
+          return artifactService.getRevision(
+            summary.ref,
+            summary.currentRevision,
+          );
+        throw error;
+      });
     if (!current()) return undefined;
     // Close the old native tab before mounting the next full renderer.
     if (active) await closeActive();
@@ -312,7 +323,7 @@ export async function openArtifactView(
               undefined,
               win,
             ).open();
-            if (!path) return;
+            if (!path || win.closed || active?.id !== tab.id) return;
             await exportArtifactPackage(summary.ref, path, revisionId);
             if (!win.closed) notifyArtifact("exported", "success");
           },
@@ -324,24 +335,37 @@ export async function openArtifactView(
               `artifact-feedback-${revisionId.slice(0, 10)}.json`,
               win,
             ).open();
-            if (!path) return;
+            if (!path || win.closed || active?.id !== tab.id) return;
             await artifactService.exportFeedback(summary.ref, revisionId, path);
             if (!win.closed) notifyArtifact("feedback-exported", "success");
           },
-          exportAsset: async (revisionId, id, filename) => {
-            const path = await new ztoolkit.FilePicker(
-              label("save-file"),
-              "save",
-              [],
-              filename ?? id,
-              win,
-            ).open();
-            if (!path) return;
+          exportAsset: async (revisionId, asset) => {
+            const extension = ASSET_TYPES[asset.mimeType].extension;
+            const filename = asset.filename ?? asset.id;
+            // Preserve the native picker’s explicit overwrite result. The toolkit
+            // helper returns the same path for both a new and a replaced file.
+            const { FilePicker } = ChromeUtils.importESModule(
+              "chrome://zotero/content/modules/filePicker.mjs",
+            );
+            const picker = new FilePicker();
+            picker.init(win, label("save-file"), picker.modeSave);
+            picker.defaultString = /.+\.[^.]+$/.test(filename)
+              ? filename
+              : `${filename}.${extension}`;
+            const choice = await picker.show();
+            const replace = choice === picker.returnReplace;
+            if (
+              (!replace && choice !== picker.returnOK) ||
+              win.closed ||
+              active?.id !== tab.id
+            )
+              return;
             await artifactService.exportAsset(
               summary.ref,
-              id,
-              path,
+              asset.id,
+              picker.file,
               revisionId,
+              replace,
             );
             if (!win.closed) notifyArtifact("exported", "success");
           },
@@ -394,7 +418,7 @@ function closeWithoutHistory(win: MainWindow, tabID: string) {
   ]);
 }
 
-async function closeActive(teardown = false) {
+async function closeActive(teardown = false, closeTab = true) {
   const entry = active;
   if (!entry) return;
   if (!teardown && entry.view.needsSave()) await entry.view.flushBeforeClose();
@@ -402,14 +426,17 @@ async function closeActive(teardown = false) {
   forgetOpenDocument(entry.itemID);
   active = undefined;
   const disposing = disposeView(entry);
-  if (!entry.win.closed) closeWithoutHistory(entry.win, entry.id);
+  if (closeTab && !entry.win.closed) closeWithoutHistory(entry.win, entry.id);
   await disposing;
 }
 
-export async function closeArtifactViews(win?: Window) {
+export async function closeArtifactViews(
+  win?: Window,
+  { closeTabs = true }: { closeTabs?: boolean } = {},
+) {
   if (!win || opening?.win === win) opening = undefined;
   // Window/unload is already committed. Dispose also attempts to preserve the draft.
-  if (!win || active?.win === win) await closeActive(true);
+  if (!win || active?.win === win) await closeActive(true, closeTabs);
   await Promise.all(
     [...closing]
       .filter(([, owner]) => !win || owner === win)
@@ -566,9 +593,18 @@ export function mountArtifactReader(
   const back = button(doc, label("return"), () => {
     const callback = goBack;
     if (!callback) return;
-    void close().then(callback, () => {
-      /* flushBeforeClose displays the save failure. */
-    });
+    void flushBeforeClose()
+      .then(async () => {
+        try {
+          if (!disposed && callback()) await close();
+        } finally {
+          if (!disposed) root.inert = false;
+        }
+      })
+      .catch((error) => {
+        if (typeof ztoolkit !== "undefined")
+          ztoolkit.log("Returning to the artifact's canvas failed", error);
+      });
   });
   back.hidden = !goBack;
   const update = button(doc, label("new-revision"), () => {
@@ -715,9 +751,11 @@ export function mountArtifactReader(
     content?.dispose();
     content = mountArtifactContent(article, revision, view.reading, {
       fetchAsset: (id) => service.getAsset(ref, id, revision.revisionId),
-      exportAsset: (id, filename) => {
+      exportAsset: (id) => {
+        const asset = revision.assets.find((entry) => entry.id === id);
+        if (!asset) return;
         void ports
-          .exportAsset(revision.revisionId, id, filename)
+          .exportAsset(revision.revisionId, asset)
           .catch((error) => reportError("export-failed", error));
       },
       canOpenSource: (citation) => service.resolveCitation(citation, ref),
@@ -793,7 +831,8 @@ export function mountArtifactReader(
     review.inert = true;
     refreshControls();
     reviewStatus.textContent = "";
-    actionPending = action()
+    actionPending = Promise.resolve().then(action);
+    return actionPending
       .catch((error) => {
         if (!disposed) {
           reviewStatus.textContent =
@@ -816,7 +855,6 @@ export function mountArtifactReader(
           void refreshFeedback();
         }
       });
-    return actionPending;
   }
 
   async function restoreViewedRevision() {
@@ -935,7 +973,12 @@ export function mountArtifactReader(
     input.addEventListener("input", changed);
     kind.addEventListener("change", changed);
     save.disabled = submit.disabled = !input.value.trim();
-    controls.append(save, submit);
+    const cancel = button(doc, label("feedback-cancel-edit"), () => {
+      void runAction(async () => {
+        view.composer = undefined;
+      });
+    });
+    controls.append(save, submit, cancel);
     card.append(kind, input, controls);
     editor.replaceChildren(card);
   }
@@ -989,15 +1032,23 @@ export function mountArtifactReader(
           ),
         );
       } else if (entry.state !== "resolved") {
-        controls.append(
-          button(doc, label("feedback-append"), () =>
-            startComposer(
-              entry.anchor,
-              entry.quote,
-              undefined,
-              entry.parentFeedbackId ?? entry.feedbackId,
+        const parent = entry.parentFeedbackId
+          ? visible.find(
+              (candidate) => candidate.feedbackId === entry.parentFeedbackId,
+            )
+          : entry;
+        if (parent && parent.state !== "resolved")
+          controls.append(
+            button(doc, label("feedback-append"), () =>
+              startComposer(
+                entry.anchor,
+                entry.quote,
+                undefined,
+                entry.parentFeedbackId ?? entry.feedbackId,
+              ),
             ),
-          ),
+          );
+        controls.append(
           button(doc, label("feedback-resolve"), () => {
             void runAction(async () => {
               await service.resolveFeedback(ref, entry.feedbackId);
@@ -1030,7 +1081,8 @@ export function mountArtifactReader(
       const item = items.get(entry.feedbackId)!;
       const parent =
         entry.parentFeedbackId && items.get(entry.parentFeedbackId);
-      if (!parent) list.append(item);
+      if (!parent || parent === item || item.contains(parent))
+        list.append(item);
       else {
         let children = parent.querySelector(":scope > ul");
         if (!children) {
@@ -1149,6 +1201,41 @@ export function mountArtifactReader(
   void refreshRevisions();
   refreshSummary();
 
+  const observer =
+    ports.item &&
+    Zotero.Notifier?.registerObserver(
+      {
+        notify(event, _type, ids) {
+          if (
+            (event === "delete" || event === "trash") &&
+            ids.some((id) => Number(id) === ports.item?.id)
+          )
+            void close().catch((error) =>
+              ztoolkit.log(
+                "Artifact item was removed with an unsaved draft",
+                error,
+              ),
+            );
+        },
+      },
+      ["item"],
+      "scholar-sketch-artifact-view",
+    );
+
+  async function flushBeforeClose() {
+    root.inert = true;
+    try {
+      await reclaim?.pending();
+      await actionPending;
+      await saveComposer(view, revision.revisionId);
+    } catch (error) {
+      root.inert = false;
+      reviewStatus.textContent = label("feedback-failed");
+      setReviewOpen(true);
+      throw error;
+    }
+  }
+
   return {
     focus() {
       if (sourceFocus?.isConnected) sourceFocus.focus({ preventScroll: true });
@@ -1165,7 +1252,7 @@ export function mountArtifactReader(
     },
     revisionId: () => revision.revisionId,
     selectRevision,
-    setReturn(callback: (() => void) | undefined) {
+    setReturn(callback: (() => boolean) | undefined) {
       goBack = callback;
       back.hidden = !callback;
     },
@@ -1177,23 +1264,12 @@ export function mountArtifactReader(
         reclaim?.pending()
       );
     },
-    async flushBeforeClose() {
-      root.inert = true;
-      try {
-        await reclaim?.pending();
-        await actionPending;
-        await saveComposer(view, revision.revisionId);
-      } catch (error) {
-        root.inert = false;
-        reviewStatus.textContent = label("feedback-failed");
-        setReviewOpen(true);
-        throw error;
-      }
-    },
+    flushBeforeClose,
     dispose() {
       if (disposal) return disposal;
       disposed = true;
       unsubscribe();
+      if (observer !== undefined) Zotero.Notifier.unregisterObserver(observer);
       unbindSync?.();
       closeFileHistory?.();
       view.reading.scrollTop = scroller.scrollTop;
@@ -1205,8 +1281,7 @@ export function mountArtifactReader(
       const revisionId = revision.revisionId;
       disposal = (async () => {
         try {
-          await reclaimPending;
-          await actionPending;
+          await Promise.allSettled([reclaimPending, actionPending]);
           await saveComposer(target, revisionId);
           ports.onLeave?.();
         } catch (error) {

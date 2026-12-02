@@ -10,6 +10,7 @@ import {
 export type { MermaidResult, MermaidTheme } from "./mermaid-protocol";
 
 const renderers = new WeakMap<Document, MermaidRenderer>();
+const closedDocuments = new WeakSet<Document>();
 const MAX_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 32;
 const MAX_QUEUE = 64;
@@ -26,8 +27,8 @@ interface Request {
   abort: () => void;
 }
 
-function aborted(): Error {
-  const error = new Error("Mermaid rendering cancelled");
+function aborted(message = "Mermaid rendering cancelled"): Error {
+  const error = new Error(message);
   error.name = "AbortError";
   return error;
 }
@@ -106,11 +107,11 @@ export class MermaidRenderer {
 
   dispose(): void {
     this.disposed = true;
-    this.fail(new Error("Mermaid renderer is closed"));
+    this.fail(aborted("Mermaid renderer is closed"));
     this.cache.clear();
     this.cacheBytes = 0;
     this.doc.defaultView?.removeEventListener("pagehide", this.onPageHide);
-    renderers.delete(this.doc);
+    if (renderers.get(this.doc) === this) renderers.delete(this.doc);
   }
 
   private onPageHide = (event: PageTransitionEvent) => {
@@ -287,6 +288,12 @@ export class MermaidRenderer {
   }
 }
 
+export function disposeDocumentMermaid(doc: Document) {
+  closedDocuments.add(doc);
+  renderers.get(doc)?.dispose();
+  doc.getElementById("zmd-mermaid-styles")?.remove();
+}
+
 export function renderMermaid(
   source: string,
   options: {
@@ -295,6 +302,7 @@ export function renderMermaid(
     signal?: AbortSignal;
   },
 ): Promise<MermaidResult> {
+  if (closedDocuments.has(options.document)) return Promise.reject(aborted());
   let renderer = renderers.get(options.document);
   if (!renderer) {
     renderer = new MermaidRenderer(options.document);

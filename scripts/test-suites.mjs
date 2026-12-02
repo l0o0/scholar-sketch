@@ -13,6 +13,7 @@ export const testSuites = {
     patterns: [
       "test/api-frontmatter-patch.test.ts",
       "test/async-render.test.ts",
+      "test/example-workflows.test.ts",
       "test/artifact-*.test.ts",
       "test/mcp-*.test.ts",
       "test/attachment-icons.test.ts",
@@ -23,6 +24,7 @@ export const testSuites = {
       "test/synced-settings-startup.test.ts",
       "test/bamboo-branding.test.ts",
       "test/creation-toolbar.test.ts",
+      "test/collaboration-api.test.ts",
       "test/data-directory-migration.test.ts",
       "test/document-link-filters.test.ts",
       "test/document-links*.test.ts",

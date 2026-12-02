@@ -15,6 +15,27 @@ export interface ReleaseHighlights {
  */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "0.2.33",
+    features: [
+      {
+        title: "feature-updates-markdown-review-title",
+        body: "feature-updates-markdown-review-body",
+      },
+      {
+        title: "feature-updates-manuscript-collaboration-title",
+        body: "feature-updates-manuscript-collaboration-body",
+      },
+      {
+        title: "feature-updates-slide-decks-title",
+        body: "feature-updates-slide-decks-body",
+      },
+      {
+        title: "feature-updates-local-mcp-title",
+        body: "feature-updates-local-mcp-body",
+      },
+    ],
+  },
+  {
     version: "0.2.32",
     features: [
       {

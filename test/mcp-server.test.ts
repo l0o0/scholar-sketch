@@ -36,6 +36,7 @@ interface ProbeReply {
 
 class ProbeServer {
   static instances: ProbeServer[] = [];
+  static occupied = -2;
   readonly identity = { primaryPort: -1 };
   closed = false;
   readonly handlers = new Map<
@@ -48,7 +49,9 @@ class ProbeServer {
     ProbeServer.instances.push(this);
   }
   start(port: number) {
-    this.identity.primaryPort = port < 0 ? 49227 : port;
+    if (port === ProbeServer.occupied) throw new Error("Port is occupied");
+    this.identity.primaryPort =
+      port < 0 ? (ProbeServer.occupied === 49227 ? 49228 : 49227) : port;
   }
   stop(stopped: () => void) {
     this.closed = true;
@@ -430,6 +433,24 @@ test("the local listener authenticates an authorized loopback request, persists 
   assert.equal(failure.body.error.code, "TARGET_UNAVAILABLE");
   assert.ok(!JSON.stringify(failure.body).includes("/test/native/path"));
 
+  for (const [code, status, retryable] of [
+    ["CANVAS_CHANGED", 409, true],
+    ["SAVE_FAILED", 409, true],
+    ["FRAME_NOT_FOUND", 404, false],
+    ["FRAME_FULL", 409, false],
+    ["SELECTION_CHANGED", 409, false],
+    ["ARTIFACT_SCOPE", 403, false],
+    ["ARTIFACT_UNAVAILABLE", 404, false],
+    ["UNSUPPORTED_ATTACHMENT", 400, false],
+  ] as const) {
+    resolveItem = async () => {
+      throw Object.assign(new Error("Local details"), { code });
+    };
+    const response = await restarted.request(catalog, { token });
+    assert.equal(response.status, status);
+    assert.equal(response.body.error.code, code);
+    assert.equal(!!response.body.error.retryable, retryable);
+  }
   let entered!: () => void;
   let resume!: () => void;
   const resolving = new Promise<void>((resolve) => {
@@ -478,4 +499,23 @@ test("the local listener authenticates an authorized loopback request, persists 
   assert.equal(rolledBack.closed, true);
   assert.deepEqual(await listLocalMcpGrants(), []);
   failedSave.mock.restore();
+  const first = await grantLocalMcp({ ...input, scopes: [...input.scopes] });
+  await stopLocalMcp();
+  ProbeServer.occupied = 49227;
+  t.after(() => {
+    ProbeServer.occupied = -2;
+  });
+  await assert.rejects(startLocalMcp(), /listener could not start/);
+  assert.deepEqual(getFeedbackConsumerIds(target), []);
+  assert.deepEqual(await listLocalMcpGrants(), [first.grant]);
+  await revokeLocalMcp(first.grant.id);
+  const replacement = await grantLocalMcp({
+    ...input,
+    scopes: [...input.scopes],
+  });
+  assert.equal(
+    replacement.clientConfig.endpoint,
+    "http://127.0.0.1:49228/scholar-sketch/mcp",
+  );
+  assert.deepEqual(getFeedbackConsumerIds(target), [replacement.grant.id]);
 });

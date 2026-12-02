@@ -1,9 +1,9 @@
 import {
   checkDirectory,
   digest,
-  makeDirectory,
+  itemForRef,
+  serialized,
   tryReadJSON,
-  writeJSON,
 } from "../artifacts/repository";
 import {
   ArtifactError,
@@ -13,7 +13,12 @@ import {
 } from "../artifacts/schema";
 import { pluginDataDirectory } from "../data-directory";
 import type { ReviewMessage, ReviewThread } from "../markdown/review-model";
-import { targetURI, type McpTarget } from "./contract";
+import {
+  mcpTargetForItem,
+  targetURI,
+  type McpGrant,
+  type McpTarget,
+} from "./contract";
 
 export interface FeedbackReceipt {
   threadId: string;
@@ -100,13 +105,58 @@ export function artifactReceipt(
   };
 }
 
-async function receiptPath(consumerId: string, target: McpTarget) {
-  const key = await digest(
-    new TextEncoder().encode(JSON.stringify([consumerId, targetURI(target)])),
-  );
-  return PathUtils.join(pluginDataDirectory(), "mcp-receipts", `${key}.json`);
+const hashText = (text: string) => digest(new TextEncoder().encode(text));
+const receiptDirectory = () =>
+  PathUtils.join(pluginDataDirectory(), "mcp-receipts");
+
+async function receiptPaths(consumerId: string, target: McpTarget) {
+  const [owner, key] = await Promise.all([
+    hashText(consumerId),
+    hashText(JSON.stringify([consumerId, targetURI(target)])),
+  ]);
+  const root = receiptDirectory();
+  return {
+    path: PathUtils.join(root, `${owner}.${key}.json`),
+    legacy: PathUtils.join(root, `${key}.json`),
+  };
 }
 
+/** Old candidates keyed receipts by both grant and target, without an owner prefix. */
+export async function removeGrantReceipts(grant: McpGrant) {
+  const root = receiptDirectory();
+  if (!(await IOUtils.exists(root))) return;
+  await checkDirectory(root);
+  const names = await IOUtils.getChildren(root);
+  const owner = await hashText(grant.id);
+  const owned = names.filter((path) =>
+    PathUtils.filename(path).startsWith(owner + "."),
+  );
+  const legacy = new Set(
+    names.filter((path) =>
+      /^[a-f0-9]{64}\.json$/.test(PathUtils.filename(path)),
+    ),
+  );
+  if (legacy.size) {
+    const targets = [...grant.targets];
+    for (const target of grant.targets) {
+      if (target.kind !== "container") continue;
+      const container = await itemForRef(target.ref);
+      if (!container || !container.isRegularItem()) continue;
+      for (const id of container.getAttachments(true)) {
+        const child = Zotero.Items.get(id);
+        const ref = child && mcpTargetForItem(child);
+        if (ref) targets.push(ref);
+      }
+    }
+    for (const target of targets) {
+      const { legacy: path } = await receiptPaths(grant.id, target);
+      if (legacy.has(path)) owned.push(path);
+    }
+  }
+  await Promise.all(
+    owned.map((path) => IOUtils.remove(path, { ignoreAbsent: true })),
+  );
+}
 async function readTimes(path: string): Promise<ReceiptTimes> {
   const times: ReceiptTimes = Object.create(null);
   const directory = PathUtils.parent(path)!;
@@ -139,7 +189,8 @@ export async function feedbackReceiptTimes(
   consumerId: string,
   target: McpTarget,
 ): Promise<ReceiptTimes> {
-  return readTimes(await receiptPath(consumerId, target));
+  const { path, legacy } = await receiptPaths(consumerId, target);
+  return readTimes((await IOUtils.exists(path)) ? path : legacy);
 }
 
 const receiptWrites = new Map<string, Promise<string[]>>();
@@ -151,12 +202,13 @@ export async function acknowledgeFeedback(
   receipts: FeedbackReceipt[],
   guard?: () => void,
 ): Promise<string[]> {
-  const path = await receiptPath(consumerId, target);
+  const { path, legacy } = await receiptPaths(consumerId, target);
   const operation = (receiptWrites.get(path) ?? Promise.resolve())
     .catch(() => undefined)
     .then(async () => {
-      const existing = await readTimes(path);
-      await makeDirectory(PathUtils.parent(path)!);
+      const migrate =
+        !(await IOUtils.exists(path)) && (await IOUtils.exists(legacy));
+      const existing = await readTimes(migrate ? legacy : path);
       const keys = await readKeys();
       const requested = receipts.map(receiptKey);
       if (requested.some((key) => !keys.has(key)))
@@ -170,8 +222,31 @@ export async function acknowledgeFeedback(
       const at = new Date().toISOString();
       const result = requested.map((key) => (next[key] ??= at));
       guard?.();
-      if (requested.some((key) => !existing[key]))
-        await writeJSON(path, { version: 1, times: next });
+      if (migrate || requested.some((key) => !existing[key])) {
+        const directory = receiptDirectory();
+        await IOUtils.makeDirectory(directory, {
+          permissions: 0o700,
+          createAncestors: true,
+          ignoreExisting: true,
+        });
+        await checkDirectory(directory);
+        const bytes = new TextEncoder().encode(
+          serialized({ version: 1, times: next }),
+        );
+        const temporary = await IOUtils.createUniqueFile(
+          directory,
+          ".receipt",
+          0o600,
+        );
+        try {
+          await IOUtils.write(temporary, bytes, { flush: true });
+          guard?.();
+          await IOUtils.move(temporary, path, { noOverwrite: false });
+          if (migrate) await IOUtils.remove(legacy, { ignoreAbsent: true });
+        } finally {
+          await IOUtils.remove(temporary, { ignoreAbsent: true });
+        }
+      }
       return result;
     });
   receiptWrites.set(path, operation);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, lstatSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -205,6 +205,11 @@ async function setup(context: TestContext, state = IN_SYNC) {
         getStorageDirectory: () => ({ path: storage }),
       },
       File: {
+        pathToFile: (target: string) => ({
+          isSymlink: () =>
+            lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() ??
+            false,
+        }),
         getContentsAsync: io.readUTF8,
         putContentsAsync: (target: string, value: string) =>
           io.writeUTF8(target, value),

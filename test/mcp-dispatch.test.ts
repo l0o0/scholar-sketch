@@ -10,7 +10,12 @@ import {
 import { artifactService } from "../src/modules/artifacts/service.ts";
 import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
 import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
-import { setupSlides, sampleSource } from "./helpers/slides-fixture.ts";
+import { slidesApi } from "../src/modules/slides/api.ts";
+import {
+  setupSlides,
+  sampleDeck,
+  sampleSource,
+} from "./helpers/slides-fixture.ts";
 
 test("an artifact grant can read and retain only published revision assets", async (t) => {
   const fixture = await setupSlides(t);
@@ -144,4 +149,35 @@ test("a canvas question reveals a fixed report preview only to a separately auth
   assert.equal(authorized.cards[0].revision, report.currentRevision);
   await assert.rejects(call("canvas_selection"), { code: "CANVAS_CHANGED" });
   await assert.rejects(call("research_finish_batch"), { code: "SCOPE_DENIED" });
+});
+
+test("research_read distinguishes portable slides from a damaged preview", async (t) => {
+  const host = await setupSlides(t);
+  const saved = await slidesApi.create({ deck: sampleDeck });
+  const path = await host.item(saved.itemID).getFilePathAsync();
+  const target = { kind: "slides", ref: saved.ref } as const;
+  const grant: McpGrant = {
+    id: "reader",
+    name: "Reader",
+    targets: [target],
+    scopes: ["read"],
+  };
+  const call = () =>
+    dispatchMcp(
+      grant,
+      {
+        operation: "tool",
+        name: "research_read",
+        arguments: { uri: targetURI(target) },
+      },
+      () => {},
+    );
+  await fs.writeFile(path, JSON.stringify(sampleDeck));
+  const portable = (await call()) as { issue: string; deck: unknown };
+  assert.equal(portable.issue, "portable");
+  assert.deepEqual(portable.deck, sampleDeck);
+  const broken = structuredClone(sampleDeck);
+  Object.assign(broken.slides[0].blocks[0], { text: { corrupt: true } });
+  await fs.writeFile(path, JSON.stringify(broken));
+  await assert.rejects(call(), { code: "INCOMPLETE_PACKAGE" });
 });

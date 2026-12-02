@@ -622,7 +622,6 @@ async function updateSlides(
           const content = serialized(mainContent(revision));
           await IOUtils.writeUTF8(pendingMain, content, { flush: true });
           assertAtCommit?.();
-          await markAttachmentForUpload(item, { packageChanged: true });
           await writeProtectedFile(
             path,
             content,
@@ -697,6 +696,14 @@ async function updateSlides(
           throw error;
         } finally {
           await removeOwnedPaths([staging], true);
+        }
+        try {
+          await markAttachmentForUpload(item, { packageChanged: true });
+        } catch (error) {
+          ztoolkit.log(
+            "Slide revision saved but upload registration failed",
+            error,
+          );
         }
         const title = item.getField("title");
         if (title !== revision.deck.title) {
@@ -839,7 +846,12 @@ function listSlides(options: { libraryID?: number } = {}) {
       "slides library ID",
     );
     return (await Zotero.Items.getAll(libraryID))
-      .filter(isSlidesAttachment)
+      .filter(
+        (item) =>
+          isSlidesAttachment(item) &&
+          item.attachmentLinkMode ===
+            Zotero.Attachments.LINK_MODE_IMPORTED_FILE,
+      )
       .map((item) => ({
         itemID: item.id,
         ref: itemRef(item),

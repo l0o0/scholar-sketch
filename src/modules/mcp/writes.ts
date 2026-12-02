@@ -70,6 +70,7 @@ export async function writeResearchTool(
   const files = assets(input.assets);
   switch (name) {
     case "markdown_create": {
+      if (item.itemType !== "manuscript") invalid("manuscript parent");
       const content = text(
         input.content,
         "manuscript content",

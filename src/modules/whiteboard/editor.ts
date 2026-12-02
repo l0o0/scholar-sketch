@@ -63,7 +63,7 @@ interface MessageWaiter<T> {
 
 export interface WhiteboardHandle {
   ready: Promise<void>;
-  focus: () => void;
+  focus: (selectedNodeIds?: string[]) => void;
   destroy: () => void;
   releaseFileImports: () => void;
   setColorScheme: (colorScheme: ColorSchemeID) => void;
@@ -976,8 +976,12 @@ export function createWhiteboardEditor(
 
   return {
     ready,
-    focus() {
-      sendOrQueue({ source: WHITEBOARD_MESSAGE_SOURCE, type: "focus" });
+    focus(selectedNodeIds) {
+      sendOrQueue({
+        source: WHITEBOARD_MESSAGE_SOURCE,
+        type: "focus",
+        ...(selectedNodeIds ? { payload: { selectedNodeIds } } : {}),
+      });
       try {
         iframe.focus();
       } catch {

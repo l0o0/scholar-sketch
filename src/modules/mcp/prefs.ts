@@ -247,7 +247,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
           )
             return;
           void action(async () => {
-            await revokeLocalMcp(grant.id);
+            const { receiptsRemoved } = await revokeLocalMcp(grant.id);
             grants = grants.filter(({ id }) => id !== grant.id);
             await renderList();
             try {
@@ -256,7 +256,11 @@ export function bindMcpPreferencePane(doc: Document): () => void {
               announce("mcp-prefs-config-cleanup-failed");
               return;
             }
-            announce("mcp-prefs-revoked");
+            announce(
+              receiptsRemoved
+                ? "mcp-prefs-revoked"
+                : "mcp-prefs-config-cleanup-failed",
+            );
           }, "mcp-prefs-revoke-failed");
         });
         row.append(revoke);

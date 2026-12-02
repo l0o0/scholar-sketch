@@ -2,10 +2,7 @@ import {
   feedbackResolutionGuard,
   humanReviewReceipts,
 } from "../mcp/feedback-receipts";
-import {
-  markAttachmentForUpload,
-  withAttachmentWrite,
-} from "../attachment-sync";
+import { withAttachmentWrite } from "../attachment-sync";
 import { itemRef, randomID } from "../artifacts/repository";
 import {
   ArtifactError,
@@ -238,12 +235,6 @@ async function writePublished(
     item,
     threads,
     expected,
-    async () => {
-      await assertCurrent?.();
-      // Reserve the upload before committing so a failed upload-state save does
-      // not turn an apparently failed submission into published feedback.
-      await markAttachmentForUpload(item, { packageChanged: true });
-    },
     async () => {
       await assertCurrent?.();
       assertReviewAuthor(author);

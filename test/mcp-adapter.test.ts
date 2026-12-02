@@ -95,6 +95,30 @@ test(
     );
     assert.deepEqual((await rpc("tools/list", {})).result, { tools: [] });
     assert.equal(requests.length, 4);
-    child.stdin.end();
+    const invalid = await rpc("tools/call", {
+      name: "research_capabilities",
+      arguments: null,
+    });
+    assert.equal(invalid.error.code, -32602);
+    const id = ++next;
+    child.stdin.end(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "research_capabilities" },
+      }) + "\n",
+    );
+    const final = await lines.next();
+    assert(!final.done);
+    const reply = JSON.parse(final.value);
+    assert.equal(reply.id, id);
+    assert.ok(reply.result);
+    assert.deepEqual(requests.at(-1), {
+      operation: "tool",
+      name: "research_capabilities",
+      arguments: {},
+    });
+    assert.equal((await lines.next()).done, true);
   },
 );

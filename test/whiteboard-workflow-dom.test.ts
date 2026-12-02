@@ -139,7 +139,6 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     const artifactActions: CanvasArtifactAction[] = [];
     const openedSources: unknown[] = [];
     const pickedSources: [string, string][] = [];
-    let finishPaste: ((ok: boolean) => void) | undefined;
     let pinnedPaste:
       | {
           request: import("../packages/whiteboard/src/model/protocol.ts").CanvasPinnedPaste;
@@ -185,10 +184,6 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
           onPastePins: (request) =>
             new Promise((resolve) => {
               pinnedPaste = { request, resolve };
-            }),
-          onPasteAssets: () =>
-            new Promise((resolve) => {
-              finishPaste = resolve;
             }),
           onPickAcademicSource: (requestId, nodeId) =>
             pickedSources.push([requestId, nodeId]),
@@ -2129,7 +2124,7 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
           title: "Methods",
           position: { x: 0, y: 0 },
           width: 700,
-          height: 500,
+          height: 800,
         },
         {
           id: "export-a",
@@ -2569,7 +2564,7 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     assert.ok(reportCard.querySelector('[aria-label="New revision"]'));
     const pinnedCard = container.querySelector(`[data-id="${protocol.id}"]`)!;
     assert.match(pinnedCard.textContent!, /Original protocol/);
-    assert.ok(pinnedCard.querySelector('[aria-label="New revision"]'));
+    assert.ok(!pinnedCard.querySelector('[aria-label="New revision"]'));
     assert.deepEqual(
       runtime!.getSnapshot(),
       added,
@@ -2666,6 +2661,7 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       });
     });
     const question = runtime!.getSnapshot().nodes.at(-1)!;
+    assert.equal("frameId" in question && question.frameId, "export-group");
     assert.deepEqual(readCanvasQuestion(question), {
       id: question.id,
       question: "Which cohort was largest?",
@@ -2804,7 +2800,20 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     await act(async () => boardHost.dispatchEvent(paste));
     assert.equal(paste.defaultPrevented, true);
     assert.deepEqual(runtime!.getSnapshot().nodes, beforePaste.nodes);
-    await act(async () => finishPaste!(true));
+    assert.deepEqual(pinnedPaste?.request.assets, {
+      token: "from-another-board",
+      paths: [attachment.data.fileAsset],
+    });
+    const applyPaste = (request: NonNullable<typeof pinnedPaste>) =>
+      runtime!.applyArtifactCommand(request.request.generation, {
+        command: "paste",
+        pasteId: request.request.requestId,
+        expiresAt: Date.now() + 1000,
+      });
+    await act(async () => {
+      assert.equal(applyPaste(pinnedPaste!).status, "placed");
+      pinnedPaste!.resolve(true);
+    });
     const pastedFile = runtime!.getSnapshot().nodes.at(-1)!;
     assert.ok(
       pastedFile.kind === "attachment" &&
@@ -2816,7 +2825,13 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     await act(async () =>
       runtime!.loadSnapshot({ version: 2, nodes: [], connections: [] }),
     );
-    await act(async () => finishPaste!(true));
+    await act(async () => {
+      assert.deepEqual(applyPaste(pinnedPaste!), {
+        status: "failed",
+        code: "CANVAS_CHANGED",
+      });
+      pinnedPaste!.resolve(false);
+    });
     assert.deepEqual(
       runtime!.getSnapshot().nodes,
       [],

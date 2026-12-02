@@ -237,6 +237,7 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       runtime?.setTemplates(pendingTemplates);
       break;
     case "focus":
+      if (data.payload) runtime?.setSelection(data.payload.selectedNodeIds);
       window.focus();
       document.getElementById("whiteboard-root")?.focus();
       break;

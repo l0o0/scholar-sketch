@@ -129,8 +129,15 @@ async function savedResource(
     }
     case "slides": {
       const s = await slidesApi.read(target.ref, revision);
+      if (s.issue === "damaged")
+        throw new ArtifactError(
+          "INCOMPLETE_PACKAGE",
+          "The slide deck is incomplete",
+          true,
+        );
       return {
         revision: s.revision,
+        ...(s.issue ? { issue: s.issue } : {}),
         deck: s.deck,
         source: s.source,
         parentRevision: s.parentRevision,
@@ -267,6 +274,14 @@ async function invokeTool(
             publicationId: input.publicationId,
           }),
           expectedRevision: hashId(input.expectedRevision, "base revision"),
+          ...(input.suggestedRevision === undefined
+            ? {}
+            : {
+                suggestedRevision: hashId(
+                  input.suggestedRevision,
+                  "suggested revision",
+                ),
+              }),
           body: argText(input.body, "reply"),
           source: parseCollabSource(input.source),
         },
@@ -323,7 +338,7 @@ async function invokeTool(
           );
     }
     case "research_finish_batch":
-      return { requested: requestAttachmentSync(item) };
+      return { requested: await requestAttachmentSync(item) };
     case "canvas_questions": {
       const questions = await canvasApi.listQuestions(item.id, mayRead);
       return questions.map(({ id, question, nodeIds, cards }) => ({

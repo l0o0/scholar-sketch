@@ -6,6 +6,7 @@ import {
 import { dispatchMcp } from "./dispatch";
 import {
   FeedbackAwaitingAcknowledgment,
+  removeGrantReceipts,
   setFeedbackConsumerLookup,
 } from "./feedback-receipts";
 import {
@@ -131,8 +132,8 @@ export function startLocalMcp(): Promise<void> {
     if (!ready) return;
     const state = await loadRegistry();
     if (!ready) return;
-    setFeedbackConsumerLookup(getFeedbackConsumerIds);
     if (state.grants.length) listener(state.port);
+    setFeedbackConsumerLookup(getFeedbackConsumerIds);
   });
 }
 
@@ -163,11 +164,12 @@ export function grantLocalMcp(input: McpGrantInput) {
     const { grant, token } = await createMcpGrant(input);
     assertManagementReady();
     const alreadyListening = !!server;
-    const port = listener(state.port);
+    const port = listener(state.grants.length ? state.port : undefined);
     try {
       const next = { port, grants: [...state.grants, grant] };
       await writeMcpGrantRegistry(next);
       registry = next;
+      setFeedbackConsumerLookup(getFeedbackConsumerIds);
     } catch (error) {
       if (!alreadyListening) closeListener();
       throw error;
@@ -186,7 +188,7 @@ export function revokeLocalMcp(id: string) {
     assertManagementReady();
     const state = await loadRegistry();
     const grants = state.grants.filter((grant) => grant.id !== id);
-    if (grants.length === state.grants.length) return;
+    if (grants.length === state.grants.length) return { receiptsRemoved: true };
     revoking.add(id);
     try {
       // Finish requests admitted before the revoke. Requests still hashing a
@@ -196,10 +198,20 @@ export function revokeLocalMcp(id: string) {
           .filter(([, grantID]) => id === grantID)
           .map(([operation]) => operation),
       );
+      const revoked = state.grants.find((grant) => grant.id === id)!;
       const next = { port: state.port, grants };
       await writeMcpGrantRegistry(next);
       registry = next;
       if (!grants.length) closeListener();
+      try {
+        await removeGrantReceipts(revoked);
+        return { receiptsRemoved: true };
+      } catch (error) {
+        Zotero.logError(
+          error instanceof Error ? error : new Error(String(error)),
+        );
+        return { receiptsRemoved: false };
+      }
     } finally {
       revoking.delete(id);
     }
@@ -207,7 +219,7 @@ export function revokeLocalMcp(id: string) {
 }
 
 export function getFeedbackConsumerIds(target: McpTarget): string[] {
-  if (!registry?.grants.length) return [];
+  if (!ready || !server || !registry?.grants.length) return [];
   const { library, key } = target.ref;
   const libraryID =
     library.type === "user"
@@ -273,6 +285,34 @@ const scopedErrors = new Map<string, Omit<Failure, "code">>([
     { status: 400, message: "Invalid research operation arguments" },
   ],
   ["FORBIDDEN", FORBIDDEN],
+  ["NOT_CANVAS", { status: 400, message: "Expected a canvas attachment" }],
+  [
+    "UNSUPPORTED_ATTACHMENT",
+    { status: 400, message: "The attachment type is unsupported" },
+  ],
+  ["CANVAS_OPEN", { status: 409, message: "The canvas is open in an editor" }],
+  [
+    "CANVAS_CHANGED",
+    { status: 409, message: "The target canvas changed", retryable: true },
+  ],
+  [
+    "SAVE_FAILED",
+    { status: 409, message: "The canvas could not be saved", retryable: true },
+  ],
+  [
+    "FRAME_NOT_FOUND",
+    { status: 404, message: "The target frame is unavailable" },
+  ],
+  ["FRAME_FULL", { status: 409, message: "The target frame has no space" }],
+  ["SELECTION_CHANGED", { status: 409, message: "The selected cards changed" }],
+  [
+    "ARTIFACT_SCOPE",
+    { status: 403, message: "The source belongs to another library" },
+  ],
+  [
+    "ARTIFACT_UNAVAILABLE",
+    { status: 404, message: "The source is unavailable" },
+  ],
   ["SCOPE_DENIED", FORBIDDEN],
   [
     "TARGET_UNAVAILABLE",

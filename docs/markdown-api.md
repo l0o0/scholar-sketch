@@ -34,10 +34,17 @@ await md.closeTab(tabID);
 
 Methods: `list`, `stat`, `read`, `create`, `createLinked`, `update`,
 `patchFrontmatter`, `rename`, `trash`, `openTab`, `closeTab`, `sessions`,
-`flush`, `toHtml`, `render`, `documentTitle`.
+`flush`, `toHtml`, `render`, `documentTitle`,
+`createManuscript`, `getReviewBundle`, `submitEdit`, `suggest`,
+`postSummary`, `postQuestion`, `replyThread`.
 
 Error codes: `ITEM_NOT_FOUND`, `NOT_MARKDOWN`, `WRITE_CONFLICT`,
-`WRITE_FAILED`, `INVALID_ARGUMENT`, `NOT_OPEN`.
+`WRITE_FAILED`, `INVALID_ARGUMENT`, `NOT_OPEN`. Review and collaboration
+also use `ArtifactError`, which provides `code`, `retryable`, and, when
+available after a conflict, `currentRevision`. These operations can report
+`UNSUPPORTED_ATTACHMENT`, `READ_ONLY`, `ASSET_NOT_FOUND`, `FEEDBACK_NOT_FOUND`,
+`INVALID_STATE`, `LIMIT_EXCEEDED`, or `INCOMPLETE_PACKAGE` in addition to
+`ITEM_NOT_FOUND`, `INVALID_ARGUMENT`, and `WRITE_CONFLICT`.
 
 Notes:
 

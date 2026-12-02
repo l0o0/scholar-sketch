@@ -99,6 +99,8 @@ export interface CanvasQuestion {
 const WIDTH = 238;
 const HEIGHT = 126;
 const GAP = 20;
+// The Frame title row and padding occupy the top of the content area.
+const FRAME_TITLE_INSET = 36;
 export const MAX_ARTIFACTS_PER_PLACEMENT = 32;
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -324,7 +326,12 @@ export function readCanvasQuestion(
   )
     return;
   const nodeIds = bamboo(node.extensions)?.artifactQuestion;
-  if (Array.isArray(nodeIds) && nodeIds.length && nodeIds.every(id))
+  if (
+    Array.isArray(nodeIds) &&
+    nodeIds.length > 0 &&
+    nodeIds.length <= 100 &&
+    nodeIds.every((id) => typeof id === "string" && id.length > 0)
+  )
     return { id: node.id, question: node.content, nodeIds };
 }
 
@@ -333,6 +340,7 @@ export function canvasQuestionNode(
   question: string,
   nodeIds: string[],
   position: CanvasPoint,
+  frameId?: string,
 ): NoteNode {
   return {
     id,
@@ -340,6 +348,7 @@ export function canvasQuestionNode(
     noteType: "question",
     content: question,
     position,
+    ...(frameId ? { frameId } : {}),
     width: WIDTH,
     height: HEIGHT,
     extensions: { bamboo: { artifactQuestion: nodeIds } },
@@ -354,6 +363,21 @@ export function canvasContextNodes(
   return document.nodes.filter((node) => requested.has(node.id));
 }
 
+export function canvasPlacementFrameId(
+  document: CanvasDocument,
+  nearNodeIds: readonly string[] = [],
+): string | undefined {
+  const nearby = canvasContextNodes(document, nearNodeIds);
+  const first = nearby[0];
+  if (!first || first.kind === "frame" || !first.frameId) return undefined;
+  const frameId = first.frameId;
+  if (
+    nearby.every((node) => node.kind !== "frame" && node.frameId === frameId) &&
+    document.nodes.some((node) => node.kind === "frame" && node.id === frameId)
+  )
+    return frameId;
+}
+
 export function findCanvasPlacementPositions(
   document: CanvasDocument,
   count: number,
@@ -362,9 +386,11 @@ export function findCanvasPlacementPositions(
     "frameId" | "nearNodeIds" | "position"
   >,
 ): CanvasPoint[] | CanvasPlacementResult {
-  const frame = options.frameId
+  const frameId =
+    options.frameId ?? canvasPlacementFrameId(document, options.nearNodeIds);
+  const frame = frameId
     ? document.nodes.find(
-        (node) => node.kind === "frame" && node.id === options.frameId,
+        (node) => node.kind === "frame" && node.id === frameId,
       )
     : undefined;
   if (options.frameId && !frame)
@@ -382,22 +408,31 @@ export function findCanvasPlacementPositions(
   const top = (nodes: CanvasNode[]) =>
     nodes.reduce((y, node) => Math.min(y, node.position.y), Infinity);
   const origin = frame
-    ? { x: frame.position.x + GAP, y: frame.position.y + GAP }
+    ? { x: frame.position.x + GAP, y: frame.position.y + FRAME_TITLE_INSET }
     : (options.position ??
       (nearby.length
         ? { x: right(nearby) + GAP, y: top(nearby) }
         : document.nodes.length
           ? { x: right(document.nodes) + GAP, y: top(document.nodes) }
           : { x: 40, y: 40 }));
-  const obstacleAt = (x: number, y: number) =>
-    document.nodes.find(
-      (node) =>
-        node.id !== frame?.id &&
-        x < node.position.x + node.width + GAP &&
-        x + WIDTH + GAP > node.position.x &&
-        y < node.position.y + node.height + GAP &&
-        y + HEIGHT + GAP > node.position.y,
+  const added: Array<{ position: CanvasPoint; width: number; height: number }> =
+    [];
+  const obstacleAt = (x: number, y: number) => {
+    const intersects = (node: {
+      position: CanvasPoint;
+      width: number;
+      height: number;
+    }) =>
+      x < node.position.x + node.width + GAP &&
+      x + WIDTH + GAP > node.position.x &&
+      y < node.position.y + node.height + GAP &&
+      y + HEIGHT + GAP > node.position.y;
+    return (
+      document.nodes.find(
+        (node) => node.id !== frame?.id && intersects(node),
+      ) ?? added.find(intersects)
     );
+  };
 
   const positions: CanvasPoint[] = [];
   if (!frame) {
@@ -429,7 +464,9 @@ export function findCanvasPlacementPositions(
       if (obstacle) {
         bottom = Math.min(bottom, obstacle.position.y + obstacle.height + GAP);
       } else {
-        positions.push({ x, y });
+        const position = { x, y };
+        positions.push(position);
+        added.push({ position, width: WIDTH, height: HEIGHT });
         if (positions.length === count) return positions;
       }
       // Jump over occupied space. Search should remain bounded even for a
@@ -443,7 +480,7 @@ export function findCanvasPlacementPositions(
     const nextY =
       positions.length === previousCount
         ? Math.max(y + 1, bottom)
-        : y + HEIGHT + GAP;
+        : Math.min(bottom, y + HEIGHT + GAP);
     if (nextY <= y || !Number.isFinite(nextY)) break;
     y = nextY;
   }
@@ -464,13 +501,15 @@ export function applyCanvasArtifactPlacement(
   );
   if (!Array.isArray(positions)) return { result: positions };
 
+  const frameId =
+    input.frameId ?? canvasPlacementFrameId(document, input.nearNodeIds);
   const nodes = input.items.map((item, index): TextNode | NoteNode => {
     const base = {
       id: input.nodeIds[index],
       width: WIDTH,
       height: HEIGHT,
       position: positions[index],
-      ...(input.frameId ? { frameId: input.frameId } : {}),
+      ...(frameId ? { frameId } : {}),
     };
     if ("excerpt" in item) {
       const { excerpt, noteType, noteTitle } = item;

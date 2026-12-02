@@ -1,3 +1,5 @@
+import { pendingCollabAssetReferences } from "./collab-storage";
+import { referencedAssets } from "./images/model";
 import {
   preserveFileDraft,
   writeProtectedFile,
@@ -133,20 +135,33 @@ export async function persistMarkdownContentNow(
   if (opts.cleanupImages) {
     await cleanupUnusedImageAssets(item, value, opts.canCleanupImages);
   }
-  if (opts.deletedImages && opts.canDeleteImages) {
-    let packageChanged = false;
-    try {
-      packageChanged = await opts.deletedImages.remove(
-        value,
-        opts.canDeleteImages,
-      );
-    } catch (error) {
-      // A batch may have removed some images before the failure.
-      packageChanged = true;
-      throw error;
-    } finally {
-      if (packageChanged && opts.syncFile)
-        await markAttachmentForUpload(item, { packageChanged: true });
+  if (opts.deletedImages?.pending && opts.canDeleteImages?.()) {
+    const retained = await pendingCollabAssetReferences(item, value).catch(
+      (error) => {
+        // The text is already saved. Keep assets when review references are unknown.
+        ztoolkit.log(
+          "Deferred automatic Markdown image cleanup",
+          item.id,
+          error,
+        );
+        return null;
+      },
+    );
+    if (retained) {
+      let packageChanged = false;
+      try {
+        packageChanged = await opts.deletedImages.remove(
+          [...referencedAssets(value), ...retained],
+          opts.canDeleteImages,
+        );
+      } catch (error) {
+        // A batch may have removed some images before the failure.
+        packageChanged = true;
+        throw error;
+      } finally {
+        if (packageChanged && opts.syncFile)
+          await markAttachmentForUpload(item, { packageChanged: true });
+      }
     }
   }
 

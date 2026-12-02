@@ -69,7 +69,11 @@ export const mcpTools = {
     "read",
     reviewKinds,
     "Read published feedback and nearby context. Listing does not acknowledge a message.",
-    { limit: integer, cursor: str, sinceRevision: str },
+    {
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      cursor: str,
+      sinceRevision: str,
+    },
   ),
   feedback_ack: tool(
     "review",
@@ -82,7 +86,16 @@ export const mcpTools = {
     "review",
     reviewKinds,
     "Reply to an acknowledged human publication. Only the researcher can resolve a thread.",
-    { ...receipt, expectedRevision: rev, body: str, source },
+    {
+      ...receipt,
+      expectedRevision: rev,
+      suggestedRevision: {
+        ...rev,
+        description: "Optional published revision of the target report.",
+      },
+      body: str,
+      source,
+    },
     [...Object.keys(receipt), "expectedRevision", "body", "source"],
   ),
   research_read: tool(

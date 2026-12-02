@@ -121,6 +121,10 @@ test("window close waits for the final save and coalesces repeated close request
   const { session, item, calls, root } = setup(t);
   item.attachmentSyncState = "to_upload";
   let finish!: () => void;
+  let saving!: () => void;
+  const started = new Promise<void>((resolve) => {
+    saving = resolve;
+  });
   let importsReleased = false;
   session.editor!.releaseFileImports = () => {
     assert.ok(session.closePromise || session.closing);
@@ -135,9 +139,11 @@ test("window close waits for the final save and coalesces repeated close request
       );
       calls.push("save");
       finish = resolve;
+      saving();
     });
   const first = closeWhiteboardSession(session.tabID);
   assert.equal(closeWhiteboardSession(session.tabID), first);
+  await started;
   assert.deepEqual(calls, ["save"]);
   assert.equal(root.inert, true);
   assert.equal(whiteboardRegistry.findByItem(session.itemID), session);

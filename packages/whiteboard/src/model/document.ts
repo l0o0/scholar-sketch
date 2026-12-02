@@ -347,8 +347,37 @@ function parseNode(value: unknown): CanvasNode | undefined {
       return typeof value.title === "string"
         ? { ...base, kind: "frame", title: value.title }
         : undefined;
-    default:
+    case "question":
+    case "claim":
       return undefined;
+    default: {
+      if (!value.kind) return undefined;
+      const { id, position, width, height, frameId, extensions, ...payload } =
+        value;
+      const parsedPayload = parseExtensions(payload);
+      if (!parsedPayload) return undefined;
+      const title = typeof value.title === "string" ? value.title : value.kind;
+      return {
+        ...base,
+        kind: "text",
+        data: { title },
+        extensions: {
+          bamboo: {
+            opaqueNode: {
+              type: "text",
+              text: title,
+              bamboo: {
+                node: parsedPayload,
+                ...(base.frameId !== undefined
+                  ? { frameId: base.frameId }
+                  : {}),
+                ...(base.extensions ? { extensions: base.extensions } : {}),
+              },
+            },
+          },
+        },
+      };
+    }
   }
 }
 

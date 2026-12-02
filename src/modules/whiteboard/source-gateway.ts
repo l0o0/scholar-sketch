@@ -898,7 +898,7 @@ function productionDependencies(
       if (
         name.toLowerCase().endsWith(".bin") &&
         requiresExplicitSave(
-          name,
+          attachment.getField?.("title") || name,
           attachment.attachmentContentType || "application/octet-stream",
         )
       ) {

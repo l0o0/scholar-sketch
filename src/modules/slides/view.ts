@@ -8,11 +8,7 @@ import {
 import { showReviewFileHistory } from "../file-history-ui";
 import { writeExclusive } from "../artifacts/repository";
 import { navigateDocumentLink } from "../markdown/document-links";
-import {
-  forgetOpenDocument,
-  rememberDocument,
-  registerWorkspaceTabSerialization,
-} from "../workspace-state";
+import { forgetOpenDocument, rememberDocument } from "../workspace-state";
 import { exportSlidesPdf } from "./pdf";
 import { renderSlide, renderSlideText, slideCitations } from "./render";
 import { mountSlidesReview } from "./review-panel";
@@ -68,9 +64,8 @@ export function registerSlidesTabHooks(win: MainWindow) {
       >;
     };
   };
-  const unregisterState = registerWorkspaceTabSerialization(win);
   const hooks = tabs?.tabHooks;
-  if (!hooks) return unregisterState;
+  if (!hooks) return () => {};
   hooks.getTitle ??= {};
   hooks.refocus ??= {};
   hooks.focusFirst ??= {};
@@ -99,7 +94,6 @@ export function registerSlidesTabHooks(win: MainWindow) {
   };
   return () => {
     running = false;
-    unregisterState();
     delete hooks.getTitle?.[tabType];
     delete hooks.refocus?.[tabType];
     delete hooks.focusFirst?.[tabType];
@@ -487,6 +481,10 @@ export function mountSlidesView(
         const next = await select();
         if (closed || !next) return;
         snapshot = next;
+        if (restoring) {
+          latest = next;
+          void refreshLatest();
+        }
         banner.replaceChildren();
         showIssue();
         showLatest();
@@ -859,7 +857,7 @@ export function mountSlidesView(
     notesContent.replaceChildren();
     onLocation(slide.id, selected.deck.title);
     try {
-      const citations = await slideCitations(slide);
+      const citations = await slideCitations(slide, item.libraryID);
       const controls = {
         openCitation: (href: string) => navigateDocumentLink(item, win, href),
         openLink: (href: string) => Zotero.launchURL(href),

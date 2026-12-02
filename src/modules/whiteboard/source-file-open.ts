@@ -2,7 +2,9 @@ import { getString } from "../../utils/locale";
 import { createZoteroSourceGateway } from "./source-gateway";
 
 /** Only the native host can prompt before exporting an inert executable attachment. */
-export function createWhiteboardSourceGateway() {
+export function createWhiteboardSourceGateway(
+  win = Zotero.getMainWindow() as Window,
+) {
   return createZoteroSourceGateway(undefined, async (attachment) => {
     const path = await attachment.getFilePathAsync();
     if (!path || !(await IOUtils.exists(path)))
@@ -12,7 +14,7 @@ export function createWhiteboardSourceGateway() {
       "save",
       [[getString("whiteboard-file-generic"), "*.*"]],
       attachment.attachmentFilename,
-      Zotero.getMainWindow(),
+      win,
     ).open();
     if (destination) await IOUtils.copy(path, destination);
   });

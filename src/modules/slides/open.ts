@@ -10,7 +10,7 @@ export async function openSlidesAttachment(
     new ztoolkit.ProgressWindow(addon.data.config.addonName)
       .createLine({ text: getString("slides-linked"), type: "default" })
       .show();
-    return false;
+    return true;
   }
   try {
     await openSlidesView(item.id);

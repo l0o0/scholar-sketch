@@ -6,12 +6,14 @@ import {
 } from "./artifact-placement-state";
 import {
   applyCanvasArtifactPlacement,
+  findCanvasPlacementPositions,
   artifactExcerptAnchor,
   canvasArtifactIdentity,
   canvasContextNodes,
   MAX_ARTIFACTS_PER_PLACEMENT,
   MAX_ARTIFACT_EXCERPT_CHARS,
   readCanvasArtifact,
+  readCanvasArtifactExcerpt,
   readCanvasArtifactPin,
   readCanvasQuestion,
   type CanvasArtifactExcerptAnchor,
@@ -204,8 +206,13 @@ interface PlacementOrigin {
   generation: number;
 }
 
+function assertEditableCanvasItem(item: Zotero.Item) {
+  if (!item.isEditable())
+    throw new CanvasApiError("READ_ONLY", "The Canvas attachment is read-only");
+}
+
 function validNodeId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 200;
+  return typeof value === "string" && value.length > 0;
 }
 
 async function stableArtifactTarget(target: CanvasArtifactInput["target"]) {
@@ -233,7 +240,7 @@ export function canvasAllowsArtifactRef(libraryID: number, ref: ArtifactRef) {
   );
 }
 
-function pinsByTarget(document: CanvasDocument, libraryID: number) {
+export function pinsByTarget(document: CanvasDocument, libraryID: number) {
   const targets = new Map<
     string,
     { ref: ArtifactRef; revisions: Set<string> }
@@ -299,6 +306,24 @@ export async function assertPinsNotReclaimed(
         "ARTIFACT_UNAVAILABLE",
         "Restore the reclaimed revision from the artifact's local history, then retry saving the Canvas",
       );
+    for (const revisionId of revisions) {
+      try {
+        if (await artifactService.hasRevision(ref, revisionId)) continue;
+      } catch (error) {
+        if (
+          error instanceof ArtifactError &&
+          (error.code === "ITEM_NOT_FOUND" ||
+            error.code === "INCOMPLETE_PACKAGE")
+        )
+          // Imported portable canvases can carry references that have yet to sync.
+          continue;
+        throw error;
+      }
+      throw new CanvasApiError(
+        "ARTIFACT_UNAVAILABLE",
+        "The pinned artifact revision is unavailable",
+      );
+    }
   }
 }
 
@@ -345,7 +370,11 @@ function excerptInput(value: unknown, revisionId: string | undefined) {
 }
 
 function placementOptions(options: CanvasArtifactOptions) {
-  if (!options || !validNodeId(options.idempotencyKey))
+  if (
+    !options ||
+    !validNodeId(options.idempotencyKey) ||
+    options.idempotencyKey.length > 200
+  )
     invalid("idempotencyKey is required and must be at most 200 characters");
   if (
     options.expectedRevision !== undefined &&
@@ -442,16 +471,11 @@ export async function placeCanvasArtifacts(
             "Place artifacts on an imported Canvas attachment",
           );
         requireEditable(target.libraryID);
+        assertEditableCanvasItem(target);
         assertAtCommit?.();
       };
       assertCanPlace();
       placementOptions(options);
-      const initialSession = whiteboardRegistry.findByItem(itemID);
-      if (origin && origin.session !== initialSession)
-        throw new CanvasApiError(
-          "CANVAS_CHANGED",
-          "The canvas session changed",
-        );
       if (
         !Array.isArray(items) ||
         !items.length ||
@@ -462,7 +486,10 @@ export async function placeCanvasArtifacts(
         Array.from(items, async (input) => {
           if (!input || typeof input !== "object")
             invalid("Expected an artifact reference");
-          if (input.revisionId !== undefined && !validNodeId(input.revisionId))
+          if (
+            input.revisionId !== undefined &&
+            (!validNodeId(input.revisionId) || input.revisionId.length > 200)
+          )
             invalid("revisionId must be a non-empty string");
           const extract = excerptInput(input.extract, input.revisionId);
           const ref = await stableArtifactTarget(input.target);
@@ -498,6 +525,12 @@ export async function placeCanvasArtifacts(
       );
       const place = async () => {
         assertCanPlace();
+        const initialSession = whiteboardRegistry.findByItem(itemID);
+        if (origin && origin.session !== initialSession)
+          throw new CanvasApiError(
+            "CANVAS_CHANGED",
+            "The canvas session changed",
+          );
         let receipt = await readCanvasPlacement(receiptPath).catch(() => {
           throw new CanvasApiError(
             "OPERATION_FAILED",
@@ -534,8 +567,13 @@ export async function placeCanvasArtifacts(
             "The canvas has malformed records",
           );
         if (receipt && canvasContextNodes(document, receipt.nodeIds).length) {
-          if (live && initialSession) await confirmArtifactSave(initialSession);
-          else if (saved) {
+          if (live && initialSession) {
+            await confirmArtifactSave(initialSession);
+            await withAttachmentWrite(item, async () => {
+              assertCanPlace();
+              await markAttachmentForUpload(item);
+            });
+          } else if (saved) {
             // Writing the nodes and registering their upload can fail independently.
             await withAttachmentWrite(item, async () => {
               if ((await readSavedCanvas(item)).source !== saved.source)
@@ -651,6 +689,24 @@ export async function placeCanvasArtifacts(
           ),
         );
         assertCanPlace();
+        const preflight = findCanvasPlacementPositions(document, cards.length, {
+          frameId,
+          position: point,
+          nearNodeIds,
+        });
+        if (!Array.isArray(preflight)) assertArtifactPlacement(preflight);
+        if (live) {
+          if (
+            !initialSession ||
+            !liveCanvasSession(initialSession) ||
+            initialSession.editor !== live.editor
+          )
+            throw new CanvasApiError(
+              "CANVAS_CHANGED",
+              "The canvas session changed",
+            );
+        }
+        const reserveNewReceipt = !receipt;
         receipt ??= await reserveCanvasPlacement(
           receiptPath,
           fingerprint,
@@ -668,17 +724,22 @@ export async function placeCanvasArtifacts(
           ...(point ? { position: point } : {}),
           ...(nearNodeIds ? { nearNodeIds } : {}),
         };
-        if (live) {
-          if (
-            !initialSession ||
-            !liveCanvasSession(initialSession) ||
-            initialSession.editor !== live.editor
-          )
-            throw new CanvasApiError(
-              "CANVAS_CHANGED",
-              "The canvas session changed",
-            );
-          assertCanPlace();
+        if (live && initialSession) {
+          try {
+            assertCanPlace();
+            if (
+              !liveCanvasSession(initialSession) ||
+              initialSession.editor !== live.editor
+            )
+              throw new CanvasApiError(
+                "CANVAS_CHANGED",
+                "The canvas session changed",
+              );
+          } catch (error) {
+            if (reserveNewReceipt)
+              await IOUtils.remove(receiptPath, { ignoreAbsent: true });
+            throw error;
+          }
           const reply = await live.editor
             .requestArtifactCommand(live.artifactState.generation, {
               command: "place",
@@ -690,6 +751,8 @@ export async function placeCanvasArtifacts(
                 "The canvas session changed. Retry with the same placement key",
               );
             });
+          if (reply.status === "failed" && reserveNewReceipt)
+            await IOUtils.remove(receiptPath, { ignoreAbsent: true });
           const result = assertArtifactPlacement(reply);
           await confirmArtifactSave(initialSession);
           await completeArtifactPlacement(receiptPath, receipt);
@@ -801,18 +864,28 @@ function canvasContextReader(libraryID: number, mayRead?: MayReadArtifact) {
             : "snapshot",
       };
     }
-    if (node.kind === "note")
+    if (node.kind === "note") {
+      const excerpt = readCanvasArtifactExcerpt(node);
       return {
         id: node.id,
         kind: node.kind,
         text: node.content,
+        noteType: node.noteType,
         source: node.source,
+        artifactExcerpt:
+          excerpt &&
+          canvasAllowsArtifactRef(libraryID, excerpt.ref) &&
+          (!mayRead || (await mayRead(excerpt.ref)))
+            ? excerpt
+            : undefined,
       };
+    }
     if (node.kind === "literature")
       return {
         id: node.id,
         kind: node.kind,
         title: node.snapshot.title,
+        literature: node.snapshot,
         source: node.source,
       };
     if (node.kind === "quote")
@@ -820,6 +893,7 @@ function canvasContextReader(libraryID: number, mayRead?: MayReadArtifact) {
         id: node.id,
         kind: node.kind,
         text: node.snapshot.text,
+        comment: node.snapshot.comment,
         source: node.source,
       };
     if (node.kind === "frame")
@@ -1055,6 +1129,7 @@ export const canvasApi = {
           whiteboardRegistry.withItemLock(itemID, async () => {
             const item = canvasItem(itemID);
             requireEditable(item.libraryID);
+            assertEditableCanvasItem(item);
             requireClosed(itemID);
             await assertPinsNotReclaimed(pins);
             await persistCanvasAttachment(item, document, {
@@ -1062,6 +1137,7 @@ export const canvasApi = {
               mustMigrate: true,
               writeUTF8: (target, content, writeOptions) => {
                 requireClosed(itemID);
+                assertEditableCanvasItem(canvasItem(itemID));
                 return IOUtils.writeUTF8(target, content, writeOptions);
               },
             });

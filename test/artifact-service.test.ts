@@ -4,6 +4,7 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   applyCanvasArtifactPlacement,
   readCanvasArtifact,
@@ -17,7 +18,10 @@ import {
 } from "../src/modules/whiteboard/session-registry.ts";
 import { canvasApi } from "../src/modules/whiteboard/api.ts";
 import { chartGeometry } from "../src/modules/artifacts/chart.ts";
-import { importArtifactPackage } from "../src/modules/artifacts/package.ts";
+import {
+  exportArtifactPackage,
+  importArtifactPackage,
+} from "../src/modules/artifacts/package.ts";
 import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
 import { artifactApi } from "../src/modules/artifacts/api.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
@@ -78,6 +82,7 @@ async function setup(context: TestContext) {
   let currentUserID = 42;
   let groupEditable = true;
   const errors: Error[] = [];
+  const prefs = new Map<string, unknown>();
 
   const exists = (target: string) =>
     fs.access(target).then(
@@ -307,19 +312,16 @@ async function setup(context: TestContext) {
         generateObjectKey: () => String(++keySequence).padStart(8, "A"),
       },
       Sync: { Runner: {} },
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+        clear: (key: string) => prefs.delete(key),
+      },
       File: {
         getContentsAsync: (target: string) => fs.readFile(target, "utf8"),
         pathToFile: (target: string) => ({
           exists: () => existsSync(target),
-          isSymlink() {
-            try {
-              return lstatSync(target).isSymbolicLink();
-            } catch (error) {
-              if ((error as NodeJS.ErrnoException).code === "ENOENT")
-                return false;
-              throw error;
-            }
-          },
+          isSymlink: () => lstatSync(target).isSymbolicLink(),
         }),
       },
       logError: (error: Error) => errors.push(error),
@@ -504,12 +506,105 @@ test("rejects unsafe package inputs before creating Zotero items or attachment f
   const exported = path.join(host.root, "exported.html");
   await artifactService.exportAsset(archival.ref, "original", exported);
   assert.equal(await fs.readFile(exported, "utf8"), "<script>bad()</script>");
+  await fs.writeFile(exported, "Existing destination");
   await assert.rejects(
     artifactService.exportAsset(archival.ref, "original", exported),
     {
       code: "OPERATION_FAILED",
     },
   );
+  assert.equal(await fs.readFile(exported, "utf8"), "Existing destination");
+  await artifactService.exportAsset(
+    archival.ref,
+    "original",
+    exported,
+    undefined,
+    true,
+  );
+  assert.equal(await fs.readFile(exported, "utf8"), "<script>bad()</script>");
+});
+
+const portableExample = fileURLToPath(
+  new URL("../examples/artifacts/study-comparison", import.meta.url),
+);
+
+test("a portable package round-trips its image, dataset, report and source", async (t) => {
+  const host = await setup(t);
+  const originalManifest = path.join(portableExample, "artifact.json");
+  const fixture = JSON.parse(await fs.readFile(originalManifest, "utf8"));
+  const first = await importArtifactPackage(originalManifest);
+  const pathToPackage = await exportArtifactPackage(first.ref, host.root);
+  const manifest = path.join(pathToPackage, "artifact.json");
+  const portable = JSON.parse(await fs.readFile(manifest, "utf8"));
+  assert.deepEqual(Object.keys(portable).sort(), Object.keys(fixture).sort());
+  assert.deepEqual(portable.source, {
+    ...fixture.source,
+    at: new Date(fixture.source.at).toISOString(),
+  });
+  assert.deepEqual(portable.content, fixture.content);
+  const imported = await importArtifactPackage(manifest);
+  assert.notDeepEqual(imported.ref, first.ref);
+  for (const asset of fixture.assets) {
+    const exported = portable.assets.find(
+      (entry: { id: string }) => entry.id === asset.id,
+    );
+    const original = await fs.readFile(path.join(portableExample, asset.path));
+    assert.deepEqual(
+      await fs.readFile(path.join(pathToPackage, exported.path)),
+      original,
+    );
+    assert.equal(
+      (await artifactApi.getAsset(imported.ref, asset.id)).base64,
+      original.toString("base64"),
+    );
+  }
+
+  const failDirectory = path.join(host.root, "unpublished");
+  await fs.mkdir(failDirectory);
+  const write = IOUtils.write;
+  t.mock.method(IOUtils, "write", async (filename, bytes, options) => {
+    await write(filename, bytes.subarray(0, 8), options);
+    throw new Error("disk full");
+  });
+  await assert.rejects(
+    exportArtifactPackage(first.ref, failDirectory),
+    /disk full/,
+  );
+  assert.deepEqual(await fs.readdir(failDirectory), []);
+});
+
+test("damaged, absent or escaping package resources are rejected before creating native items", async (t) => {
+  const host = await setup(t);
+  const input = path.join(host.root, "input");
+  await fs.cp(portableExample, input, { recursive: true });
+  const manifest = path.join(input, "artifact.json");
+  const source = JSON.parse(await fs.readFile(manifest, "utf8"));
+  const alter = async (
+    assetPath: string,
+    sha256: string,
+    expectedCode: string,
+  ) => {
+    await fs.writeFile(
+      manifest,
+      JSON.stringify({
+        ...source,
+        assets: [{ ...source.assets[0], path: assetPath, sha256 }],
+      }),
+    );
+    await assert.rejects(importArtifactPackage(manifest), {
+      code: expectedCode,
+    });
+    assert.equal(host.items.size, 0);
+  };
+  const { path: image, sha256 } = source.assets[0];
+  await alter("../outside.dat", sha256, "INVALID_ARGUMENT");
+  await alter("assets/../../outside.dat", sha256, "INVALID_ARGUMENT");
+  await alter(image, "0".repeat(64), "INCOMPLETE_PACKAGE");
+  await alter("assets/missing.png", sha256, "INCOMPLETE_PACKAGE");
+  const external = path.join(host.root, "original-assets");
+  await fs.rename(path.join(input, "assets"), external);
+  await fs.symlink(external, path.join(input, "assets"));
+  await alter(image, sha256, "INVALID_ARGUMENT");
 });
 
 test("rejects a competing update, preserves anchored drafts and isolates each feedback submission", async (t) => {
@@ -747,11 +842,13 @@ test("a partial feedback export write leaves no destination or temporary data", 
   assert.equal(exported.feedback[0].message, "Published evaluation");
 });
 
-test("sync marking and manifest write failures preserve the old revision and its resources", async (t) => {
+test("manifest write failure preserves the original and a post-commit upload failure leaves the new revision usable", async (t) => {
   const host = await setup(t);
   const input = report();
   const created = await artifactApi.create(input);
-  const folder = host.directory(host.items.get(created.itemID)!);
+  const item = host.items.get(created.itemID)!;
+  item.attachmentSyncState = 2;
+  const folder = host.directory(item);
   const update = {
     expectedRevision: created.currentRevision,
     source,
@@ -766,11 +863,6 @@ test("sync marking and manifest write failures preserve the old revision and its
       blocks: [{ type: "markdown", id: "summary", markdown: "Another pass" }],
     },
   };
-  host.failUpload(true);
-  await assert.rejects(artifactApi.addRevision(created.ref, update), {
-    code: "OPERATION_FAILED",
-  });
-  host.failUpload(false);
   host.failFile("artifact.json");
   await assert.rejects(artifactApi.addRevision(created.ref, update), {
     code: "OPERATION_FAILED",
@@ -788,8 +880,96 @@ test("sync marking and manifest write failures preserve the old revision and its
     (await artifactApi.getAsset(created.ref, "figure")).base64,
     png.base64,
   );
+  host.failUpload(true);
   const next = await artifactApi.addRevision(created.ref, update);
   assert.equal(next.revisionCount, 2);
+  assert.equal(
+    (await artifactApi.get(created.ref)).currentRevision,
+    next.currentRevision,
+  );
+  assert.equal(
+    (await artifactApi.getAsset(created.ref, "data")).base64,
+    update.assets[0].base64,
+  );
+  assert.equal(item.attachmentSyncState, 2);
+  host.failUpload(false);
+  await artifactApi.addRevision(created.ref, {
+    ...update,
+    expectedRevision: next.currentRevision,
+  });
+  assert.equal(item.attachmentSyncState, "to_upload");
+});
+
+test("public revision rollback leaves the active files of a downloaded replacement intact", async (t) => {
+  const host = await setup(t);
+  const first = await artifactApi.create(report());
+  const bytes = btoa("shared by local and remote revisions");
+  const asset = { id: "data", mimeType: "text/plain" as const, base64: bytes };
+  const remote = await artifactApi.create({
+    title: "Remote revision",
+    kind: "report",
+    content: {
+      blocks: [{ type: "markdown", id: "remote", markdown: "Remote revision" }],
+    },
+    source,
+    assets: [asset],
+  });
+  const localDirectory = host.directory(host.items.get(first.itemID)!);
+  const remoteDirectory = host.directory(host.items.get(remote.itemID)!);
+  const downloaded = path.join(host.root, "downloaded");
+  await fs.cp(remoteDirectory, downloaded, { recursive: true });
+  const move = IOUtils.move;
+  const swapped = t.mock.method(IOUtils, "move", async (from, to, options) => {
+    await move(from, to, options);
+    if (path.dirname(to) !== path.join(localDirectory, "revisions")) return;
+    await fs.rename(localDirectory, path.join(host.root, "replaced"));
+    await fs.rename(downloaded, localDirectory);
+  });
+  await assert.rejects(
+    artifactApi.addRevision(first.ref, {
+      expectedRevision: first.currentRevision,
+      source,
+      content: reclaimReport("Local revision"),
+      assets: [asset],
+    }),
+    { code: "WRITE_CONFLICT" },
+  );
+  assert.ok(swapped.mock.callCount());
+  assert.equal(
+    (await artifactApi.get(first.ref)).currentRevision,
+    remote.currentRevision,
+  );
+  assert.equal((await artifactApi.getAsset(first.ref, "data")).base64, bytes);
+});
+
+test("submission rechecks a thread that was resolved while the researcher drafted an append", async (t) => {
+  await setup(t);
+  const first = await artifactApi.create(report());
+  const draft = {
+    baseRevision: first.currentRevision,
+    anchor: { type: "artifact" as const },
+    message: "This is a question",
+    kind: "question" as const,
+  };
+  const root = await artifactService.saveDraft(first.ref, draft);
+  await artifactService.submitFeedback(first.ref, root.feedbackId);
+  const followUp = await artifactService.saveDraft(first.ref, {
+    ...draft,
+    parentFeedbackId: root.feedbackId,
+    message: "Follow-up",
+  });
+  await artifactService.resolveFeedback(first.ref, root.feedbackId);
+  await assert.rejects(
+    artifactService.submitFeedback(first.ref, followUp.feedbackId),
+    { code: "INVALID_STATE" },
+  );
+  assert.equal((await artifactApi.feedback.list(first.ref)).length, 1);
+  assert.equal(
+    (await artifactService.listFeedback(first.ref)).find(
+      (entry) => entry.feedbackId === followUp.feedbackId,
+    )?.state,
+    "draft",
+  );
 });
 
 test("damaged blocks degrade locally, while linked assets cannot expose other files", async (t) => {
@@ -964,13 +1144,18 @@ for (const interruption of [
       interrupted = true;
     };
     if (interruption === "download before manifest staging") {
-      const write = IOUtils.setModificationTime;
+      const move = IOUtils.move;
       t.mock.method(
         IOUtils,
-        "setModificationTime",
-        async (file: string, timestamp: number) => {
-          if (file === manifest) await replacePackage();
-          return write(file, timestamp);
+        "move",
+        async (
+          from: string,
+          to: string,
+          options?: { noOverwrite?: boolean },
+        ) => {
+          await move(from, to, options);
+          if (to.startsWith(path.join(directory, "revisions")))
+            await replacePackage();
         },
       );
     } else {
@@ -1503,6 +1688,230 @@ test("a physical reclamation failure resumes the confirmed plan after the manife
   );
 });
 
+test("one restored revision does not prevent a partial reclaim from recovering or cleaning up the others", async (t) => {
+  const f = await setup(t);
+  const first = await artifactApi.create(report());
+  const second = await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("Second"),
+    source,
+  });
+  await artifactApi.addRevision(first.ref, {
+    expectedRevision: second.currentRevision,
+    content: reclaimReport("Keep current"),
+    source,
+  });
+  const request = {
+    revisionIds: [first.currentRevision, second.currentRevision],
+  };
+  const preview = await artifactService.planReclaim(first.ref, request);
+  const options = { ...request, planId: preview.planId };
+  const move = IOUtils.move;
+  const failure = t.mock.method(IOUtils, "move", async (from, to, options) => {
+    if (
+      from.endsWith(second.currentRevision + ".json") &&
+      to.includes(".artifact-reclaim-")
+    )
+      throw new Error("Simulated file in use");
+    return move(from, to, options);
+  });
+  assert.equal(
+    (await artifactService.commitReclaim(first.ref, options)).pendingFiles,
+    1,
+  );
+  const corrupt = path.join(
+    f.root,
+    "scholar-sketch",
+    "artifacts",
+    "reclaimed",
+    "1",
+    first.ref.key,
+    "e".repeat(64),
+  );
+  await fs.mkdir(corrupt, { recursive: true });
+  await fs.writeFile(path.join(corrupt, "reclaim.json"), "not json");
+  await artifactService.restoreReclaimed(first.ref, first.currentRevision);
+  assert.deepEqual(
+    (await artifactService.listReclaimed(first.ref)).map(
+      ({ revisionId }) => revisionId,
+    ),
+    [second.currentRevision],
+  );
+  assert.equal(
+    (await artifactService.listPendingReclaims(first.ref))[0].planId,
+    preview.planId,
+  );
+  failure.mock.restore();
+  assert.equal(
+    (await artifactService.commitReclaim(first.ref, options)).pendingFiles,
+    0,
+  );
+  assert.deepEqual(await artifactService.listPendingReclaims(first.ref), []);
+  const revisionFile = path.join(
+    f.directory(f.items.get(first.itemID)!),
+    "revisions",
+    second.currentRevision + ".json",
+  );
+  await assert.rejects(fs.access(revisionFile));
+  await artifactService.restoreReclaimed(first.ref, second.currentRevision);
+  assert.equal(
+    (await artifactApi.getRevision(first.ref, first.currentRevision))
+      .revisionId,
+    first.currentRevision,
+  );
+  assert.equal(
+    (await artifactApi.getRevision(first.ref, second.currentRevision))
+      .revisionId,
+    second.currentRevision,
+  );
+});
+
+test("cleanup reports only files removed when the revision that failed to move is restored", async (t) => {
+  const f = await setup(t);
+  const first = await artifactApi.create(report());
+  const second = await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("Keep after the failed move"),
+    source,
+  });
+  await artifactApi.addRevision(first.ref, {
+    expectedRevision: second.currentRevision,
+    content: reclaimReport("Latest"),
+    source,
+  });
+  const files = path.join(f.directory(f.items.get(first.itemID)!), "revisions");
+  const firstFilename = `${first.currentRevision}.json`;
+  const secondFilename = `${second.currentRevision}.json`;
+  const firstBytes = await fs.readFile(path.join(files, firstFilename));
+  const secondBytes = await fs.readFile(path.join(files, secondFilename));
+  const request = {
+    revisionIds: [first.currentRevision, second.currentRevision],
+  };
+  const { planId } = await artifactService.planReclaim(first.ref, request);
+  const options = { ...request, planId };
+  const move = IOUtils.move;
+  const failure = t.mock.method(IOUtils, "move", async (from, to, options) => {
+    if (
+      from === path.join(files, secondFilename) &&
+      to.includes(".artifact-reclaim-")
+    )
+      throw new Error("Simulated file in use");
+    return move(from, to, options);
+  });
+  const partial = await artifactService.commitReclaim(first.ref, options);
+  assert.equal(partial.bytes, firstBytes.length);
+  assert.equal(partial.pendingFiles, 1);
+  await artifactService.restoreReclaimed(first.ref, second.currentRevision);
+  failure.mock.restore();
+  const done = await artifactService.commitReclaim(first.ref, options);
+  assert.equal(done.pendingFiles, 0);
+  assert.equal(done.bytes, firstBytes.length);
+  assert.deepEqual(
+    await artifactService.commitReclaim(first.ref, options),
+    done,
+  );
+  await assert.rejects(fs.access(path.join(files, firstFilename)));
+  assert.deepEqual(
+    await fs.readFile(path.join(files, secondFilename)),
+    secondBytes,
+  );
+  const archive = path.join(
+    f.root,
+    "scholar-sketch",
+    "artifacts",
+    "reclaimed",
+    "1",
+    first.ref.key,
+    planId,
+    "revisions",
+  );
+  assert.deepEqual(
+    await fs.readFile(path.join(archive, firstFilename)),
+    firstBytes,
+  );
+  assert.deepEqual(
+    await fs.readFile(path.join(archive, secondFilename)),
+    secondBytes,
+  );
+  await artifactService.restoreReclaimed(first.ref, first.currentRevision);
+  assert.deepEqual(
+    await fs.readFile(path.join(files, firstFilename)),
+    firstBytes,
+  );
+});
+
+test("reclaim upload registration can be retried after all files were removed", async (t) => {
+  const f = await setup(t);
+  const first = await artifactApi.create(report());
+  const second = await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("Keep current"),
+    source,
+  });
+  const item = f.items.get(first.itemID)!;
+  item.attachmentSyncState = 2;
+  const request = { revisionIds: [first.currentRevision] };
+  const preview = await artifactService.planReclaim(first.ref, request);
+  const options = { ...request, planId: preview.planId };
+  f.failUpload(true);
+  const pending = await artifactService.commitReclaim(first.ref, options);
+  assert.equal(pending.pendingFiles, 0);
+  assert.equal(pending.syncPending, true);
+  assert.equal(item.attachmentSyncState, 2);
+  assert.equal(
+    (await artifactService.listPendingReclaims(first.ref)).length,
+    1,
+  );
+  assert.deepEqual(
+    (await artifactApi.listRevisions(first.ref)).map(
+      ({ revisionId }) => revisionId,
+    ),
+    [second.currentRevision],
+  );
+  f.failUpload(false);
+  assert.equal(
+    (await artifactService.commitReclaim(first.ref, options)).syncPending,
+    undefined,
+  );
+  assert.equal(item.attachmentSyncState, "to_upload");
+  assert.deepEqual(await artifactService.listPendingReclaims(first.ref), []);
+});
+
+test("a corrupt historical revision and absent attachment files cannot hide healthy artifact history", async (t) => {
+  const f = await setup(t);
+  const first = await artifactApi.create(report());
+  const second = await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("Keep current"),
+    source,
+  });
+  const missing = await artifactApi.create({
+    ...report(),
+    title: "Incomplete Report",
+  });
+  await fs.rm(f.directory(f.items.get(missing.itemID)!), { recursive: true });
+  const old = path.join(
+    f.directory(f.items.get(first.itemID)!),
+    "revisions",
+    first.currentRevision + ".json",
+  );
+  await fs.writeFile(old, "not json");
+  assert.deepEqual(
+    (await artifactApi.list()).map(({ itemID }) => itemID),
+    [first.itemID],
+  );
+  assert.deepEqual(
+    (await artifactApi.listRevisions(first.ref)).map(
+      ({ revisionId }) => revisionId,
+    ),
+    [second.currentRevision],
+  );
+  await assert.rejects(
+    artifactApi.getRevision(first.ref, first.currentRevision),
+    { code: "INCOMPLETE_PACKAGE" },
+  );
+});
+
 test("a selected revision changing after backup invalidates exact reclamation before any files are removed", async (t) => {
   const f = await setup(t);
   const first = await artifactApi.create(report());
@@ -1521,13 +1930,17 @@ test("a selected revision changing after backup invalidates exact reclamation be
   const altered = JSON.stringify(JSON.parse(original), null, 2);
   const patch = { revisionIds: [first.currentRevision] };
   const preview = await artifactService.planReclaim(first.ref, patch);
-  const mtime = IOUtils.setModificationTime;
+  const write = IOUtils.writeUTF8;
   t.mock.method(
     IOUtils,
-    "setModificationTime",
-    async (file: string, time: number) => {
-      await mtime(file, time);
-      if (file === path.join(directory, "artifact.json"))
+    "writeUTF8",
+    async (
+      file: string,
+      value: string,
+      options?: Parameters<typeof write>[2],
+    ) => {
+      await write(file, value, options);
+      if (file.includes(".artifact-reclaim-main"))
         await fs.writeFile(old, altered);
     },
   );
@@ -1541,6 +1954,19 @@ test("a selected revision changing after backup invalidates exact reclamation be
     },
   );
   assert.equal(await fs.readFile(old, "utf8"), altered);
+  await assert.rejects(
+    fs.access(
+      path.join(
+        f.root,
+        "scholar-sketch",
+        "artifacts",
+        "reclaimed",
+        "1",
+        first.ref.key,
+        preview.planId,
+      ),
+    ),
+  );
   assert.deepEqual(
     (await artifactService.listRevisions(first.ref)).map(
       ({ revisionId }) => revisionId,

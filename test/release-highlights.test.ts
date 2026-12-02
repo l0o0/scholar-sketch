@@ -26,8 +26,8 @@ test("the published package version has an explicit concise highlights entry", (
   );
 });
 
-test("all bundled highlight headings and descriptions have Chinese and English translations", () => {
-  for (const locale of ["en-US", "zh-CN"]) {
+test("all bundled highlight headings and descriptions have translations in every shipped locale", () => {
+  for (const locale of ["en-US", "zh-CN", "ru-RU"]) {
     const text = readFileSync(
       new URL(`../addon/locale/${locale}/addon.ftl`, import.meta.url),
       "utf8",

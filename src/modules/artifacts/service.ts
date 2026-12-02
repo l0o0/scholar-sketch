@@ -18,6 +18,7 @@ import {
   buildReclaimPlan,
   commitArtifactReclaim,
   listArtifactBackups,
+  listPendingArtifactReclaims,
   parseReclaimIDs,
   restoreArtifactBackup,
   type ConfirmReclaimOptions,
@@ -342,6 +343,7 @@ async function withLocalWrite<T>(
 async function create(
   options: CreateArtifactOptions,
   assertAtCommit?: () => void,
+  preparedAssets?: storage.PreparedAsset[],
 ): Promise<ArtifactSummary> {
   const input = record(
     options,
@@ -360,7 +362,8 @@ async function create(
   const title = text(input.title, "title", 300).trim();
   const kind = parseKind(input.kind);
   const source = parseSource(input.source);
-  const prepared = await storage.prepareAssets(input.assets ?? []);
+  const prepared =
+    preparedAssets ?? (await storage.prepareAssets(input.assets ?? []));
   const assets = prepared
     .map((asset) => asset.descriptor)
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -530,17 +533,23 @@ async function listRevisions(
   const snapshot = await load(ref);
   const history: ArtifactRevisionInfo[] = [];
   for (const revisionId of [...snapshot.manifest.revisions].reverse()) {
-    const {
-      revision: { createdAt, source },
-    } = await storage.readRevision(
-      snapshot.directory,
-      snapshot.manifest,
-      revisionId,
-    );
-    history.push({ revisionId, createdAt, source });
+    try {
+      history.push(
+        await storage.readRevisionInfo(
+          snapshot.directory,
+          snapshot.manifest.kind,
+          revisionId,
+        ),
+      );
+    } catch (error) {
+      if (!(error instanceof ArtifactError)) throw error;
+      Zotero.logError(error);
+    }
   }
   return history;
 }
+
+const stagedRetentionMs = 7 * 24 * 60 * 60 * 1000;
 
 function stagedDirectory(item: Zotero.Item) {
   return storage.localPath("staged", String(item.libraryID), item.key);
@@ -583,27 +592,40 @@ async function putAsset(
   return await withAttachmentWrite(item, async () => {
     const directory = stagedDirectory(item);
     await storage.makeDirectory(directory);
-    const entries = await IOUtils.getChildren(directory);
     const path = stagedPath(item, assetId);
-    if (entries.includes(path)) {
-      const existing = await stagedAsset(item, assetId);
-      if (existing.descriptor.hash !== prepared.descriptor.hash)
-        invalid("staged resource checksum");
-      return storage.publicAsset(prepared.descriptor);
-    }
     let size = 0;
-    for (const entry of entries.filter((entry) =>
-      /^[a-f0-9]{64}\.json$/.test(PathUtils.filename(entry)),
-    ))
-      size += (await IOUtils.stat(entry)).size ?? 0;
+    let count = 0;
+    const cutoff = Date.now() - stagedRetentionMs;
+    for (const entry of await IOUtils.getChildren(directory)) {
+      if (!/^[a-f0-9]{64}\.json$/.test(PathUtils.filename(entry))) continue;
+      const info = await IOUtils.stat(entry);
+      if (
+        entry !== path &&
+        info.lastModified !== undefined &&
+        info.lastModified < cutoff
+      ) {
+        await IOUtils.remove(entry);
+        continue;
+      }
+      if (entry === path) {
+        const existing = await stagedAsset(item, assetId);
+        if (existing.descriptor.hash !== prepared.descriptor.hash)
+          invalid("staged resource checksum");
+        await IOUtils.setModificationTime(path, Date.now());
+        return storage.publicAsset(prepared.descriptor);
+      }
+      count++;
+      size += info.size ?? 0;
+    }
     const json = storage.serialized(
       { ...input, id: assetId },
       storage.MAX_STAGED_JSON_BYTES,
     );
+    const maxStagedPackageBytes =
+      Math.ceil(MAX_PACKAGE_BYTES / 3) * 4 + MAX_ASSETS * 4096;
     if (
-      entries.length >= MAX_ASSETS ||
-      size + new TextEncoder().encode(json).byteLength >
-        Math.ceil(MAX_PACKAGE_BYTES / 3) * 4
+      count >= MAX_ASSETS ||
+      size + new TextEncoder().encode(json).byteLength > maxStagedPackageBytes
     )
       throw new ArtifactError(
         "LIMIT_EXCEEDED",
@@ -655,9 +677,28 @@ async function exportAsset(
   assetId: string,
   destinationPath: string,
   revisionId?: string,
+  replace = false,
 ) {
   const { bytes } = await loadAsset(ref, assetId, revisionId);
-  await storage.writeExclusive(destinationPath, bytes);
+  if (replace)
+    await IOUtils.write(destinationPath, bytes, {
+      tmpPath: PathUtils.join(
+        PathUtils.parent(destinationPath)!,
+        `.artifact-export-${storage.randomID()}.tmp`,
+      ),
+      flush: true,
+    });
+  else await storage.writeExclusive(destinationPath, bytes);
+}
+
+async function markPublishedPackage(item: Zotero.Item) {
+  try {
+    await markAttachmentForUpload(item, { packageChanged: true });
+  } catch (error) {
+    // The committed package is usable. The attachment write gate retries
+    // upload registration independently of the expected revision.
+    Zotero.logError(error instanceof Error ? error : new Error(String(error)));
+  }
 }
 
 async function addRevision(
@@ -762,75 +803,101 @@ async function addRevision(
       return summary(snapshot, previous, feedback);
     }
 
-    const manifest: ArtifactManifest = {
-      ...snapshot.manifest,
-      currentRevision: revision.revisionId,
-      revisions: [...snapshot.manifest.revisions, revision.revisionId],
-    };
-    const created: string[] = [];
-    const stage = assertAtCommit
-      ? await IOUtils.createUniqueDirectory(
-          snapshot.directory,
-          ".artifact-revision",
-        )
-      : undefined;
-    const marker = stage ? Zotero.File.pathToFile(stage) : undefined;
-    const ownsPackage = () => !marker || marker.exists();
-    const checkPublication = () => {
-      if (!ownsPackage())
-        throw new ArtifactError(
-          "WRITE_CONFLICT",
-          "The artifact package was replaced",
-          true,
-        );
-      assertAtCommit?.();
-    };
-    try {
-      checkPublication();
-      await storage.writeRevisionPackage(
-        snapshot.directory,
-        revision,
-        [...prepared.values()],
-        created,
-      );
-      // Mark inside the sync gate before switching the manifest's immutable pointer.
-      checkPublication();
-      await markAttachmentForUpload(item, { packageChanged: true });
-      await storage.writeManifest(
-        snapshot.path,
-        item,
-        manifest,
-        snapshot.source,
-        assertAtCommit ? checkPublication : undefined,
-      );
-    } catch (error) {
-      if (!ownsPackage())
-        throw new ArtifactError(
-          "WRITE_CONFLICT",
-          "The artifact package was replaced",
-          true,
-        );
-      // A protected write can succeed and still report an I/O error. Retain files
-      // if the visible manifest already references the revision or is unreadable.
-      try {
-        const saved = await storage.readManifest(snapshot.path);
-        if (
-          ownsPackage() &&
-          !saved.manifest.revisions.includes(revision.revisionId)
-        )
-          await storage.removeOwnedPaths(created);
-      } catch (readError) {
-        Zotero.logError(
-          readError instanceof Error ? readError : new Error(String(readError)),
-        );
-      }
-      throw error;
-    } finally {
-      if (stage && ownsPackage()) await storage.removeOwnedPaths([stage], true);
-    }
+    const value = await publishRevision(
+      snapshot,
+      revision,
+      [...prepared.values()],
+      feedback,
+      assertAtCommit,
+    );
     await storage.removeOwnedPaths(promoted);
-    return publish(summary({ ...snapshot, manifest }, revision, feedback));
+    return value;
   });
+}
+
+async function publishRevision(
+  snapshot: Snapshot,
+  revision: StoredRevision,
+  prepared: storage.PreparedAsset[],
+  feedback: ArtifactFeedback[],
+  assertAtCommit?: () => void,
+) {
+  const { item } = snapshot;
+  const manifest: ArtifactManifest = {
+    ...snapshot.manifest,
+    currentRevision: revision.revisionId,
+    revisions: [...snapshot.manifest.revisions, revision.revisionId],
+  };
+  const created: string[] = [];
+  const stage = await IOUtils.createUniqueDirectory(
+    snapshot.directory,
+    ".artifact-revision",
+  );
+  const marker = Zotero.File.pathToFile(stage);
+  const ownsPackage = () => marker.exists();
+  const assertOwner = () => {
+    if (!ownsPackage())
+      throw new ArtifactError(
+        "WRITE_CONFLICT",
+        "The artifact package was replaced",
+        true,
+      );
+  };
+  const checkPublication = () => {
+    assertOwner();
+    storage.requireEditable(item.libraryID);
+    assertAtCommit?.();
+  };
+  try {
+    checkPublication();
+    await storage.writeRevisionPackage(
+      snapshot.directory,
+      revision,
+      prepared,
+      created,
+      undefined,
+      assertOwner,
+    );
+    checkPublication();
+    await storage.writeManifest(
+      snapshot.path,
+      item,
+      manifest,
+      snapshot.source,
+      checkPublication,
+    );
+  } catch (error) {
+    if (!ownsPackage())
+      throw new ArtifactError(
+        "WRITE_CONFLICT",
+        "The artifact package was replaced",
+        true,
+      );
+    // A protected write can succeed and still report an I/O error. Retain files
+    // if the visible manifest already references the revision or is unreadable.
+    try {
+      const saved = await storage.readManifest(snapshot.path);
+      if (ownsPackage() && saved.source === storage.serialized(manifest)) {
+        await markPublishedPackage(item);
+        return publish(summary({ ...snapshot, manifest }, revision, feedback));
+      }
+      if (ownsPackage() && saved.source === snapshot.source) {
+        for (const [index, path] of created.reverse().entries())
+          await IOUtils.move(path, PathUtils.join(stage, `rollback-${index}`), {
+            noOverwrite: true,
+          });
+      }
+    } catch (readError) {
+      Zotero.logError(
+        readError instanceof Error ? readError : new Error(String(readError)),
+      );
+    }
+    throw error;
+  } finally {
+    if (ownsPackage()) await storage.removeOwnedPaths([stage], true);
+  }
+  await markPublishedPackage(item);
+  return publish(summary({ ...snapshot, manifest }, revision, feedback));
 }
 
 async function restoreRevision(
@@ -873,47 +940,42 @@ async function restoreRevision(
       );
   };
   return withArtifactPinGuard(storage.itemRef(item), async () => {
-    const snapshot = await loadItem(item);
-    expected(snapshot, expectedRevision);
-    if (revisionId === expectedRevision) invalid("historical revision");
+    return withAttachmentWrite(item, async () => {
+      const snapshot = await loadItem(item);
+      expected(snapshot, expectedRevision);
+      if (revisionId === expectedRevision) invalid("historical revision");
+      if (snapshot.manifest.revisions.length >= MAX_REVISIONS)
+        throw new ArtifactError(
+          "LIMIT_EXCEEDED",
+          "Artifact revision history is full",
+        );
 
-    const { revision, issues } = await storage.readRevision(
-      snapshot.directory,
-      snapshot.manifest,
-      revisionId,
-    );
-    if (issues.length)
-      throw new ArtifactError(
-        "INCOMPLETE_PACKAGE",
-        "Historical revision has damaged blocks",
-        true,
+      const { revision, issues } = await storage.readRevision(
+        snapshot.directory,
+        snapshot.manifest,
+        revisionId,
       );
-
-    const assets: AssetInput[] = [];
-    for (const descriptor of revision.assets) {
-      const { bytes } = await storage.readAsset(snapshot.directory, descriptor);
-      assets.push({
-        id: descriptor.id,
-        mimeType: descriptor.mimeType,
-        filename: descriptor.filename,
-        base64: storage.encodeBase64(bytes),
-      });
-    }
-    return addRevision(
-      snapshot.ref,
-      {
-        expectedRevision,
-        content: revision.content,
-        assets,
-        assetIds: [],
-        source: {
+      if (issues.length)
+        throw new ArtifactError(
+          "INCOMPLETE_PACKAGE",
+          "Historical revision has damaged blocks",
+          true,
+        );
+      const { feedback } = await readFeedback(snapshot);
+      const restored = await makeRevision(
+        snapshot.manifest.kind,
+        revision.content,
+        {
           agent: "human",
           sessionId: `restore-${storage.randomID()}`,
           at: now(),
         },
-      },
-      checkTarget,
-    );
+        revision.assets,
+        now(),
+      );
+      // Existing content-addressed files are verified by writeRevisionPackage.
+      return publishRevision(snapshot, restored, [], feedback, checkTarget);
+    });
   });
 }
 
@@ -990,12 +1052,12 @@ async function mutateFeedback(
         item,
         feedback,
         source,
-        () => markAttachmentForUpload(item, { packageChanged: true }),
         () => {
           storage.requireEditable(item.libraryID);
           assertAtCommit?.();
         },
       );
+      await markPublishedPackage(item);
       publish(summary(snapshot, revision, feedback));
     }
     if (afterCommit) await afterCommit(snapshot, updated);
@@ -1242,7 +1304,7 @@ async function saveDraft(ref: ArtifactIdentifier, options: SaveDraftOptions) {
       const { entry } = findFeedback(feedback, parentFeedbackId);
       if (
         entry.state === "draft" ||
-        entry.state === "resolved" ||
+        entry.parentFeedbackId ||
         entry.baseRevision !== baseRevision ||
         storage.serialized(entry.anchor) !== storage.serialized(anchor)
       )
@@ -1309,6 +1371,23 @@ async function submitFeedback(ref: ArtifactIdentifier, feedbackId: string) {
             "REVISION_NOT_FOUND",
             "Draft revision is no longer available",
           );
+        if (entry.parentFeedbackId) {
+          const { entry: parent } = findFeedback(
+            feedback,
+            entry.parentFeedbackId,
+          );
+          if (
+            parent.state === "resolved" ||
+            parent.parentFeedbackId ||
+            parent.baseRevision !== entry.baseRevision ||
+            storage.serialized(parent.anchor) !==
+              storage.serialized(entry.anchor)
+          )
+            throw new ArtifactError(
+              "INVALID_STATE",
+              "Cannot append feedback to this thread",
+            );
+        }
         text(entry.message, "feedback message", 10_000);
         const updated: ArtifactFeedback = {
           ...entry,
@@ -1497,6 +1576,12 @@ export const artifactService = {
   list: (options?: ListArtifactsOptions) =>
     artifactOperation(() => list(options)),
   get: (ref: ArtifactIdentifier) => artifactOperation(() => get(ref)),
+  hasRevision: (ref: ArtifactIdentifier, revisionId: string) =>
+    artifactOperation(async () =>
+      (await load(ref)).manifest.revisions.includes(
+        hashId(revisionId, "revision ID"),
+      ),
+    ),
   getRevision: (ref: ArtifactIdentifier, revisionId?: string) =>
     artifactOperation(() => getRevision(ref, revisionId)),
   listRevisions: (ref: ArtifactIdentifier) =>
@@ -1505,6 +1590,8 @@ export const artifactService = {
     artifactOperation(() => planReclaim(ref, options)),
   commitReclaim: (ref: ArtifactIdentifier, options: ConfirmReclaimOptions) =>
     artifactOperation(() => commitReclaim(ref, options)),
+  listPendingReclaims: (ref: ArtifactIdentifier) =>
+    artifactOperation(async () => listPendingArtifactReclaims(await load(ref))),
   listReclaimed: (ref: ArtifactIdentifier) =>
     artifactOperation(async () => listArtifactBackups(await load(ref))),
   restoreReclaimed: (ref: ArtifactIdentifier, revisionId: string) =>
@@ -1520,6 +1607,35 @@ export const artifactService = {
   ) => artifactOperation(() => restoreRevision(ref, options)),
   putAsset: (ref: ArtifactIdentifier, options: Omit<AssetInput, "id">) =>
     artifactOperation(() => putAsset(ref, options)),
+  readPackageRevision: (ref: ArtifactIdentifier, revisionId?: string) =>
+    artifactOperation(async () => {
+      const snapshot = await load(ref);
+      const { revision, issues } = await storage.readRevision(
+        snapshot.directory,
+        snapshot.manifest,
+        revisionId === undefined
+          ? undefined
+          : hashId(revisionId, "revision ID"),
+      );
+      if (issues.length)
+        throw new ArtifactError(
+          "INCOMPLETE_PACKAGE",
+          "Cannot export a damaged revision",
+        );
+      return {
+        title: String(
+          snapshot.item.getField("title") || snapshot.manifest.title,
+        ),
+        key: snapshot.ref.key,
+        revision,
+        readAsset: (descriptor: StoredAsset) =>
+          storage.readAsset(snapshot.directory, descriptor),
+      };
+    }),
+  createFromPackage: (
+    options: Omit<CreateArtifactOptions, "assets">,
+    assets: storage.PreparedAsset[],
+  ) => artifactOperation(() => create(options, undefined, assets)),
   getAsset: (ref: ArtifactIdentifier, assetId: string, revisionId?: string) =>
     artifactOperation(() => getAsset(ref, assetId, revisionId)),
   exportAsset: (
@@ -1527,7 +1643,11 @@ export const artifactService = {
     assetId: string,
     target: string,
     revisionId?: string,
-  ) => artifactOperation(() => exportAsset(ref, assetId, target, revisionId)),
+    replace?: boolean,
+  ) =>
+    artifactOperation(() =>
+      exportAsset(ref, assetId, target, revisionId, replace),
+    ),
   listFeedback: (ref: ArtifactIdentifier) =>
     artifactOperation(() => listFeedback(ref)),
   listSubmittedFeedback: (ref: ArtifactIdentifier) =>

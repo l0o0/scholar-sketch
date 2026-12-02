@@ -133,14 +133,19 @@ export async function setupSlides(t: TestContext) {
           type: info.isDirectory() ? "directory" : "regular",
         };
       },
-      makeDirectory: (target: string) => fs.mkdir(target, { recursive: true }),
+      makeDirectory: (target: string, options?: { permissions?: number }) =>
+        fs.mkdir(target, { recursive: true, mode: options?.permissions }),
       getChildren: async (target: string) =>
         (await fs.readdir(target)).map((name) => path.join(target, name)),
       createUniqueDirectory: (target: string, prefix: string) =>
         fs.mkdtemp(path.join(target, prefix)),
-      createUniqueFile: async (target: string, prefix: string) => {
+      createUniqueFile: async (
+        target: string,
+        prefix: string,
+        mode?: number,
+      ) => {
         const file = path.join(target, `${prefix}-${nextTemporary++}`);
-        await fs.writeFile(file, "", { flag: "wx" });
+        await fs.writeFile(file, "", { flag: "wx", mode });
         return file;
       },
       read: (target: string) => fs.readFile(target),
@@ -157,7 +162,7 @@ export async function setupSlides(t: TestContext) {
         await fs.rename(source, target);
       },
       remove: (target: string, options?: { recursive?: boolean }) =>
-        fs.rm(target, { force: true, recursive: options?.recursive }),
+        fs.rm(target, { force: true, recursive: options?.recursive ?? false }),
       setModificationTime: (target: string, value: number) =>
         fs.utimes(target, new Date(), new Date(value)),
     },
@@ -169,6 +174,7 @@ export async function setupSlides(t: TestContext) {
       Prefs: {
         get: (key: string) => prefs.get(key),
         set: (key: string, value: unknown) => prefs.set(key, value),
+        clear: (key: string) => prefs.delete(key),
       },
       Users: {
         getCurrentUserID: () => userID,

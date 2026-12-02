@@ -1,6 +1,6 @@
-import { renderDocumentPdf } from "../print-document";
+import { MAX_PRINT_PDF_BYTES, renderDocumentPdf } from "../print-document";
 import { getString } from "../../utils/locale";
-import { writeExclusive } from "../artifacts/repository";
+import { readBounded, writeExclusive } from "../artifacts/repository";
 import { element } from "../artifacts/ui-content";
 import { publishPaper } from "../markdown/paper/export";
 import { renderSlide, slideCitations } from "./render";
@@ -27,6 +27,7 @@ html, body { margin: 0; padding: 0; }
 async function createPdf(
   win: Window,
   snapshot: SlidesSnapshot,
+  libraryID: number,
   path: string,
   assertCurrent: () => void,
 ) {
@@ -35,7 +36,7 @@ async function createPdf(
     snapshot.deck.title,
     path,
     "slides",
-    async (doc) => {
+    async (doc, signal) => {
       const style = element(doc, "style", slideLayout + printStyle);
       doc.head.append(style);
       // Sequentially resolve layouts and assets so a large deck cannot open a
@@ -45,17 +46,20 @@ async function createPdf(
           doc,
           snapshot,
           slide,
-          await slideCitations(slide),
+          await slideCitations(slide, libraryID),
         );
+        signal.throwIfAborted();
         assertCurrent();
         doc.body.append(page);
       }
       await doc.fonts.ready;
+      signal.throwIfAborted();
       await Promise.all(
         [...doc.images].map(async (image) => {
           try {
             await image.decode();
           } catch (error) {
+            if (signal.aborted) return;
             ztoolkit.log("Slide image could not be decoded for print", error);
             const placeholder = element(
               doc,
@@ -67,6 +71,7 @@ async function createPdf(
           }
         }),
       );
+      signal.throwIfAborted();
       for (const page of doc.querySelectorAll<HTMLElement>(
         ".zmd-slides-page",
       )) {
@@ -104,19 +109,28 @@ export async function exportSlidesPdf(
       throw new Error(getString("slides-view-export-cancelled"));
   }
   const item = await Zotero.Items.getAsync(snapshot.itemID);
-  if (!item) throw new Error(getString("slides-view-print-unavailable"));
-  const parent = item.parentItem || undefined;
-  const attachment = attachToPresentation && parent;
-  const library = parent ? Zotero.Libraries.get(parent.libraryID) : undefined;
-  if (
-    attachToPresentation &&
-    (!attachment ||
-      !parent.isEditable() ||
+  if (!item || item.deleted)
+    throw new Error(getString("slides-view-print-unavailable"));
+  const attachment = attachToPresentation
+    ? item.parentItem || undefined
+    : undefined;
+  const assertAttachable = (source: Zotero.Item | false) => {
+    const current = source && source.parentItem;
+    const library = current && Zotero.Libraries.get(current.libraryID);
+    if (
+      !source ||
+      source.deleted ||
+      !current ||
+      current.id !== attachment?.id ||
+      current.deleted ||
+      !current.isEditable() ||
       !library ||
       !library.filesEditable ||
-      Zotero.ItemTypes.getName(parent.itemTypeID) !== "presentation")
-  )
-    throw new Error(getString("slides-view-print-unavailable"));
+      Zotero.ItemTypes.getName(current.itemTypeID) !== "presentation"
+    )
+      throw new Error(getString("slides-view-print-unavailable"));
+  };
+  if (attachToPresentation) assertAttachable(item);
   const filename = `${basename(snapshot.deck.title)}.pdf`;
   let target: string | undefined;
   if (!attachToPresentation) {
@@ -134,7 +148,9 @@ export async function exportSlidesPdf(
   }
   assertCurrent();
   const readTarget = async () =>
-    target && (await IOUtils.exists(target)) ? IOUtils.read(target) : null;
+    target && (await IOUtils.exists(target))
+      ? readBounded(target, MAX_PRINT_PDF_BYTES)
+      : null;
   const baseline = await readTarget();
   const directory = await IOUtils.createUniqueDirectory(
     Zotero.getTempDirectory().path,
@@ -142,7 +158,13 @@ export async function exportSlidesPdf(
   );
   try {
     const printPath = PathUtils.join(directory, filename);
-    const pdf = await createPdf(win, snapshot, printPath, assertCurrent);
+    const pdf = await createPdf(
+      win,
+      snapshot,
+      item.libraryID,
+      printPath,
+      assertCurrent,
+    );
     assertCurrent();
     if (target) {
       const destination = target;
@@ -168,8 +190,7 @@ export async function exportSlidesPdf(
         }
       }
     } else if (attachment) {
-      if (item.parentItemID !== attachment.id || !attachment.isEditable())
-        throw new Error(getString("slides-view-print-unavailable"));
+      assertAttachable(Zotero.Items.get(snapshot.itemID));
       await Zotero.Attachments.importFromFile({
         file: printPath,
         parentItemID: attachment.id,

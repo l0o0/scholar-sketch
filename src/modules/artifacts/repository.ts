@@ -20,6 +20,8 @@ import {
   parseManifest,
   parseRef,
   parseRevision,
+  parseSource,
+  date,
   positiveID,
   record,
   unique,
@@ -250,17 +252,16 @@ function checkLink(path: string): void {
 }
 
 export async function checkDirectory(path: string): Promise<void> {
+  if (!(await IOUtils.exists(path)))
+    incomplete("Artifact directory is unavailable");
   checkLink(path);
-  if (
-    !(await IOUtils.exists(path)) ||
-    (await IOUtils.stat(path)).type !== "directory"
-  )
+  if ((await IOUtils.stat(path)).type !== "directory")
     incomplete("Artifact directory is unavailable");
 }
 
 async function regularFile(path: string, max: number): Promise<void> {
-  checkLink(path);
   if (!(await IOUtils.exists(path))) incomplete("Artifact file is unavailable");
+  checkLink(path);
   const info = await IOUtils.stat(path);
   if (info.type !== "regular")
     incomplete("Artifact resource is not a regular file");
@@ -369,6 +370,27 @@ export function revisionPath(directory: string, revisionId: string) {
   return PathUtils.join(directory, "revisions", `${revisionId}.json`);
 }
 
+export async function readRevisionInfo(
+  directory: string,
+  kind: ArtifactManifest["kind"],
+  revisionId: string,
+) {
+  await checkDirectory(PathUtils.join(directory, "revisions"));
+  const { value } = await readJSON(revisionPath(directory, revisionId));
+  const entry = record(
+    value,
+    ["revisionId", "createdAt", "kind", "source", "assets", "content"],
+    "revision metadata",
+  );
+  if (entry.revisionId !== revisionId || entry.kind !== kind)
+    incomplete("Artifact revision does not match its manifest");
+  return {
+    revisionId,
+    createdAt: date(entry.createdAt, "revision date"),
+    source: parseSource(entry.source),
+  };
+}
+
 export async function readRevision(
   directory: string,
   manifest: ArtifactManifest,
@@ -452,6 +474,7 @@ export async function writeRevisionPackage(
   prepared: readonly PreparedAsset[],
   createdPaths: string[] = [],
   revisionBytes?: Uint8Array<ArrayBuffer>,
+  assertAtMove?: () => void,
 ) {
   const byID = new Map(prepared.map((asset) => [asset.descriptor.id, asset]));
   let storedSize = await storedAssetSize(directory);
@@ -471,7 +494,7 @@ export async function writeRevisionPackage(
           "LIMIT_EXCEEDED",
           "Artifact attachments exceed the stored resource limit",
         );
-      await writeExclusive(path, bytes);
+      await writeExclusive(path, bytes, undefined, assertAtMove);
       createdPaths.push(path);
     }
   }
@@ -485,6 +508,8 @@ export async function writeRevisionPackage(
     await writeExclusive(
       path,
       revisionBytes ?? new TextEncoder().encode(serialized(revision)),
+      undefined,
+      assertAtMove,
     );
     createdPaths.push(path);
   }
@@ -587,7 +612,6 @@ export async function writeFeedback(
   item: Zotero.Item,
   feedback: ArtifactFeedback[],
   expected?: string,
-  beforeWrite?: () => Promise<void>,
   assertAtCommit?: () => void,
 ) {
   const path = feedbackPath(directory);
@@ -596,10 +620,7 @@ export async function writeFeedback(
     feedback,
   });
   const identity = { libraryID: item.libraryID, key: `${item.key}-review` };
-  // Preserve the latest review even if a later Zotero package conflict replaces it.
-  await preserveFileDraft(identity, content);
   await makeDirectory(PathUtils.join(directory, "review"));
-  await beforeWrite?.();
   if (expected === undefined) {
     await writeExclusive(
       path,
@@ -618,6 +639,11 @@ export async function writeFeedback(
         return writeText(path, value);
       },
     );
+  }
+  try {
+    await preserveFileDraft(identity, content);
+  } catch (error) {
+    ztoolkit.log("Could not archive committed artifact feedback", error);
   }
 }
 

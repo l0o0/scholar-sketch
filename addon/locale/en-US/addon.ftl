@@ -66,7 +66,7 @@ whiteboard-artifact-question-too-long = Keep the question under 2,000 characters
 whiteboard-artifact-placement-failed = Could not place cards. Check the selected attachments and available space, then retry.
 whiteboard-artifact-import-placed-failed = The artifact was saved. Use Add artifact to retry placement.
 whiteboard-artifact-open-failed = Could not open this artifact. Check whether the attachment is available.
-whiteboard-artifact-paste-failed = Could not copy the cards. Check whether their fixed revisions and files are still available.
+whiteboard-artifact-paste-failed = Could not copy the cards. Check the destination library and whether the related revisions and files are available.
 whiteboard-artifact-pin-failed = Could not pin this revision. Check whether the artifact and revision are still available.
 whiteboard-artifact-save-pending = The card is in the canvas. Use Save to retry writing it to disk.
 whiteboard-artifact-scope = A shared canvas can only use artifacts from its own group library.
@@ -1539,7 +1539,7 @@ mcp-prefs-revoke = Revoke
 mcp-prefs-confirm-revoke = Revoke access for “{ $name }”?
 mcp-prefs-revoke-failed = Could not revoke access. Try again.
 mcp-prefs-revoked = Access revoked.
-mcp-prefs-config-cleanup-failed = Access was revoked, but the local configuration file could not be removed.
+mcp-prefs-config-cleanup-failed = Access was revoked. Some local client files could not be removed.
 mcp-prefs-granted = Connection authorized.
 mcp-prefs-grant-failed = Could not authorize the connection. Check the local client setup and try again.
 mcp-prefs-rollback-failed = The connection was authorized, but its local configuration could not be saved. Revoke the connection and try again.
@@ -1579,3 +1579,17 @@ revision-history-confirm = Create a new revision from the selected version? All 
 revision-history-stale = The latest revision changed. Check it before restoring again.
 revision-history-failed = The old revision could not be restored.
 revision-history-load-failed = The revision history could not be loaded.
+
+artifact-feedback-cancel-edit = Cancel editing
+artifact-reclaim-sync-pending = Retry synchronization
+
+whiteboard-artifact-question-failed = Could not add the question. Check your selection and available space, then retry.
+
+feature-updates-markdown-review-title = Markdown review
+feature-updates-markdown-review-body = Comment on a selected passage and keep a private draft until you submit it.
+feature-updates-manuscript-collaboration-title = Manuscript collaboration
+feature-updates-manuscript-collaboration-body = Review alternative edits in Human-authored mode or let Auto-draft apply changes to unchanged passages.
+feature-updates-slide-decks-title = Slide decks
+feature-updates-slide-decks-body = Create slides from a whiteboard outline, review individual slides, present them, and export a PDF.
+feature-updates-local-mcp-title = Local MCP connections
+feature-updates-local-mcp-body = Grant a local client access to selected research files, feedback, or editing tools.

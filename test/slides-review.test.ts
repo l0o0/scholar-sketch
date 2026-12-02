@@ -195,7 +195,7 @@ test("slide review is private until submitted, follows specific feedback, and ke
   assert.equal(onDisk.includes("Addressed in the current revision"), true);
 });
 
-test("first account binding and a failed publication preserve the same private slide draft", async (t) => {
+test("first account binding publishes one slide review even when upload registration fails", async (t) => {
   const fixture = await setupSlides(t);
   const slide = await slidesApi.create({
     deck: sampleDeck,
@@ -217,16 +217,13 @@ test("first account binding and a failed publication preserve the same private s
   const uploadFailure = t.mock.method(item, "saveTx", async () => {
     throw new Error("Simulated upload registration failure");
   });
-  await assert.rejects(slidesReview.submit(slide.ref, draft.id, original.id), {
-    code: "OPERATION_FAILED",
-  });
-  assert.equal((await slidesApi.getReviewBundle(slide.ref)).threads.length, 0);
+  await slidesReview.submit(slide.ref, draft.id, original.id);
+  assert.equal(uploadFailure.mock.callCount(), 1);
   assert.equal(
     (await slidesReview.list(slide.ref)).threads[0].messages[0].state,
-    "draft",
+    "submitted",
   );
   uploadFailure.mock.restore();
-  await slidesReview.submit(slide.ref, draft.id, original.id);
   await slidesReview.submit(slide.ref, draft.id, original.id);
   const first = (await slidesApi.getReviewBundle(slide.ref)).threads[0]
     .messages;

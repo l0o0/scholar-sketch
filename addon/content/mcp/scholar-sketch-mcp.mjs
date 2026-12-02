@@ -326,13 +326,13 @@ async function main() {
         return;
       }
       if (method === "tools/call") {
-        if (typeof p.name !== "string" || !isObject(p.arguments))
-          throw invalid();
+        const args = p.arguments === undefined ? {} : p.arguments;
+        if (typeof p.name !== "string" || !isObject(args)) throw invalid();
         try {
           const value = await host({
             operation: "tool",
             name: p.name,
-            arguments: p.arguments,
+            arguments: args,
           });
           complete(
             id,
@@ -413,8 +413,9 @@ async function main() {
     if (process.stdout.writableNeedDrain)
       await new Promise((resolve) => process.stdout.once("drain", resolve));
   }
-  for (const key of subscriptions.keys()) endSubscription(key, true);
+  // Let admitted one-shot requests and initial subscription validation answer once.
   await Promise.allSettled(tasks);
+  for (const key of subscriptions.keys()) endSubscription(key, true);
   closed = true;
   shutdown.abort();
 }

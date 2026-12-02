@@ -16,7 +16,6 @@ const markdown = new MarkdownIt({ html: false });
 markdown.disable("image");
 markdown.validateLink = (url) => /^(https?:|mailto:)/i.test(url);
 markdown.renderer.rules.link_open = (tokens, index, options, _env, self) => {
-  tokens[index].attrSet("target", "_blank");
   tokens[index].attrSet("rel", "noopener noreferrer");
   return self.renderToken(tokens, index, options);
 };
@@ -436,7 +435,8 @@ function reportChart(
       if (bar) {
         mark.style.width = percent((0.72 * view.zoom) / marks.length);
         mark.style.height = percent(Math.abs(yEnd - zero));
-        if (yEnd === zero && y !== geometry.baseline) mark.hidden = true;
+        if (yEnd === zero && (y !== geometry.baseline || baseline.hidden))
+          mark.hidden = true;
       }
       if (!mark.hidden) firstVisible ??= mark;
       mark.tabIndex = -1;
@@ -525,7 +525,7 @@ function image(
   container.append(figure);
   tools.hidden = true;
   const broken = () => {
-    if (isMounted())
+    if (isMounted() && figure.isConnected)
       figure.replaceChildren(element(doc, "p", label("image-failed")));
   };
   img.addEventListener("error", broken, { once: true });
@@ -673,7 +673,7 @@ function csvRows(text: string): string[][] {
     if (row.length <= maxPreviewColumns) row.push(value);
     value = "";
   };
-  for (let i = 0; i < text.length && rows.length <= maxPreviewRows; i++) {
+  for (let i = 0; i < text.length && rows.length <= maxPreviewRows + 1; i++) {
     const char = text[i];
     if (char === '"' && quoted && text[i + 1] === '"') {
       value += '"';
@@ -723,11 +723,16 @@ function dataPreview(container: HTMLElement, asset: Asset) {
       ];
       if (list.length > maxPreviewRows) rows.push([]);
     } else {
+      const values = list
+        .slice(0, maxPreviewRows + 1)
+        .map((entry) => (Array.isArray(entry) ? entry : [entry]));
+      const columns = Math.max(1, ...values.map((row) => row.length));
       rows = [
-        [label("row-number")],
-        ...list
-          .slice(0, maxPreviewRows + 1)
-          .map((entry) => (Array.isArray(entry) ? entry : [entry])),
+        Array.from(
+          { length: Math.min(columns, maxPreviewColumns + 1) },
+          (_, index) => String(index + 1),
+        ),
+        ...values,
       ];
     }
   }
@@ -879,19 +884,21 @@ export function mountArtifactContent(
       section.append(body);
       if (block.type === "markdown") {
         mountRenderedMarkdown(body, markdown.render(block.markdown));
-        body.addEventListener("click", (event) => {
-          if (event.defaultPrevented || event.button !== 0) return;
+        const openLink = (event: MouseEvent) => {
+          if (event.defaultPrevented) return;
           const anchor = (event.target as Element | null)?.closest?.("a[href]");
           const href = anchor?.getAttribute("href");
+          if (!href) return;
+          event.preventDefault();
           if (
-            href &&
+            event.button < 2 &&
             /^(https?:|mailto:)/i.test(href) &&
             typeof Zotero !== "undefined"
-          ) {
-            event.preventDefault();
+          )
             Zotero.launchURL(href);
-          }
-        });
+        };
+        body.addEventListener("click", openLink);
+        body.addEventListener("auxclick", openLink);
       } else if (block.type === "table") {
         const table = state.tables.get(block.id) ?? { query: "" };
         state.tables.set(block.id, table);

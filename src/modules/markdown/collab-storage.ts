@@ -191,7 +191,6 @@ export async function writeCollabDocument(
   const identity = documentIdentity(item);
   await beforeWrite();
   await preserveFileDraft(identity, content);
-  await markAttachmentForUpload(item, { packageChanged: true });
   if (expected === undefined) {
     await writeExclusive(
       path,
@@ -211,6 +210,14 @@ export async function writeCollabDocument(
       },
       undefined,
       beforeWrite,
+    );
+  }
+  try {
+    await markAttachmentForUpload(item, { packageChanged: true });
+  } catch (error) {
+    ztoolkit.log(
+      "Collaboration data saved but upload registration failed",
+      error,
     );
   }
 }

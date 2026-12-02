@@ -375,10 +375,16 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
       during: ["reader", "zotero-pane"],
     },
     { before: "report", expected: "user-report", userOpenedReport: true },
+    {
+      before: "report",
+      expected: "zotero-pane",
+      userOpenedReport: true,
+      background: true,
+    },
   ]) {
     await t.test(
       scenario.userOpenedReport
-        ? "a report opened by the user is kept in front"
+        ? `a report opened by the user is preserved ${scenario.background ? "in the background" : "in front"}`
         : `${scenario.before} with intermediate selections ${scenario.during?.join(",") ?? "none"}`,
       async () => {
         const oldPane = {
@@ -414,6 +420,7 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
             get selectedID() {
               return selectedID;
             },
+            getState: () => [...tabs.values()],
             _getTab: (id: string) => ({ tab: tabs.get(id) }),
             select(id: string) {
               assert.ok(tabs.has(id));
@@ -433,13 +440,15 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
                 id: "user-report",
                 data: { itemID: 10 },
               });
-              win.Zotero_Tabs.select("user-report");
+              if (!scenario.background) win.Zotero_Tabs.select("user-report");
               assert.equal(shouldOpen(), false);
               return;
             }
             assert.equal(
               selectedID,
-              scenario.userOpenedReport ? "user-report" : initiallySelected,
+              scenario.userOpenedReport && !scenario.background
+                ? "user-report"
+                : initiallySelected,
             );
             assert.equal(shouldOpen(), true);
             const originalTab = entry.kind === "artifact" ? report : canvas;
@@ -540,15 +549,26 @@ test("workspace retains artifact revisions through native close-all after a gran
     });
     rememberDocument(artifact.itemID, { open: true });
 
+    let tabs = [
+      { type: "artifact", selected: true, data: { itemID: artifact.itemID } },
+    ];
+    const pane = { getState: () => ({ tabs }) };
+    const unregisterSerializer = registerWorkspaceTabSerialization({
+      ZoteroPane: pane,
+    } as unknown as _ZoteroTypes.MainWindow);
+    t.after(unregisterSerializer);
+    assert.deepEqual(pane.getState().tabs, []);
     // Zotero closes all tabs before dispatching the plugin's async unload hook.
-    const [stateBeforeQuit] = prefs.values();
+    const beforeQuit = [...prefs.entries()];
+    assert.equal(beforeQuit.length, 2);
     const quit = observers.get("quit-application-granted");
     assert.ok(quit);
     quit.observe();
     forgetOpenDocument(artifact.itemID);
     forgetOpenDocument(canvas.itemID);
-    const [disk] = prefs.values();
-    assert.equal(disk, stateBeforeQuit);
+    tabs = [{ type: "library", selected: true, data: { itemID: 0 } }];
+    assert.deepEqual(pane.getState().tabs, tabs);
+    assert.deepEqual([...prefs.entries()], beforeQuit);
     assert.deepEqual(documentWorkspace(artifact.itemID), {
       ...artifact,
       artifactRevision: revision,

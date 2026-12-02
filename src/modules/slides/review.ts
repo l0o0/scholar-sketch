@@ -2,10 +2,7 @@ import {
   feedbackResolutionGuard,
   humanReviewReceipts,
 } from "../mcp/feedback-receipts";
-import {
-  markAttachmentForUpload,
-  withAttachmentWrite,
-} from "../attachment-sync";
+import { withAttachmentWrite } from "../attachment-sync";
 import { itemRef, randomID } from "../artifacts/repository";
 import {
   ArtifactError,
@@ -302,10 +299,6 @@ async function writeShared(
     item,
     threads,
     expected,
-    async () => {
-      await validate();
-      await markAttachmentForUpload(item, { packageChanged: true });
-    },
     validate,
     author,
     assertAtCommit,

@@ -66,7 +66,7 @@ whiteboard-artifact-question-too-long = 请将问题控制在 2,000 字以内。
 whiteboard-artifact-placement-failed = 无法放置卡片。请检查所选附件和可用空间后重试。
 whiteboard-artifact-import-placed-failed = 产物已保存。可通过「添加产物」重试放置。
 whiteboard-artifact-open-failed = 无法打开产物。请检查附件是否可用。
-whiteboard-artifact-paste-failed = 无法复制这些卡片。请检查固定修订和关联文件是否仍可用。
+whiteboard-artifact-paste-failed = 无法复制这些卡片。请检查目标文库以及相关修订和文件是否可用。
 whiteboard-artifact-pin-failed = 无法固定此修订。请检查产物和修订是否仍可用。
 whiteboard-artifact-save-pending = 卡片已在白板中。请点击「保存」重试写入。
 whiteboard-artifact-scope = 群组白板只能引用同一群组文库的产物。
@@ -1539,7 +1539,7 @@ mcp-prefs-revoke = 撤销授权
 mcp-prefs-confirm-revoke = 撤销“{ $name }”的访问权限？
 mcp-prefs-revoke-failed = 无法撤销访问权限，请重试。
 mcp-prefs-revoked = 已撤销访问权限。
-mcp-prefs-config-cleanup-failed = 已撤销访问权限，但无法删除本机配置文件。
+mcp-prefs-config-cleanup-failed = 已撤销访问权限，部分本机客户端文件清理失败。
 mcp-prefs-granted = 已授权连接。
 mcp-prefs-grant-failed = 无法授权连接。请检查本机客户端配置后重试。
 mcp-prefs-rollback-failed = 连接已授权，但无法保存本机配置。请撤销该连接后重试。
@@ -1579,3 +1579,17 @@ revision-history-confirm = 使用所选版本创建新修订？已有修订和�
 revision-history-stale = 当前修订已变化。请核对后重试恢复。
 revision-history-failed = 无法恢复旧修订。
 revision-history-load-failed = 无法加载修订历史。
+
+artifact-feedback-cancel-edit = 取消编辑
+artifact-reclaim-sync-pending = 重试同步
+
+whiteboard-artifact-question-failed = 无法添加问题。请检查所选卡片和可用空间后重试。
+
+feature-updates-markdown-review-title = Markdown 审阅
+feature-updates-markdown-review-body = 给选中的段落添加批注，正式提交前可保留为本机草稿。
+feature-updates-manuscript-collaboration-title = 稿件协作
+feature-updates-manuscript-collaboration-body = 在人工撰写模式中审阅改写方案，或在自动起草模式中更新未改动的段落。
+feature-updates-slide-decks-title = 幻灯片
+feature-updates-slide-decks-body = 从白板大纲创建幻灯片，逐页审阅、放映并导出 PDF。
+feature-updates-local-mcp-title = 本机 MCP 连接
+feature-updates-local-mcp-body = 按需向本机客户端授权指定研究文件的读取、审阅或编辑。

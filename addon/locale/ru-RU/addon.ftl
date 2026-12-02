@@ -68,7 +68,7 @@ whiteboard-artifact-question-too-long = Длина вопроса не долж�
 whiteboard-artifact-placement-failed = Не удалось разместить карточки. Проверьте выбранные вложения и свободное место и повторите попытку.
 whiteboard-artifact-import-placed-failed = Материал сохранён. Выберите «Добавить материал», чтобы повторить размещение.
 whiteboard-artifact-open-failed = Не удалось открыть материал. Проверьте доступность вложения.
-whiteboard-artifact-paste-failed = Не удалось скопировать карточки. Проверьте доступность закреплённых версий и файлов.
+whiteboard-artifact-paste-failed = Не удалось скопировать карточки. Проверьте целевую библиотеку и доступность связанных версий и файлов.
 whiteboard-artifact-pin-failed = Не удалось закрепить эту редакцию. Проверьте, доступны ли ещё материал и редакция.
 whiteboard-artifact-save-pending = Карточка уже на доске. Нажмите «Сохранить», чтобы повторить запись.
 whiteboard-artifact-scope = На общей доске можно использовать материалы только из той же групповой библиотеки.
@@ -1451,7 +1451,7 @@ mcp-prefs-revoke = Отозвать доступ
 mcp-prefs-confirm-revoke = Отозвать доступ для «{ $name }»?
 mcp-prefs-revoke-failed = Не удалось отозвать доступ. Попробуйте ещё раз.
 mcp-prefs-revoked = Доступ отозван.
-mcp-prefs-config-cleanup-failed = Доступ отозван, но не удалось удалить локальный файл конфигурации.
+mcp-prefs-config-cleanup-failed = Доступ отозван. Не удалось удалить некоторые локальные файлы клиента.
 mcp-prefs-granted = Подключение разрешено.
 mcp-prefs-grant-failed = Не удалось разрешить подключение. Проверьте настройки локального клиента и попробуйте ещё раз.
 mcp-prefs-rollback-failed = Подключение разрешено, но не удалось сохранить локальную конфигурацию. Отзовите доступ и попробуйте ещё раз.
@@ -1491,3 +1491,17 @@ revision-history-confirm = Создать новую редакцию на ос�
 revision-history-stale = Последняя редакция изменилась. Проверьте её перед повторной попыткой.
 revision-history-failed = Не удалось восстановить старую редакцию.
 revision-history-load-failed = Не удалось загрузить историю редакций.
+
+artifact-feedback-cancel-edit = Отменить редактирование
+artifact-reclaim-sync-pending = Повторить синхронизацию
+
+whiteboard-artifact-question-failed = Не удалось добавить вопрос. Проверьте выбранные карточки и свободное место и повторите попытку.
+
+feature-updates-markdown-review-title = Рецензирование Markdown
+feature-updates-markdown-review-body = Комментируйте выбранные фрагменты и храните черновики локально до публикации.
+feature-updates-manuscript-collaboration-title = Совместная работа над рукописью
+feature-updates-manuscript-collaboration-body = Проверяйте предложенные правки вручную или применяйте их к неизменённым фрагментам в автоматическом режиме.
+feature-updates-slide-decks-title = Презентации
+feature-updates-slide-decks-body = Создавайте слайды из плана на доске, рецензируйте их, показывайте и экспортируйте в PDF.
+feature-updates-local-mcp-title = Локальные подключения MCP
+feature-updates-local-mcp-body = Предоставляйте локальным клиентам доступ к выбранным файлам, комментариям и инструментам редактирования.

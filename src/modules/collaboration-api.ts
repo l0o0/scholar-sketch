@@ -2,11 +2,7 @@ import { MCP_MAX_REQUEST_BYTES } from "./mcp/contract";
 import { SLIDES_LIMITS } from "./slides/schema";
 import { getArtifactCapabilities } from "./artifacts/api";
 import { positiveID, invalid } from "./artifacts/schema";
-import {
-  getAttachmentSyncStatus,
-  requestAttachmentSync,
-  SYNC_DELAY_SECONDS,
-} from "./attachment-sync";
+import { requestAttachmentSync, SYNC_DELAY_SECONDS } from "./attachment-sync";
 import { isManagedDocumentAttachment } from "./attachment-zip-compat";
 import {
   REVIEW_SCHEMA_VERSION,
@@ -80,9 +76,6 @@ export const syncApi = {
     const items = await Promise.all(ids.map((id) => Zotero.Items.getAsync(id)));
     if (items.some((item) => !item || !isManagedDocumentAttachment(item)))
       invalid("managed attachment");
-    const pending = items.find(
-      (item) => getAttachmentSyncStatus(item) === "pending",
-    );
-    return { requested: requestAttachmentSync(pending) };
+    return { requested: await requestAttachmentSync(items) };
   },
 };

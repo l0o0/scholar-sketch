@@ -1,12 +1,17 @@
 import { initializeAutoDraft } from "../src/modules/markdown/collab-storage.ts";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { Window } from "happy-dom";
+import { mountMarkdownReview } from "../src/modules/markdown/review-sidebar.ts";
+import type { MarkdownEditorHandle } from "../src/modules/markdown/editor.ts";
 import { registerRangeEditSurface } from "../src/modules/markdown/collab-transaction.ts";
 import { collabService } from "../src/modules/markdown/collab-service.ts";
+import { acquireDeletedImageAssets } from "../src/modules/markdown/images/deleted-assets.ts";
 import { persistMarkdownContent } from "../src/modules/markdown/persist.ts";
 import { markdownApi } from "../src/modules/markdown/api.ts";
 import {
@@ -41,7 +46,6 @@ async function setup(t: TestContext) {
   const library = { libraryType: "group", editable: true, filesEditable: true };
   let failUpload = false;
   let onReadSidecar: (() => Promise<void>) | undefined;
-  let onSaveItem: (() => void | Promise<void>) | undefined;
   let sequence = 0;
   let failWrite: ((target: string) => boolean) | undefined;
   let onWrite: ((target: string) => Promise<void>) | undefined;
@@ -63,7 +67,6 @@ async function setup(t: TestContext) {
       title = value;
     },
     saveTx: async () => {
-      await onSaveItem?.();
       if (failUpload) throw new Error("Could not mark attachment");
     },
   };
@@ -79,6 +82,7 @@ async function setup(t: TestContext) {
   };
   const globals = {
     PathUtils: {
+      tempDir: root,
       join: path.join,
       parent: path.dirname,
       filename: path.basename,
@@ -97,11 +101,15 @@ async function setup(t: TestContext) {
           lastModified: info.mtimeMs,
         };
       },
+      copy: fs.copyFile,
+      createUniqueDirectory: (parent: string, prefix: string) =>
+        fs.mkdtemp(path.join(parent, prefix)),
       read: (target: string) => fs.readFile(target),
       readUTF8: (target: string) => fs.readFile(target, "utf8"),
       getChildren: async (target: string) =>
         (await fs.readdir(target)).map((entry) => path.join(target, entry)),
-      remove: (target: string) => fs.rm(target, { force: true }),
+      remove: (target: string, options?: { recursive?: boolean }) =>
+        fs.rm(target, { force: true, recursive: options?.recursive ?? false }),
       createUniqueFile: async (dir: string, prefix: string) => {
         const target = path.join(dir, prefix + sequence++);
         await fs.writeFile(target, "", { flag: "wx" });
@@ -121,9 +129,11 @@ async function setup(t: TestContext) {
       Prefs: {
         get: (key: string) => prefs.get(key),
         set: (key: string, value: unknown) => prefs.set(key, value),
+        clear: (key: string) => prefs.delete(key),
       },
       DataDirectory: { dir: root },
       Items: {
+        get: (id: number) => (id === 1 ? item : false),
         getAsync: async (id: number) => (id === 1 ? item : false),
         getByLibraryAndKeyAsync: async () => false,
       },
@@ -213,9 +223,6 @@ async function setup(t: TestContext) {
     beforeReviewHistoryCheck: (fn: () => Promise<void>) => {
       onReadSidecar = fn;
     },
-    setSaveCallback: (fn: () => void | Promise<void>) => {
-      onSaveItem = fn;
-    },
   };
 }
 
@@ -241,6 +248,55 @@ test("review anchors disambiguate repeated quotes, survive offsets, and show los
   );
 });
 
+test("undo restores a review anchor after its entire quote was deleted", async (t) => {
+  const f = await setup(t);
+  await f.question();
+  const win = new Window();
+  const root = win.document.createElement("main") as unknown as HTMLElement;
+  const toggle = win.document.createElement(
+    "button",
+  ) as unknown as HTMLButtonElement;
+  const preview = win.document.createElement("div") as unknown as HTMLElement;
+  root.append(toggle, preview);
+  let ranges: Array<{ from: number; to: number }> = [];
+  const panel = mountMarkdownReview({
+    item: f.item as unknown as Zotero.Item,
+    sourceID: "undo-review-anchor",
+    initialContent: doc,
+    root,
+    toggle,
+    preview,
+    editor: () =>
+      ({
+        setReviewRanges(next: typeof ranges) {
+          ranges = next;
+        },
+        setSuggestionRanges() {},
+        view: { requestMeasure() {} },
+      }) as MarkdownEditorHandle,
+    reveal() {},
+    save: async () => {},
+    openReference() {},
+    isCurrent: () => true,
+    isClosing: () => false,
+  });
+  t.after(async () => {
+    panel.dispose();
+    await win.happyDOM.close();
+  });
+  await panel.refresh();
+  const original = { from: f.from, to: f.to };
+  assert.deepEqual(ranges, [original]);
+  panel.edited(doc.slice(0, f.from) + doc.slice(f.to), [
+    { ...original, insert: "" },
+  ]);
+  assert.deepEqual(ranges, []);
+  panel.edited(doc, [
+    { from: f.from, to: f.from, insert: doc.slice(f.from, f.to) },
+  ]);
+  assert.deepEqual(ranges, [original]);
+});
+
 test("a matching quote in another section cannot inherit a rewritten sentence's review", () => {
   const both =
     "# Intervention\n\nResults were unchanged.\n\n# Placebo\n\nResults were unchanged.";
@@ -256,14 +312,18 @@ test("a matching quote in another section cannot inherit a rewritten sentence's 
   );
 });
 
-test("a sidecar replaced while reserving an upload is preserved and the draft can be retried", async (t) => {
+test("a sidecar replaced during protected review history is preserved and the draft can be retried", async (t) => {
   const f = await setup(t);
   const first = await f.draft("First comment");
   await reviewService.submit(1, first.id, first.messages[0].id);
   const replacement = JSON.stringify({ schemaVersion: 1, threads: [] });
   const next = await f.draft("Second comment");
   f.item.attachmentSyncState = 2;
-  f.setSaveCallback(() => fs.writeFile(f.review, replacement));
+  f.afterWrite(async (target) => {
+    if (!target.includes(path.sep + "history" + path.sep)) return;
+    f.afterWrite(undefined);
+    await fs.writeFile(f.review, replacement);
+  });
   await assert.rejects(reviewService.submit(1, next.id, next.messages[0].id), {
     code: "WRITE_CONFLICT",
   });
@@ -408,7 +468,7 @@ test("AI questions, concurrent answers, local history recovery, and group permis
 });
 
 test("stale or dirty Markdown surfaces reject external writes without changing the review package", async (t) => {
-  const { file, review, question, setSaveCallback } = await setup(t);
+  const { file, review, question, afterWrite } = await setup(t);
   await fs.writeFile(file, doc + "Updated");
   await assert.rejects(question(), { code: "WRITE_CONFLICT", retryable: true });
   await fs.writeFile(file, doc);
@@ -418,7 +478,13 @@ test("stale or dirty Markdown surfaces reject external writes without changing t
       getSnapshot: () => ({ rev: save.currentRev, value: doc }),
       write: async () => {},
     });
-    if (index === 1) setSaveCallback(() => save.markChanged());
+    if (index === 1)
+      afterWrite(async (target) => {
+        if (target.includes(path.sep + "history" + path.sep)) {
+          afterWrite(undefined);
+          save.markChanged();
+        }
+      });
     const tabID = `review-${index}`;
     sessionRegistry.register({
       itemID: 1,
@@ -439,24 +505,55 @@ test("stale or dirty Markdown surfaces reject external writes without changing t
   assert.equal(await fs.readFile(file, "utf8"), doc);
 });
 
-test("upload-state failure preserves the local draft and makes submission retryable", async (t) => {
-  const { draft, review, setFailUpload } = await setup(t);
+test("upload-state failure retains one completed publication after retry", async (t) => {
+  const { draft, setFailUpload } = await setup(t);
   const thread = await draft("Local comment");
   setFailUpload(true);
-  await assert.rejects(
-    reviewService.submit(1, thread.id, thread.messages[0].id),
-    { code: "OPERATION_FAILED", retryable: true },
-  );
-  await assert.rejects(fs.access(review));
-  assert.equal(
-    (await reviewService.listLocal(1))[0].messages[0].state,
-    "draft",
-  );
+  await reviewService.submit(1, thread.id, thread.messages[0].id);
+  const [published] = (await markdownApi.getReviewBundle(1)).threads;
   setFailUpload(false);
   await reviewService.submit(1, thread.id, thread.messages[0].id);
+  assert.deepEqual((await markdownApi.getReviewBundle(1)).threads, [published]);
   assert.equal(
     (await markdownApi.getReviewBundle(1)).threads[0].messages[0].state,
     "submitted",
+  );
+});
+
+test("legacy offline drafts migrate on first sign-in and do not reappear after sign-out", async (t) => {
+  const f = await setup(t);
+  f.setUser(0);
+  const offline = await f.draft("Offline review");
+  const localPath = path.join(
+    Zotero.DataDirectory.dir,
+    "scholar-sketch",
+    "markdown-review",
+    "local",
+    "5",
+    f.item.key,
+    "markdown-review.json",
+  );
+  const stored = JSON.parse(await fs.readFile(localPath, "utf8"));
+  delete stored.threads[0].messages[0].author;
+  await fs.writeFile(localPath, JSON.stringify(stored));
+  f.setUser(42);
+  assert.equal(
+    (await reviewService.listLocal(1))[0].messages[0].author,
+    "zotero:42",
+  );
+  await reviewService.submit(1, offline.id, offline.messages[0].id);
+  f.setUser(0);
+  assert.equal(
+    (await reviewService.listLocal(1))[0].messages[0].state,
+    "submitted",
+  );
+  const nextDraft = await f.draft("New offline review");
+  assert.ok(
+    (await reviewService.listLocal(1)).some(({ id }) => id === nextDraft.id),
+  );
+  f.setUser(51);
+  assert.ok(
+    (await reviewService.listLocal(1)).every(({ id }) => id !== nextDraft.id),
   );
 });
 
@@ -524,20 +621,23 @@ test("a group member cannot claim another author's feedback or legacy published 
 });
 
 test("first account binding keeps offline drafts, while an in-flight publication is refused before commit", async (t) => {
-  const { draft, review, setUser, setSaveCallback, item } = await setup(t);
+  const { draft, review, setUser, afterWrite, item } = await setup(t);
   setUser(0);
   const beforeLogin = await draft("Already published offline");
   await reviewService.submit(1, beforeLogin.id, beforeLogin.messages[0].id);
   const before = await fs.readFile(review, "utf8");
   const remaining = await draft("Still private");
   item.attachmentSyncState = 2; // Native sync has completed the first upload.
-  setSaveCallback(() => setUser(42));
+  afterWrite(async (target) => {
+    if (!target.includes(path.sep + "history" + path.sep)) return;
+    afterWrite(undefined);
+    setUser(42);
+  });
   await assert.rejects(
     reviewService.submit(1, remaining.id, remaining.messages[0].id),
     { code: "READ_ONLY" },
   );
   assert.equal(await fs.readFile(review, "utf8"), before);
-  setSaveCallback(() => {});
   assert.equal(
     (await reviewService.listLocal(1)).find((t) => t.id === remaining.id)
       ?.messages[0].state,
@@ -881,12 +981,13 @@ async function proposeCorrection(
   };
 }
 
-test("a downloaded rejection during upload reservation prevents the range write", async (t) => {
+test("a downloaded rejection during journal preparation prevents the range write", async (t) => {
   const f = await setup(t);
   const correction = await proposeCorrection(f);
   f.item.attachmentSyncState = 2;
-  f.setSaveCallback(async () => {
-    f.setSaveCallback(() => {});
+  f.afterWrite(async (target) => {
+    if (!target.endsWith("transaction.json")) return;
+    f.afterWrite(undefined);
     await correction.rejectInDownloadedSidecar();
   });
   await assert.rejects(correction.accept(), { code: "WRITE_CONFLICT" });
@@ -897,18 +998,102 @@ test("a downloaded rejection during upload reservation prevents the range write"
   assert.equal(await collabService.setMode(1, "auto"), "auto");
 });
 
-test("a permission loss during upload reservation leaves the manuscript unchanged and the review readable", async (t) => {
+test("a permission loss during journal preparation leaves the manuscript unchanged and the review readable", async (t) => {
   const f = await setup(t);
   const correction = await proposeCorrection(f);
   f.item.attachmentSyncState = 2;
-  f.setSaveCallback(() => {
-    f.library.filesEditable = false;
+  f.afterWrite(async (target) => {
+    if (target.endsWith("transaction.json")) f.library.filesEditable = false;
   });
   await assert.rejects(correction.accept(), { code: "READ_ONLY" });
   assert.equal(await fs.readFile(f.file, "utf8"), doc);
   const state = await collabService.getState(1);
   assert.equal(state.suggestions[0].status, "pending");
   assert.deepEqual(state.contributions, []);
+});
+
+async function proposeSameImage(f: Awaited<ReturnType<typeof setup>>) {
+  const base64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=";
+  const bytes = Buffer.from(base64, "base64");
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const image = `assets/${hash}.png`;
+  const quote = `![Figure](${image})`;
+  const body = doc.replace("twelve mice", quote);
+  await fs.mkdir(path.join(f.storage, "assets"));
+  await fs.writeFile(path.join(f.storage, image), bytes);
+  await fs.writeFile(f.file, body);
+  const result = await markdownApi.suggest(1, {
+    expectedRevision: await reviewRevision(body),
+    from: f.from,
+    to: f.from + quote.length,
+    quote,
+    source,
+    assets: [{ id: "figure", mimeType: "image/png", base64 }],
+    candidates: [
+      { replacement: "![Figure](review/figure)", reason: "Same image bytes" },
+    ],
+  });
+  assert.equal(result.kind, "suggestion");
+  if (result.kind !== "suggestion") throw new Error("Expected suggestion");
+  const {
+    id,
+    candidates: [candidate],
+  } = result.suggestion;
+  const sidecar = path.join(f.storage, "review", "markdown-collaboration.json");
+  return {
+    body,
+    accept: () => collabService.acceptCandidate(1, id, candidate.id),
+    changeSidecarBeforeCommit() {
+      f.afterWrite(async (target) => {
+        if (!target.endsWith("transaction.json")) return;
+        f.afterWrite(undefined);
+        const data = JSON.parse(await fs.readFile(sidecar, "utf8"));
+        data.summaries.push({ body: "Concurrent summary", source });
+        await fs.writeFile(sidecar, JSON.stringify(data));
+      });
+    },
+  };
+}
+
+test("a same-image range conflict cannot publish acceptance provenance", async (t) => {
+  const f = await setup(t);
+  const correction = await proposeSameImage(f);
+  correction.changeSidecarBeforeCommit();
+  await assert.rejects(correction.accept(), { code: "WRITE_CONFLICT" });
+  assert.equal(await fs.readFile(f.file, "utf8"), correction.body);
+  const state = await collabService.getState(1);
+  assert.equal(state.suggestions[0].candidates[0].status, "pending");
+  assert.deepEqual(state.contributions, []);
+});
+
+test("losing write permission before a same-image commit cannot publish acceptance", async (t) => {
+  const f = await setup(t);
+  const correction = await proposeSameImage(f);
+  f.afterWrite(async (target) => {
+    if (target.endsWith("transaction.json")) f.library.filesEditable = false;
+  });
+  await assert.rejects(correction.accept(), { code: "READ_ONLY" });
+  f.library.filesEditable = true;
+  const state = await collabService.getState(1);
+  assert.equal(state.suggestions[0].candidates[0].status, "pending");
+  assert.deepEqual(state.contributions, []);
+  assert.equal(await fs.readFile(f.file, "utf8"), correction.body);
+});
+
+test("a same-image reversion conflict preserves the published contribution", async (t) => {
+  const f = await setup(t);
+  const correction = await proposeSameImage(f);
+  const accepted = await correction.accept();
+  correction.changeSidecarBeforeCommit();
+  await assert.rejects(collabService.revertContribution(1, accepted.id), {
+    code: "WRITE_CONFLICT",
+  });
+  const state = await collabService.getState(1);
+  assert.equal(state.contributions[0].id, accepted.id);
+  assert.equal(state.contributions[0].reverted, false);
+  assert.equal(state.summaries[0].body, "Concurrent summary");
+  assert.equal(await fs.readFile(f.file, "utf8"), correction.body);
 });
 
 test("post-commit reconciliation preserves a downloaded rejection and records the committed AI range", async (t) => {
@@ -981,6 +1166,90 @@ test("a failed second switch to auto preserves the previous human checkpoint unt
     (await collabService.getState(1)).checkpoint?.revision,
     checkpoint?.revision,
   );
+});
+
+test("autosaving a selected-image deletion keeps a pending suggestion usable", async (t) => {
+  const f = await setup(t);
+  const item = f.item as unknown as Zotero.Item;
+  const image = "assets/1770000000000-0000001.gif";
+  const bytes = Buffer.from(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    "base64",
+  );
+  const before = doc + `\n![Figure](${image})\n`;
+  await fs.mkdir(path.join(f.storage, "assets"));
+  await fs.writeFile(path.join(f.storage, image), bytes);
+  await fs.writeFile(f.file, before);
+  const result = await markdownApi.suggest(1, {
+    expectedRevision: await reviewRevision(before),
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    candidates: [
+      { replacement: `![Figure](${image})`, reason: "Include image" },
+    ],
+  });
+  assert.equal(result.kind, "suggestion");
+  if (result.kind !== "suggestion") return;
+  const deletedImages = acquireDeletedImageAssets(item);
+  try {
+    deletedImages.record([image]);
+    await persistMarkdownContent(item, doc, {
+      revision: { content: before },
+      deletedImages,
+      canDeleteImages: () => true,
+    });
+    assert.equal(await fs.readFile(f.file, "utf8"), doc);
+    assert.deepEqual(await fs.readFile(path.join(f.storage, image)), bytes);
+    await collabService.acceptCandidate(
+      1,
+      result.suggestion.id,
+      result.suggestion.candidates[0].id,
+    );
+    assert.ok(
+      (await fs.readFile(f.file, "utf8")).includes(`![Figure](${image})`),
+    );
+  } finally {
+    await deletedImages.release();
+  }
+});
+
+test("autosave keeps the text and the selected image when collaboration data is damaged", async (t) => {
+  const f = await setup(t);
+  const item = f.item as unknown as Zotero.Item;
+  const image = "assets/1770000000000-0000001.gif";
+  const original = path.join(f.storage, image);
+  const sidecar = path.join(f.storage, "review", "markdown-collaboration.json");
+  const bytes = Buffer.from(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    "base64",
+  );
+  const before = doc + `\n![Figure](${image})\n`;
+  await fs.mkdir(path.dirname(original));
+  await fs.mkdir(path.dirname(sidecar));
+  await fs.writeFile(original, bytes);
+  await fs.writeFile(sidecar, "{");
+  await fs.writeFile(f.file, before);
+  const deletedImages = acquireDeletedImageAssets(item);
+  t.after(() => deletedImages.release());
+  deletedImages.record([image]);
+  const options = {
+    revision: { content: before },
+    deletedImages,
+    canDeleteImages: () => true,
+  };
+  await persistMarkdownContent(item, doc, options);
+  assert.equal((await markdownApi.read(1)).content, doc);
+  assert.deepEqual(await fs.readFile(original), bytes);
+  const next = doc + "Follow-up observation.\n";
+  await persistMarkdownContent(item, next, options);
+  assert.equal((await markdownApi.read(1)).content, next);
+  assert.deepEqual(await fs.readFile(original), bytes);
+  assert.equal(await fs.readFile(sidecar, "utf8"), "{");
+  await assert.rejects(collabService.getState(1), {
+    code: "INCOMPLETE_PACKAGE",
+  });
 });
 
 test("explicit cleanup retains reusable pending images and acceptance still renders the original file", async (t) => {

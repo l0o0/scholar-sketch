@@ -176,19 +176,39 @@ export async function attachPrintableDocument(
   };
   try {
     assertCurrent();
-    await renderDocumentPdf(win, filename, path, "paper", async (doc) => {
-      const parsed = new win.DOMParser().parseFromString(html, "text/html");
-      for (const sheet of parsed.head.querySelectorAll("style"))
-        doc.head.append(doc.importNode(sheet, true));
-      const margin = doc.createElement("style");
-      margin.textContent =
-        "@page { size: A4; margin: 16mm; } @media print { body { padding: 0; } }";
-      doc.head.append(margin);
-      doc.body.replaceWith(doc.importNode(parsed.body, true));
-      await doc.fonts.ready;
-      await Promise.all([...doc.images].map((image) => image.decode()));
-      assertCurrent();
-    });
+    await renderDocumentPdf(
+      win,
+      filename,
+      path,
+      "paper",
+      async (doc, signal) => {
+        const parsed = new win.DOMParser().parseFromString(html, "text/html");
+        for (const sheet of parsed.head.querySelectorAll("style"))
+          doc.head.append(doc.importNode(sheet, true));
+        const margin = doc.createElement("style");
+        margin.textContent =
+          "@page { size: A4; margin: 16mm; } @media print { body { padding: 0; } }";
+        doc.head.append(margin);
+        doc.body.replaceWith(doc.importNode(parsed.body, true));
+        await doc.fonts.ready;
+        signal.throwIfAborted();
+        await Promise.all(
+          [...doc.images].map(async (image) => {
+            try {
+              await image.decode();
+            } catch (error) {
+              if (signal.aborted) return;
+              ztoolkit.log(
+                "Markdown image could not be decoded for print",
+                error,
+              );
+              image.replaceWith(doc.createTextNode(image.alt));
+            }
+          }),
+        );
+        assertCurrent();
+      },
+    );
     assertCurrent();
     await importPaperExport(itemID, parentID, path, "application/pdf");
   } finally {

@@ -1,4 +1,7 @@
-import { canvasMarkdownImages } from "../../../packages/whiteboard/src/model/asset-references";
+import {
+  canvasAssetReferences,
+  canvasMarkdownImages,
+} from "../../../packages/whiteboard/src/model/asset-references";
 import { createStoredImageThumbnail } from "../../../packages/whiteboard/src/whiteboard/image-thumbnail";
 import {
   decodeAttachmentDataUrl,
@@ -11,7 +14,11 @@ import {
   markAttachmentForUpload,
   withAttachmentWrite,
 } from "../attachment-sync";
-import { digest, libraryRef, writeExclusive } from "../artifacts/repository";
+import {
+  hasOpaqueCanvasNode,
+  parseStoredCanvas,
+} from "../../../packages/whiteboard/src/model/canvas-file";
+import { digest, libraryRef } from "../artifacts/repository";
 import { requiresExplicitSave, safeEmbeddedFilename } from "./embedded-file";
 import {
   parseCanvasDocument,
@@ -104,8 +111,7 @@ async function withResources<T>(
   item: Zotero.Item,
   path: string,
   operation: (store: CanvasResourceStore) => Promise<T>,
-  rollbackAllowed?: () => Promise<boolean>,
-  takeRollback?: (rollback: () => Promise<void>) => void,
+  takeFinish?: (finish: (keep: boolean) => Promise<void>) => void,
 ): Promise<T> {
   if (!canMigrateCanvasAssets(item))
     throw new Error(
@@ -119,8 +125,18 @@ async function withResources<T>(
     throw new Error("Canvas is outside its attachment directory");
   requireDirectory(root);
   const assets = PathUtils.join(root, "assets");
-  let createdDirectory = false;
-  const createdFiles: string[] = [];
+  let stage: string | undefined;
+  let ownedAssetsMarker: string | undefined;
+  const prepareRollback = async () => {
+    stage ??= await IOUtils.createUniqueDirectory(root, ".canvas-rollback-");
+    return stage;
+  };
+  const createdFiles: Array<{
+    path: string;
+    reference: string;
+    size: number;
+    hash: string;
+  }> = [];
   const importedItems: Zotero.Item[] = [];
   // An original placed twice in one edit can refer to a single library attachment.
   const imports = new Map<string, AttachmentSource>();
@@ -133,13 +149,23 @@ async function withResources<T>(
     const name = reference.slice("assets/".length);
     const target = PathUtils.join(assets, name);
     if (!(await IOUtils.exists(assets))) {
-      await IOUtils.makeDirectory(assets, { ignoreExisting: false });
-      createdDirectory = true;
+      const staging = await prepareRollback();
+      const preparedAssets = PathUtils.join(staging, "new-assets");
+      await IOUtils.makeDirectory(preparedAssets, { ignoreExisting: false });
+      const marker = PathUtils.filename(staging);
+      await IOUtils.makeDirectory(PathUtils.join(preparedAssets, marker), {
+        ignoreExisting: false,
+      });
+      await IOUtils.move(preparedAssets, assets, { noOverwrite: true });
+      ownedAssetsMarker = marker;
     }
     requireDirectory(assets);
     if (!(await IOUtils.exists(target))) {
-      await writeExclusive(target, bytes);
-      createdFiles.push(target);
+      const staging = await prepareRollback();
+      const prepared = PathUtils.join(staging, name);
+      await IOUtils.write(prepared, bytes, { mode: "create", flush: true });
+      await IOUtils.move(prepared, target, { noOverwrite: true });
+      createdFiles.push({ path: target, reference, size: bytes.length, hash });
     }
     await verifyFile(target, bytes.length, hash);
   }
@@ -217,11 +243,12 @@ async function withResources<T>(
               flush: true,
             });
         }
+        await prepareRollback();
         const imported = await Zotero.Attachments.importFromFile({
           file,
           title: input.title,
           parentItemID: parent.id,
-          contentType: input.contentType,
+          contentType: inert ? "application/octet-stream" : input.contentType,
         });
         if (!imported?.id)
           throw new Error("Zotero did not import the canvas attachment");
@@ -253,50 +280,111 @@ async function withResources<T>(
       await publish(reference, bytes, hash);
     },
   };
-  async function rollback() {
-    for (const owned of importedItems) {
-      try {
+  async function finish(keep: boolean) {
+    if (!stage) return;
+    let retainStage = false;
+    try {
+      if (keep || !(await IOUtils.exists(stage))) return;
+      requireDirectory(root);
+      requireDirectory(stage);
+      if (Zotero.File.pathToFile(path).isSymlink()) return;
+      const source = String(await Zotero.File.getContentsAsync(path));
+      const parsed = parseStoredCanvas(source);
+      if (
+        parsed.issues.length ||
+        parsed.document.nodes.some(hasOpaqueCanvasNode)
+      )
+        return;
+      const references = new Set(canvasAssetReferences(parsed.document));
+      const serialized = JSON.stringify(JSON.parse(source));
+      const unchanged = async () => {
+        try {
+          return (
+            !Zotero.File.pathToFile(path).isSymlink() &&
+            String(await Zotero.File.getContentsAsync(path)) === source
+          );
+        } catch {
+          // An unreadable manifest cannot authorize removing prepared files.
+          return false;
+        }
+      };
+      for (const owned of importedItems) {
+        if (serialized.includes(owned.key)) continue;
+        if (!(await unchanged()) || !(await IOUtils.exists(stage))) return;
         await owned.eraseTx();
-      } catch (cleanupError) {
-        ztoolkit.log(
-          "Could not remove uncommitted canvas attachment",
-          owned.key,
-          cleanupError,
-        );
       }
-    }
-    for (const file of createdFiles) {
-      try {
+      for (const file of createdFiles) {
+        if (references.has(file.reference)) continue;
         requireDirectory(assets);
-        await IOUtils.remove(file, { ignoreAbsent: true });
-      } catch (cleanupError) {
-        ztoolkit.log(
-          "Could not remove uncommitted canvas resource",
-          file,
-          cleanupError,
+        if (!(await IOUtils.exists(file.path))) continue;
+        await verifyFile(file.path, file.size, file.hash);
+        if (!(await unchanged())) return;
+        // The random destination disappears with the package. In that case
+        // this atomic move cannot remove a file from the replacement package.
+        const moved = PathUtils.join(stage, PathUtils.filename(file.path));
+        await IOUtils.move(file.path, moved, { noOverwrite: true });
+        retainStage = true;
+        const movedIsOwned = await verifyFile(moved, file.size, file.hash).then(
+          () => true,
+          () => false,
         );
+        if (!movedIsOwned || !(await unchanged()))
+          await IOUtils.move(moved, file.path, { noOverwrite: true });
+        retainStage = false;
       }
-    }
-    if (createdDirectory) {
-      try {
+      if (
+        ownedAssetsMarker &&
+        (await IOUtils.exists(PathUtils.join(assets, ownedAssetsMarker))) &&
+        (await IOUtils.getChildren(assets)).length === 1 &&
+        (await unchanged())
+      ) {
         requireDirectory(assets);
-        if (!(await IOUtils.getChildren(assets)).length)
-          await IOUtils.remove(assets);
-      } catch (cleanupError) {
-        ztoolkit.log(
-          "Could not remove empty canvas assets directory",
-          cleanupError,
-        );
+        const moved = PathUtils.join(stage, "empty-assets");
+        await IOUtils.move(assets, moved, { noOverwrite: true });
+        retainStage = true;
+        // A concurrent replacement of assets alone can keep the package's
+        // rollback directory. Inspect what actually moved before discarding it.
+        const children = await IOUtils.getChildren(moved);
+        if (
+          children.length !== 1 ||
+          PathUtils.filename(children[0]) !== ownedAssetsMarker ||
+          !(await unchanged())
+        )
+          await IOUtils.move(moved, assets, { noOverwrite: true });
+        retainStage = false;
       }
+    } catch (error) {
+      ztoolkit.log("Could not safely roll back Canvas resources", error);
+    } finally {
+      if (ownedAssetsMarker) {
+        try {
+          if (await IOUtils.exists(assets)) {
+            requireDirectory(root);
+            requireDirectory(assets);
+            await IOUtils.remove(PathUtils.join(assets, ownedAssetsMarker), {
+              ignoreAbsent: true,
+            });
+          }
+        } catch (error) {
+          ztoolkit.log("Could not remove Canvas directory marker", error);
+        }
+      }
+      if (!retainStage)
+        await IOUtils.remove(stage, {
+          recursive: true,
+          ignoreAbsent: true,
+        }).catch((error) =>
+          ztoolkit.log("Could not remove Canvas rollback directory", error),
+        );
     }
   }
   try {
     const result = await operation(store);
-    takeRollback?.(rollback);
+    if (takeFinish) takeFinish(finish);
+    else await finish(true);
     return result;
   } catch (error) {
-    // An interrupted migration may already have published the new canvas.
-    if (!rollbackAllowed || (await rollbackAllowed())) await rollback();
+    await finish(false);
     throw error;
   }
 }
@@ -309,23 +397,21 @@ export async function withCanvasImportBatch<T>(
   ) => Promise<T>,
   accept: (result: T) => Promise<boolean>,
 ) {
-  await withAttachmentWrite(item, async () => {
+  return withAttachmentWrite(item, async () => {
     const path = await item.getFilePathAsync();
     if (!path) throw new Error("Canvas is unavailable");
-    const rollbacks: Array<() => Promise<void>> = [];
+    const finishes: Array<(keep: boolean) => Promise<void>> = [];
     let accepted = false;
     try {
       const result = await prepare((write) =>
-        withResources(item, path, write, undefined, (rollback) =>
-          rollbacks.push(rollback),
-        ),
+        withResources(item, path, write, (finish) => finishes.push(finish)),
       );
-      if (rollbacks.length)
+      if (finishes.length)
         await markAttachmentForUpload(item, { packageChanged: true });
       accepted = await accept(result);
+      return accepted;
     } finally {
-      if (!accepted)
-        for (const rollback of rollbacks.reverse()) await rollback();
+      for (const finish of finishes.reverse()) await finish(accepted);
     }
   });
 }
@@ -374,9 +460,7 @@ function dataFile(
 function noteImageRanges(markdown: string) {
   if (!markdown.includes("data:image/")) return [];
   return canvasMarkdownImages(markdown).filter(
-    ({ path }) =>
-      /^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,/i.test(path) ||
-      (path.startsWith("data:image/svg+xml") && isSafeImagePreview(path)),
+    ({ path }) => /^data:image\//i.test(path) && isSafeImagePreview(path),
   );
 }
 
@@ -428,116 +512,95 @@ export function withExternalizedCanvasAssets<T>(
   item: Zotero.Item,
   path: string,
   document: CanvasDocument,
-  baseline: string,
   commit: (converted: CanvasDocument) => Promise<T>,
 ): Promise<T> {
-  let committing = false;
-  return withResources(
-    item,
-    path,
-    async (store) => {
-      const nodes: CanvasDocument["nodes"] = [];
-      for (const node of document.nodes) {
-        if (node.kind === "note") {
-          let content = node.content;
-          for (const { from, to, path: url } of noteImageRanges(
-            content,
-          ).reverse()) {
-            const ref = await store.thumbnail(previewFile(url));
-            content = content.slice(0, from) + ref + content.slice(to);
-          }
-          const attachments = [];
-          for (const original of node.attachments ?? []) {
-            if (!original.fileData) {
-              attachments.push(original);
-              continue;
-            }
-            const { fileData, ...metadata } = original;
-            const ref = await store.file(
-              dataFile(
-                fileData,
-                original.title,
-                original.contentType,
-                original.size,
-              ),
-            );
-            attachments.push({ ...metadata, ...ref });
-          }
-          nodes.push({
-            ...node,
-            content,
-            ...(node.attachments ? { attachments } : {}),
-          });
-        } else if (node.kind === "attachment" || node.kind === "pdf") {
-          const { fileData, image, ...metadata } = node.data;
-          if (!fileData && !hasPreviewAsset(node.data)) {
-            nodes.push(node);
+  return withResources(item, path, async (store) => {
+    const nodes: CanvasDocument["nodes"] = [];
+    for (const node of document.nodes) {
+      if (node.kind === "note") {
+        let content = node.content;
+        for (const { from, to, path: url } of noteImageRanges(
+          content,
+        ).reverse()) {
+          const ref = await store.thumbnail(previewFile(url));
+          content = content.slice(0, from) + ref + content.slice(to);
+        }
+        const attachments = [];
+        for (const original of node.attachments ?? []) {
+          if (!original.fileData) {
+            attachments.push(original);
             continue;
           }
-          const original = fileData
-            ? dataFile(
-                fileData,
-                metadata.title,
-                metadata.contentType,
-                metadata.size,
-              )
-            : undefined;
-          const ref = original ? await store.file(original) : {};
-          let thumbnailAsset: string | undefined;
-          if (
-            original &&
-            fileData &&
-            "fileAsset" in ref &&
-            (!image || image === fileData) &&
-            /^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,/i.test(
+          const { fileData, ...metadata } = original;
+          const ref = await store.file(
+            dataFile(
               fileData,
+              original.title,
+              original.contentType,
+              original.size,
+            ),
+          );
+          attachments.push({ ...metadata, ...ref });
+        }
+        nodes.push({
+          ...node,
+          content,
+          ...(node.attachments ? { attachments } : {}),
+        });
+      } else if (node.kind === "attachment" || node.kind === "pdf") {
+        const { fileData, image, ...metadata } = node.data;
+        if (!fileData && !hasPreviewAsset(node.data)) {
+          nodes.push(node);
+          continue;
+        }
+        const original = fileData
+          ? dataFile(
+              fileData,
+              metadata.title,
+              metadata.contentType,
+              metadata.size,
             )
-          ) {
-            const { blob } = await createStoredImageThumbnail(
-              fileData,
-              original.bytes.length,
-              Zotero.getMainWindow().document,
-            );
-            if (blob)
-              thumbnailAsset = await store.thumbnail({
-                title: "thumbnail",
-                contentType: blob.type,
-                bytes: new Uint8Array(await blob.arrayBuffer()),
-              });
-          }
-          if (!thumbnailAsset && image?.startsWith("data:"))
-            thumbnailAsset = await store.thumbnail(previewFile(image));
-          nodes.push({
-            ...node,
-            data: {
-              ...metadata,
-              ...ref,
-              ...(thumbnailAsset
-                ? { thumbnailAsset }
-                : image !== undefined
-                  ? { image }
-                  : {}),
-            },
-          });
-        } else nodes.push(node);
-      }
-      const canonical = parseCanvasDocument({ ...document, nodes });
-      if (canonical.issues.length)
-        throw new Error("Migrated canvas resources could not be represented");
-      committing = true;
-      return commit(canonical.document);
-    },
-    async () => {
-      if (!committing) return true;
-      try {
-        return String(await Zotero.File.getContentsAsync(path)) === baseline;
-      } catch (error) {
-        ztoolkit.log(
-          "Unable to confirm canvas write outcome; retaining prepared resources",
-          error,
-        );
-        return false;
-      }
-    },
-  );
+          : undefined;
+        const ref = original ? await store.file(original) : {};
+        let thumbnailAsset: string | undefined;
+        if (
+          original &&
+          fileData &&
+          "fileAsset" in ref &&
+          (!image || image === fileData) &&
+          /^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,/i.test(fileData)
+        ) {
+          const { blob } = await createStoredImageThumbnail(
+            fileData,
+            original.bytes.length,
+            Zotero.getMainWindow().document,
+          );
+          if (blob)
+            thumbnailAsset = await store.thumbnail({
+              title: "thumbnail",
+              contentType: blob.type,
+              bytes: new Uint8Array(await blob.arrayBuffer()),
+            });
+        }
+        if (!thumbnailAsset && image?.startsWith("data:"))
+          thumbnailAsset = await store.thumbnail(previewFile(image));
+        nodes.push({
+          ...node,
+          data: {
+            ...metadata,
+            ...ref,
+            ...(thumbnailAsset
+              ? { thumbnailAsset }
+              : image !== undefined
+                ? { image }
+                : {}),
+          },
+        });
+      } else nodes.push(node);
+    }
+    const canonical = parseCanvasDocument({ ...document, nodes });
+    if (canonical.issues.length)
+      throw new Error("Migrated canvas resources could not be represented");
+    return commit(canonical.document);
+  });
 }

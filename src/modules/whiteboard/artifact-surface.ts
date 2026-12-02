@@ -99,7 +99,7 @@ export async function bindCanvasArtifactPreviews(session: WhiteboardSession) {
 export async function handleCanvasArtifactAction(
   session: WhiteboardSession,
   action: CanvasArtifactAction,
-  focusCanvas: (session: WhiteboardSession) => void,
+  focusCanvas: (session: WhiteboardSession, selectedNodeIds?: string[]) => void,
   notify: (message: string) => void,
 ) {
   const editor = session.editor;
@@ -133,7 +133,6 @@ export async function handleCanvasArtifactAction(
         notify(getString("whiteboard-artifact-scope"));
         return;
       }
-      const { artifactService } = await import("../artifacts/service");
       const { openArtifactView } = await import("../artifacts/view");
       const win =
         session.surface === "window"
@@ -144,9 +143,7 @@ export async function handleCanvasArtifactAction(
         session.surface === "sidebar" ? win.Zotero_Tabs.selectedID : undefined;
       const revisionId =
         excerpt?.revisionId ??
-        (card?.pinned
-          ? card.snapshot.revisionId
-          : (await artifactService.get(ref)).currentRevision);
+        (card?.pinned ? card.snapshot.revisionId : undefined);
       await openArtifactView(ref, {
         revisionId,
         anchor: excerpt?.anchor,
@@ -154,14 +151,15 @@ export async function handleCanvasArtifactAction(
         shouldOpen: current,
         returnToCanvas: () => {
           const target = whiteboardRegistry.findByItem(session.itemID);
-          if (!target || !liveCanvasSession(target)) return;
+          if (!target || !liveCanvasSession(target)) return false;
           if (
             target === session &&
             previousTab &&
             win.Zotero_Tabs._getTab(previousTab)?.tab
           )
             win.Zotero_Tabs.select(previousTab);
-          focusCanvas(target);
+          focusCanvas(target, shot.artifactState?.selectedNodeIds);
+          return true;
         },
       });
       return;
@@ -171,7 +169,13 @@ export async function handleCanvasArtifactAction(
       return;
     }
     const library = Zotero.Libraries.get(canvas.libraryID);
-    if (!library || !library.editable || !library.filesEditable) return;
+    if (
+      !library ||
+      !library.editable ||
+      !library.filesEditable ||
+      !canvas.isEditable()
+    )
+      return;
     if (action.action === "pin") {
       const node = shot.snapshot.nodes.find(({ id }) => id === action.nodeId);
       const card = node && readCanvasArtifact(node);
@@ -232,16 +236,24 @@ export async function handleCanvasArtifactAction(
         notify(getString("whiteboard-artifact-question-too-long"));
         return;
       }
-      const result = await editor.requestArtifactCommand(action.generation, {
-        command: "ask",
-        question,
-        nodeIds: action.nodeIds,
+      await whiteboardRegistry.withItemLock(session.itemID, async () => {
+        if (!current()) return;
+        const result = await editor.requestArtifactCommand(action.generation, {
+          command: "ask",
+          question,
+          nodeIds: action.nodeIds,
+        });
+        if (result.status === "failed") {
+          notify(getString("whiteboard-artifact-question-failed"));
+          return;
+        }
+        try {
+          await session.saveCoordinator?.request({ force: true });
+        } catch (error) {
+          ztoolkit.log("Canvas question save failed", error);
+          notify(getString("whiteboard-artifact-save-pending"));
+        }
       });
-      if (result.status === "failed") {
-        notify(getString("whiteboard-artifact-placement-failed"));
-      } else if (current()) {
-        await session.saveCoordinator?.request({ force: true });
-      }
       return;
     }
 
@@ -260,6 +272,29 @@ export async function handleCanvasArtifactAction(
     } else {
       itemIDs = pickZoteroItems(session.win);
       if (!itemIDs?.length) return;
+      const { isArtifactAttachment } = await import("../artifacts/repository");
+      itemIDs = [
+        ...new Set(
+          itemIDs.flatMap((id) => {
+            const item = Zotero.Items.get(id);
+            if (
+              !item ||
+              item.deleted ||
+              !item.isRegularItem() ||
+              item.itemType !== "report"
+            )
+              return [id];
+            const attachments = item
+              .getAttachments()
+              .map((id) => Zotero.Items.get(id))
+              .filter(
+                (attachment): attachment is Zotero.Item =>
+                  !!attachment && isArtifactAttachment(attachment),
+              );
+            return attachments.length ? attachments.map(({ id }) => id) : [id];
+          }),
+        ),
+      ];
     }
     const { randomID } = await import("../artifacts/repository");
     await placeCanvasArtifacts(
@@ -276,15 +311,17 @@ export async function handleCanvasArtifactAction(
     const code = (error as { code?: unknown }).code;
     notify(
       getString(
-        code === "SAVE_FAILED" || action.action === "ask"
+        code === "SAVE_FAILED"
           ? "whiteboard-artifact-save-pending"
           : imported
             ? "whiteboard-artifact-import-placed-failed"
-            : action.action === "open" || action.action === "open-excerpt"
-              ? "whiteboard-artifact-open-failed"
-              : action.action === "pin"
-                ? "whiteboard-artifact-pin-failed"
-                : "whiteboard-artifact-placement-failed",
+            : action.action === "ask"
+              ? "whiteboard-artifact-question-failed"
+              : action.action === "open" || action.action === "open-excerpt"
+                ? "whiteboard-artifact-open-failed"
+                : action.action === "pin"
+                  ? "whiteboard-artifact-pin-failed"
+                  : "whiteboard-artifact-placement-failed",
       ),
     );
   }

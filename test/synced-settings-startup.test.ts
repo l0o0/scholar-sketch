@@ -84,6 +84,8 @@ function host(
     artifactTabSave: () => undefined,
     getCapabilities: () => ({}),
     syncApi: {},
+    workspaceSerializers: new Map(),
+    registerWorkspaceTabSerialization: () => () => {},
     localMcpManagement: {},
     markdownApi: {},
     openMarkdownAttachment() {},

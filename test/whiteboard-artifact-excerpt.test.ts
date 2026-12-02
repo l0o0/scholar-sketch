@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyCanvasArtifactPlacement,
+  findCanvasPlacementPositions,
   readCanvasArtifactExcerpt,
   readCanvasArtifactPin,
   type CanvasArtifactExcerpt,
@@ -81,4 +82,72 @@ test("an editable Note retains its immutable excerpt origin through JSON Canvas,
   assert.deepEqual(history.artifactPins(), [pin]);
   history.replace();
   assert.deepEqual(history.artifactPins(), []);
+});
+
+test("artifact placement stays within the context Frame and uses gaps under shorter cards", () => {
+  const document: CanvasDocument = {
+    version: 2,
+    connections: [],
+    nodes: [
+      {
+        id: "frame",
+        kind: "frame",
+        title: "Selected Frame",
+        position: { x: 0, y: 0 },
+        width: 580,
+        height: 230,
+      },
+      {
+        id: "short",
+        kind: "text",
+        data: { title: "Existing context" },
+        frameId: "frame",
+        position: { x: 278, y: 36 },
+        width: 240,
+        height: 20,
+      },
+      {
+        id: "outside",
+        kind: "text",
+        data: { title: "Separate work" },
+        position: { x: 5000, y: 0 },
+        width: 240,
+        height: 130,
+      },
+    ],
+  };
+  const preview = {
+    revisionId: "a".repeat(64),
+    title: "Answer",
+    preview: "",
+    sourceCount: 0,
+    unresolvedCount: 0,
+  };
+  const item = {
+    ref: { library: { type: "user" as const }, key: "REPORT01" },
+    snapshot: preview,
+  };
+  const placement = applyCanvasArtifactPlacement(document, {
+    nodeIds: ["first", "second"],
+    items: [item, item],
+    nearNodeIds: ["short"],
+  });
+  assert.deepEqual(placement.result, {
+    status: "placed",
+    nodeIds: ["first", "second"],
+  });
+  assert.deepEqual(
+    placement.nodes?.map(({ frameId, position }) => ({ frameId, position })),
+    [
+      { frameId: "frame", position: { x: 20, y: 36 } },
+      { frameId: "frame", position: { x: 278, y: 76 } },
+    ],
+  );
+  assert.deepEqual(
+    findCanvasPlacementPositions(document, 3, { frameId: "frame" }),
+    {
+      status: "failed",
+      code: "FRAME_FULL",
+    },
+  );
 });

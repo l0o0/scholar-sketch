@@ -8,6 +8,7 @@ import {
 /** One Zotero lookup per distinct citation, owned by the mounted editor. */
 export function watchPaperCitations(
   win: Window,
+  documentLibraryID: number,
   getSource: () => string,
   publish: (
     marks: EditorPaperCitation[],
@@ -50,6 +51,7 @@ export function watchPaperCitations(
         const refs = citationOccurrences(text.replace(/\r\n?/g, "\n"));
         const resolved = await resolveManuscriptCitations(
           refs.map((r) => r.id),
+          documentLibraryID,
           () => request === generation,
         );
         if (request !== generation || getSource() !== text) return;

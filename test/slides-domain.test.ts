@@ -125,6 +125,18 @@ test("slides create a native presentation, protect revision updates, and preserv
   );
 });
 
+test("linked slides attachments are excluded from the recent Slides list", async (t) => {
+  const f = await setupSlides(t);
+  const stored = await slidesService.create({ deck: sampleDeck });
+  const linked = await slidesService.create({ deck: sampleDeck });
+  f.item(linked.itemID).attachmentLinkMode =
+    Zotero.Attachments.LINK_MODE_LINKED_FILE;
+  assert.deepEqual(
+    (await slidesService.list()).map(({ itemID }) => itemID),
+    [stored.itemID],
+  );
+});
+
 test("slides package export and reimport preserve the deck and raster assets and reject corrupted files", async (t) => {
   const f = await setupSlides(t);
   const original = await slidesService.create({
@@ -266,7 +278,7 @@ test("a replacement of the main attachment during protected history wins over th
   assert.equal(await fs.readFile(main, "utf8"), originalFile);
 });
 
-test("a same-base directory replacement during upload reservation cannot publish a missing prepared revision", async (t) => {
+test("a same-base directory replacement during history preparation cannot publish a missing prepared revision", async (t) => {
   const f = await setupSlides(t);
   const first = await slidesService.create({
     deck: withImage(),
@@ -277,7 +289,9 @@ test("a same-base directory replacement during upload reservation cannot publish
   const directory = path.dirname(main);
   const baseline = path.join(f.root, "downloaded-baseline");
   await fs.cp(directory, baseline, { recursive: true });
-  const save = t.mock.method(item, "saveTx", async () => {
+  f.beforeWrite(async (target) => {
+    if (!target.endsWith("-saved.json")) return;
+    f.beforeWrite();
     await fs.rename(directory, path.join(f.root, "displaced-package"));
     await fs.cp(baseline, directory, { recursive: true });
   });
@@ -299,7 +313,6 @@ test("a same-base directory replacement during upload reservation cannot publish
     (await slidesService.getAsset(first.ref, imagePath(first.deck))).base64,
     png,
   );
-  save.mock.restore();
   assert.notEqual(
     (await slidesService.update(first.itemID, change)).revision,
     first.revision,
@@ -545,11 +558,12 @@ test("publication verifies the prepared revision even when the staged main and a
   );
 });
 
-test("permission loss during upload reservation leaves the original package byte-for-byte unchanged", async (t) => {
+test("permission loss during history preparation leaves the original package byte-for-byte unchanged", async (t) => {
   const f = await setupSlides(t);
   const first = await slidesService.create({ deck: sampleDeck, libraryID: 5 });
   const item = f.item(first.itemID);
-  const directory = path.dirname(await item.getFilePathAsync());
+  const main = await item.getFilePathAsync();
+  const directory = path.dirname(main);
   async function files() {
     const entries = await fs.readdir(directory, {
       recursive: true,
@@ -568,8 +582,10 @@ test("permission loss during upload reservation leaves the original package byte
     );
   }
   const before = await files();
-  t.mock.method(item, "saveTx", async () => {
-    f.group.filesEditable = false;
+  const mtimeBefore = (await fs.stat(main)).mtimeMs;
+  const syncStateBefore = item.attachmentSyncState;
+  f.beforeWrite(async (target) => {
+    if (target.endsWith("-saved.json")) f.group.filesEditable = false;
   });
   await assert.rejects(
     slidesService.update(first.itemID, {
@@ -581,6 +597,8 @@ test("permission loss during upload reservation leaves the original package byte
     { code: "READ_ONLY" },
   );
   assert.deepEqual(await files(), before);
+  assert.equal((await fs.stat(main)).mtimeMs, mtimeBefore);
+  assert.equal(item.attachmentSyncState, syncStateBefore);
   assert.equal(
     (await slidesService.read(first.ref)).deck.title,
     sampleDeck.title,

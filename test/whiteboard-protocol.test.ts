@@ -1872,6 +1872,56 @@ test("artifact placement messages bind the batch to a request and document gener
       input: { command: "place", placement },
     },
   };
+  const ids = [
+    "question",
+    "long-".repeat(50),
+    ...Array.from({ length: 99 }, (_, i) => `source-${i}`),
+  ];
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(
+      {
+        ...request,
+        payload: {
+          ...request.payload,
+          input: {
+            command: "place",
+            placement: { ...placement, nearNodeIds: ids },
+          },
+        },
+      },
+      envelope.channel,
+    ),
+    true,
+  );
+  assert.equal(
+    isWhiteboardToParentMessageForChannel(
+      {
+        ...envelope,
+        type: "snapshot",
+        payload: {
+          requestId: "snapshot",
+          rev: 1,
+          snapshot: {
+            version: 2,
+            nodes: [
+              {
+                id: ids[1],
+                kind: "text",
+                position: { x: 0, y: 0 },
+                width: 200,
+                height: 100,
+                data: { title: "Imported node" },
+              },
+            ],
+            connections: [],
+          },
+          artifactState: { generation: 3, selectedNodeIds: [ids[1]] },
+        },
+      },
+      envelope.channel,
+    ),
+    true,
+  );
   assert.equal(
     isParentToWhiteboardMessageForChannel(request, envelope.channel),
     true,

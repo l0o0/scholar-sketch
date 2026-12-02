@@ -539,6 +539,11 @@ async function assetStorage(context: TestContext) {
           opts.mode === "create" ? "wx" : opts.mode === "append" ? "a" : "w",
       }),
     move: async (from: string, to: string) => {
+      if ((await fs.lstat(from)).isDirectory()) {
+        if (await mock.io.exists(to)) throw new Error("destination exists");
+        await fs.rename(from, to);
+        return;
+      }
       await fs.link(from, to);
       await fs.unlink(from);
     },

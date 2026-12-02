@@ -27,6 +27,17 @@ export function assertReviewAuthor(author: ReviewAuthor): void {
 
 // Zotero keeps the same local user key when a profile first signs in. Bind that
 // alias once so another account can never take ownership of this profile's drafts.
+export function localReviewOwner(): ReviewAuthor | undefined {
+  const key = Zotero.Users.getLocalUserKey();
+  const owner = Zotero.Prefs.get(
+    `${config.prefsPrefix}.reviewLocalOwner.${key}`,
+    true,
+  );
+  return typeof owner === "string" && /^zotero:[1-9]\d*$/.test(owner)
+    ? (owner as ReviewAuthor)
+    : undefined;
+}
+
 export function matchesReviewAuthor(
   stored: ReviewAuthor,
   current: ReviewAuthor,

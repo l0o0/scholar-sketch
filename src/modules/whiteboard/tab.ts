@@ -454,7 +454,7 @@ async function openEmbeddedFile(
   const raw = embeddedFileNodeRaw(shot.snapshot, nodeId, attachmentId);
   if (!raw) throw new Error(getString("whiteboard-file-unavailable"));
   if (raw.source) {
-    await createWhiteboardSourceGateway().open({
+    await createWhiteboardSourceGateway(session.win).open({
       kind: "attachment",
       source: raw.source,
     });
@@ -892,7 +892,9 @@ export async function handleOpenAcademicSource(
   requestId: string,
   nodeId: string,
   source: AcademicSourceDescriptor,
-  gateway: Pick<ZoteroSourceGateway, "open"> = createWhiteboardSourceGateway(),
+  gateway: Pick<ZoteroSourceGateway, "open"> = createWhiteboardSourceGateway(
+    session.win,
+  ),
 ) {
   try {
     await gateway.open(source);
@@ -1678,7 +1680,7 @@ function mountWhiteboardUI(
     onCopyAssets(token, paths) {
       rememberCopiedCanvasAssets(session.itemID, token, paths);
     },
-    async onPastePins({ requestId, generation, pins, assets }) {
+    async onPastePins({ requestId, generation, pins, refs, assets }) {
       const editor = session.editor;
       const current = () =>
         editor &&
@@ -1690,12 +1692,16 @@ function mountWhiteboardUI(
       if (!editor || !current()) return false;
       const item = Zotero.Items.get(session.itemID);
       if (!item) return false;
-      const targets = pins
-        .filter(({ ref }) => canvasAllowsArtifactRef(item.libraryID, ref))
-        .map(({ ref, revisionId }) => ({
-          ref,
-          revisions: new Set([revisionId]),
-        }));
+      if (
+        [...pins.map(({ ref }) => ref), ...(refs ?? [])].some(
+          (ref) => !canvasAllowsArtifactRef(item.libraryID, ref),
+        )
+      )
+        return false;
+      const targets = pins.map(({ ref, revisionId }) => ({
+        ref,
+        revisions: new Set([revisionId]),
+      }));
       const editable = () => {
         const library = Zotero.Libraries.get(item.libraryID);
         return (
@@ -1707,24 +1713,25 @@ function mountWhiteboardUI(
         async () => {
           if (!editable()) return false;
           await assertPinsNotReclaimed(targets);
-          if (
-            assets &&
-            !(await copySelectionAssets(
+          const accept = async () => {
+            if (!editable()) return false;
+            const result = await editor.requestArtifactCommand(generation, {
+              command: "paste",
+              pasteId: requestId,
+              // Ignore delivery after the host acknowledgement window.
+              expiresAt: Date.now() + 7500,
+            });
+            return result.status === "placed";
+          };
+          if (assets)
+            return copySelectionAssets(
               session.itemID,
               assets.token,
               assets.paths,
               () => !!editable(),
-            ))
-          )
-            return false;
-          if (!editable()) return false;
-          const result = await editor.requestArtifactCommand(generation, {
-            command: "paste",
-            pasteId: requestId,
-            // Ignore any delivery after the host acknowledgement window.
-            expiresAt: Date.now() + 7500,
-          });
-          return result.status === "placed";
+              accept,
+            );
+          return accept();
         },
       );
     },
@@ -1810,12 +1817,15 @@ function openWhiteboardSurface(item: Zotero.Item, options: SurfaceOptions) {
   );
 }
 
-function focusWhiteboard(session: WhiteboardSession) {
+function focusWhiteboard(
+  session: WhiteboardSession,
+  selectedNodeIds?: string[],
+) {
   session.win.focus();
   if (session.surface !== "window" && session.surface !== "sidebar") {
     (session.win as _ZoteroTypes.MainWindow).Zotero_Tabs.select(session.tabID);
   }
-  session.editor?.focus();
+  session.editor?.focus(selectedNodeIds);
 }
 
 async function mountWhiteboardSurface(
@@ -1825,9 +1835,8 @@ async function mountWhiteboardSurface(
   if (options.shouldOpen?.() === false) return null;
   if (!isWhiteboardAttachment(item)) return null;
   let existing = whiteboardRegistry.findByItem(item.id);
-  if (existing?.closePromise) await existing.closePromise;
+  if (existing?.closePromise) return null;
   if (options.shouldOpen?.() === false) return null;
-  existing = whiteboardRegistry.findByItem(item.id);
   if (existing && !existing.win.closed) {
     if (!options.surface || options.surface === (existing.surface ?? "tab")) {
       if (options.select !== false) focusWhiteboard(existing);
@@ -2128,7 +2137,7 @@ export function closeWhiteboardSession(tabID: string): Promise<boolean> {
   });
   session.closePromise = closing;
   finish(
-    (async () => {
+    whiteboardRegistry.withItemLock(session.itemID, async () => {
       // The close promise now owns this session. Release delivered imports before
       // the final save requests the same attachment write gate.
       session.editor?.releaseFileImports?.();
@@ -2167,7 +2176,7 @@ export function closeWhiteboardSession(tabID: string): Promise<boolean> {
         session.closePromise = undefined;
         if (session.view) session.view.root.inert = false;
       }
-    })(),
+    }),
   );
   return closing;
 }

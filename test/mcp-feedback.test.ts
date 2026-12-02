@@ -14,7 +14,10 @@ import {
 } from "../src/modules/markdown/review-model.ts";
 import { reviewService } from "../src/modules/markdown/review.ts";
 import type { McpTarget } from "../src/modules/mcp/contract.ts";
-import { setFeedbackConsumerLookup } from "../src/modules/mcp/feedback-receipts.ts";
+import {
+  removeGrantReceipts,
+  setFeedbackConsumerLookup,
+} from "../src/modules/mcp/feedback-receipts.ts";
 import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
 import { slidesReview } from "../src/modules/slides/review.ts";
@@ -399,6 +402,7 @@ test("artifact append keeps a separate receipt and does not expose private entri
     ...receipt(append),
     expectedRevision: artifact.currentRevision,
     body: "The criteria are now shown.",
+    suggestedRevision: artifact.currentRevision,
     source: sampleSource,
   });
   await artifactService.resolveFeedback(artifact.ref, original.feedbackId);
@@ -410,6 +414,49 @@ test("artifact append keeps a separate receipt and does not expose private entri
   await mcpFeedback.ack("artifact-agent", target, {
     receipts: [receipt(answer)],
   });
+  assert.equal(answer.suggestedRevision, artifact.currentRevision);
+  const receiptDir = path.join(host.root, "scholar-sketch", "mcp-receipts");
+  const [receiptFile] = await fs.readdir(receiptDir);
+  assert.equal(
+    (await fs.stat(path.join(receiptDir, receiptFile))).mode & 0o777,
+    0o600,
+  );
+  // Older development builds used only the target digest as the filename.
+  const legacyFile = receiptFile.slice(receiptFile.indexOf(".") + 1);
+  await fs.rename(
+    path.join(receiptDir, receiptFile),
+    path.join(receiptDir, legacyFile),
+  );
+  const [legacyMessage] = (await mcpFeedback.list("artifact-agent", target))
+    .messages;
+  assert.ok(legacyMessage.acknowledgedAt);
+  await mcpFeedback.ack("artifact-agent", target, {
+    receipts: [receipt(answer)],
+  });
+  assert.deepEqual(await fs.readdir(receiptDir), [receiptFile]);
+  assert.equal(
+    (await fs.stat(path.join(receiptDir, receiptFile))).mode & 0o777,
+    0o600,
+  );
+  await mcpFeedback.ack("other-reader", target, {
+    receipts: [receipt(answer)],
+  });
+  await removeGrantReceipts({
+    id: "artifact-agent",
+    name: "Reviewer",
+    scopes: ["read", "review"],
+    targets: [target],
+  });
+  assert.equal((await fs.readdir(receiptDir)).length, 1);
+  assert.ok(
+    (await mcpFeedback.list("other-reader", target)).messages.at(-1)
+      ?.acknowledgedAt,
+  );
+  assert.equal(
+    (await mcpFeedback.list("artifact-agent", target)).messages.at(-1)
+      ?.acknowledgedAt,
+    null,
+  );
   assert.equal(answer.inReplyTo, append.messageId);
   assert.equal(answer.threadId, before.threadId);
 

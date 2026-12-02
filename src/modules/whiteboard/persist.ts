@@ -14,7 +14,10 @@ import {
   hasEmbeddedCanvasAssets,
   withExternalizedCanvasAssets,
 } from "./asset-migration";
-import { serializeCanvasDocument } from "../../../packages/whiteboard/src/model/canvas-file";
+import {
+  hasOpaqueCanvasNode,
+  serializeCanvasDocument,
+} from "../../../packages/whiteboard/src/model/canvas-file";
 import { writeCanvasFile, type AtomicWriteUTF8 } from "./file-io";
 import type { CanvasDocument } from "./snapshot";
 
@@ -69,7 +72,6 @@ export async function persistCanvasAttachment(
               item,
               path,
               document,
-              options.revision.content,
               async (snapshot) => {
                 // The upload gate stays held until the protected replacement completes.
                 // A failure marking the package must happen before the canvas references it.
@@ -114,12 +116,11 @@ export async function persistCanvasAttachment(
           references &&
           deleted &&
           options.canDeleteAssets &&
-          !document.extensions &&
           !document.nodes.some(
             (node) =>
-              node.extensions || (node.kind === "pdf" && node.data.asset),
-          ) &&
-          !document.connections.some((edge) => edge.extensions)
+              hasOpaqueCanvasNode(node) ||
+              (node.kind === "pdf" && node.data.asset),
+          )
         ) {
           let removed = true;
           try {

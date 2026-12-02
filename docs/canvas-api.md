@@ -94,6 +94,16 @@ the actual `revisionId` and `previewStatus` (`current`, `pinned`, `snapshot` whe
 the attachment is unavailable, or `unavailable` for an out-of-scope reference). External tools can create
 an Artifact separately and call `addArtifacts` with `answerTo: question.id`.
 The reply appears near the question and its referenced cards and is marked AI.
+When the relevant cards share a Frame, questions and replies use the available
+space in that Frame unless the caller supplies another `frameId`. Context
+also includes `noteType` and readable `artifactExcerpt` provenance for Notes,
+`comment` for annotation quotes, and the `literature` snapshot for literature
+cards.
+
+Creating, importing, or updating a Canvas checks newly added fixed revisions
+against available Artifact manifests. Portable references can remain unresolved
+while the Artifact itself is unavailable. Copying Artifact cards into a group
+Canvas requires that their references belong to that group.
 
 Artifact previews use a standard Canvas text node. The title and excerpt remain
 readable in Canvas viewers and the portable reference and revision policy are

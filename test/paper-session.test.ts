@@ -11,6 +11,39 @@ import {
 } from "../src/modules/markdown/session-registry.ts";
 import { getString } from "../src/utils/locale.ts";
 
+test("only stored Markdown can offer Word or PDF export to its parent item", async (t) => {
+  const { exportParent } =
+    await import("../src/modules/markdown/paper/attachment.ts");
+  const parent = {
+    isRegularItem: () => true,
+    isEditable: () => true,
+    libraryID: 1,
+  };
+  const attachment = {
+    attachmentLinkMode: 2,
+    attachmentFilename: "Manuscript.md",
+    parentItem: parent,
+    isAttachment: () => true,
+    isStoredFileAttachment: () => attachment.attachmentLinkMode < 2,
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, "Zotero");
+  Object.defineProperty(globalThis, "Zotero", {
+    configurable: true,
+    value: {
+      Attachments: { LINK_MODE_LINKED_URL: 3 },
+      Items: { get: () => attachment },
+      Libraries: { get: () => ({ filesEditable: true }) },
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "Zotero", original);
+    else Reflect.deleteProperty(globalThis, "Zotero");
+  });
+  assert.equal(exportParent(1), undefined);
+  attachment.attachmentLinkMode = 1;
+  assert.equal(exportParent(1), parent);
+});
+
 test("paper export starts in the host sandbox using its session window and releases cancelled operations", async (t) => {
   const window = new Window();
   const mount = window.document.createElement("main");

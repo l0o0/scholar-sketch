@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
-import { MermaidRenderer } from "../src/modules/markdown/mermaid.ts";
+import {
+  disposeDocumentMermaid,
+  MermaidRenderer,
+  renderMermaid,
+} from "../src/modules/markdown/mermaid.ts";
 import { mountMermaidBlock } from "../src/modules/markdown/mermaid-view.ts";
 import {
   MAX_MERMAID_SOURCE,
@@ -601,6 +605,24 @@ test("diagram errors retain literal source, and edit activation supports mouse a
     new f.window.KeyboardEvent("keydown", { key: "Enter" }),
   );
   assert.equal(edits, 3);
+});
+
+test("disposing the document clears Mermaid resources and blocks late render requests", async (t) => {
+  const f = fixture(t);
+  Object.assign(f.window, { IntersectionObserver: undefined });
+  const container = f.container();
+  f.disposers.push(mountMermaidBlock(container, diagram, { theme: "light" }));
+  const document = container.ownerDocument;
+  const options = { document, theme: "light" as const };
+  const pending = renderMermaid(diagram, options);
+  assert.ok(document.querySelector("iframe"));
+  assert.ok(document.querySelector("#zmd-mermaid-styles"));
+  disposeDocumentMermaid(document);
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(container.classList.contains("is-error"), false);
+  assert.equal(document.querySelector("#zmd-mermaid-styles"), null);
+  await assert.rejects(renderMermaid(diagram, options), { name: "AbortError" });
+  assert.equal(document.querySelector("iframe"), null);
 });
 
 test("disposing a diagram view prevents late results and layout callbacks from mutating it", async (t) => {
