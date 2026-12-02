@@ -239,7 +239,11 @@ async function writePublished(
       // not turn an apparently failed submission into published feedback.
       await markAttachmentForUpload(item, { packageChanged: true });
     },
-    assertCurrent,
+    async () => {
+      await assertCurrent?.();
+      assertReviewAuthor(author);
+    },
+    author,
   );
   notify(item.id);
 }
@@ -319,6 +323,7 @@ async function submit(itemID: number, threadId: string, messageId: string) {
             return [
               {
                 ...entry,
+                author,
                 state: "submitted",
                 submittedAt: new Date().toISOString(),
               },

@@ -38,7 +38,7 @@ import {
   type ReviewThread,
 } from "./review-model";
 
-import { assertReviewAuthor } from "./review-identity";
+import { assertReviewAuthor, matchesReviewAuthor } from "./review-identity";
 
 const FILE_NAME = "markdown-review.json";
 
@@ -212,7 +212,22 @@ export async function readReviewDrafts(
   item: Zotero.Item,
   author: ReviewAuthor,
 ) {
-  const { threads } = await read(draftPath(item, author), "draft");
+  const own = await read(draftPath(item, author), "draft");
+  let threads = own.threads;
+  if (own.source === undefined && author.startsWith("zotero:")) {
+    const local: ReviewAuthor = `local:${Zotero.Users.getLocalUserKey()}`;
+    const prior = await read(draftPath(item, local), "draft");
+    if (prior.threads.length && matchesReviewAuthor(local, author)) {
+      // The signed-in file becomes authoritative on the next write, including
+      // an empty file when the final private draft is submitted.
+      threads = prior.threads.flatMap((thread) => {
+        const messages = thread.messages.filter(
+          (message) => message.author === local,
+        );
+        return messages.length ? [{ ...thread, messages }] : [];
+      });
+    }
+  }
   // This account-owned directory is trusted for existing private drafts.
   // Legacy messages loaded from the synced package never receive ownership.
   return threads.map((thread) => ({
@@ -245,7 +260,8 @@ export async function writePublishedReview(
   threads: ReviewThread[],
   expected: string | undefined,
   beforeWrite: () => Promise<void>,
-  assertCurrentDocument?: () => Promise<void>,
+  assertCurrentDocument: () => Promise<void>,
+  author: ReviewAuthor,
 ) {
   const dir = packageDirectory(item);
   await checkDirectory(PathUtils.parent(dir)!);
@@ -274,7 +290,10 @@ export async function writePublishedReview(
       content,
       { content: expected },
       identity,
-      () => writeJSON(path, data, MAX_REVIEW_JSON_BYTES),
+      () => {
+        assertReviewAuthor(author);
+        return writeJSON(path, data, MAX_REVIEW_JSON_BYTES);
+      },
       undefined,
       assertCurrentDocument,
     );

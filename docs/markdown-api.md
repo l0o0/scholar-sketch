@@ -87,6 +87,8 @@ await api.sync.finishBatch([itemID]);
 
 `postQuestion(itemID, { expectedRevision, from, to, body, source })` starts a question at a nonempty text range. Offsets are UTF-16 positions in Markdown with LF line endings. Read the review bundle afresh when the document changes. Dirty open editors or a stale body revision cause the external write to fail; use the current text and its new revision to reconsider the question. `capabilities.get()` describes review anchors and limits.
 
+An offline profile keeps its private feedback when it first connects to a Zotero account. Pending submissions interrupted by an account change must be submitted again. Other accounts cannot withdraw the original author's messages.
+
 ### File sync timing
 
 Local editor saves continue on their existing schedule. Saving marks the attachment for upload. With Zotero automatic sync enabled, edits request a native 60-second delay. Further edits to the queued attachment can use the same request. Other Zotero activity can start sync earlier. Closing an editor, changing sidebar documents, choosing **Sync now**, or calling `api.sync.finishBatch(itemIDs)` requests the earliest native timer (one second). The API returns `{ requested }`; completed transfer is reflected by the attachment's native sync status.

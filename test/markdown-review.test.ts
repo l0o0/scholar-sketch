@@ -33,6 +33,7 @@ async function setup(t: TestContext) {
   await fs.mkdir(storage);
   await fs.writeFile(file, doc);
   let currentUser = 42;
+  const prefs = new Map<string, unknown>();
   const library = { libraryType: "group", editable: true, filesEditable: true };
   let failUpload = false;
   let onReadSidecar: (() => Promise<void>) | undefined;
@@ -102,7 +103,10 @@ async function setup(t: TestContext) {
         fs.utimes(target, new Date(), new Date(time)),
     },
     Zotero: {
-      Prefs: { get: () => false },
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+      },
       DataDirectory: { dir: root },
       Items: { getAsync: async (id: number) => (id === 1 ? item : false) },
       Libraries: { userLibraryID: 1, get: () => library },
@@ -490,4 +494,38 @@ test("a group member cannot claim another author's feedback or legacy published 
   await assert.rejects(markdownApi.getReviewBundle(1), {
     code: "UNSUPPORTED_ATTACHMENT",
   });
+});
+
+test("first account binding keeps offline drafts, while an in-flight publication is refused before commit", async (t) => {
+  const { draft, review, setUser, setSaveCallback, item } = await setup(t);
+  setUser(0);
+  const beforeLogin = await draft("Already published offline");
+  await reviewService.submit(1, beforeLogin.id, beforeLogin.messages[0].id);
+  const before = await fs.readFile(review, "utf8");
+  const remaining = await draft("Still private");
+  item.attachmentSyncState = 2; // Native sync has completed the first upload.
+  setSaveCallback(() => setUser(42));
+  await assert.rejects(
+    reviewService.submit(1, remaining.id, remaining.messages[0].id),
+    { code: "READ_ONLY" },
+  );
+  assert.equal(await fs.readFile(review, "utf8"), before);
+  setSaveCallback(() => {});
+  assert.equal(
+    (await reviewService.listLocal(1)).find((t) => t.id === remaining.id)
+      ?.messages[0].state,
+    "draft",
+  );
+  await reviewService.withdraw(1, beforeLogin.id, beforeLogin.messages[0].id);
+  await reviewService.submit(1, remaining.id, remaining.messages[0].id);
+  assert.equal((await markdownApi.getReviewBundle(1)).threads.length, 1);
+  setUser(51);
+  assert.deepEqual(
+    (await reviewService.listLocal(1)).map((t) => t.id),
+    [remaining.id],
+  );
+  await assert.rejects(
+    reviewService.withdraw(1, remaining.id, remaining.messages[0].id),
+    { code: "INVALID_STATE" },
+  );
 });

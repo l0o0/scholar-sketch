@@ -1,3 +1,4 @@
+import { config } from "../../../package.json";
 import { ArtifactError } from "../artifacts/schema";
 import { isMarkdownAttachment } from "./detect";
 import type { ReviewAuthor, ReviewMessage } from "./review-model";
@@ -24,9 +25,32 @@ export function assertReviewAuthor(author: ReviewAuthor): void {
     );
 }
 
+// Zotero keeps the same local user key when a profile first signs in. Bind that
+// alias once so another account can never take ownership of this profile's drafts.
+export function matchesReviewAuthor(
+  stored: ReviewAuthor,
+  current: ReviewAuthor,
+): boolean {
+  if (stored === current) return true;
+  if (!stored.startsWith("local:") || !current.startsWith("zotero:"))
+    return false;
+  const key = Zotero.Users.getLocalUserKey();
+  if (stored !== `local:${key}` || current !== currentReviewAuthor())
+    return false;
+  const pref = `${config.prefsPrefix}.reviewLocalOwner.${key}`;
+  const owner = Zotero.Prefs.get(pref, true);
+  if (typeof owner === "string") return owner === current;
+  Zotero.Prefs.set(pref, current, true);
+  return true;
+}
+
 export function ownsReviewMessage(
   message: ReviewMessage,
   author: ReviewAuthor,
 ): boolean {
-  return message.source.agent === "human" && message.author === author;
+  return (
+    message.source.agent === "human" &&
+    message.author !== undefined &&
+    matchesReviewAuthor(message.author, author)
+  );
 }
