@@ -7,10 +7,10 @@
 ## 从批注到修订
 
 1. 通过 `resources/list` 选择获得授权的资源。URI 由对象类型、个人或群组文库以及 Zotero key 组成，在本机条目改名后仍可用。父条目资源列出其中已授权的研究附件。
-2. 使用 `resources/read` 或 `feedback_list` 获取已提交消息、基准修订、位置和上下文。Markdown 支持用先前的正文修订查询人工改动。只有显式调用 `research_read` 才会读取整份已保存的稿件、报告或演示稿。白板资源提供分区和修订摘要。
+2. 使用 `resources/read` 或 `feedback_list` 获取已提交消息、基准修订、位置和上下文。Markdown 支持用先前的正文修订查询人工改动。只有显式调用 `research_read` 才会读取整份已保存的稿件、报告或演示稿。白板资源提供分区和修订摘要。用 `canvas_questions` 读取研究者针对一组卡片提交的问题，或用 `canvas_selection` 读取打开画布中的当前选区。引用报告的预览仅对已获该报告读取权限的连接可见。
 3. 对要处理的人类消息调用 `feedback_ack`，传入列表中的 `threadId`、`messageId`、`publicationId`。读过、确认接收和回复分别记录。其他客户端的回执独立保存。用户撤回并再次提交时，使用新的发布标识。研究者可以在已授权的审阅客户端确认线程中的人类消息后关闭线程。
 4. 使用 `feedback_reply` 回复具体的已确认意见，写明来源、会话 ID 和基准修订。`research_question` 支持在稿件选段和幻灯片页或块上提问。`markdown_edit` 遵守当前写作模式，`slides_update` 支持按块更新，`artifact_revise` 生成新的不可变修订。遇到版本冲突时重新读取内容和人工变更，核对后再提交。
-5. 在获授权的相应父条目中，使用 `markdown_create`、`slides_create` 或 `artifact_create` 新建附件。报告创建和白板放置分别有幂等键。先保存报告，再调用 `canvas_place`，传入目标画布修订和可读取的产物 URI。放置失败后，可用相同参数和键重试。不同连接的键各自独立。
+5. 在获授权的相应父条目中，使用 `markdown_create`、`slides_create` 或 `artifact_create` 新建附件。报告创建和白板放置分别有幂等键。先保存报告，再调用 `canvas_place`，传入目标画布修订和可读取的产物 URI。放置失败后，可用相同参数和键重试。不同连接的键各自独立。回答画布问题时，传入问题 ID 作为 `answerTo`。一批写入完成后可对待同步附件调用 `research_finish_batch`，遵从 Zotero 自动同步设置。
 
 `tools/list` 给出当前授权可用的工具及参数。`research_capabilities` 返回格式、锚点和大小限制。报告中的资源由已发布修订及资源 ID 定位。客户端可以通过 `subscriptions/listen` 订阅指定稿件、报告或幻灯片的已提交反馈变化；旧协议客户端可以使用 `resources/subscribe`。收到通知后按 URI 重新拉取。批注草稿留在本机。
 

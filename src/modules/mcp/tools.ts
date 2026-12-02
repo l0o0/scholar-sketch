@@ -196,6 +196,24 @@ export const mcpTools = {
     { asset: str, revision: str },
     ["asset"],
   ),
+  canvas_questions: tool(
+    "read",
+    ["canvas"],
+    "List questions asked about selected cards and the granted card context. Answer a question using canvas_place with answerTo.",
+    {},
+  ),
+  canvas_selection: tool(
+    "read",
+    ["canvas"],
+    "Read the current selection on this open canvas and context from separately granted reports.",
+    {},
+  ),
+  research_finish_batch: tool(
+    "write",
+    ["markdown", "slides", "artifact", "canvas"],
+    "Request native auto-sync after the final write to this attachment, if it is pending and automatic sync is enabled.",
+    {},
+  ),
   canvas_place: tool(
     "write",
     ["canvas"],

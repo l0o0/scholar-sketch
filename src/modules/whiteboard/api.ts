@@ -660,7 +660,9 @@ async function readSavedCanvas(item: Zotero.Item) {
   return readCanvasFile(path);
 }
 
-function canvasContextReader(libraryID: number) {
+type MayReadArtifact = (ref: ArtifactRef) => Promise<boolean>;
+
+function canvasContextReader(libraryID: number, mayRead?: MayReadArtifact) {
   const previews = new Map<
     string,
     Promise<CanvasArtifactPreview | undefined>
@@ -669,7 +671,10 @@ function canvasContextReader(libraryID: number) {
   return async (node: CanvasNode) => {
     const artifact = readCanvasArtifact(node);
     if (artifact) {
-      if (!canvasAllowsArtifactRef(libraryID, artifact.ref))
+      if (
+        !canvasAllowsArtifactRef(libraryID, artifact.ref) ||
+        (mayRead && !(await mayRead(artifact.ref)))
+      )
         return { id: node.id, kind: "artifact", previewStatus: "unavailable" };
       let latest: CanvasArtifactPreview | undefined;
       if (!artifact.pinned) {
@@ -786,7 +791,7 @@ export const canvasApi = {
   ) {
     return placeCanvasArtifacts(itemID, items, options);
   },
-  getCardSelection(itemID: number) {
+  getCardSelection(itemID: number, mayRead?: MayReadArtifact) {
     return apiCall(
       async () => {
         const item = canvasItem(itemID);
@@ -801,7 +806,7 @@ export const canvasApi = {
           itemID,
           cards: await Promise.all(
             canvasContextNodes(snapshot, artifactState.selectedNodeIds).map(
-              canvasContextReader(item.libraryID),
+              canvasContextReader(item.libraryID, mayRead),
             ),
           ),
         };
@@ -809,7 +814,7 @@ export const canvasApi = {
       { sanitize: true },
     );
   },
-  listQuestions(itemID: number) {
+  listQuestions(itemID: number, mayRead?: MayReadArtifact) {
     return apiCall(
       async () => {
         const item = canvasItem(itemID);
@@ -817,7 +822,7 @@ export const canvasApi = {
         const document = session
           ? (await liveArtifactSnapshot(session)).snapshot
           : (await readSavedCanvas(item)).document;
-        const readContext = canvasContextReader(item.libraryID);
+        const readContext = canvasContextReader(item.libraryID, mayRead);
         const questions = document.nodes
           .map(readCanvasQuestion)
           .filter((question) => question !== undefined);

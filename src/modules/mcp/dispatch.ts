@@ -1,8 +1,10 @@
+import { requestAttachmentSync } from "../attachment-sync";
 import { getCapabilities } from "../collaboration-api";
 import { artifactApi } from "../artifacts/api";
 import { itemForRef, digestJSON } from "../artifacts/repository";
 import {
   ArtifactError,
+  type ArtifactRef,
   array,
   hashId,
   id,
@@ -179,9 +181,13 @@ async function call(
   const target = targetFromURI(input.uri);
   if (!spec.kinds.includes(target.kind)) refused("SCOPE_DENIED");
   const item = await authorizedItem(grant, target);
+  const related = new Map<string, { target: McpTarget; item: Zotero.Item }>();
   const assertTarget = () => {
     active();
     if (!grantCoversItem(grant, target, item)) refused("TARGET_UNAVAILABLE");
+    for (const child of related.values())
+      if (!grantCoversItem(grant, child.target, child.item))
+        refused("TARGET_UNAVAILABLE");
   };
   assertTarget();
   const result = await invokeTool(
@@ -191,10 +197,33 @@ async function call(
     target,
     item,
     assertTarget,
+    async (ref) => {
+      const target: McpTarget = { kind: "artifact", ref },
+        uri = targetURI(target);
+      if (related.has(uri)) return true;
+      const item = await itemForRef(ref);
+      if (!item || !grantCoversItem(grant, target, item)) return false;
+      related.set(uri, { target, item });
+      return true;
+    },
   );
   assertTarget();
   return result;
 }
+function publicCanvasCard(
+  card: Awaited<ReturnType<typeof canvasApi.getCardSelection>>["cards"][number],
+) {
+  return {
+    id: card.id,
+    kind: card.kind,
+    title: card.title,
+    text: card.text,
+    uri: card.target && targetURI({ kind: "artifact", ref: card.target }),
+    revision: card.revisionId,
+    previewStatus: card.previewStatus,
+  };
+}
+
 async function invokeTool(
   name: McpToolName,
   input: Record<string, unknown>,
@@ -202,6 +231,7 @@ async function invokeTool(
   target: McpTarget,
   item: Zotero.Item,
   assertTarget: () => void,
+  mayRead: (ref: ArtifactRef) => Promise<boolean>,
 ) {
   switch (name) {
     case "research_read":
@@ -291,6 +321,21 @@ async function invokeTool(
             id(input.asset, "asset ID"),
             rev ?? (await artifactApi.get(target.ref)).currentRevision,
           );
+    }
+    case "research_finish_batch":
+      return { requested: requestAttachmentSync(item) };
+    case "canvas_questions": {
+      const questions = await canvasApi.listQuestions(item.id, mayRead);
+      return questions.map(({ id, question, nodeIds, cards }) => ({
+        id,
+        question,
+        nodeIds,
+        cards: cards.map(publicCanvasCard),
+      }));
+    }
+    case "canvas_selection": {
+      const { cards } = await canvasApi.getCardSelection(item.id, mayRead);
+      return { cards: cards.map(publicCanvasCard) };
     }
     case "canvas_place": {
       const items = await Promise.all(

@@ -84,12 +84,14 @@ function host(
     artifactTabSave: () => undefined,
     getCapabilities: () => ({}),
     syncApi: {},
+    localMcpManagement: {},
     markdownApi: {},
     openMarkdownAttachment() {},
     createMarkdownAttachment() {},
   };
   for (const name of [
     "initLocale",
+    "startLocalMcp",
     "registerWorkspaceQuitObserver",
     "registerPrefs",
     "registerAttachmentZipCompatibility",
