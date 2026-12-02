@@ -501,6 +501,13 @@ export function mountArtifactReader(
   let goBack = ports.returnToCanvas;
   let content: ReturnType<typeof mountArtifactContent> | undefined;
   let disposed = false;
+  // Zotero may invoke its tab refocus hook after the source anchor received focus.
+  let sourceFocus: HTMLElement | undefined;
+  const releaseSourceFocus = () => {
+    sourceFocus = undefined;
+  };
+  root.addEventListener("pointerdown", releaseSourceFocus, true);
+  root.addEventListener("keydown", releaseSourceFocus, true);
   let revisionRequest = 0;
   let summaryRequest = 0;
   let revisionListRequest = 0;
@@ -1009,12 +1016,17 @@ export function mountArtifactReader(
 
   return {
     focus() {
-      title.focus();
+      if (sourceFocus?.isConnected) sourceFocus.focus({ preventScroll: true });
+      else title.focus();
       refreshSummary();
     },
     showAnchor(anchor: ArtifactAnchor) {
-      if (content?.locate(anchor, true)) view.reading.location = anchor;
-      else status.textContent = label("feedback-location-gone");
+      if (content?.locate(anchor, true)) {
+        view.reading.location = anchor;
+        const focused = doc.activeElement as HTMLElement | null;
+        sourceFocus =
+          focused && article.contains(focused) ? focused : undefined;
+      } else status.textContent = label("feedback-location-gone");
     },
     revisionId: () => revision.revisionId,
     selectRevision,
