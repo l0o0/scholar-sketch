@@ -387,11 +387,12 @@ function parseNoteReferences(value: unknown): NoteReference[] | undefined {
   return references;
 }
 
-function isValidNoteAttachment(value: unknown): value is NoteAttachment {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const attachment = value as Record<string, unknown>;
+function parseNoteAttachment(value: unknown): NoteAttachment | undefined {
+  if (!isRecord(value)) return undefined;
+  const { id, title, contentType, size, fileData, fileAsset, preview } = value;
+  const source = parseAttachmentSource(value.source);
   if (
-    Object.keys(attachment).some(
+    Object.keys(value).some(
       (key) =>
         ![
           "id",
@@ -405,47 +406,55 @@ function isValidNoteAttachment(value: unknown): value is NoteAttachment {
         ].includes(key),
     )
   ) {
-    return false;
+    return undefined;
   }
-  return (
-    typeof attachment.id === "string" &&
-    attachment.id.length > 0 &&
-    attachment.id.length <= 160 &&
-    typeof attachment.title === "string" &&
-    attachment.title.length <= 512 &&
-    typeof attachment.contentType === "string" &&
-    attachment.contentType.length > 0 &&
-    attachment.contentType.length <= 160 &&
-    Number.isSafeInteger(attachment.size) &&
-    (attachment.size as number) >= 0 &&
-    ["source", "fileAsset", "fileData"].filter((key) => key in attachment)
-      .length === 1 &&
-    (attachment.source !== undefined
-      ? Boolean(parseAttachmentSource(attachment.source))
-      : (attachment.size as number) <= MAX_ATTACHMENT_BYTES &&
-        (attachment.fileAsset !== undefined
-          ? isWhiteboardAssetPath(attachment.fileAsset)
-          : isValidAttachmentDataUrl(
-              attachment.fileData,
-              MAX_ATTACHMENT_BYTES,
-            ))) &&
-    (attachment.preview === undefined ||
-      (typeof attachment.preview === "string" &&
-        attachment.preview.length <= 2000))
-  );
+  if (
+    typeof id !== "string" ||
+    id.length === 0 ||
+    id.length > 160 ||
+    typeof title !== "string" ||
+    title.length > 512 ||
+    typeof contentType !== "string" ||
+    contentType.length === 0 ||
+    contentType.length > 160 ||
+    typeof size !== "number" ||
+    !Number.isSafeInteger(size) ||
+    size < 0 ||
+    ["source", "fileAsset", "fileData"].filter((key) => has(value, key))
+      .length !== 1 ||
+    (preview !== undefined &&
+      (typeof preview !== "string" || preview.length > 2000))
+  ) {
+    return undefined;
+  }
+  const metadata = {
+    id,
+    title,
+    contentType,
+    size,
+    ...(preview !== undefined ? { preview } : {}),
+  };
+  if (source) return { ...metadata, source };
+  if (size > MAX_ATTACHMENT_BYTES) return undefined;
+  if (isWhiteboardAssetPath(fileAsset)) return { ...metadata, fileAsset };
+  if (isValidAttachmentDataUrl(fileData, MAX_ATTACHMENT_BYTES))
+    return { ...metadata, fileData };
+  return undefined;
 }
 
 function parseNoteAttachments(
   value: unknown,
 ): NoteNode["attachments"] | undefined {
-  if (
-    !Array.isArray(value) ||
-    value.length > MAX_NOTE_ATTACHMENTS ||
-    !value.every(isValidNoteAttachment)
-  ) {
+  if (!Array.isArray(value) || value.length > MAX_NOTE_ATTACHMENTS) {
     return undefined;
   }
-  return value.map((attachment) => ({ ...attachment }));
+  const attachments: NoteAttachment[] = [];
+  for (const entry of value) {
+    const attachment = parseNoteAttachment(entry);
+    if (!attachment) return undefined;
+    attachments.push(attachment);
+  }
+  return attachments;
 }
 
 function parseNodeBase(
@@ -644,7 +653,8 @@ function parseAttachmentFields(value: Record<string, unknown>) {
     (size !== undefined &&
       (!Number.isSafeInteger(size) ||
         size < 0 ||
-        (!source && size > MAX_ATTACHMENT_BYTES))) ||
+        ((!source || fileData !== undefined) &&
+          size > MAX_ATTACHMENT_BYTES))) ||
     (imageWidth !== undefined &&
       (!Number.isSafeInteger(imageWidth) ||
         imageWidth <= 0 ||
