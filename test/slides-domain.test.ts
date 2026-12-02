@@ -1,0 +1,480 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+import { slidesService } from "../src/modules/slides/service.ts";
+import type { SlideDeck } from "../src/modules/slides/schema.ts";
+import {
+  sampleDeck,
+  sampleSource,
+  setupSlides,
+} from "./helpers/slides-fixture.ts";
+
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=";
+const figure = (base64 = png) => ({
+  id: "chart",
+  filename: "chart.png",
+  mimeType: "image/png" as const,
+  base64,
+});
+function withImage(deck: SlideDeck = sampleDeck): SlideDeck {
+  const first = deck.slides[0];
+  return {
+    ...deck,
+    slides: [
+      {
+        ...first,
+        blocks: [
+          ...first.blocks,
+          { id: "figure", type: "image", asset: "assets/chart.png" },
+        ],
+      },
+    ],
+  };
+}
+function imagePath(deck: SlideDeck) {
+  const block = deck.slides[0].blocks.find((block) => block.type === "image");
+  assert.ok(block && block.type === "image");
+  return block.asset;
+}
+
+test("slides create a native presentation, protect revision updates, and preserve earlier same-name image bytes", async (t) => {
+  const f = await setupSlides(t);
+  const original = await slidesService.create({
+    deck: withImage(),
+    assets: [figure()],
+    source: sampleSource,
+  });
+  const item = f.item(original.itemID);
+  assert.equal(item.parentItem?.itemTypeID, "presentation");
+  assert.equal(item.parentItem.title, sampleDeck.title);
+  const known = await slidesService.read(original.ref);
+  assert.equal(known.revision, original.revision);
+  assert.equal(known.issue, undefined);
+  assert.deepEqual(known.source, { ...sampleSource, model: undefined });
+  assert.equal((await slidesService.list())[0].itemID, original.itemID);
+  const notification: string[] = [];
+  t.after(
+    slidesService.subscribe(original.itemID, () =>
+      notification.push("edition"),
+    ),
+  );
+  const newerPNG = Buffer.concat([
+    Buffer.from(png, "base64"),
+    Buffer.from("different"),
+  ]).toString("base64");
+  const next = await slidesService.update(original.itemID, {
+    expectedRevision: original.revision,
+    deck: withImage(),
+    assets: [figure(newerPNG)],
+    source: sampleSource,
+  });
+  assert.deepEqual(notification, ["edition"]);
+  assert.notEqual(imagePath(next.deck), imagePath(original.deck));
+  assert.equal(next.parentRevision, original.revision);
+  assert.equal(
+    (
+      await slidesService.getAsset(
+        original.ref,
+        imagePath(original.deck),
+        original.revision,
+      )
+    ).base64,
+    png,
+  );
+  assert.equal(
+    (await slidesService.getAsset(original.itemID, imagePath(next.deck)))
+      .base64,
+    newerPNG,
+  );
+  await assert.rejects(
+    slidesService.getAsset(original.itemID, imagePath(original.deck)),
+    { code: "ASSET_NOT_FOUND" },
+  );
+  await assert.rejects(
+    slidesService.update(original.itemID, {
+      expectedRevision: original.revision,
+      deck: sampleDeck,
+      source: sampleSource,
+    }),
+    { code: "WRITE_CONFLICT", currentRevision: next.revision },
+  );
+  const patched = await slidesService.update(original.itemID, {
+    expectedRevision: next.revision,
+    patch: {
+      slideId: "s-one",
+      blockId: "body",
+      value: { id: "body", type: "text", text: "Independent replications." },
+    },
+    source: sampleSource,
+  });
+  assert.deepEqual(patched.deck.slides[0].blocks[1], {
+    id: "body",
+    type: "text",
+    text: "Independent replications.",
+  });
+  assert.equal(imagePath(patched.deck), imagePath(next.deck));
+  assert.deepEqual(
+    await fs.readdir(path.join(f.storage, item.key, "assets")),
+    [imagePath(next.deck), imagePath(original.deck)]
+      .map((name) => path.basename(name))
+      .sort(),
+  );
+});
+
+test("slides package export and reimport preserve the deck and raster assets and reject corrupted files", async (t) => {
+  const f = await setupSlides(t);
+  const original = await slidesService.create({
+    deck: withImage(),
+    assets: [figure()],
+    libraryID: 5,
+  });
+  assert.deepEqual(original.ref.library, { type: "group", groupID: 17 });
+  const exported = await slidesService.exportPackage(original.ref, f.root);
+  assert.deepEqual(
+    JSON.parse(await fs.readFile(exported.path, "utf8")),
+    original.deck,
+  );
+  const copy = await slidesService.importPackage(exported.directory, {
+    parentItemID: f.item(original.itemID).parentID,
+  });
+  assert.notEqual(copy.itemID, original.itemID);
+  assert.deepEqual(copy.deck, original.deck);
+  assert.equal(
+    (await slidesService.getAsset(copy.ref, imagePath(copy.deck))).base64,
+    png,
+  );
+  assert.equal(f.item(copy.itemID).parentID, f.item(original.itemID).parentID);
+  await fs.writeFile(
+    path.join(exported.directory, imagePath(copy.deck)),
+    Buffer.concat([Buffer.from(png, "base64"), Buffer.from("tampered")]),
+  );
+  await assert.rejects(slidesService.importPackage(exported.path), {
+    code: "INCOMPLETE_PACKAGE",
+  });
+  const before = f.items.size;
+  f.setAttachmentFailure(true);
+  await assert.rejects(slidesService.create({ deck: sampleDeck }), {
+    code: "OPERATION_FAILED",
+  });
+  assert.equal(f.items.size, before);
+  assert.equal((await fs.readdir(f.storage)).length, 2);
+});
+
+test("a corrupted block recovers from an immutable snapshot while portable direct imports preview good blocks read-only", async (t) => {
+  const f = await setupSlides(t);
+  const saved = await slidesService.create({ deck: sampleDeck });
+  const file = await f.item(saved.itemID).getFilePathAsync();
+  const tampered = JSON.parse(await fs.readFile(file, "utf8"));
+  tampered.slides[0].blocks[0].text = { corrupt: true };
+  await fs.writeFile(file, JSON.stringify(tampered));
+  const recovered = await slidesService.read(saved.itemID);
+  assert.equal(recovered.issue, "damaged");
+  assert.deepEqual(recovered.deck, sampleDeck);
+  await assert.rejects(
+    slidesService.update(saved.itemID, {
+      expectedRevision: saved.revision,
+      deck: sampleDeck,
+      source: sampleSource,
+    }),
+  );
+  delete tampered.revision;
+  await fs.writeFile(file, JSON.stringify(tampered));
+  const portable = await slidesService.read(saved.itemID);
+  assert.equal(portable.issue, "damaged");
+  assert.deepEqual(
+    portable.deck.slides[0].blocks[1],
+    sampleDeck.slides[0].blocks[1],
+  );
+  await fs.writeFile(file, JSON.stringify(sampleDeck));
+  assert.equal((await slidesService.read(saved.itemID)).issue, "portable");
+  await assert.rejects(
+    slidesService.update(saved.itemID, {
+      expectedRevision: saved.revision,
+      deck: sampleDeck,
+      source: sampleSource,
+    }),
+  );
+});
+
+test("a replacement of the main attachment during protected history wins over the in-flight revision", async (t) => {
+  const f = await setupSlides(t);
+  const original = await slidesService.create({
+    deck: withImage(),
+    assets: [figure()],
+  });
+  const main = await f.item(original.itemID).getFilePathAsync();
+  const originalFile = await fs.readFile(main, "utf8");
+  const updated = await slidesService.update(original.itemID, {
+    expectedRevision: original.revision,
+    deck: { ...original.deck, title: "Current title" },
+    source: sampleSource,
+  });
+  assert.equal((await slidesService.list())[0].title, "Current title");
+  f.beforeWrite(async (target) => {
+    if (
+      !target.includes(path.sep + "history" + path.sep) ||
+      !target.endsWith("-saved.json")
+    )
+      return;
+    f.beforeWrite();
+    await fs.writeFile(main, originalFile);
+  });
+  await assert.rejects(
+    slidesService.update(original.itemID, {
+      expectedRevision: updated.revision,
+      deck: { ...updated.deck, title: "Unpublished update" },
+      source: sampleSource,
+    }),
+    { code: "WRITE_CONFLICT", currentRevision: original.revision },
+  );
+  assert.equal(await fs.readFile(main, "utf8"), originalFile);
+  assert.equal(
+    (await slidesService.read(original.itemID, updated.revision)).revision,
+    updated.revision,
+  );
+  assert.equal(
+    (await slidesService.getAsset(original.itemID, imagePath(original.deck)))
+      .base64,
+    png,
+  );
+
+  f.library.filesEditable = false;
+  await assert.rejects(
+    slidesService.update(original.itemID, {
+      expectedRevision: original.revision,
+      deck: sampleDeck,
+      source: sampleSource,
+    }),
+    { code: "READ_ONLY" },
+  );
+  f.library.filesEditable = true;
+  await fs.unlink(
+    path.join(f.storage, original.ref.key, imagePath(original.deck)),
+  );
+  await assert.rejects(
+    slidesService.update(original.itemID, {
+      expectedRevision: original.revision,
+      deck: sampleDeck,
+      source: sampleSource,
+    }),
+    { code: "INCOMPLETE_PACKAGE" },
+  );
+  assert.equal(await fs.readFile(main, "utf8"), originalFile);
+});
+
+test("a same-base directory replacement during upload reservation cannot publish a missing prepared revision", async (t) => {
+  const f = await setupSlides(t);
+  const first = await slidesService.create({
+    deck: withImage(),
+    assets: [figure()],
+  });
+  const item = f.item(first.itemID);
+  const main = await item.getFilePathAsync();
+  const directory = path.dirname(main);
+  const baseline = path.join(f.root, "downloaded-baseline");
+  await fs.cp(directory, baseline, { recursive: true });
+  const save = t.mock.method(item, "saveTx", async () => {
+    await fs.rename(directory, path.join(f.root, "displaced-package"));
+    await fs.cp(baseline, directory, { recursive: true });
+  });
+  const before = await fs.readFile(main, "utf8");
+  const change = {
+    expectedRevision: first.revision,
+    deck: { ...first.deck, title: "New packet" },
+    source: sampleSource,
+  };
+  await assert.rejects(slidesService.update(first.itemID, change), {
+    code: "WRITE_CONFLICT",
+    currentRevision: first.revision,
+  });
+  assert.equal(await fs.readFile(main, "utf8"), before);
+  const current = await slidesService.read(first.ref);
+  assert.equal(current.issue, undefined);
+  assert.equal(current.revision, first.revision);
+  assert.equal(
+    (await slidesService.getAsset(first.ref, imagePath(first.deck))).base64,
+    png,
+  );
+  save.mock.restore();
+  assert.notEqual(
+    (await slidesService.update(first.itemID, change)).revision,
+    first.revision,
+  );
+});
+
+test("lost permission preserves the base main and immutable resources in the downloaded package", async (t) => {
+  const f = await setupSlides(t);
+  const first = await slidesService.create({ deck: sampleDeck });
+  const item = f.item(first.itemID);
+  const main = await item.getFilePathAsync();
+  const directory = path.dirname(main);
+  const before = await fs.readFile(main, "utf8");
+  const remote = await slidesService.update(first.itemID, {
+    expectedRevision: first.revision,
+    deck: withImage(),
+    assets: [figure()],
+    source: sampleSource,
+  });
+  const downloaded = path.join(f.root, "downloaded-history");
+  await fs.cp(directory, downloaded, { recursive: true });
+  await fs.writeFile(path.join(downloaded, path.basename(main)), before);
+  await fs.writeFile(main, before);
+  await fs.unlink(path.join(directory, "revisions", remote.revision + ".json"));
+  await fs.rm(path.join(directory, "assets"), { recursive: true });
+  const move = IOUtils.move;
+  t.mock.method(
+    IOUtils,
+    "move",
+    async (from: string, to: string, options?: { noOverwrite?: boolean }) => {
+      await move(from, to, options);
+      if (path.dirname(to) !== path.join(directory, "revisions")) return;
+      await fs.rename(
+        directory,
+        path.join(f.root, "displaced-with-unpublished-revision"),
+      );
+      await fs.cp(downloaded, directory, { recursive: true });
+      f.library.filesEditable = false;
+    },
+  );
+  await assert.rejects(
+    slidesService.update(first.itemID, {
+      expectedRevision: first.revision,
+      deck: withImage(),
+      assets: [figure()],
+      source: sampleSource,
+    }),
+    { code: "READ_ONLY" },
+  );
+  assert.equal(await fs.readFile(main, "utf8"), before);
+  assert.equal((await slidesService.read(first.ref)).revision, first.revision);
+  const historical = await slidesService.read(first.ref, remote.revision);
+  assert.equal(
+    (
+      await slidesService.getAsset(
+        first.ref,
+        imagePath(historical.deck),
+        remote.revision,
+      )
+    ).base64,
+    png,
+  );
+});
+
+test("publication verifies the prepared revision even when the staged main and all image files survive", async (t) => {
+  const f = await setupSlides(t);
+  const first = await slidesService.create({
+    deck: withImage(),
+    assets: [figure()],
+  });
+  const item = f.item(first.itemID);
+  const main = await item.getFilePathAsync();
+  const revisions = path.join(path.dirname(main), "revisions");
+  const before = await fs.readFile(main, "utf8");
+  const move = IOUtils.move;
+  t.mock.method(
+    IOUtils,
+    "move",
+    async (from: string, to: string, options?: { noOverwrite?: boolean }) => {
+      await move(from, to, options);
+      if (path.dirname(to) === revisions) await fs.unlink(to);
+    },
+  );
+  await assert.rejects(
+    slidesService.update(first.itemID, {
+      expectedRevision: first.revision,
+      deck: { ...first.deck, title: "Snapshot unavailable at final guard" },
+      source: sampleSource,
+    }),
+    { code: "INCOMPLETE_PACKAGE" },
+  );
+  assert.equal(await fs.readFile(main, "utf8"), before);
+  assert.equal((await slidesService.read(first.ref)).revision, first.revision);
+  assert.equal(
+    (await slidesService.getAsset(first.ref, imagePath(first.deck))).base64,
+    png,
+  );
+});
+
+test("permission loss during upload reservation leaves the original package byte-for-byte unchanged", async (t) => {
+  const f = await setupSlides(t);
+  const first = await slidesService.create({ deck: sampleDeck, libraryID: 5 });
+  const item = f.item(first.itemID);
+  const directory = path.dirname(await item.getFilePathAsync());
+  async function files() {
+    const entries = await fs.readdir(directory, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    return Promise.all(
+      entries
+        .filter((entry) => entry.isFile())
+        .map(async ({ name, parentPath }) => {
+          const absolute = path.join(parentPath, name);
+          return [
+            path.relative(directory, absolute),
+            await fs.readFile(absolute),
+          ] as const;
+        }),
+    );
+  }
+  const before = await files();
+  t.mock.method(item, "saveTx", async () => {
+    f.group.filesEditable = false;
+  });
+  await assert.rejects(
+    slidesService.update(first.itemID, {
+      expectedRevision: first.revision,
+      deck: { ...withImage(), title: "Unpublished methods" },
+      assets: [figure()],
+      source: sampleSource,
+    }),
+    { code: "READ_ONLY" },
+  );
+  assert.deepEqual(await files(), before);
+  assert.equal(
+    (await slidesService.read(first.ref)).deck.title,
+    sampleDeck.title,
+  );
+});
+
+test("permission loss after the prepared files reach the original package rolls them back", async (t) => {
+  const f = await setupSlides(t);
+  const first = await slidesService.create({ deck: sampleDeck, libraryID: 5 });
+  const directory = path.dirname(await f.item(first.itemID).getFilePathAsync());
+  const before = (await fs.readdir(directory, { recursive: true })).sort();
+  const move = IOUtils.move;
+  let attempted = "";
+  t.mock.method(
+    IOUtils,
+    "move",
+    async (from: string, to: string, options?: { noOverwrite?: boolean }) => {
+      await move(from, to, options);
+      if (path.dirname(to) === path.join(directory, "revisions")) {
+        attempted = path.basename(to, ".json");
+        f.group.filesEditable = false;
+      }
+    },
+  );
+  await assert.rejects(
+    slidesService.update(first.itemID, {
+      expectedRevision: first.revision,
+      deck: { ...withImage(), title: "Rejected update after preparation" },
+      assets: [figure()],
+      source: sampleSource,
+    }),
+    { code: "READ_ONLY" },
+  );
+  assert.ok(attempted);
+  assert.deepEqual(
+    (await fs.readdir(directory, { recursive: true }))
+      .filter((entry) => entry !== "assets")
+      .sort(),
+    before,
+  );
+  await assert.rejects(slidesService.read(first.ref, attempted), {
+    code: "REVISION_NOT_FOUND",
+  });
+  assert.equal((await slidesService.read(first.ref)).revision, first.revision);
+});

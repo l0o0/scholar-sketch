@@ -1,5 +1,6 @@
 import { isMarkdownAttachment } from "./markdown/detect";
 import { isWhiteboardAttachment } from "./whiteboard/detect";
+import { isSlidesAttachment } from "./slides/detect";
 import { isArtifactAttachment } from "./artifacts/repository";
 
 type UploadUtilities = {
@@ -86,7 +87,8 @@ export function isManagedDocumentAttachment(item: Zotero.Item): boolean {
     !!item.isStoredFileAttachment?.() &&
     (isMarkdownAttachment(item) ||
       isWhiteboardAttachment(item) ||
-      isArtifactAttachment(item))
+      isArtifactAttachment(item) ||
+      isSlidesAttachment(item))
   );
 }
 

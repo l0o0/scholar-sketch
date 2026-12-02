@@ -54,6 +54,7 @@ const operations = [
   "closeAllWhiteboards",
   "disposeMarkdownRenderer",
   ...applicationCleanup,
+  "closeSlidesViews",
   "closeArtifactViews",
   "unregisterArtifactFileOpenInterceptor",
   "unregisterWhiteboardFileOpenInterceptor",
@@ -94,6 +95,7 @@ function setup(
       markdownGuardWindows.push(win);
     },
     unregisterArtifactMenus: () => {},
+    unregisterSlidesMenus: () => {},
     unregisterWhiteboardMenus: (win: object) => {
       calls.push("unregisterWhiteboardMenus");
       menuWindows.push(win);

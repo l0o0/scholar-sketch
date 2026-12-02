@@ -351,3 +351,7 @@ complete DOCX after session and destination checks. Temporary workspaces and
 subprocesses belong to the export operation and are cancelled on session close.
 Markdown remains authoritative; Word citations are static. See the
 [accepted trial design](superpowers/specs/2026-10-29-paper-writing-design.md).
+
+## JSON 幻灯片
+
+演示文稿父条目下的导入附件保存当前幻灯片，历史修订通过内容摘要引用同附件的图片。幻灯片的标签页负责当前阅读位置，按页和块标识定位反馈。磁盘写入、审阅草稿与已提交消息沿用附件写入队列、文库权限和本机私有存储约定。文件格式、白板入口、PDF 导出与修订接口见[幻灯片说明](slides-api.md)。

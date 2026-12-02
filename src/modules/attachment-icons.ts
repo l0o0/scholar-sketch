@@ -1,4 +1,5 @@
 import { PatchHelper } from "zotero-plugin-toolkit";
+import { isSlidesAttachment } from "./slides/detect";
 import { isMarkdownAttachment } from "./markdown/detect";
 import { isWhiteboardAttachment } from "./whiteboard/detect";
 
@@ -16,6 +17,11 @@ export function attachmentIconName(
   item: Zotero.Item,
   skipLinkMode = false,
 ): string | undefined {
+  if (
+    isSlidesAttachment(item) &&
+    item.attachmentLinkMode === Zotero.Attachments.LINK_MODE_IMPORTED_FILE
+  )
+    return "presentation";
   const kind = isWhiteboardAttachment(item)
     ? "canvas"
     : isMarkdownAttachment(item)
@@ -104,7 +110,7 @@ export async function registerAttachmentIcons(): Promise<void> {
           const name = attachmentIconName(this);
           // getImageSrc normally resolves names through ItemTypes, which has
           // no URLs for our custom icons. Keep legacy image consumers working.
-          return name
+          return name?.startsWith("bamboo-")
             ? `chrome://${addon.data.config.addonRef}/content/icons/${name.slice("bamboo-".length)}.svg`
             : original.call(this);
         },

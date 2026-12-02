@@ -616,7 +616,7 @@ export interface WhiteboardAppProps {
   onPickAcademicSource: (
     requestId: string,
     nodeId: string,
-    kind: "literature",
+    kind: "literature" | "slides",
   ) => void;
   onOpenLink?: (href: string) => void;
   onOpenItem: (payload: {
@@ -6240,6 +6240,39 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                 </button>
                 {editable && props.onArtifactAction ? (
                   <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenu(null);
+                        if (!menu.flowPosition) return;
+                        const id = newId("attachment");
+                        academicAcquisition.placeLiterature(
+                          newId("pick"),
+                          id,
+                          menu.flowPosition,
+                          "slides",
+                        );
+                      }}
+                    >
+                      <IconOpen />
+                      <span>{labels.slidesAdd ?? "Add slide deck"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenu(null);
+                        propsRef.current.onArtifactAction?.({
+                          action: "create-slides",
+                          generation: sourceGenerationRef.current,
+                        });
+                      }}
+                    >
+                      <IconCopy />
+                      <span>
+                        {labels.slidesFromCanvas ??
+                          "Create slides from outline"}
+                      </span>
+                    </button>
                     {(["add", "import"] as const).map((action) => (
                       <button
                         key={action}

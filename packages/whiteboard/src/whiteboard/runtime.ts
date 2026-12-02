@@ -80,7 +80,7 @@ export interface AcademicAcquisitionRuntimeBindings {
   onPickAcademicSource: (
     requestId: string,
     nodeId: string,
-    kind: "literature",
+    kind: "literature" | "slides",
   ) => void;
   onDropAcademicSources: (
     requestId: string,
@@ -94,6 +94,7 @@ export interface AcademicAcquisitionRuntime {
     requestId: string,
     nodeId: string,
     position: { x: number; y: number },
+    kind?: "literature" | "slides",
   ) => void;
   dropLiterature: (
     requestId: string,
@@ -260,9 +261,9 @@ export function createAcademicAcquisitionRuntime(
   };
 
   return {
-    placeLiterature(requestId, nodeId, position) {
+    placeLiterature(requestId, nodeId, position, kind = "literature") {
       addPlaceholder(requestId, nodeId, position);
-      bindings.onPickAcademicSource(requestId, nodeId, "literature");
+      bindings.onPickAcademicSource(requestId, nodeId, kind);
     },
     dropLiterature(requestId, nodeId, position, sources) {
       addPlaceholder(requestId, nodeId, position);

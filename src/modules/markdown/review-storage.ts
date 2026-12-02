@@ -12,6 +12,7 @@ import {
 } from "../artifacts/schema";
 import {
   makeDirectory,
+  requireEditable,
   serialized,
   tryReadJSON,
   writeExclusive,
@@ -39,8 +40,6 @@ import {
 } from "./review-model";
 
 import { assertReviewAuthor, matchesReviewAuthor } from "./review-identity";
-
-const FILE_NAME = "markdown-review.json";
 
 export function parseReviewAnchor(
   value: unknown,
@@ -82,7 +81,7 @@ export function parseReviewAnchor(
   };
 }
 
-function parseMessage(
+export function parseReviewMessage(
   value: unknown,
   state: ReviewMessage["state"],
 ): ReviewMessage {
@@ -139,7 +138,7 @@ function parseThreads(
         invalid("review thread state");
       const messages = unique(
         array(thread.messages, "review messages", MAX_REVIEW_MESSAGES).map(
-          (message) => parseMessage(message, state),
+          (message) => parseReviewMessage(message, state),
         ),
         (message) => message.id,
         "review message IDs",
@@ -159,162 +158,203 @@ function parseThreads(
   );
 }
 
-function packageDirectory(item: Zotero.Item) {
-  return PathUtils.join(
-    Zotero.Attachments.getStorageDirectory(item).path,
-    "review",
-  );
-}
-
-function draftPath(item: Zotero.Item, author: ReviewAuthor) {
-  return PathUtils.join(
-    pluginDataDirectory(),
-    "markdown-review",
-    author.startsWith("zotero:") ? author.slice("zotero:".length) : "local",
-    String(item.libraryID),
-    id(item.key, "attachment key"),
-    FILE_NAME,
-  );
-}
-
-function historyIdentity(item: Zotero.Item) {
-  return { libraryID: item.libraryID, key: `${item.key}-review` };
-}
-
-async function checkDirectory(path: string) {
-  if (
-    (await IOUtils.exists(path)) &&
-    (Zotero.File.pathToFile(path).isSymlink() ||
-      (await IOUtils.stat(path)).type !== "directory")
-  )
-    throw new ArtifactError(
-      "INCOMPLETE_PACKAGE",
-      "Markdown review directory is unavailable or invalid",
-    );
-}
-
-async function read(path: string, state: ReviewMessage["state"]) {
-  try {
-    const file = await tryReadJSON(path, MAX_REVIEW_JSON_BYTES);
-    return file
-      ? { threads: parseThreads(file.value, state), source: file.source }
-      : { threads: [] };
-  } catch (error) {
-    ztoolkit.log("Could not read Markdown review data", error);
-    throw new ArtifactError(
-      "INCOMPLETE_PACKAGE",
-      "Markdown review data is unavailable or invalid",
-      true,
+/** Uses the same protected package publication and account-owned drafts for each document format. */
+export function createReviewStorage<
+  Thread extends { messages: ReviewMessage[] },
+>({
+  namespace,
+  historyName,
+  parseThreads,
+}: {
+  namespace: string;
+  historyName: string;
+  parseThreads(value: unknown, state: ReviewMessage["state"]): Thread[];
+}) {
+  const filename = namespace + ".json";
+  function packageDirectory(item: Zotero.Item) {
+    return PathUtils.join(
+      Zotero.Attachments.getStorageDirectory(item).path,
+      "review",
     );
   }
-}
 
-export async function readPublishedReview(item: Zotero.Item) {
-  const dir = packageDirectory(item);
-  await checkDirectory(PathUtils.parent(dir)!);
-  await checkDirectory(dir);
-  return read(PathUtils.join(dir, FILE_NAME), "submitted");
-}
+  function draftPath(item: Zotero.Item, author: ReviewAuthor) {
+    return PathUtils.join(
+      pluginDataDirectory(),
+      namespace,
+      author.startsWith("zotero:") ? author.slice("zotero:".length) : "local",
+      String(item.libraryID),
+      id(item.key, "attachment key"),
+      filename,
+    );
+  }
 
-export async function readReviewDrafts(
-  item: Zotero.Item,
-  author: ReviewAuthor,
-) {
-  const own = await read(draftPath(item, author), "draft");
-  let threads = own.threads;
-  if (own.source === undefined && author.startsWith("zotero:")) {
-    const local: ReviewAuthor = `local:${Zotero.Users.getLocalUserKey()}`;
-    const prior = await read(draftPath(item, local), "draft");
-    if (prior.threads.length && matchesReviewAuthor(local, author)) {
-      // The signed-in file becomes authoritative on the next write, including
-      // an empty file when the final private draft is submitted.
-      threads = prior.threads.flatMap((thread) => {
-        const messages = thread.messages.filter(
-          (message) => message.author === local,
-        );
-        return messages.length ? [{ ...thread, messages }] : [];
-      });
+  function historyIdentity(item: Zotero.Item) {
+    return { libraryID: item.libraryID, key: `${item.key}-${historyName}` };
+  }
+
+  async function checkDirectory(path: string) {
+    if (
+      (await IOUtils.exists(path)) &&
+      (Zotero.File.pathToFile(path).isSymlink() ||
+        (await IOUtils.stat(path)).type !== "directory")
+    )
+      throw new ArtifactError(
+        "INCOMPLETE_PACKAGE",
+        "Review directory is unavailable or invalid",
+      );
+  }
+
+  async function read(path: string, state: ReviewMessage["state"]) {
+    try {
+      const file = await tryReadJSON(path, MAX_REVIEW_JSON_BYTES);
+      return file
+        ? { threads: parseThreads(file.value, state), source: file.source }
+        : { threads: [] };
+    } catch (error) {
+      ztoolkit.log("Could not read review data", error);
+      throw new ArtifactError(
+        "INCOMPLETE_PACKAGE",
+        "Review data is unavailable or invalid",
+        true,
+      );
     }
   }
-  // This account-owned directory is trusted for existing private drafts.
-  // Legacy messages loaded from the synced package never receive ownership.
-  return threads.map((thread) => ({
-    ...thread,
-    messages: thread.messages.map((message) =>
-      message.author === undefined ? { ...message, author } : message,
-    ),
-  }));
-}
 
-function reviewData(threads: ReviewThread[], state: ReviewMessage["state"]) {
-  const value = { schemaVersion: REVIEW_SCHEMA_VERSION, threads };
-  parseThreads(value, state);
-  return value;
-}
+  async function readPublishedReview(item: Zotero.Item) {
+    const dir = packageDirectory(item);
+    await checkDirectory(PathUtils.parent(dir)!);
+    await checkDirectory(dir);
+    return read(PathUtils.join(dir, filename), "submitted");
+  }
 
-export async function writeReviewDrafts(
-  item: Zotero.Item,
-  drafts: ReviewThread[],
-  author: ReviewAuthor,
-) {
-  const path = draftPath(item, author);
-  await makeDirectory(PathUtils.parent(path)!);
-  assertReviewAuthor(author);
-  await writeJSON(path, reviewData(drafts, "draft"), MAX_REVIEW_JSON_BYTES);
-}
+  async function readReviewDrafts(item: Zotero.Item, author: ReviewAuthor) {
+    const own = await read(draftPath(item, author), "draft");
+    let threads = own.threads;
+    if (own.source === undefined && author.startsWith("zotero:")) {
+      const local: ReviewAuthor = `local:${Zotero.Users.getLocalUserKey()}`;
+      const prior = await read(draftPath(item, local), "draft");
+      if (prior.threads.length && matchesReviewAuthor(local, author)) {
+        // The signed-in file becomes authoritative on the next write, including
+        // an empty file when the final private draft is submitted.
+        threads = prior.threads.flatMap((thread) => {
+          const messages = thread.messages.filter(
+            (message) => message.author === local,
+          );
+          return messages.length ? [{ ...thread, messages }] : [];
+        });
+      }
+    }
+    // This account-owned directory is trusted for existing private drafts.
+    // Legacy messages loaded from the synced package never receive ownership.
+    return threads.map((thread) => ({
+      ...thread,
+      messages: thread.messages.map((message) =>
+        message.author === undefined ? { ...message, author } : message,
+      ),
+    }));
+  }
 
-export async function writePublishedReview(
-  item: Zotero.Item,
-  threads: ReviewThread[],
-  expected: string | undefined,
-  beforeWrite: () => Promise<void>,
-  assertCurrentDocument: () => Promise<void>,
-  author: ReviewAuthor,
-) {
-  const dir = packageDirectory(item);
-  await checkDirectory(PathUtils.parent(dir)!);
-  await makeDirectory(dir);
-  const path = PathUtils.join(dir, FILE_NAME);
-  if ((await IOUtils.exists(path)) && Zotero.File.pathToFile(path).isSymlink())
-    throw new ArtifactError(
-      "INCOMPLETE_PACKAGE",
-      "Markdown review cannot use a symbolic link",
-    );
-  const data = reviewData(threads, "submitted");
-  const content = serialized(data, MAX_REVIEW_JSON_BYTES);
-  const identity = historyIdentity(item);
-  // Preserve the latest local review even if Zotero later replaces the package.
-  await preserveFileDraft(identity, content);
-  await beforeWrite();
-  if (expected === undefined) {
-    await writeExclusive(
-      path,
-      new TextEncoder().encode(content),
-      assertCurrentDocument,
-    );
-  } else {
-    await writeProtectedFile(
-      path,
-      content,
-      { content: expected },
-      identity,
-      () => {
-        assertReviewAuthor(author);
-        return writeJSON(path, data, MAX_REVIEW_JSON_BYTES);
-      },
-      undefined,
-      assertCurrentDocument,
+  function reviewData(threads: Thread[], state: ReviewMessage["state"]) {
+    const value = { schemaVersion: REVIEW_SCHEMA_VERSION, threads };
+    parseThreads(value, state);
+    return value;
+  }
+
+  async function writeReviewDrafts(
+    item: Zotero.Item,
+    drafts: Thread[],
+    author: ReviewAuthor,
+  ) {
+    const path = draftPath(item, author);
+    await makeDirectory(PathUtils.parent(path)!);
+    assertReviewAuthor(author);
+    await writeJSON(path, reviewData(drafts, "draft"), MAX_REVIEW_JSON_BYTES);
+  }
+
+  async function writePublishedReview(
+    item: Zotero.Item,
+    threads: Thread[],
+    expected: string | undefined,
+    beforeWrite: () => Promise<void>,
+    assertCurrentDocument: () => Promise<void>,
+    author: ReviewAuthor,
+  ) {
+    const dir = packageDirectory(item);
+    await checkDirectory(PathUtils.parent(dir)!);
+    await checkDirectory(dir);
+    await makeDirectory(dir);
+    const path = PathUtils.join(dir, filename);
+    if (
+      (await IOUtils.exists(path)) &&
+      Zotero.File.pathToFile(path).isSymlink()
+    )
+      throw new ArtifactError(
+        "INCOMPLETE_PACKAGE",
+        "Review cannot use a symbolic link",
+      );
+    const data = reviewData(threads, "submitted");
+    const content = serialized(data, MAX_REVIEW_JSON_BYTES);
+    const identity = historyIdentity(item);
+    // Preserve the latest local review even if Zotero later replaces the package.
+    await preserveFileDraft(identity, content);
+    await beforeWrite();
+    // Permissions and identity may change during the final disk read.
+    const assertPublicationAllowed = () => {
+      assertReviewAuthor(author);
+      requireEditable(item.libraryID);
+    };
+    if (expected === undefined) {
+      await writeExclusive(
+        path,
+        new TextEncoder().encode(content),
+        assertCurrentDocument,
+        assertPublicationAllowed,
+      );
+    } else {
+      await writeProtectedFile(
+        path,
+        content,
+        { content: expected },
+        identity,
+        () => {
+          assertPublicationAllowed();
+          return writeJSON(path, data, MAX_REVIEW_JSON_BYTES);
+        },
+        undefined,
+        assertCurrentDocument,
+      );
+    }
+  }
+
+  async function readReviewHistory(item: Zotero.Item) {
+    return (await readFileVersions(historyIdentity(item))).map(
+      ({ id, created, kind, content }) => ({
+        id,
+        created,
+        kind,
+        threads: parseThreads(JSON.parse(content), "submitted"),
+      }),
     );
   }
+
+  return {
+    readPublishedReview,
+    readReviewDrafts,
+    writePublishedReview,
+    writeReviewDrafts,
+    readReviewHistory,
+  };
 }
 
-export async function readReviewHistory(item: Zotero.Item) {
-  return (await readFileVersions(historyIdentity(item))).map(
-    ({ id, created, kind, content }) => ({
-      id,
-      created,
-      kind,
-      threads: parseThreads(JSON.parse(content), "submitted"),
-    }),
-  );
-}
+export const {
+  readPublishedReview,
+  readReviewDrafts,
+  writePublishedReview,
+  writeReviewDrafts,
+  readReviewHistory,
+} = createReviewStorage({
+  namespace: "markdown-review",
+  historyName: "review",
+  parseThreads,
+});

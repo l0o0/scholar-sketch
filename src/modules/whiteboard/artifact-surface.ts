@@ -107,6 +107,11 @@ export async function handleCanvasArtifactAction(
     const shot = await editor.requestSnapshot();
     if (!current() || shot.artifactState?.generation !== action.generation)
       return;
+    if (action.action === "create-slides") {
+      const { createSlidesFromCanvas } = await import("../slides/menu");
+      if (current()) await createSlidesFromCanvas(canvas, session.win, current);
+      return;
+    }
     if (action.action === "open") {
       const node = shot.snapshot.nodes.find(
         (node) => node.id === action.nodeId,

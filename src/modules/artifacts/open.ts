@@ -1,4 +1,5 @@
 import { PatchHelper } from "zotero-plugin-toolkit";
+import { openSlidesAttachment } from "../slides/open";
 import { isArtifactAttachment } from "./repository";
 import { notifyArtifact, openArtifactView } from "./view";
 
@@ -39,6 +40,7 @@ export function registerArtifactFileOpenInterceptor() {
         item: Zotero.Item,
         params?: unknown,
       ) {
+        if (await openSlidesAttachment(item)) return true;
         if (await openArtifactAttachment(item)) return true;
         return original.apply(this, [item, params] as never);
       } as typeof Zotero.FileHandlers.open;
