@@ -7,6 +7,8 @@ type UploadUtilities = {
   createUploadFile(...args: unknown[]): Promise<boolean>;
 };
 
+type ZfsMode = { _isZipUpload(item: Zotero.Item): Promise<boolean> };
+
 type ZipEntry = {
   name: string;
   isDirectory: boolean;
@@ -21,6 +23,7 @@ let registration:
       original: UploadUtilities["createUploadFile"];
       wrapper: UploadUtilities["createUploadFile"];
       active: boolean;
+      restoreZfsDecision?: () => void;
     }
   | undefined;
 
@@ -235,7 +238,28 @@ export async function normalizeAttachmentUploadZip(
   }
 }
 
-/** Keep the host packer and other plugins intact; only wrap its completion. */
+// ZFS normally sends only the primary file for non-text imports. These
+// documents own sibling files even when the primary file itself is just JSON.
+function registerZfsPackageDecision(): (() => void) | undefined {
+  const modes = Zotero.Sync.Storage.Mode as unknown as
+    { ZFS?: { prototype: ZfsMode } } | undefined;
+  const prototype = modes?.ZFS?.prototype;
+  if (!prototype || typeof prototype._isZipUpload !== "function") {
+    Zotero.logError(new Error("Zotero Storage package uploads unavailable"));
+    return;
+  }
+  const original = prototype._isZipUpload;
+  let active = true;
+  const wrapper = async function (this: ZfsMode, item: Zotero.Item) {
+    return (active && isSupportedAttachment(item)) || original.call(this, item);
+  };
+  prototype._isZipUpload = wrapper;
+  return () => {
+    active = false;
+    if (prototype._isZipUpload === wrapper) prototype._isZipUpload = original;
+  };
+}
+
 export function registerAttachmentZipCompatibility(): void {
   if (registration?.active) return;
   const utilities = Zotero.Sync?.Storage?.Utilities as unknown as
@@ -255,6 +279,7 @@ export function registerAttachmentZipCompatibility(): void {
     original,
     wrapper: undefined as unknown as UploadUtilities["createUploadFile"],
     active: true,
+    restoreZfsDecision: registerZfsPackageDecision(),
   };
   installed.wrapper = async function (this: UploadUtilities, ...args) {
     const result = await original.apply(this, args);
@@ -271,6 +296,7 @@ export function unregisterAttachmentZipCompatibility(): void {
   const installed = registration;
   if (!installed) return;
   installed.active = false;
+  installed.restoreZfsDecision?.();
   // A later plugin may wrap ours. Leave its method in place; our retained
   // wrapper becomes a pass-through instead of undoing somebody else's patch.
   if (installed.utilities.createUploadFile === installed.wrapper) {

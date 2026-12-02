@@ -180,9 +180,15 @@ function fixture(context: TestContext, source: Record<string, string>) {
       return true;
     },
   };
+  class ZFS {
+    async _isZipUpload(attachment: Zotero.Item) {
+      assert.ok(this instanceof ZFS);
+      return attachment.attachmentContentType === "text/html";
+    }
+  }
   globals.Zotero = {
     Attachments: { LINK_MODE_LINKED_URL: 3 },
-    Sync: { Storage: { Utilities: utilities } },
+    Sync: { Storage: { Utilities: utilities, Mode: { ZFS } } },
     getTempDirectory: () => new File("/tmp/zotero"),
     logError() {},
   };
@@ -222,6 +228,7 @@ function fixture(context: TestContext, source: Record<string, string>) {
     settings,
     utilities,
     openedReaders,
+    ZFS,
     streams,
     select: (next: Zotero.Item) => (selected = next),
   };
@@ -420,6 +427,48 @@ test("normalization failure rejects the upload rather than passing the broken ZI
     mock.utilities.createUploadFile("request", "preserved-extra-argument"),
   );
   assert.equal(mock.archives.get(mock.zipPath), mock.initial);
+});
+
+test("Zotero Storage uploads managed document packages and preserves native choices", async (context) => {
+  const { ZFS } = fixture(context, {});
+  const mode = new ZFS();
+  const artifact = item("renamed.json");
+  artifact.attachmentContentType =
+    "application/vnd.scholar-sketch.artifact+json";
+  const html = item("snapshot.html");
+  html.attachmentContentType = "text/html";
+  const native = mode._isZipUpload;
+  registerAttachmentZipCompatibility();
+  registerAttachmentZipCompatibility();
+  for (const doc of [artifact, item("board.canvas"), item("note.md"), html]) {
+    assert.equal(await mode._isZipUpload(doc), true);
+  }
+  for (const doc of [
+    item("paper.pdf"),
+    item("ordinary.json"),
+    item("board.canvas", false),
+  ]) {
+    assert.equal(await mode._isZipUpload(doc), false);
+  }
+  unregisterAttachmentZipCompatibility();
+  assert.equal(mode._isZipUpload, native);
+});
+
+test("a later Zotero Storage wrapper survives unload and delegates to the native decision", async (context) => {
+  const { ZFS } = fixture(context, {});
+  registerAttachmentZipCompatibility();
+  const wrapped = ZFS.prototype._isZipUpload;
+  const later = async function (
+    this: InstanceType<typeof ZFS>,
+    doc: Zotero.Item,
+  ) {
+    return wrapped.call(this, doc);
+  };
+  ZFS.prototype._isZipUpload = later;
+  unregisterAttachmentZipCompatibility();
+  const mode = new ZFS();
+  assert.equal(mode._isZipUpload, later);
+  assert.equal(await mode._isZipUpload(item("board.canvas")), false);
 });
 
 test("empty host uploads skip ZIP inspection", async (context) => {
