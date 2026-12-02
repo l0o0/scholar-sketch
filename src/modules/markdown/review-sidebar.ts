@@ -13,9 +13,11 @@ import {
   MAX_REVIEW_MESSAGE_LENGTH,
   reviewRevision,
   type ReviewAnchor,
+  type ReviewAuthor,
   type ReviewThread,
 } from "./review-model";
 import {
+  assertReviewAuthor,
   currentReviewAuthor,
   isReviewAttachment,
   ownsReviewMessage,
@@ -49,6 +51,7 @@ export function mountMarkdownReview(options: {
     item.isEditable()
   );
   let content = normalize(options.initialContent);
+  let visibleAuthor: ReviewAuthor | undefined;
   let previewContent: string | null = null;
   let threads: ReviewThread[] = [];
   let locations = new Map<string, EditorReviewRange>();
@@ -58,6 +61,7 @@ export function mountMarkdownReview(options: {
   let disposed = false;
   let pending: Promise<void> | undefined;
   let loadID = 0;
+  let composerAuthor: ReviewAuthor | undefined;
   let composerTarget:
     { anchor: ReviewAnchor; source: string } | { threadID: string } | null =
     null;
@@ -184,6 +188,7 @@ export function mountMarkdownReview(options: {
 
   function closeComposer() {
     composerTarget = null;
+    composerAuthor = undefined;
     composer.hidden = true;
     input.value = "";
   }
@@ -200,6 +205,7 @@ export function mountMarkdownReview(options: {
       return;
     }
     composerTarget = target;
+    composerAuthor = currentReviewAuthor();
     composerQuote.hidden = !quote;
     composerQuote.textContent = quote;
     input.setAttribute("aria-label", label);
@@ -273,14 +279,18 @@ export function mountMarkdownReview(options: {
 
   async function mutate(write: () => Promise<unknown>, after?: () => void) {
     if (pending || !isCurrent() || options.isClosing()) return;
+    const author = currentReviewAuthor();
     panel.setAttribute("aria-busy", "true");
     status.textContent = "";
     input.readOnly = true;
     save.disabled = cancel.disabled = true;
     pending = (async () => {
       try {
-        await Promise.resolve().then(write);
-        if (!isCurrent()) return;
+        await Promise.resolve().then(() => {
+          assertReviewAuthor(author);
+          return write();
+        });
+        if (!isCurrent() || author !== currentReviewAuthor()) return;
         after?.();
         await refresh();
       } catch (error) {
@@ -299,16 +309,22 @@ export function mountMarkdownReview(options: {
 
   function composerWrite() {
     const target = composerTarget;
+    const author = composerAuthor;
     const body = input.value.trim();
-    if (!target || !body) return null;
-    return async () =>
-      "threadID" in target
-        ? reviewService.addDraft(itemID, target.threadID, body)
-        : reviewService.createDraft(itemID, {
-            anchor: target.anchor,
-            body,
-            baseRevision: await reviewRevision(target.source),
-          });
+    if (!target || !author || !body) return null;
+    return async () => {
+      if ("threadID" in target) {
+        assertReviewAuthor(author);
+        return reviewService.addDraft(itemID, target.threadID, body);
+      }
+      const baseRevision = await reviewRevision(target.source);
+      assertReviewAuthor(author);
+      return reviewService.createDraft(itemID, {
+        anchor: target.anchor,
+        body,
+        baseRevision,
+      });
+    };
   }
 
   composer.addEventListener("submit", (event) => {
@@ -340,6 +356,12 @@ export function mountMarkdownReview(options: {
     if (!supported || !isCurrent()) return;
     const request = ++loadID;
     const author = currentReviewAuthor();
+    if (visibleAuthor !== author) {
+      visibleAuthor = author;
+      loaded = false;
+      closeComposer();
+      installThreads([]);
+    }
     try {
       const next = await reviewService.listLocal(itemID);
       if (
@@ -351,7 +373,16 @@ export function mountMarkdownReview(options: {
       loaded = true;
       if (status.textContent === getString("markdown-review-load-failed"))
         status.textContent = "";
-      installThreads(next);
+      installThreads(
+        next.flatMap((thread) => {
+          const messages = thread.messages.filter(
+            (message) =>
+              message.state === "submitted" ||
+              ownsReviewMessage(message, author),
+          );
+          return messages.length ? [{ ...thread, messages }] : [];
+        }),
+      );
       exportButton.hidden = !next.some((thread) =>
         thread.messages.some((message) => message.state === "submitted"),
       );
@@ -598,10 +629,10 @@ export function mountMarkdownReview(options: {
     refresh,
     async flush(saveComposer: boolean) {
       await pending;
-      const write = saveComposer ? composerWrite() : null;
-      if (!write) return;
       input.readOnly = true;
       save.disabled = cancel.disabled = true;
+      const write = saveComposer ? composerWrite() : null;
+      if (!write) return;
       try {
         await write();
         if (isCurrent()) closeComposer();
@@ -613,12 +644,11 @@ export function mountMarkdownReview(options: {
           input.focus();
         }
         throw new Error(message, { cause: error });
-      } finally {
-        if (isCurrent()) {
-          input.readOnly = false;
-          save.disabled = cancel.disabled = false;
-        }
       }
+    },
+    resumeAfterCloseFailure() {
+      input.readOnly = false;
+      save.disabled = cancel.disabled = false;
     },
     edited(value: string, changes: readonly EditorDocChange[]) {
       const next = normalize(value);

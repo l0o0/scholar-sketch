@@ -3562,6 +3562,7 @@ export async function closeMarkdownSession(
   } catch (error) {
     session.closing = false;
     session.closePromise = undefined;
+    markdownReviews.get(session)?.resumeAfterCloseFailure();
     throw error;
   }
 }
