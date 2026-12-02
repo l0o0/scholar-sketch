@@ -635,6 +635,7 @@ async function updateSlides(
                 resources.prepared,
                 created,
               );
+              assertEditable();
               await readRevision(directory, revision.revision);
               for (const asset of revision.assets)
                 await readAsset(directory, asset);

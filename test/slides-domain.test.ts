@@ -323,12 +323,21 @@ test("lost permission preserves the base main and immutable resources in the dow
   await fs.writeFile(main, before);
   await fs.unlink(path.join(directory, "revisions", remote.revision + ".json"));
   await fs.rm(path.join(directory, "assets"), { recursive: true });
-  item.attachmentSyncState = 2;
-  t.mock.method(item, "saveTx", async () => {
-    await fs.rename(directory, path.join(f.root, "displaced-without-snapshot"));
-    await fs.cp(downloaded, directory, { recursive: true });
-    f.library.filesEditable = false;
-  });
+  const move = IOUtils.move;
+  t.mock.method(
+    IOUtils,
+    "move",
+    async (from: string, to: string, options?: { noOverwrite?: boolean }) => {
+      await move(from, to, options);
+      if (path.dirname(to) !== path.join(directory, "revisions")) return;
+      await fs.rename(
+        directory,
+        path.join(f.root, "displaced-with-unpublished-revision"),
+      );
+      await fs.cp(downloaded, directory, { recursive: true });
+      f.library.filesEditable = false;
+    },
+  );
   await assert.rejects(
     slidesService.update(first.itemID, {
       expectedRevision: first.revision,
