@@ -123,6 +123,7 @@ export async function writeProtectedFile(
   item: HistoryItem,
   write: (value: string) => Promise<unknown>,
   recoveryContent: () => string = () => content,
+  beforeReplace?: () => Promise<void>,
 ): Promise<void> {
   const previous = queues.get(path) ?? Promise.resolve();
   const operation = previous
@@ -141,6 +142,7 @@ export async function writeProtectedFile(
       }
       if (current !== content) {
         await archive(item, current, "saved");
+        if (beforeReplace) await beforeReplace();
         // Recheck after history I/O, which can take time on slow disks.
         if (String(await Zotero.File.getContentsAsync(path)) !== current) {
           await archive(item, recoveryContent(), "conflict");

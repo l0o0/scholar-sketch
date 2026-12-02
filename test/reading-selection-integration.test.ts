@@ -37,7 +37,7 @@ function uiElement(doc: Document, tag: string, options: any = {}): HTMLElement {
 async function fixture(
   t: TestContext,
   surface: "tab" | "window",
-  stored = false,
+  linkMode = 2,
 ) {
   const globals = globalThis as any;
   const previous = new Map(
@@ -57,12 +57,12 @@ async function fixture(
     libraryID: 1,
     attachmentFilename: "Reading.md",
     attachmentContentType: "text/markdown",
-    attachmentLinkMode: 2,
+    attachmentLinkMode: linkMode,
     isAttachment: () => true,
     isRegularItem: () => false,
     isNote: () => false,
     isEditable: () => true,
-    isStoredFileAttachment: () => stored,
+    isStoredFileAttachment: () => linkMode < 2,
     getField: (field: string) => (field === "title" ? "Reading" : ""),
     getFilePathAsync: async () => "/fixture/Reading.md",
   };
@@ -70,6 +70,7 @@ async function fixture(
   const observers = new Map<number, { notify(...args: any[]): void }>();
   let nextObserver = 0;
   let active = true;
+  let currentUser = 42;
   const requests: {
     text: string;
     options: unknown;
@@ -107,7 +108,13 @@ async function fixture(
         get: () => ({ editable: true, filesEditable: true }),
       },
       Items: { get: () => item, getAll: async () => [item] },
-      Attachments: { LINK_MODE_LINKED_FILE: 2, LINK_MODE_LINKED_URL: 3 },
+      Users: { getCurrentUserID: () => currentUser },
+      Attachments: {
+        LINK_MODE_IMPORTED_FILE: 0,
+        LINK_MODE_IMPORTED_URL: 1,
+        LINK_MODE_LINKED_FILE: 2,
+        LINK_MODE_LINKED_URL: 3,
+      },
       File: { getContentsAsync: async () => source },
       Notifier: {
         registerObserver: (observer: { notify(...args: any[]): void }) => {
@@ -233,6 +240,9 @@ async function fixture(
     outbound,
     change(from: number, to: number, insert: string) {
       message("change", { rev: ++revision, changes: [{ from, to, insert }] });
+    },
+    setUser: (id: number) => {
+      currentUser = id;
     },
     setActive: (value: boolean) => {
       active = value;
@@ -424,7 +434,7 @@ test("a failed standalone close hides stale results while retaining the translat
 });
 
 test("Markdown review shares selection, draft, question and lost-anchor controls with the document surface", async (t) => {
-  let threads: ReviewThread[] = [];
+  const threads: ReviewThread[] = [];
   const human = {
     agent: "human",
     sessionId: "local",
@@ -451,7 +461,13 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
         anchor: input.anchor,
         baseRevision: input.baseRevision,
         messages: [
-          { id: "draft", body: input.body, source: human, state: "draft" },
+          {
+            id: "draft",
+            body: input.body,
+            source: human,
+            author: "zotero:42",
+            state: "draft",
+          },
         ],
       };
       threads.push(thread);
@@ -480,22 +496,25 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
       return thread;
     },
   );
+  let failDraftSave = false;
   const replied = t.mock.method(
     reviewService,
     "addDraft",
     async (_itemID, threadID, body) => {
+      if (failDraftSave) throw new Error("Fixture review write failed");
       const thread = threads.find(({ id }) => id === threadID)!;
       thread.messages.push({
         id: "answer",
         body,
         source: human,
+        author: "zotero:42",
         state: "draft",
       });
       notify?.();
       return thread;
     },
   );
-  const app = await fixture(t, "tab", true);
+  const app = await fixture(t, "tab", 0);
   const review = app.win.document.querySelector(".zmd-review-sidebar")!;
   const text = "Selected reading sentence.";
   const from = app.source.indexOf(text);
@@ -507,6 +526,22 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
     [...context.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent === getString(label),
     )!;
+  const reviewSettled = () =>
+    new Promise<void>((resolve) => {
+      const observer = new app.win.MutationObserver(() => {
+        if (review.hasAttribute("aria-busy")) return;
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(review, {
+        attributes: true,
+        attributeFilter: ["aria-busy"],
+      });
+      if (!review.hasAttribute("aria-busy")) {
+        observer.disconnect();
+        resolve();
+      }
+    });
   const saveDraft = async (body: string) => {
     review.querySelector<HTMLTextAreaElement>("textarea")!.value = body;
     review
@@ -514,7 +549,7 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
       .dispatchEvent(
         new app.win.Event("submit", { bubbles: true, cancelable: true }),
       );
-    await flush();
+    await reviewSettled();
   };
 
   await app.mode("source");
@@ -544,8 +579,19 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
     [{ from, to }],
   );
   findButton("markdown-review-submit").click();
-  await flush();
+  await reviewSettled();
   assert.equal(submitted.mock.callCount(), 1);
+  app.setUser(53);
+  notify?.();
+  await flush();
+  assert.equal(findButton("markdown-review-withdraw"), undefined);
+  assert.ok(
+    review.textContent?.includes(getString("markdown-review-researcher")),
+  );
+  app.setUser(42);
+  notify?.();
+  await flush();
+  assert.ok(findButton("markdown-review-withdraw"));
 
   const heading = "New paragraph.\n\n";
   app.change(0, 0, heading);
@@ -589,13 +635,13 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
     "markdown-review-submit",
     review.querySelector('[data-thread-id="question"]')!,
   ).click();
-  await flush();
+  await reviewSettled();
   assert.equal(submitted.mock.calls[1].arguments[2], "answer");
   findButton(
     "markdown-review-withdraw",
     review.querySelector('[data-thread-id="question"]')!,
   ).click();
-  await flush();
+  await reviewSettled();
   assert.equal(withdrawn.mock.calls[0].arguments[2], "answer");
 
   await app.mode("live");
@@ -610,4 +656,49 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
     comment.textContent?.includes(getString("markdown-review-location-lost")),
   );
   assert.equal(findButton("markdown-review-locate", comment), undefined);
+
+  findButton(
+    "markdown-review-answer",
+    review.querySelector('[data-thread-id="question"]')!,
+  ).click();
+  const draftInput = review.querySelector<HTMLTextAreaElement>("textarea")!;
+  draftInput.value = "Unfinished reply";
+  failDraftSave = true;
+  t.mock.method(app.session.save, "request", async () => {});
+  const userClose = () =>
+    closeMarkdownSession(app.session.tabID, {
+      flush: true,
+      throwOnSaveError: true,
+    });
+  await assert.rejects(userClose(), {
+    message: getString("markdown-review-save-failed"),
+  });
+  assert.equal(draftInput.value, "Unfinished reply");
+  assert.equal(sessionRegistry.get(app.session.tabID), app.session);
+  assert.equal(app.session.closing, false);
+  failDraftSave = false;
+  await userClose();
+  assert.equal(replied.mock.calls.at(-1)?.arguments[2], "Unfinished reply");
+  assert.equal(
+    submitted.mock.callCount(),
+    2,
+    "closing only saves a private draft",
+  );
+  assert.equal(sessionRegistry.get(app.session.tabID), undefined);
+  assert.equal(notify, undefined, "closing unregisters the review observer");
+});
+
+test("a URL-imported Markdown attachment can edit and translate but offers no document review creation", async (t) => {
+  const app = await fixture(t, "window", 1);
+  const toggle = app.win.document.querySelector<HTMLButtonElement>(
+    ".zotero-markdown-review-toggle",
+  )!;
+  toggle.click();
+  const review = app.win.document.querySelector(".zmd-review-sidebar")!;
+  assert.ok(review.textContent?.includes(getString("markdown-review-linked")));
+  assert.equal(
+    app.win.document.querySelector(".zmd-reading-selection-comment"),
+    null,
+  );
+  assert.equal(app.session.editor!.getValue(), app.source);
 });

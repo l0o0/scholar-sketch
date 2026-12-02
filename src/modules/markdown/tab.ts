@@ -259,6 +259,7 @@ export function mountMarkdownEditorSurface(
     }
     return session;
   } catch (error) {
+    session.unbindAttachmentSync?.();
     readingSelections.get(session)?.dispose();
     readingSelections.delete(session);
     markdownReviews.get(session)?.dispose();
@@ -1054,7 +1055,7 @@ function mountEditorUI(
                     ],
                     properties: {
                       type: "button",
-                      textContent: getString("markdown-review-title"),
+                      innerHTML: iconOnlyButtonHtml(iconAnnotation()),
                     },
                     attributes: {
                       title: getString("markdown-review-title"),
@@ -1303,7 +1304,11 @@ function mountEditorUI(
       : getString("attachment-sync-now");
   };
   refreshSync();
-  const stopWatchingSync = observeAttachmentSync(item, refreshSync);
+  const stopWatchingSync = observeAttachmentSync(item, () => {
+    refreshSync();
+    if (getAttachmentSyncStatus(item) === "synced")
+      void markdownReviews.get(session)?.refresh();
+  });
   session.unbindAttachmentSync = () => {
     stopWatchingSync();
     requestAttachmentSync(item);
@@ -1414,27 +1419,30 @@ function mountEditorUI(
       servicesEmpty: getString("selection-translate-services-empty"),
     },
   });
-  const readingSelectionObserver =
-    session.surface === "tab"
-      ? Zotero.Notifier.registerObserver(
-          {
-            notify: (event, type) => {
-              if (event === "select" && type === "tab" && !session.isActive())
-                readingSelection.hide();
-            },
-          },
-          ["tab"],
-          "sketch-reading-selection",
-        )
-      : undefined;
+  let readingSelectionObserver: string | undefined;
   readingSelections.set(session, {
     popup: readingSelection,
     dispose: () => {
-      if (readingSelectionObserver !== undefined)
-        Zotero.Notifier.unregisterObserver(readingSelectionObserver);
-      readingSelection.dispose();
+      try {
+        if (readingSelectionObserver !== undefined)
+          Zotero.Notifier.unregisterObserver(readingSelectionObserver);
+      } finally {
+        readingSelection.dispose();
+      }
     },
   });
+  if (session.surface === "tab") {
+    readingSelectionObserver = Zotero.Notifier.registerObserver(
+      {
+        notify: (event, type) => {
+          if (event === "select" && type === "tab" && !session.isActive())
+            readingSelection.hide();
+        },
+      },
+      ["tab"],
+      "sketch-reading-selection",
+    );
+  }
   const unbindBacklinksSidebar = mountBacklinksSidebar(
     view.root,
     view.backlinksSidebarEl,
@@ -3464,6 +3472,18 @@ export async function closeMarkdownSession(
   cancelPaperExport(session);
   session.closeAnnotationInsert?.();
   session.closePromise = (async () => {
+    try {
+      const reviewFlush = markdownReviews.get(session)?.flush(!!opts.flush);
+      if (reviewFlush) await reviewFlush;
+    } catch (error) {
+      const message = getString("markdown-review-save-failed");
+      setStatus(session, "error", message);
+      if (opts.throwOnSaveError) throw error;
+      ztoolkit.log(
+        "Saving Markdown review draft during session teardown failed",
+        error,
+      );
+    }
     if (opts.flush) {
       // The same iframe channel applies this replace before the final snapshot.
       prepareSessionSave(session);
@@ -3479,7 +3499,6 @@ export async function closeMarkdownSession(
       }
     }
 
-    await markdownReviews.get(session)?.flush();
     // Keep the complete editor surface alive until the final save succeeds.
     // A standalone window remains usable when a close save is rejected.
     session.closeMoreMenu?.();

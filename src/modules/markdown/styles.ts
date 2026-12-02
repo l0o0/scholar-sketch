@@ -11,11 +11,6 @@ export function responsiveToolbarSizingCSS(): string {
   --zmd-toolbar-control-size: 32px;
 }
 .zotero-markdown-toolbar-inner { flex-wrap: nowrap; }
-.zotero-markdown-btn.zotero-markdown-review-toggle {
-  flex: 0 0 auto;
-  width: auto;
-  padding-inline: 8px;
-}
 .zotero-markdown-group-trigger { display: none; }
 .zotero-markdown-toolbar[data-toolbar-layout="grouped"] [data-toolbar-group="heading"],
 .zotero-markdown-toolbar[data-toolbar-layout="grouped"] [data-toolbar-group="insert"],
@@ -468,7 +463,9 @@ ${sidebarResizeCSS()}
 }
 .zmd-review-secondary { display: grid; gap: 6px; }
 .zmd-review-secondary details > div > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin-block: 6px; }
-.zmd-review-message code { user-select: text; overflow-wrap: anywhere; }
+.zmd-review-session { display: grid; gap: 5px; padding-block: 8px; }
+.zmd-review-session code { user-select: text; overflow-wrap: anywhere; }
+.zmd-review-session button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .zmd-review-message { border-inline-start: 1px solid color-mix(in srgb, CanvasText 20%, Canvas); padding-inline-start: 8px; }
 .zmd-review-message p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .zmd-review-message button { margin-block-start: 4px; }
@@ -1814,11 +1811,6 @@ ${toolbarWidthAlignmentCSS()}
   justify-content: center;
 }
 
-.zotero-markdown-btn.zotero-markdown-review-toggle {
-  flex: 0 0 auto;
-  width: auto;
-  padding-inline: 8px;
-}
 .zotero-markdown-group-trigger { display: none; }
 
 .zotero-markdown-btn:hover,

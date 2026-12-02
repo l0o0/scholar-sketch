@@ -19,10 +19,13 @@ export interface ReviewAnchor {
   heading: string;
 }
 
+export type ReviewAuthor = `zotero:${number}` | `local:${string}`;
+
 export interface ReviewMessage {
   id: string;
   body: string;
   source: ArtifactSource;
+  author?: ReviewAuthor;
   state: "draft" | "submitted";
   submittedAt?: string;
 }
@@ -122,9 +125,22 @@ export function locateReviewAnchor(
   if (first < 0 || !anchor.quote) return null;
   const length = anchor.quote.length;
   let next = doc.indexOf(anchor.quote, first + 1);
-  if (next < 0) return { from: first, to: first + length };
-
   const headings = noteHeadings(doc);
+  if (next < 0) {
+    if (anchor.heading && headingAt(headings, first) !== anchor.heading) {
+      // Rewriting the selected sentence can leave its duplicate in another
+      // section. A unique quote alone would attach feedback to the wrong claim.
+      if (headings.some((entry) => entry.text === anchor.heading)) return null;
+      const prefix = contextMatch(anchor.prefix, doc.slice(0, first), true);
+      const suffix = contextMatch(anchor.suffix, doc.slice(first + length));
+      const context =
+        anchor.prefix.slice(anchor.prefix.length - prefix) +
+        anchor.suffix.slice(0, suffix);
+      if (!/[\p{L}\p{N}]/u.test(context)) return null;
+    }
+    return { from: first, to: first + length };
+  }
+
   let position = first;
   let best = -1;
   let bestScore = 0;

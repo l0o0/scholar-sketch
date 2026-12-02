@@ -15,6 +15,11 @@ import {
   type ReviewAnchor,
   type ReviewThread,
 } from "./review-model";
+import {
+  currentReviewAuthor,
+  isReviewAttachment,
+  ownsReviewMessage,
+} from "./review-identity";
 import { paintPreviewReview } from "./review-preview";
 import { reviewService } from "./review";
 
@@ -35,7 +40,7 @@ export function mountMarkdownReview(options: {
   const doc = root.ownerDocument;
   const workspace = preview.parentElement!;
   const itemID = item.id;
-  const supported = item.isStoredFileAttachment();
+  const supported = isReviewAttachment(item);
   const library = supported ? Zotero.Libraries.get(item.libraryID) : undefined;
   const editable = !!(
     library &&
@@ -49,6 +54,7 @@ export function mountMarkdownReview(options: {
   let locations = new Map<string, EditorReviewRange>();
   let previewLocations = new Map<string, HTMLElement>();
   let loaded = false;
+  let exporting = false;
   let disposed = false;
   let pending: Promise<void> | undefined;
   let loadID = 0;
@@ -122,8 +128,16 @@ export function mountMarkdownReview(options: {
   const exportButton = button(getString("markdown-review-export"), () => {
     void exportFeedback();
   });
-  async function exportFeedback() {
-    if (exportButton.disabled || !isCurrent() || options.isClosing()) return;
+  const sessions = element("details");
+  const sessionsList = element("div");
+  sessions.append(
+    element("summary", getString("markdown-review-sessions")),
+    sessionsList,
+  );
+  sessions.hidden = true;
+  async function exportFeedback(threadID?: string) {
+    if (exporting || !isCurrent() || options.isClosing()) return;
+    exporting = true;
     exportButton.disabled = true;
     status.textContent = "";
     try {
@@ -135,7 +149,9 @@ export function mountMarkdownReview(options: {
         doc.defaultView!,
       ).open();
       if (!path || !isCurrent() || options.isClosing()) return;
-      const bundle = await reviewService.getReviewBundle(itemID);
+      const bundle = threadID
+        ? await reviewService.exportSubmitted(itemID, [threadID])
+        : await reviewService.getReviewBundle(itemID);
       if (!isCurrent() || options.isClosing()) return;
       await writeExclusive(
         path,
@@ -146,11 +162,12 @@ export function mountMarkdownReview(options: {
     } catch (error) {
       if (isCurrent()) showError(error, false);
     } finally {
+      exporting = false;
       if (isCurrent()) exportButton.disabled = false;
     }
   }
   exportButton.hidden = true;
-  secondary.append(exportButton, history);
+  secondary.append(exportButton, sessions, history);
   secondary.hidden = !supported;
   panel.append(header, status, composer, list, secondary);
   workspace.after(panel);
@@ -280,22 +297,24 @@ export function mountMarkdownReview(options: {
     await pending;
   }
 
-  composer.addEventListener("submit", (event) => {
-    event.preventDefault();
+  function composerWrite() {
     const target = composerTarget;
     const body = input.value.trim();
-    if (!target || !body) return;
-    void mutate(
-      async () =>
-        "threadID" in target
-          ? reviewService.addDraft(itemID, target.threadID, body)
-          : reviewService.createDraft(itemID, {
-              anchor: target.anchor,
-              body,
-              baseRevision: await reviewRevision(target.source),
-            }),
-      closeComposer,
-    );
+    if (!target || !body) return null;
+    return async () =>
+      "threadID" in target
+        ? reviewService.addDraft(itemID, target.threadID, body)
+        : reviewService.createDraft(itemID, {
+            anchor: target.anchor,
+            body,
+            baseRevision: await reviewRevision(target.source),
+          });
+  }
+
+  composer.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const write = composerWrite();
+    if (write) void mutate(write, closeComposer);
   });
 
   function installThreads(next: ReviewThread[]) {
@@ -320,9 +339,15 @@ export function mountMarkdownReview(options: {
   async function refresh() {
     if (!supported || !isCurrent()) return;
     const request = ++loadID;
+    const author = currentReviewAuthor();
     try {
       const next = await reviewService.listLocal(itemID);
-      if (!isCurrent() || request !== loadID) return;
+      if (
+        !isCurrent() ||
+        request !== loadID ||
+        author !== currentReviewAuthor()
+      )
+        return;
       loaded = true;
       if (status.textContent === getString("markdown-review-load-failed"))
         status.textContent = "";
@@ -367,6 +392,62 @@ export function mountMarkdownReview(options: {
     if (range) options.reveal(range.from);
   }
 
+  function renderSessions(cards: Map<string, HTMLElement>) {
+    const groups = new Map<
+      string,
+      { agent: string; sessionId: string; threads: Set<ReviewThread> }
+    >();
+    for (const thread of threads) {
+      for (const { source } of thread.messages) {
+        if (source.agent === "human") continue;
+        const key = JSON.stringify([source.agent, source.sessionId]);
+        const group = groups.get(key);
+        if (group) group.threads.add(thread);
+        else
+          groups.set(key, {
+            agent: source.agent,
+            sessionId: source.sessionId,
+            threads: new Set([thread]),
+          });
+      }
+    }
+    sessions.hidden = !groups.size;
+    sessionsList.replaceChildren(
+      ...[...groups.values()].map((group) => {
+        const row = element("section");
+        row.className = "zmd-review-session";
+        row.append(
+          element("strong", group.agent),
+          element("code", group.sessionId),
+          button(getString("markdown-review-copy-session"), () => {
+            try {
+              new ztoolkit.Clipboard()
+                .addText(group.sessionId, "text/unicode")
+                .copy();
+              status.textContent = getString("markdown-review-session-copied");
+            } catch (error) {
+              ztoolkit.log("Copy Markdown review session", error);
+              status.textContent = getString(
+                "markdown-review-session-copy-failed",
+              );
+            }
+          }),
+        );
+        for (const thread of group.threads) {
+          const quote = thread.anchor.quote;
+          row.append(
+            button(quote.length > 72 ? `${quote.slice(0, 72)}…` : quote, () => {
+              const card = cards.get(thread.id);
+              card?.scrollIntoView({ block: "nearest" });
+              card?.focus({ preventScroll: true });
+            }),
+          );
+        }
+        return row;
+      }),
+    );
+  }
+
   function render() {
     if (panel.hasAttribute("hidden")) return;
     if (!supported) {
@@ -386,6 +467,7 @@ export function mountMarkdownReview(options: {
       return;
     }
     if (!threads.length) {
+      renderSessions(new Map());
       list.replaceChildren(
         element(
           "p",
@@ -398,10 +480,14 @@ export function mountMarkdownReview(options: {
       );
       return;
     }
+    const author = currentReviewAuthor();
+    const cards = new Map<string, HTMLElement>();
     list.replaceChildren(
       ...threads.map((thread) => {
         const card = element("article");
+        card.tabIndex = -1;
         card.dataset.threadId = thread.id;
+        cards.set(thread.id, card);
         card.append(
           element(
             "h3",
@@ -423,16 +509,19 @@ export function mountMarkdownReview(options: {
           const entry = element("section");
           entry.className = "zmd-review-message";
           const human = message.source.agent === "human";
-          const author = human
-            ? getString("markdown-review-you")
+          const own = ownsReviewMessage(message, author);
+          const name = human
+            ? getString(
+                own ? "markdown-review-you" : "markdown-review-researcher",
+              )
             : message.source.agent;
           const label = human
-            ? `${author} · ${getString(message.state === "draft" ? "markdown-review-private" : "markdown-review-shared")}`
-            : author;
+            ? `${name} · ${getString(message.state === "draft" ? "markdown-review-private" : "markdown-review-shared")}`
+            : name;
           const byline = element("small", label);
           if (!human) byline.title = message.source.sessionId;
           entry.append(byline, element("p", message.body));
-          if (human && editable && !thread.resolved) {
+          if (own && editable && !thread.resolved) {
             entry.append(
               message.state === "draft"
                 ? button(getString("markdown-review-submit"), () => {
@@ -454,6 +543,13 @@ export function mountMarkdownReview(options: {
           actions.append(
             button(getString("markdown-review-locate"), () => locate(thread)),
           );
+        if (thread.messages.some((message) => message.state === "submitted")) {
+          actions.append(
+            button(getString("markdown-review-export-thread"), () => {
+              void exportFeedback(thread.id);
+            }),
+          );
+        }
         if (editable) {
           if (!thread.resolved) {
             const label = getString(
@@ -490,6 +586,7 @@ export function mountMarkdownReview(options: {
         return card;
       }),
     );
+    renderSessions(cards);
   }
 
   const stop = supported
@@ -499,8 +596,29 @@ export function mountMarkdownReview(options: {
     editable,
     openComment,
     refresh,
-    async flush() {
+    async flush(saveComposer: boolean) {
       await pending;
+      const write = saveComposer ? composerWrite() : null;
+      if (!write) return;
+      input.readOnly = true;
+      save.disabled = cancel.disabled = true;
+      try {
+        await write();
+        if (isCurrent()) closeComposer();
+      } catch (error) {
+        const message = getString("markdown-review-save-failed");
+        if (isCurrent()) {
+          setOpen(true);
+          showError(error, false);
+          input.focus();
+        }
+        throw new Error(message, { cause: error });
+      } finally {
+        if (isCurrent()) {
+          input.readOnly = false;
+          save.disabled = cancel.disabled = false;
+        }
+      }
     },
     edited(value: string, changes: readonly EditorDocChange[]) {
       const next = normalize(value);

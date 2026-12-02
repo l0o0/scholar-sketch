@@ -34,9 +34,9 @@ async function setup(t: TestContext) {
   await fs.writeFile(file, doc);
   let currentUser = 42;
   const library = { libraryType: "group", editable: true, filesEditable: true };
-  let linked = false;
   let failUpload = false;
-  let onSaveItem: (() => void) | undefined;
+  let onReadSidecar: (() => Promise<void>) | undefined;
+  let onSaveItem: (() => void | Promise<void>) | undefined;
   let sequence = 0;
   const item = {
     id: 1,
@@ -46,10 +46,10 @@ async function setup(t: TestContext) {
     attachmentLinkMode: 0,
     attachmentSyncState: 2,
     isAttachment: () => true,
-    isStoredFileAttachment: () => !linked,
+    isStoredFileAttachment: () => item.attachmentLinkMode < 2,
     getFilePathAsync: async () => file,
     saveTx: async () => {
-      onSaveItem?.();
+      await onSaveItem?.();
       if (failUpload) throw new Error("Could not mark attachment");
     },
   };
@@ -107,8 +107,14 @@ async function setup(t: TestContext) {
       Items: { getAsync: async (id: number) => (id === 1 ? item : false) },
       Libraries: { userLibraryID: 1, get: () => library },
       Groups: { getGroupIDFromLibraryID: () => 17 },
-      Users: { getCurrentUserID: () => currentUser },
+      Users: {
+        getCurrentUserID: () => currentUser,
+        getLocalUserKey: () => "LOCALKEY",
+      },
       Attachments: {
+        LINK_MODE_IMPORTED_FILE: 0,
+        LINK_MODE_IMPORTED_URL: 1,
+        LINK_MODE_LINKED_FILE: 2,
         LINK_MODE_LINKED_URL: 3,
         getStorageDirectory: () => ({ path: storage }),
       },
@@ -118,7 +124,14 @@ async function setup(t: TestContext) {
             lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() ??
             false,
         }),
-        getContentsAsync: (target: string) => fs.readFile(target, "utf8"),
+        getContentsAsync: async (target: string) => {
+          if (target === review && onReadSidecar) {
+            const replace = onReadSidecar;
+            onReadSidecar = undefined;
+            await replace();
+          }
+          return fs.readFile(target, "utf8");
+        },
       },
     },
     ztoolkit: { log: () => {} },
@@ -161,12 +174,15 @@ async function setup(t: TestContext) {
       currentUser = id;
     },
     setLinked: () => {
-      linked = true;
+      item.attachmentLinkMode = 2;
     },
     setFailUpload: (fail: boolean) => {
       failUpload = fail;
     },
-    setSaveCallback: (fn: () => void) => {
+    beforeReviewHistoryCheck: (fn: () => Promise<void>) => {
+      onReadSidecar = fn;
+    },
+    setSaveCallback: (fn: () => void | Promise<void>) => {
       onSaveItem = fn;
     },
   };
@@ -192,6 +208,60 @@ test("review anchors disambiguate repeated quotes, survive offsets, and show los
     }),
     null,
   );
+});
+
+test("a matching quote in another section cannot inherit a rewritten sentence's review", () => {
+  const both =
+    "# Intervention\n\nResults were unchanged.\n\n# Placebo\n\nResults were unchanged.";
+  const quote = "Results were unchanged.";
+  const from = both.indexOf(quote);
+  const anchor = createReviewAnchor(both, from, from + quote.length)!;
+  assert.equal(
+    locateReviewAnchor(
+      both.replace(quote, "A difference was observed."),
+      anchor,
+    ),
+    null,
+  );
+});
+
+test("a sidecar replaced while reserving an upload is preserved and the draft can be retried", async (t) => {
+  const f = await setup(t);
+  const first = await f.draft("First comment");
+  await reviewService.submit(1, first.id, first.messages[0].id);
+  const replacement = JSON.stringify({ schemaVersion: 1, threads: [] });
+  const next = await f.draft("Second comment");
+  f.item.attachmentSyncState = 2;
+  f.setSaveCallback(() => fs.writeFile(f.review, replacement));
+  await assert.rejects(reviewService.submit(1, next.id, next.messages[0].id), {
+    code: "WRITE_CONFLICT",
+  });
+  assert.equal(await fs.readFile(f.review, "utf8"), replacement);
+  assert.ok(
+    (await reviewService.listLocal(1)).some(
+      (thread) => thread.id === next.id && thread.messages[0].state === "draft",
+    ),
+  );
+});
+
+test("an external reply remains unpublished when the body changes during review history I/O", async (t) => {
+  const f = await setup(t);
+  const thread = await f.question();
+  const prior = await fs.readFile(f.review, "utf8");
+  f.beforeReviewHistoryCheck(() =>
+    fs.writeFile(f.file, doc + "Human correction."),
+  );
+  await assert.rejects(
+    markdownApi.replyThread(1, {
+      threadId: thread.id,
+      body: "Reply based on old text",
+      source,
+      expectedRevision: f.revision,
+    }),
+    { code: "WRITE_CONFLICT" },
+  );
+  assert.equal(await fs.readFile(f.review, "utf8"), prior);
+  assert.ok((await fs.readFile(f.file, "utf8")).endsWith("Human correction."));
 });
 
 test("drafts remain per-user and private until each message is shared; withdrawal is reversible", async (t) => {
@@ -357,4 +427,67 @@ test("upload-state failure preserves the local draft and makes submission retrya
     (await markdownApi.getReviewBundle(1)).threads[0].messages[0].state,
     "submitted",
   );
+});
+
+test("a group member cannot claim another author's feedback or legacy published messages", async (t) => {
+  const { draft, review, setUser, revision, item } = await setup(t);
+  const thread = await draft("Author A's feedback");
+  const messageID = thread.messages[0].id;
+  await reviewService.submit(1, thread.id, messageID);
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages[0].author,
+    "zotero:42",
+  );
+
+  setUser(53);
+  await assert.rejects(reviewService.withdraw(1, thread.id, messageID), {
+    code: "INVALID_STATE",
+  });
+  await assert.rejects(reviewService.submit(1, thread.id, messageID), {
+    code: "INVALID_STATE",
+  });
+  const history = await reviewService.listHistory(1);
+  assert.ok(history.length);
+  const packageBefore = await fs.readFile(review, "utf8");
+  await fs.writeFile(review, JSON.stringify({ schemaVersion: 1, threads: [] }));
+  assert.deepEqual(await reviewService.restoreHistory(1, history[0].id), []);
+  await fs.writeFile(review, packageBefore);
+
+  setUser(42);
+  assert.equal(
+    (await reviewService.withdraw(1, thread.id, messageID)).messages[0].state,
+    "draft",
+  );
+  const legacy = JSON.parse(packageBefore);
+  delete legacy.threads[0].messages[0].author;
+  await fs.writeFile(review, JSON.stringify(legacy));
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages[0].body,
+    "Author A's feedback",
+  );
+  await assert.rejects(reviewService.withdraw(1, thread.id, messageID), {
+    code: "INVALID_STATE",
+  });
+  await assert.rejects(
+    markdownApi.postQuestion(1, {
+      expectedRevision: revision,
+      from: 0,
+      to: 1,
+      body: "Pretend to be a reviewer",
+      source: { ...source, agent: " HUMAN " },
+    }),
+    { code: "INVALID_ARGUMENT" },
+  );
+
+  item.attachmentLinkMode = 1;
+  assert.equal(item.isStoredFileAttachment(), true);
+  await assert.rejects(reviewService.listLocal(1), {
+    code: "UNSUPPORTED_ATTACHMENT",
+  });
+  await assert.rejects(draft("This is stored, but imported from URL."), {
+    code: "UNSUPPORTED_ATTACHMENT",
+  });
+  await assert.rejects(markdownApi.getReviewBundle(1), {
+    code: "UNSUPPORTED_ATTACHMENT",
+  });
 });

@@ -61,6 +61,9 @@ function fixture(t: TestContext) {
     "../utils/locale": { getString: (key: string) => key },
     "../../utils/locale": { getString: (key: string) => key },
     "./markdown/create": { createMarkdownAttachment: async () => null },
+    "./markdown/create-manuscript": {
+      createManuscriptAttachment: async () => null,
+    },
     "./markdown/tab": { openMarkdownTab: open },
     "./markdown/detect": {
       isMarkdownAttachment: (item: Record<string, unknown>) =>
@@ -185,7 +188,7 @@ function fixture(t: TestContext) {
   };
 }
 
-test("toolbar keeps the two primary actions and owns secondary whiteboard commands without Tools duplicates", (t) => {
+test("toolbar keeps the document actions and owns secondary whiteboard commands without Tools duplicates", (t) => {
   const f = fixture(t);
   const win = f.makeWindow();
   f.registerCreationToolbar(win);
@@ -195,6 +198,7 @@ test("toolbar keeps the two primary actions and owns secondary whiteboard comman
     Array.from(f.popup(win).children, (item) => item.id),
     [
       "bamboo-create-markdown",
+      "bamboo-create-manuscript",
       "bamboo-create-whiteboard",
       "bamboo-markdown-transfer-separator",
       "bamboo-import-markdown",
@@ -217,7 +221,7 @@ test("toolbar keeps the two primary actions and owns secondary whiteboard comman
   assert.ok(win.document.getElementById("bamboo-item-open-canvas"));
   assert.ok(win.document.getElementById("bamboo-item-open-canvas-window"));
   f.unregisterWhiteboardMenus(win);
-  assert.equal(f.popup(win).children.length, 5);
+  assert.equal(f.popup(win).children.length, 6);
   assert.equal(
     win.document.getElementById("menu_HelpPopup")!.children.length,
     0,
@@ -234,10 +238,10 @@ test("deferred and recreated native toolbars retain a single secondary menu set"
   f.registerWhiteboardMenus(win);
   f.registerCreationToolbar(win);
   await setImmediate();
-  assert.equal(f.popup(win).children.length, 9);
+  assert.equal(f.popup(win).children.length, 10);
   f.registerCreationToolbar(win);
   await setImmediate();
-  assert.equal(f.popup(win).children.length, 9);
+  assert.equal(f.popup(win).children.length, 10);
   assert.equal(
     win.document.querySelectorAll("#bamboo-toolbar-whiteboard-recent").length,
     1,
@@ -247,7 +251,7 @@ test("deferred and recreated native toolbars retain a single secondary menu set"
   f.unregisterWhiteboardMenus(win);
   f.registerCreationToolbar(win);
   await setImmediate();
-  assert.equal(f.popup(win).children.length, 5);
+  assert.equal(f.popup(win).children.length, 6);
 });
 
 test("collection commands use each window's selection and disable readonly libraries", async (t) => {
@@ -291,7 +295,7 @@ test("repeated collection commands are blocked while creating and cannot reopen 
   assert.equal(f.generated[0].shouldOpen(), false);
   wait.resolve();
   await setImmediate();
-  assert.equal(f.popup(win).children.length, 5);
+  assert.equal(f.popup(win).children.length, 6);
 });
 
 test("recent boards open in their source window and skip deleted or unsupported items", async (t) => {
@@ -322,7 +326,7 @@ test("recent boards open in their source window and skip deleted or unsupported 
   assert.equal(f.opened[1].options.win, second);
   assert.deepEqual(f.remembered, [10, 10]);
   f.unregisterWhiteboardMenus(first);
-  assert.equal(f.popup(second).children.length, 9);
+  assert.equal(f.popup(second).children.length, 10);
 });
 
 test("pending recent-board opens inherit disposal cancellation and do not update history", async (t) => {

@@ -14,7 +14,12 @@ import {
   text,
   type ArtifactSource,
 } from "../artifacts/schema";
-import { isMarkdownAttachment } from "./detect";
+import {
+  assertReviewAuthor,
+  currentReviewAuthor,
+  isReviewAttachment,
+  ownsReviewMessage,
+} from "./review-identity";
 import {
   createReviewAnchor,
   MAX_REVIEW_MESSAGE_LENGTH,
@@ -22,6 +27,7 @@ import {
   type PostReviewQuestion,
   type ReplyReviewThread,
   type ReviewAnchor,
+  type ReviewAuthor,
   type ReviewBundle,
   type ReviewMessage,
   type ReviewThread,
@@ -52,7 +58,7 @@ async function getItem(itemID: number) {
       "ITEM_NOT_FOUND",
       "Markdown attachment is unavailable",
     );
-  if (!isMarkdownAttachment(item) || !item.isStoredFileAttachment())
+  if (!isReviewAttachment(item))
     throw new ArtifactError(
       "UNSUPPORTED_ATTACHMENT",
       "Review requires a stored Markdown attachment",
@@ -92,11 +98,16 @@ function subscribe(itemID: number, listener: () => void) {
 
 async function run<T>(
   itemID: number,
-  action: (item: Zotero.Item) => Promise<T>,
+  action: (item: Zotero.Item, author: ReviewAuthor) => Promise<T>,
 ) {
+  const author = currentReviewAuthor();
   const operation = (queued.get(itemID) ?? Promise.resolve())
     .catch(() => undefined)
-    .then(async () => action(await getItem(itemID)));
+    .then(async () => {
+      const item = await getItem(itemID);
+      assertReviewAuthor(author);
+      return action(item, author);
+    });
   queued.set(itemID, operation);
   try {
     return await operation;
@@ -176,22 +187,25 @@ function reviewMessage(
   };
 }
 
-function newDraft(body: string) {
-  return reviewMessage(body, {
-    agent: "human",
-    sessionId: "local-review",
-    at: new Date().toISOString(),
-  });
+function newDraft(body: string, author: ReviewAuthor): ReviewMessage {
+  return {
+    ...reviewMessage(body, {
+      agent: "human",
+      sessionId: "local-review",
+      at: new Date().toISOString(),
+    }),
+    author,
+  };
 }
 
 function stateError(message: string): never {
   throw new ArtifactError("INVALID_STATE", message);
 }
 
-async function readState(item: Zotero.Item) {
+async function readState(item: Zotero.Item, author: ReviewAuthor) {
   const [published, drafts] = await Promise.all([
     readPublishedReview(item),
-    readReviewDrafts(item),
+    readReviewDrafts(item, author),
   ]);
   return { published, drafts };
 }
@@ -212,21 +226,27 @@ async function writePublished(
   item: Zotero.Item,
   threads: ReviewThread[],
   expected: string | undefined,
+  author: ReviewAuthor,
   assertCurrent?: () => Promise<void>,
 ) {
-  await writePublishedReview(item, threads, expected, async () => {
-    await assertCurrent?.();
-    // Reserve the upload before committing so a failed upload-state save does
-    // not turn an apparently failed submission into published feedback.
-    await markAttachmentForUpload(item, { packageChanged: true });
-    await assertCurrent?.();
-  });
+  await writePublishedReview(
+    item,
+    threads,
+    expected,
+    async () => {
+      await assertCurrent?.();
+      // Reserve the upload before committing so a failed upload-state save does
+      // not turn an apparently failed submission into published feedback.
+      await markAttachmentForUpload(item, { packageChanged: true });
+    },
+    assertCurrent,
+  );
   notify(item.id);
 }
 
 async function listLocal(itemID: number) {
-  return run(itemID, async (item) => {
-    const { published, drafts } = await readState(item);
+  return run(itemID, async (item, author) => {
+    const { published, drafts } = await readState(item, author);
     return mergeThreads(published.threads, drafts);
   });
 }
@@ -239,7 +259,7 @@ async function createDraft(
     baseRevision,
   }: { anchor: ReviewAnchor; body: string; baseRevision: string },
 ) {
-  return run(itemID, async (item) => {
+  return run(itemID, async (item, author) => {
     assertEditable(item);
     const thread: ReviewThread = {
       id: randomID(),
@@ -247,25 +267,25 @@ async function createDraft(
       baseRevision: hashId(baseRevision, "review base revision"),
       kind: "comment",
       resolved: false,
-      messages: [newDraft(body)],
+      messages: [newDraft(body, author)],
     };
-    const drafts = await readReviewDrafts(item);
-    await writeReviewDrafts(item, [...drafts, thread]);
+    const drafts = await readReviewDrafts(item, author);
+    await writeReviewDrafts(item, [...drafts, thread], author);
     notify(itemID);
     return thread;
   });
 }
 
 async function addDraft(itemID: number, threadId: string, body: string) {
-  return run(itemID, async (item) => {
+  return run(itemID, async (item, author) => {
     assertEditable(item);
-    const { published, drafts } = await readState(item);
+    const { published, drafts } = await readState(item, author);
     const thread = threadById(
       mergeThreads(published.threads, drafts),
       threadId,
     );
     if (thread.resolved) stateError("Reopen the thread before replying");
-    const draft = newDraft(body);
+    const draft = newDraft(body, author);
     const draftThread = {
       ...thread,
       messages: [
@@ -273,23 +293,23 @@ async function addDraft(itemID: number, threadId: string, body: string) {
         draft,
       ],
     };
-    await writeReviewDrafts(item, setThread(drafts, draftThread));
+    await writeReviewDrafts(item, setThread(drafts, draftThread), author);
     notify(itemID);
     return { ...thread, messages: [...thread.messages, draft] };
   });
 }
 
 async function submit(itemID: number, threadId: string, messageId: string) {
-  return run(itemID, (item) =>
+  return run(itemID, (item, author) =>
     publishState(item, async () => {
-      const { published, drafts } = await readState(item);
+      const { published, drafts } = await readState(item, author);
       const thread = threadById(
         mergeThreads(published.threads, drafts),
         threadId,
       );
       const message = thread.messages.find(({ id }) => id === messageId);
-      if (!message || message.source.agent !== "human")
-        stateError("Only local feedback can be submitted");
+      if (!message || !ownsReviewMessage(message, author))
+        stateError("Only the author can submit feedback");
       if (thread.resolved && message.state === "draft")
         stateError("Reopen the thread before submitting a message");
       const publicThread: ReviewThread = {
@@ -312,6 +332,7 @@ async function submit(itemID: number, threadId: string, messageId: string) {
           item,
           setThread(published.threads, publicThread),
           published.source,
+          author,
         );
       }
       const local = drafts.find(({ id }) => id === threadId);
@@ -320,7 +341,7 @@ async function submit(itemID: number, threadId: string, messageId: string) {
         ...local,
         messages: local.messages.filter(({ id }) => id !== messageId),
       };
-      await writeReviewDrafts(item, setThread(drafts, remaining));
+      await writeReviewDrafts(item, setThread(drafts, remaining), author);
       return {
         ...thread,
         messages: [...publicThread.messages, ...remaining.messages],
@@ -330,21 +351,22 @@ async function submit(itemID: number, threadId: string, messageId: string) {
 }
 
 async function withdraw(itemID: number, threadId: string, messageId: string) {
-  return run(itemID, (item) =>
+  return run(itemID, (item, author) =>
     publishState(item, async () => {
-      const { published, drafts } = await readState(item);
+      const { published, drafts } = await readState(item, author);
       const thread = threadById(
         mergeThreads(published.threads, drafts),
         threadId,
       );
       const message = thread.messages.find(({ id }) => id === messageId);
-      if (!message || message.source.agent !== "human")
-        stateError("Only local feedback can be withdrawn");
+      if (!message || !ownsReviewMessage(message, author))
+        stateError("Only the author can withdraw feedback");
       if (message.state === "draft") return thread;
       const draft: ReviewMessage = {
         id: message.id,
         body: message.body,
         source: message.source,
+        author,
         state: "draft",
       };
       const privateThread = {
@@ -355,7 +377,7 @@ async function withdraw(itemID: number, threadId: string, messageId: string) {
         ],
       };
       // Make the private copy durable before removing the synced entry.
-      await writeReviewDrafts(item, setThread(drafts, privateThread));
+      await writeReviewDrafts(item, setThread(drafts, privateThread), author);
       const publicThread = {
         ...thread,
         messages: thread.messages.filter(
@@ -366,6 +388,7 @@ async function withdraw(itemID: number, threadId: string, messageId: string) {
         item,
         setThread(published.threads, publicThread),
         published.source,
+        author,
       );
       return {
         ...thread,
@@ -380,22 +403,22 @@ async function setResolved(
   threadId: string,
   resolved: boolean,
 ) {
-  return run(itemID, async (item) => {
+  return run(itemID, async (item, author) => {
     assertEditable(item);
     if (typeof resolved !== "boolean") invalid("review resolution");
     const initial = await readPublishedReview(item);
     if (initial.threads.some(({ id }) => id === threadId)) {
       return publishState(item, async () => {
-        const { published, drafts } = await readState(item);
+        const { published, drafts } = await readState(item, author);
         const thread = { ...threadById(published.threads, threadId), resolved };
         const updated = setThread(published.threads, thread);
-        await writePublished(item, updated, published.source);
+        await writePublished(item, updated, published.source, author);
         return threadById(mergeThreads(updated, drafts), threadId);
       });
     }
-    const drafts = await readReviewDrafts(item);
+    const drafts = await readReviewDrafts(item, author);
     const thread = { ...threadById(drafts, threadId), resolved };
-    await writeReviewDrafts(item, setThread(drafts, thread));
+    await writeReviewDrafts(item, setThread(drafts, thread), author);
     notify(itemID);
     return thread;
   });
@@ -441,6 +464,7 @@ async function readBundle(
 async function writeExternal(
   item: Zotero.Item,
   expectedRevision: string,
+  author: ReviewAuthor,
   assertCleanEditors: AssertCleanEditors,
   update: (doc: string, threads: ReviewThread[]) => ReviewThread,
 ) {
@@ -460,17 +484,23 @@ async function writeExternal(
     await assertCleanEditors(item, doc, true);
     const { threads, source } = await readPublishedReview(item);
     const next = update(doc, threads);
-    await writePublished(item, setThread(threads, next), source, async () => {
-      if ((await diskContent(item)).replace(/\r\n?/g, "\n") !== doc)
-        throw conflict();
-      await assertCleanEditors(item, doc);
-    });
+    await writePublished(
+      item,
+      setThread(threads, next),
+      source,
+      author,
+      async () => {
+        if ((await diskContent(item)).replace(/\r\n?/g, "\n") !== doc)
+          throw conflict();
+        await assertCleanEditors(item, doc);
+      },
+    );
     return next;
   });
 }
 
 async function restoreHistory(itemID: number, versionId: string) {
-  return run(itemID, async (item) => {
+  return run(itemID, async (item, author) => {
     assertEditable(item);
     const version = (await readReviewHistory(item)).find(
       ({ id }) => id === versionId,
@@ -480,7 +510,7 @@ async function restoreHistory(itemID: number, versionId: string) {
         "REVISION_NOT_FOUND",
         "Review history version is unavailable",
       );
-    const { published, drafts } = await readState(item);
+    const { published, drafts } = await readState(item, author);
     const existing = new Map(
       mergeThreads(published.threads, drafts).map((thread) => [
         thread.id,
@@ -491,11 +521,12 @@ async function restoreHistory(itemID: number, versionId: string) {
     for (const thread of version.threads) {
       const prior = existing.get(thread.id);
       const known = new Set(prior?.messages.map(({ id }) => id));
-      const recovered = thread.messages.flatMap(({ id, body, source }) =>
-        source.agent === "human" && !known.has(id)
-          ? [{ id, body, source, state: "draft" as const }]
-          : [],
-      );
+      const recovered = thread.messages.flatMap((message) => {
+        const { id, body, source } = message;
+        return ownsReviewMessage(message, author) && !known.has(id)
+          ? [{ id, body, source, author, state: "draft" as const }]
+          : [];
+      });
       if (!recovered.length) continue;
       restored = setThread(restored, {
         ...(prior ?? thread),
@@ -506,7 +537,7 @@ async function restoreHistory(itemID: number, versionId: string) {
       });
     }
     if (restored !== drafts) {
-      await writeReviewDrafts(item, restored);
+      await writeReviewDrafts(item, restored, author);
       notify(itemID);
     }
     return mergeThreads(published.threads, restored);
@@ -529,14 +560,14 @@ export const reviewService = {
     return run(itemID, (item) => readBundle(item, [...new Set(threadIds)]));
   },
   getReviewBundle(itemID: number) {
-    return run(itemID, readBundle);
+    return run(itemID, (item) => readBundle(item));
   },
   postQuestion(
     itemID: number,
     input: PostReviewQuestion,
     assertCleanEditors: AssertCleanEditors,
   ) {
-    return run(itemID, (item) => {
+    return run(itemID, (item, author) => {
       record(
         input,
         ["expectedRevision", "from", "to", "body", "source"],
@@ -546,6 +577,7 @@ export const reviewService = {
       return writeExternal(
         item,
         input.expectedRevision,
+        author,
         assertCleanEditors,
         (doc) => {
           const anchor = createReviewAnchor(doc, input.from, input.to);
@@ -569,7 +601,7 @@ export const reviewService = {
     input: ReplyReviewThread,
     assertCleanEditors: AssertCleanEditors,
   ) {
-    return run(itemID, (item) => {
+    return run(itemID, (item, author) => {
       record(
         input,
         ["expectedRevision", "threadId", "body", "source"],
@@ -579,6 +611,7 @@ export const reviewService = {
       return writeExternal(
         item,
         input.expectedRevision,
+        author,
         assertCleanEditors,
         (_doc, threads) => {
           const thread = threadById(

@@ -33,9 +33,12 @@ import {
   REVIEW_CONTEXT_LENGTH,
   REVIEW_SCHEMA_VERSION,
   type ReviewAnchor,
+  type ReviewAuthor,
   type ReviewMessage,
   type ReviewThread,
 } from "./review-model";
+
+import { assertReviewAuthor } from "./review-identity";
 
 const FILE_NAME = "markdown-review.json";
 
@@ -77,10 +80,18 @@ function parseMessage(
 ): ReviewMessage {
   const input = record(
     value,
-    ["id", "body", "source", "state", "submittedAt"],
+    ["id", "body", "source", "author", "state", "submittedAt"],
     "review message",
   );
   const source = parseSource(input.source);
+  const author = input.author;
+  if (
+    author !== undefined &&
+    (source.agent !== "human" ||
+      typeof author !== "string" ||
+      !/^(?:zotero:[1-9]\d*|local:[A-Za-z0-9_-]{1,64})$/.test(author))
+  )
+    invalid("review message author");
   if (
     input.state !== state ||
     (state === "draft" &&
@@ -91,6 +102,7 @@ function parseMessage(
     id: id(input.id, "review message ID"),
     body: text(input.body, "review message", MAX_REVIEW_MESSAGE_LENGTH),
     source,
+    ...(author === undefined ? {} : { author: author as ReviewAuthor }),
     state,
     ...(state === "submitted"
       ? { submittedAt: date(input.submittedAt, "review submission timestamp") }
@@ -146,11 +158,11 @@ function packageDirectory(item: Zotero.Item) {
   );
 }
 
-function draftPath(item: Zotero.Item) {
+function draftPath(item: Zotero.Item, author: ReviewAuthor) {
   return PathUtils.join(
     pluginDataDirectory(),
     "markdown-review",
-    String(Zotero.Users.getCurrentUserID() || "local"),
+    author.startsWith("zotero:") ? author.slice("zotero:".length) : "local",
     String(item.libraryID),
     id(item.key, "attachment key"),
     FILE_NAME,
@@ -196,8 +208,19 @@ export async function readPublishedReview(item: Zotero.Item) {
   return read(PathUtils.join(dir, FILE_NAME), "submitted");
 }
 
-export async function readReviewDrafts(item: Zotero.Item) {
-  return (await read(draftPath(item), "draft")).threads;
+export async function readReviewDrafts(
+  item: Zotero.Item,
+  author: ReviewAuthor,
+) {
+  const { threads } = await read(draftPath(item, author), "draft");
+  // This account-owned directory is trusted for existing private drafts.
+  // Legacy messages loaded from the synced package never receive ownership.
+  return threads.map((thread) => ({
+    ...thread,
+    messages: thread.messages.map((message) =>
+      message.author === undefined ? { ...message, author } : message,
+    ),
+  }));
 }
 
 function reviewData(threads: ReviewThread[], state: ReviewMessage["state"]) {
@@ -209,9 +232,11 @@ function reviewData(threads: ReviewThread[], state: ReviewMessage["state"]) {
 export async function writeReviewDrafts(
   item: Zotero.Item,
   drafts: ReviewThread[],
+  author: ReviewAuthor,
 ) {
-  const path = draftPath(item);
+  const path = draftPath(item, author);
   await makeDirectory(PathUtils.parent(path)!);
+  assertReviewAuthor(author);
   await writeJSON(path, reviewData(drafts, "draft"), MAX_REVIEW_JSON_BYTES);
 }
 
@@ -220,6 +245,7 @@ export async function writePublishedReview(
   threads: ReviewThread[],
   expected: string | undefined,
   beforeWrite: () => Promise<void>,
+  assertCurrentDocument?: () => Promise<void>,
 ) {
   const dir = packageDirectory(item);
   await checkDirectory(PathUtils.parent(dir)!);
@@ -235,19 +261,22 @@ export async function writePublishedReview(
   const identity = historyIdentity(item);
   // Preserve the latest local review even if Zotero later replaces the package.
   await preserveFileDraft(identity, content);
+  await beforeWrite();
   if (expected === undefined) {
-    await beforeWrite();
-    await writeExclusive(path, new TextEncoder().encode(content));
+    await writeExclusive(
+      path,
+      new TextEncoder().encode(content),
+      assertCurrentDocument,
+    );
   } else {
     await writeProtectedFile(
       path,
       content,
       { content: expected },
       identity,
-      async () => {
-        await beforeWrite();
-        await writeJSON(path, data, MAX_REVIEW_JSON_BYTES);
-      },
+      () => writeJSON(path, data, MAX_REVIEW_JSON_BYTES),
+      undefined,
+      assertCurrentDocument,
     );
   }
 }

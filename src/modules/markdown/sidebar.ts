@@ -368,7 +368,7 @@ class SidebarController {
   }
 
   setActive(active: boolean): void {
-    if (this.active && !active) this.flushInBackground();
+    if (this.active && !active) this.requestSavedFileSync();
     this.active = active;
     if (active) return;
     this.linkPreview?.hide();
@@ -468,7 +468,7 @@ class SidebarController {
     this.item = item;
 
     if (!item) {
-      this.flushInBackground();
+      this.requestSavedFileSync();
       this.showEmpty(getString("sidebar-empty-no-item"));
       return;
     }
@@ -480,7 +480,7 @@ class SidebarController {
     const ids = collectMarkdownAttachmentIDs(item);
     this.attachmentIDs = ids;
     if (!ids.length) {
-      this.flushInBackground();
+      this.requestSavedFileSync();
       this.showEmpty(getString("sidebar-empty"));
       return;
     }
@@ -917,6 +917,8 @@ class SidebarController {
           syncFile: true,
         });
         documentSyncRegistry.markSaved(sourceID);
+        if (!this.active || this.item?.id !== item.id)
+          requestAttachmentSync(item);
       },
       onStateChange: () => this.updateSummary(),
     });
@@ -1086,11 +1088,10 @@ class SidebarController {
     if (item) requestAttachmentSync(item);
   }
 
-  private flushInBackground(): void {
-    void this.flush().catch((error) => {
-      ztoolkit.log("Markdown sidebar save before hiding failed", error);
-      this.updateSummary();
-    });
+  private requestSavedFileSync(): void {
+    // A hidden, retained editor still owns its draft and normal save queue.
+    if (this.itemID != null)
+      requestAttachmentSync(Zotero.Items.get(this.itemID));
   }
 
   private updateSummary(): void {
