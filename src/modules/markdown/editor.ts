@@ -697,9 +697,9 @@ export function createMarkdownEditor(
         lastRevision = rev;
         onTextSelection?.(null);
         lastValue = applyDocChanges(current, changes);
-        citations?.schedule();
         lastStats = undefined;
         onChange?.(lastValue, data.payload.deletedImages, data.payload.changes);
+        citations?.schedule();
         break;
       }
       case "rangeEditSnapshot":
@@ -1039,7 +1039,6 @@ export function createMarkdownEditor(
       if (rangeEdit) throw new Error("Markdown is committing a range edit");
       onTextSelection?.(null);
       lastValue = value;
-      citations?.schedule();
       lastStats = undefined;
       sendOrQueue({
         source: EDITOR_MESSAGE_SOURCE,
@@ -1047,6 +1046,7 @@ export function createMarkdownEditor(
         payload: { value },
       });
       onDocumentReplace?.(value);
+      citations?.schedule();
     },
     reserveRangeEdit: async () => {
       if (

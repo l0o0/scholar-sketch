@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { watchPaperCitations } from "../src/modules/markdown/paper/citation-monitor.ts";
 import {
   citationOccurrences,
   getManuscriptCitations,
@@ -77,4 +78,56 @@ test("manuscript citations preserve offsets, resolve personal and group items, a
   );
   assert.deepEqual(lookup, ["1/AAAA1111", "99/BBBB2222", "1/CCCC3333"]);
   assert.equal(refs[0].year, "2023");
+});
+
+test("an editor can mark citations without a chrome-global AbortController and drops lookups after teardown", async (t) => {
+  const globals = Object.getOwnPropertyDescriptors(globalThis);
+  const calls: Array<() => Promise<void>> = [];
+  const marks: string[][] = [];
+  const win = {
+    setTimeout: (f: () => Promise<void>) => calls.push(f),
+    clearTimeout() {},
+  } as unknown as Window;
+  let finish: () => void = () => {};
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  Object.defineProperty(globalThis, "AbortController", {
+    value: undefined,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "Zotero", {
+    value: {
+      Libraries: { userLibraryID: 1 },
+      Items: {
+        getByLibraryAndKeyAsync: async (_id: number, key: string) => {
+          if (key === "BBB22222") await pending;
+          return false;
+        },
+      },
+    },
+    configurable: true,
+  });
+  t.after(() => {
+    for (const key of ["AbortController", "Zotero"]) {
+      if (globals[key]) Object.defineProperty(globalThis, key, globals[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  let text = "[@zotero-user-AAA11111]";
+  const watcher = watchPaperCitations(
+    win,
+    () => text,
+    (m) => marks.push(m.map((x) => x.id)),
+  );
+  watcher.schedule();
+  await calls.shift()!();
+  assert.deepEqual(marks, [["zotero-user-AAA11111"]]);
+  text = "[@zotero-user-BBB22222]";
+  watcher.schedule();
+  const late = calls.shift()!();
+  watcher.dispose();
+  finish();
+  await late;
+  assert.equal(marks.length, 1);
 });
