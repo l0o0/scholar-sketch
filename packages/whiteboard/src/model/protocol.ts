@@ -1416,6 +1416,8 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
     "attachmentSynced",
     "attachmentSyncNow",
     "fileParentRequired",
+    "slidesAdd",
+    "slidesFromCanvas",
     "artifactAdd",
     "artifactImport",
     "artifactOpen",

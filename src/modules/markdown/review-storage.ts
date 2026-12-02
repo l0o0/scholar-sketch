@@ -12,6 +12,7 @@ import {
 } from "../artifacts/schema";
 import {
   makeDirectory,
+  requireEditable,
   serialized,
   tryReadJSON,
   writeExclusive,
@@ -298,11 +299,17 @@ export function createReviewStorage<
     // Preserve the latest local review even if Zotero later replaces the package.
     await preserveFileDraft(identity, content);
     await beforeWrite();
+    // Permissions and identity may change during the final disk read.
+    const assertPublicationAllowed = () => {
+      assertReviewAuthor(author);
+      requireEditable(item.libraryID);
+    };
     if (expected === undefined) {
       await writeExclusive(
         path,
         new TextEncoder().encode(content),
         assertCurrentDocument,
+        assertPublicationAllowed,
       );
     } else {
       await writeProtectedFile(
@@ -311,7 +318,7 @@ export function createReviewStorage<
         { content: expected },
         identity,
         () => {
-          assertReviewAuthor(author);
+          assertPublicationAllowed();
           return writeJSON(path, data, MAX_REVIEW_JSON_BYTES);
         },
         undefined,

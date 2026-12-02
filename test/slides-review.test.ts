@@ -227,3 +227,63 @@ test("first account binding and a failed publication preserve the same private s
     { code: "INVALID_STATE" },
   );
 });
+
+test("losing group file access during the final shared review read keeps feedback private", async (t) => {
+  const fixture = await setupSlides(t);
+  const deck = await slidesApi.create({
+    libraryID: 5,
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  const target = deck.ref;
+  const anchor = { slideId: deck.deck.slides[0].id };
+  await slidesApi.postQuestion(target, {
+    expectedRevision: deck.revision,
+    anchor,
+    body: "Existing public question",
+    source: sampleSource,
+  });
+  const draft = await slidesReview.saveDraft(target, {
+    expectedRevision: deck.revision,
+    anchor,
+    body: "Unsubmitted personal feedback",
+  });
+  const item = await Zotero.Items.getAsync(deck.itemID);
+  assert.ok(item);
+  const shared = path.join(
+    Zotero.Attachments.getStorageDirectory(item).path,
+    "review",
+    "slides-review.json",
+  );
+  const previous = await fs.readFile(shared, "utf8");
+  const read = Zotero.File.getContentsAsync;
+  let reviewReads = 0;
+  const replaceRead = t.mock.method(
+    Zotero.File,
+    "getContentsAsync",
+    async (file: string) => {
+      const content = await read(file);
+      if (file === shared && ++reviewReads === 2)
+        fixture.group.filesEditable = false;
+      return content;
+    },
+  );
+
+  await assert.rejects(
+    slidesReview.submit(target, draft.id, draft.messages[0].id),
+    { code: "READ_ONLY" },
+  );
+  replaceRead.mock.restore();
+  assert.equal(reviewReads, 2);
+  assert.equal(await fs.readFile(shared, "utf8"), previous);
+  assert.equal((await slidesApi.getReviewBundle(target)).threads.length, 1);
+  assert.equal(
+    (await slidesReview.list(target)).threads.find(({ id }) => id === draft.id)
+      ?.messages[0].state,
+    "draft",
+  );
+
+  fixture.group.filesEditable = true;
+  await slidesReview.submit(target, draft.id, draft.messages[0].id);
+  assert.equal((await slidesApi.getReviewBundle(target)).threads.length, 2);
+});
