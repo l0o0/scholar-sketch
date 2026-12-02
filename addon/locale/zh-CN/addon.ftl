@@ -1421,3 +1421,4 @@ markdown-collab-revert = 回退此处修改
 
 markdown-citations-heading = 本文引用的文献
 markdown-citations-missing = 未找到引用条目
+markdown-collab-created = AI 创建草稿

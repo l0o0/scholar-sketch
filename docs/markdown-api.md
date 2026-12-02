@@ -89,6 +89,26 @@ await api.sync.finishBatch([itemID]);
 
 An offline profile keeps its private feedback when it first connects to a Zotero account. Pending submissions interrupted by an account change must be submitted again. Other accounts cannot withdraw the original author's messages.
 
+### Manuscript collaboration
+
+Existing notes and manuscripts created from the Zotero toolbar start in **Human-authored** mode. The toolbar shows the mode of the open document. To enable **Auto-draft**, save any other open editor for the attachment and confirm the change. This pins the manuscript as a local checkpoint. The latest checkpoint survives rotation of the 50 ordinary saved versions. You can restore it from the collaboration history. Manuscripts created through `api.markdown.createManuscript` start in Auto-draft. Pass `source` when creating an AI draft to record its origin.
+
+The Markdown API uses LF-normalized UTF-16 offsets. For a submitted thread, `getReviewBundle(itemID, sinceRevision?)` returns its current range, surrounding prose and cited items. Passing an earlier revision requests the intervening human changes. Check `available` and `truncated` before using the delta. Read the current state again after a conflict.
+
+| Operation                                                 | Behavior                                                                                                                                                                                 |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `suggest(itemID, edit)`                                   | Queues alternatives for the researcher's review. Each candidate has a replacement and a reason.                                                                                          |
+| `submitEdit(itemID, edit)`                                | In Human-authored mode, queues a suggestion. Auto-draft can apply one candidate to an unchanged paragraph. A competing edit in an open surface or multiple alternatives requires review. |
+| `postSummary(itemID, { expectedRevision, source, body })` | Adds a session summary alongside that agent's contributions.                                                                                                                             |
+
+Both edit calls require `expectedRevision`, `from`, `to`, the exact original `quote`, `source`, and `candidates`. Use `feedbackIds` to connect an edit to specific submitted threads. A zero-length range with an empty quote inserts text. A stale saved revision fails before changing the manuscript. When accepting a proposal, one Undo removes the accepted change. Review history also supports reverting individual AI revisions.
+
+An optional raster image in `assets: [{ id, mimeType, base64 }]` is referenced in the proposed Markdown as `![description](review/ID)`. The attachment keeps pending images under `review/`. Acceptance verifies the selected bytes, puts the image in `assets/`, and rewrites the Markdown reference. Explicit cleanup of ordinary manuscript images leaves pending resources available for review.
+
+The review panel's **Cited works** list opens each available reference in Zotero. In the editor, hovering over a portable citation opens its item details. Missing items are marked in the editor and in proposed text. The lookup checks the item's existence in the indicated library. Assessing whether the cited work supports a claim remains part of scholarly review. Word export continues to stop on unresolved references.
+
+The [in-process example](../examples/paper-writing/review-workflow.js) uses a submitted comment as the target, checks intervening human changes and proposes alternative versions. For programmatic collaboration, use the range operations above. The legacy `update({ force: true })` API performs an explicit whole-document replacement.
+
 ### File sync timing
 
 Local editor saves continue on their existing schedule. Saving marks the attachment for upload. With Zotero automatic sync enabled, edits request a native 60-second delay. Further edits to the queued attachment can use the same request. Other Zotero activity can start sync earlier. Closing an editor, changing sidebar documents, choosing **Sync now**, or calling `api.sync.finishBatch(itemIDs)` requests the earliest native timer (one second). The API returns `{ requested }`; completed transfer is reflected by the attachment's native sync status.

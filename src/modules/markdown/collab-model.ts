@@ -95,6 +95,7 @@ export interface CollabCheckpoint {
 
 export interface CollabDocument {
   schemaVersion: 1;
+  origin?: ArtifactSource;
   mode: CollabMode;
   suggestions: CollabSuggestion[];
   contributions: CollabContribution[];
@@ -114,6 +115,7 @@ export type LocatedContribution = CollabContribution & {
 
 export interface CollabState {
   mode: CollabMode;
+  origin?: ArtifactSource;
   checkpoint?: Omit<CollabCheckpoint, "content">;
   suggestions: LocatedSuggestion[];
   contributions: LocatedContribution[];
@@ -313,13 +315,23 @@ export function parseCollabSummary(value: unknown): CollabSummary {
 export function parseCollabDocument(value: unknown): CollabDocument {
   const input = record(
     value,
-    ["schemaVersion", "mode", "suggestions", "contributions", "summaries"],
+    [
+      "schemaVersion",
+      "mode",
+      "suggestions",
+      "contributions",
+      "summaries",
+      "origin",
+    ],
     "collaboration data",
   );
   if (input.schemaVersion !== 1) invalid("collaboration schema version");
   return {
     schemaVersion: 1,
     mode: parseCollabMode(input.mode),
+    ...(input.origin === undefined
+      ? {}
+      : { origin: parseCollabSource(input.origin) }),
     suggestions: unique(
       array(input.suggestions, "suggestions", MAX_COLLAB_RECORDS).map(
         parseSuggestion,
@@ -378,7 +390,21 @@ export function locateEditAnchor(
     anchor.to <= doc.length
   )
     return { from: anchor.from, to: anchor.to };
-  if (anchor.quote.trim()) return locateReviewAnchor(doc, anchor);
+  if (anchor.quote.trim()) {
+    const range = locateReviewAnchor(doc, anchor);
+    if (!range) return null;
+    // After history expires or sync moves the review to another device, a
+    // duplicate quote alone cannot establish an editable range.
+    const prefix = anchor.prefix.slice(-24);
+    const suffix = anchor.suffix.slice(0, 24);
+    const matchingPrefix =
+      /[\p{L}\p{N}]/u.test(prefix) &&
+      doc.slice(Math.max(0, range.from - prefix.length), range.from) === prefix;
+    const matchingSuffix =
+      /[\p{L}\p{N}]/u.test(suffix) &&
+      doc.slice(range.to, range.to + suffix.length) === suffix;
+    return matchingPrefix || matchingSuffix ? range : null;
+  }
   const context = anchor.prefix + anchor.quote + anchor.suffix;
   if (!context) return null;
   const from = doc.indexOf(context);

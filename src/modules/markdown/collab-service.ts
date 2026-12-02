@@ -50,6 +50,7 @@ import {
   pinCheckpoint,
   promoteImages,
   readCheckpoint,
+  readCheckpointInfo,
   readCollabContent,
   readCollabDocument,
   recoverCollabCommit,
@@ -178,12 +179,12 @@ function checkRevision(expectedRevision: string, revision: string) {
 }
 
 function mapEditRange(
-  base: string,
   doc: string,
   anchor: ReviewAnchor,
+  changes: ReturnType<typeof diff>,
 ): EditRange | null {
   let offset = 0;
-  for (const change of diff(base, doc, { scanLimit: 1000, timeout: 25 })) {
+  for (const change of changes) {
     if (
       change.fromA >= anchor.to &&
       (anchor.from !== anchor.to || change.fromA > anchor.to)
@@ -211,24 +212,61 @@ function mapEditRange(
 
 type Snapshot = { doc: string; revision: string };
 
-function rangeInDocument(
-  doc: string,
-  revision: string,
-  anchor: ReviewAnchor,
-  baseRevision: string,
-  snapshots: Snapshot[],
-) {
-  const baseline = snapshots.find(
-    (snapshot) => snapshot.revision === baseRevision,
+function rangeLocator(doc: string, revision: string, snapshots: Snapshot[]) {
+  const revisions = new Map(
+    snapshots.map((snapshot) => [snapshot.revision, snapshot.doc]),
   );
-  if (revision !== baseRevision && baseline)
-    return mapEditRange(baseline.doc, doc, anchor);
-  return locateEditAnchor(doc, anchor, revision === baseRevision);
+  const changes = new Map<string, ReturnType<typeof diff>>();
+  return (anchor: ReviewAnchor, baseRevision: string) => {
+    const base = revisions.get(baseRevision);
+    if (baseRevision === revision || base === undefined)
+      return locateEditAnchor(doc, anchor, baseRevision === revision);
+    let mapping = changes.get(baseRevision);
+    if (!mapping) {
+      mapping = diff(base, doc, { scanLimit: 1000, timeout: 25 });
+      changes.set(baseRevision, mapping);
+    }
+    return base.slice(anchor.from, anchor.to) === anchor.quote
+      ? mapEditRange(doc, anchor, mapping)
+      : null;
+  };
+}
+
+// Editor refreshes reuse only the snapshots required by active review records
+// until the saved document or the set of relevant baselines changes.
+const cachedStateHistory = new WeakMap<
+  Zotero.Item,
+  {
+    savedRevision: string;
+    keys: string;
+    snapshots: Promise<Snapshot[]>;
+  }
+>();
+
+function stateSnapshots(
+  item: Zotero.Item,
+  savedRevision: string,
+  revisions: Set<string>,
+) {
+  const keys = [...revisions].sort().join(":");
+  const cached = cachedStateHistory.get(item);
+  if (cached?.savedRevision === savedRevision && cached.keys === keys)
+    return cached.snapshots;
+  const snapshots = readSavedRevisions(item).then((rows) =>
+    rows.filter((row) => revisions.has(row.revision)),
+  );
+  const entry = { savedRevision, keys, snapshots };
+  cachedStateHistory.set(item, entry);
+  void snapshots.catch(() => {
+    if (cachedStateHistory.get(item) === entry) cachedStateHistory.delete(item);
+  });
+  return snapshots;
 }
 
 async function getState(
   itemID: number,
   editorDoc?: string,
+  includeContributionRanges = true,
 ): Promise<CollabState> {
   return run(itemID, async (item) => {
     if (await hasPendingCollabCommit(item)) {
@@ -242,32 +280,36 @@ async function getState(
         { waitForSync: false },
       );
     }
-    const [{ data }, checkpoint, saved] = await Promise.all([
+    const [{ data }, checkpoint] = await Promise.all([
       readCollabDocument(item),
-      readCheckpoint(item),
-      readCollabContent(item),
-    ]);
-    const doc = editorDoc ?? saved;
-    const [revision, savedRevision] = await Promise.all([
-      reviewRevision(doc),
-      reviewRevision(saved),
+      readCheckpointInfo(item),
     ]);
     const revisions = new Set([
       ...data.suggestions
         .filter((item) => item.status === "pending")
         .map((item) => item.baseRevision),
-      ...data.contributions
-        .filter((item) => !item.reverted)
-        .map((item) => item.afterRevision),
+      ...(includeContributionRanges
+        ? data.contributions
+            .filter((item) => !item.reverted)
+            .map((item) => item.afterRevision)
+        : []),
     ]);
+    const saved = revisions.size ? await readCollabContent(item) : "";
+    const doc = editorDoc ?? saved;
+    const savedRevision = revisions.size ? await reviewRevision(saved) : "";
+    const revision =
+      doc !== saved && revisions.size
+        ? await reviewRevision(doc)
+        : savedRevision;
     revisions.delete(revision);
     revisions.delete(savedRevision);
     const snapshots = revisions.size
-      ? (await readSavedRevisions(item)).filter((row) =>
-          revisions.has(row.revision),
-        )
+      ? await stateSnapshots(item, savedRevision, revisions)
       : [];
-    snapshots.push({ doc: saved, revision: savedRevision });
+    const locate = rangeLocator(doc, revision, [
+      ...snapshots,
+      { doc: saved, revision: savedRevision },
+    ]);
     const lookups = new Map<
       string,
       ReturnType<typeof getManuscriptCitations>
@@ -276,13 +318,7 @@ async function getState(
       data.suggestions.map(async (suggestion) => {
         const range =
           suggestion.status === "pending"
-            ? rangeInDocument(
-                doc,
-                revision,
-                suggestion.anchor,
-                suggestion.baseRevision,
-                snapshots,
-              )
+            ? locate(suggestion.anchor, suggestion.baseRevision)
             : null;
         return {
           ...suggestion,
@@ -305,24 +341,20 @@ async function getState(
     );
     return {
       mode: data.mode,
+      origin: data.origin,
       ...(checkpoint
         ? { checkpoint: { revision: checkpoint.revision, at: checkpoint.at } }
         : {}),
       suggestions,
       contributions: data.contributions.map((contribution) => {
-        const range = contribution.reverted
-          ? null
-          : rangeInDocument(
-              doc,
-              revision,
-              contribution.anchor,
-              contribution.afterRevision,
-              snapshots,
-            );
+        const range =
+          contribution.reverted || !includeContributionRanges
+            ? null
+            : locate(contribution.anchor, contribution.afterRevision);
         return {
           ...contribution,
           range,
-          stale: !contribution.reverted && !range,
+          stale: includeContributionRanges && !contribution.reverted && !range,
         };
       }),
       summaries: data.summaries,
@@ -598,15 +630,14 @@ function submitEdit(itemID: number, input: SubmitEdit, alwaysSuggest = false) {
     ]);
     const revision = await reviewRevision(doc);
     checkRevision(edit.expectedRevision, revision);
-    const base = doc;
-    if (edit.to > base.length || base.slice(edit.from, edit.to) !== edit.quote)
+    if (edit.to > doc.length || doc.slice(edit.from, edit.to) !== edit.quote)
       throw collabConflict(
         revision,
         "The supplied range no longer matches its Markdown revision.",
       );
     const suggestion: CollabSuggestion = {
       id: randomID(),
-      anchor: editAnchor(base, edit.from, edit.to),
+      anchor: editAnchor(doc, edit.from, edit.to),
       baseRevision: edit.expectedRevision,
       source: edit.source,
       feedbackIds: edit.feedbackIds,
@@ -698,13 +729,11 @@ function acceptCandidate(
       revision === suggestion.baseRevision
         ? []
         : await readSavedRevisions(item);
-    const range = rangeInDocument(
+    const range = rangeLocator(
       doc,
       revision,
-      suggestion.anchor,
-      suggestion.baseRevision,
       snapshots,
-    );
+    )(suggestion.anchor, suggestion.baseRevision);
     if (!range)
       throw collabConflict(revision, "The suggestion target has changed.");
     const { result, contribution } = await applyCandidate(
@@ -857,13 +886,11 @@ function revertContribution(
       revision === contribution.afterRevision
         ? []
         : await readSavedRevisions(item);
-    const range = rangeInDocument(
+    const range = rangeLocator(
       doc,
       revision,
-      contribution.anchor,
-      contribution.afterRevision,
       snapshots,
-    );
+    )(contribution.anchor, contribution.afterRevision);
     if (!range)
       throw collabConflict(revision, "The AI contribution has since changed.");
     const reverted = { ...contribution, reverted: true };
@@ -975,7 +1002,13 @@ async function getReviewBundle(itemID: number, sinceRevision?: string) {
             data.contributions,
           );
     // Do not expose private drafts, checkpoints, pending alternatives or their bytes.
-    return { ...bundle, mode: data.mode, context, changes };
+    return {
+      ...bundle,
+      mode: data.mode,
+      origin: data.origin,
+      context,
+      changes,
+    };
   });
 }
 

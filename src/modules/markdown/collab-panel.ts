@@ -45,7 +45,7 @@ export function mountCollaboration(options: {
   history.append(historyList);
   history.hidden = true;
   const onHistoryToggle = () => {
-    if (history.open && state) renderHistory(state);
+    if (history.open) void refresh();
   };
   history.addEventListener("toggle", onHistoryToggle);
 
@@ -286,6 +286,7 @@ export function mountCollaboration(options: {
     suggestions.replaceChildren(...cards);
     history.hidden =
       !state.checkpoint &&
+      !state.origin &&
       !state.contributions.length &&
       !state.summaries.length &&
       !state.suggestions.length;
@@ -316,10 +317,12 @@ export function mountCollaboration(options: {
           const thread = Array.from(
             row
               .closest("aside")
-              ?.querySelectorAll<HTMLElement>("[data-thread-id]") ?? [],
-          ).find((candidate) => candidate.dataset.threadId === id);
+              ?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [],
+          ).find((candidate) => candidate.dataset.messageId === id);
           thread?.scrollIntoView({ block: "nearest" });
-          thread?.focus({ preventScroll: true });
+          thread
+            ?.closest<HTMLElement>("article")
+            ?.focus({ preventScroll: true });
         }),
       );
     }
@@ -327,6 +330,7 @@ export function mountCollaboration(options: {
 
   function renderHistory({
     checkpoint,
+    origin,
     contributions,
     summaries,
     suggestions: proposals,
@@ -388,6 +392,13 @@ export function mountCollaboration(options: {
           }),
         );
       nodes.push(checkpointRow);
+    }
+    if (origin) {
+      const row = element("section");
+      row.className = "zmd-collab-card";
+      row.append(element("strong", getString("markdown-collab-created")));
+      appendSource(row, origin);
+      group(origin).append(row);
     }
     for (const contribution of contributions) {
       const row = element("section");
@@ -466,7 +477,11 @@ export function mountCollaboration(options: {
     refreshing = true;
     const requestedContent = content;
     try {
-      const next = await collabService.getState(itemID, requestedContent);
+      const next = await collabService.getState(
+        itemID,
+        requestedContent,
+        history.open,
+      );
       if (
         !options.isCurrent() ||
         request !== loading ||
@@ -493,7 +508,7 @@ export function mountCollaboration(options: {
       state &&
       !refreshing &&
       !state.suggestions.some(({ status }) => status === "pending") &&
-      !state.contributions.some(({ reverted }) => !reverted)
+      (!history.open || !state.contributions.some(({ reverted }) => !reverted))
     ) {
       locatedContent = content;
       return;

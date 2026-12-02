@@ -135,6 +135,11 @@ test("manuscript creation publishes the Zotero parent and Markdown together and 
     content: "# Field notes\n\nDraft text.",
     libraryID: 2,
     collectionID: 11,
+    source: {
+      agent: "Drafting Agent",
+      sessionId: "manuscript-1",
+      at: "2026-12-01T14:30:00Z",
+    },
   };
   const result = await markdownApi.createManuscript(options);
   assert.equal(result.title, options.title);
@@ -157,6 +162,7 @@ test("manuscript creation publishes the Zotero parent and Markdown together and 
     ),
   );
   assert.equal(collaboration.mode, "auto");
+  assert.deepEqual(collaboration.origin, options.source);
   failAttachment = true;
   await assert.rejects(
     markdownApi.createManuscript({ ...options, title: "Failed draft" }),

@@ -55,7 +55,7 @@ test("manuscript citations preserve offsets, resolve personal and group items, a
     "---",
     prose,
     String.fromCharCode(92) + cite(user),
-    "\`" + cite(group) + "\`",
+    "`" + cite(group) + "`",
     "~~~",
     cite(missing),
     "~~~",

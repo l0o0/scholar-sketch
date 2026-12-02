@@ -1333,3 +1333,4 @@ markdown-collab-revert = Отменить эту правку
 
 markdown-citations-heading = Цитируемые работы
 markdown-citations-missing = Источник не найден
+markdown-collab-created = Черновик создан ИИ

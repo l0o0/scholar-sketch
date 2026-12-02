@@ -16,6 +16,8 @@ import {
   ASSET_TYPES,
   ArtifactError,
   MAX_ASSETS,
+  MAX_PACKAGE_BYTES,
+  type ArtifactSource,
   array,
   date,
   hashId,
@@ -97,12 +99,15 @@ export async function readCollabDocument(item: Zotero.Item) {
   };
 }
 
-export async function initializeAutoDraft(staging: string) {
+export async function initializeAutoDraft(
+  staging: string,
+  origin?: ArtifactSource,
+) {
   const directory = PathUtils.join(staging, "review");
   await makeDirectory(directory);
   await writeJSON(
     PathUtils.join(directory, DOCUMENT_FILE),
-    newCollabDocument("auto"),
+    { ...newCollabDocument("auto"), ...(origin ? { origin } : {}) },
     MAX_REVIEW_JSON_BYTES,
   );
 }
@@ -147,6 +152,20 @@ export async function writeCollabDocument(
   }
 }
 
+type CheckpointInfo = Omit<CollabCheckpoint, "content">;
+const checkpointInfo = new WeakMap<Zotero.Item, CheckpointInfo>();
+
+export async function readCheckpointInfo(item: Zotero.Item) {
+  const known = checkpointInfo.get(item);
+  if (known) return known;
+  const checkpoint = await readCheckpoint(item);
+  if (!checkpoint) return null;
+  const { revision, at } = checkpoint;
+  const info = { revision, at };
+  checkpointInfo.set(item, info);
+  return info;
+}
+
 export async function readCheckpoint(
   item: Zotero.Item,
 ): Promise<CollabCheckpoint | null> {
@@ -187,6 +206,10 @@ export async function pinCheckpoint(
     checkpoint,
     MAX_CHECKPOINT_BYTES,
   );
+  checkpointInfo.set(item, {
+    revision: checkpoint.revision,
+    at: checkpoint.at,
+  });
 }
 
 export function assetName(descriptor: StoredAsset) {
@@ -215,6 +238,23 @@ export async function stageImages(item: Zotero.Item, images: PreparedAsset[]) {
   if (!images.length) return;
   const directory = await reviewDirectory(item);
   await makeDirectory(directory);
+  const newImages = new Map(
+    images.map((image) => [assetName(image.descriptor), image]),
+  );
+  let total = 0;
+  for (const path of await IOUtils.getChildren(directory)) {
+    const name = PathUtils.filename(path);
+    if (!/^[a-f0-9]{64}\.(?:png|jpg|webp)$/.test(name)) continue;
+    if (newImages.has(name)) newImages.delete(name);
+    const info = await IOUtils.stat(path);
+    total += info.size ?? 0;
+  }
+  for (const { descriptor } of newImages.values()) total += descriptor.size;
+  if (total > MAX_PACKAGE_BYTES)
+    throw new ArtifactError(
+      "LIMIT_EXCEEDED",
+      "Pending images exceed the Markdown review resource limit",
+    );
   for (const image of images) {
     await writeImage(
       PathUtils.join(directory, assetName(image.descriptor)),

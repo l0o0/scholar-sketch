@@ -30,7 +30,7 @@ export function citationOccurrences(content: string): CitationOccurrence[] {
   const ignored = noteIgnoredRanges(content);
   const result: CitationOccurrence[] = [];
   let cursor = 0;
-  for (const bracket of content.matchAll(/\[([^\[\]]*?@zotero-[^\[\]]*)\]/g)) {
+  for (const bracket of content.matchAll(/\[([^[\]]*?@zotero-[^[\]]*)\]/g)) {
     const at = bracket.index!;
     if (
       escaped(content, at) ||

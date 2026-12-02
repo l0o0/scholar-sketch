@@ -28,7 +28,7 @@ export async function createManuscriptAttachment(
     "manuscript options",
   );
   const { title, content, collectionID, source } = options;
-  if (source !== undefined) parseCollabSource(source);
+  const origin = source === undefined ? undefined : parseCollabSource(source);
   const libraryID = options.libraryID ?? Zotero.Libraries.userLibraryID;
   if (typeof title !== "string" || !title.trim()) invalid("manuscript title");
   if (typeof content !== "string") invalid("manuscript content");
@@ -67,8 +67,7 @@ export async function createManuscriptAttachment(
     await IOUtils.writeUTF8(PathUtils.join(staging, filename), content, {
       flush: true,
     });
-    if (externalDraft || source !== undefined)
-      await initializeAutoDraft(staging);
+    if (externalDraft || origin) await initializeAutoDraft(staging, origin);
     await IOUtils.move(staging, destination, { noOverwrite: true });
     placed = true;
     const manuscript = new Zotero.Item("manuscript");

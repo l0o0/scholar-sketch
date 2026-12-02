@@ -4,6 +4,7 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { registerRangeEditSurface } from "../src/modules/markdown/collab-transaction.ts";
 import { collabService } from "../src/modules/markdown/collab-service.ts";
 import { persistMarkdownContent } from "../src/modules/markdown/persist.ts";
 import { markdownApi } from "../src/modules/markdown/api.ts";
@@ -605,12 +606,28 @@ test("human-authored edits queue alternatives, verify feedback and citations, an
     ),
     ["rejected", "accepted"],
   );
+  const afterAI = await fs.readFile(f.file, "utf8");
   assert.deepEqual(
     (await markdownApi.getReviewBundle(1, f.revision)).changes?.changes,
     [],
   );
+  const humanAddition = "\nThe researcher then added a paragraph.\n";
+  await persistMarkdownContent(
+    f.item as unknown as Zotero.Item,
+    afterAI + humanAddition,
+    { revision: { content: afterAI } },
+  );
+  const bundle = await markdownApi.getReviewBundle(1, f.revision);
+  assert.deepEqual(
+    bundle.changes?.changes.map(({ inserted, deleted }) => [inserted, deleted]),
+    [[humanAddition, ""]],
+  );
+  assert.equal(
+    JSON.stringify(bundle).includes("Change from count sheet"),
+    false,
+  );
   await collabService.revertContribution(1, contribution.id);
-  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  assert.equal(await fs.readFile(f.file, "utf8"), doc + humanAddition);
   assert.equal(
     (await collabService.getState(1)).contributions[0].reverted,
     true,
@@ -717,6 +734,23 @@ test("staged images survive explicit cleanup and acceptance recovers a post-comm
     Buffer.from(base64, "base64"),
   );
 
+  f.setWriteFailure((target) => target === f.file);
+  await assert.rejects(
+    collabService.acceptCandidate(1, suggestion.id, candidate.id),
+    { code: "OPERATION_FAILED" },
+  );
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  f.setWriteFailure();
+  assert.equal(
+    (await collabService.getState(1)).suggestions[0].status,
+    "pending",
+  );
+  await assert.rejects(fs.access(path.join(f.storage, promoted)));
+  assert.deepEqual(
+    await fs.readFile(path.join(f.storage, staged)),
+    Buffer.from(base64, "base64"),
+  );
+
   f.setWriteFailure((target) => target.endsWith("markdown-collaboration.json"));
   await assert.rejects(
     collabService.acceptCandidate(1, suggestion.id, candidate.id),
@@ -738,4 +772,63 @@ test("staged images survive explicit cleanup and acceptance recovers a post-comm
   assert.equal((await collabService.getState(1)).contributions.length, 1);
   assert.equal(await fs.readFile(f.file, "utf8"), edited);
   await assert.rejects(fs.access(path.join(f.storage, staged)));
+});
+
+test("auto drafting turns an overlapping unsaved editor change into a stale suggestion without changing either buffer", async (t) => {
+  const f = await setup(t);
+  await collabService.setMode(1, "auto");
+  const human = doc.replace("twelve mice", "eleven mice");
+  const save = new SaveCoordinator({
+    getSnapshot: () => ({ rev: save.currentRev, value: human }),
+    write: async () => {},
+  });
+  save.markChanged();
+  const editor = {
+    getValue: () => human,
+    isComposing: () => false,
+    requestSnapshot: async () => human,
+    reserveRangeEdit: async () => ({
+      value: human,
+      commit: async () => {
+        throw new Error("An overlapping range must not commit");
+      },
+      release() {},
+    }),
+  } as unknown as NonNullable<OpenSession["editor"]>;
+  const tabID = "collab-dirty";
+  sessionRegistry.register({
+    itemID: 1,
+    tabID,
+    win: {},
+    surface: "tab",
+    save,
+    editor,
+  } as unknown as OpenSession);
+  t.after(() => sessionRegistry.unregister(tabID));
+  t.after(
+    registerRangeEditSurface(1, {
+      sourceID: "dirty-surface",
+      editor,
+      save,
+      adopt() {},
+    }),
+  );
+
+  const reply = await markdownApi.submitEdit(1, {
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    candidates: [
+      { replacement: "Thirteen mice", reason: "Suggest revised count" },
+    ],
+  });
+  assert.equal(reply.kind, "suggestion");
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  assert.equal(editor.getValue(), human);
+  assert.equal(
+    (await collabService.getState(1, human)).suggestions[0].stale,
+    true,
+  );
 });

@@ -78,7 +78,7 @@ function paragraphBounds(doc: string, anchor: RangeAnchor) {
 }
 
 /** Map an edit only when the entire source paragraph is unchanged. */
-export function mapUnchangedRange(
+function mapUnchangedRange(
   base: string,
   value: string,
   anchor: RangeAnchor,
@@ -187,12 +187,16 @@ export async function withDocumentRangeEdit(
       saveReservations.push(release);
     }
 
-    await Promise.all(
+    // A failed transport must not release the already acquired reservations
+    // before the other requests settle and register their release handles.
+    const reserved = await Promise.allSettled(
       surfaces.map(async (surface) => {
         const reservation = await surface.editor.reserveRangeEdit();
         if (reservation) editors.push({ surface, reservation });
       }),
     );
+    if (reserved.some((result) => result.status === "rejected"))
+      return conflict("busy");
     if (editors.length !== surfaces.length) return conflict("busy");
     const edits: Array<{
       surface: RangeEditSurface;
@@ -252,7 +256,7 @@ export async function withDocumentRangeEdit(
       persistenceFailure = error;
     }
 
-    await Promise.all(
+    const refreshed = await Promise.allSettled(
       edits.map(async ({ surface, reservation, change }) => {
         const next = replace(reservation.value, change);
         if (
@@ -264,9 +268,21 @@ export async function withDocumentRangeEdit(
           surfacesByItem.get(item.id)?.has(surface)
         ) {
           surface.adopt(after, next !== after);
+          return true;
         }
+        return false;
       }),
     );
+    for (const [index, result] of refreshed.entries()) {
+      if (result.status === "rejected" || !result.value)
+        ztoolkit.log(
+          "Markdown range was saved but an editor could not adopt it",
+          {
+            itemID: item.id,
+            sourceID: edits[index].surface.sourceID,
+          },
+        );
+    }
     await operation.afterCommit?.(context);
     if (persistenceFailure) throw persistenceFailure;
     return { kind: "committed", revision };

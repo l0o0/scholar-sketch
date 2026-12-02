@@ -53,8 +53,13 @@ export function showPaperCitations(
   view.dispatch({ effects: setMarks.of(Decoration.set(ranges, true)) });
 }
 
-export function paperLinkAt(state: EditorState, at: number) {
-  let result: { href: string; from: number; to: number } | null = null;
+type CitationLink = { href: string; from: number; to: number };
+
+export function paperLinkAt(
+  state: EditorState,
+  at: number,
+): CitationLink | null {
+  let result: CitationLink | null = null;
   state.field(marks, false)?.between(at, at, (from, to, mark) => {
     if (
       from <= at &&
@@ -64,5 +69,5 @@ export function paperLinkAt(state: EditorState, at: number) {
     )
       result = { from, to, href: mark.spec.href };
   });
-  return result as { href: string; from: number; to: number } | null;
+  return result;
 }

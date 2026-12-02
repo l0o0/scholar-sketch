@@ -1421,3 +1421,4 @@ markdown-collab-revert = Roll back this edit
 
 markdown-citations-heading = Cited works
 markdown-citations-missing = Reference not found
+markdown-collab-created = AI draft created

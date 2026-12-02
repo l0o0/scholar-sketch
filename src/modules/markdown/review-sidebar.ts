@@ -624,6 +624,7 @@ export function mountMarkdownReview(options: {
         for (const message of thread.messages) {
           const entry = element("section");
           entry.className = "zmd-review-message";
+          entry.dataset.messageId = message.id;
           const human = message.source.agent === "human";
           const own = ownsReviewMessage(message, author);
           const name = human

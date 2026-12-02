@@ -340,6 +340,7 @@ export type FluentMessageId =
   | 'markdown-collab-action-failed'
   | 'markdown-collab-auto'
   | 'markdown-collab-checkpoint'
+  | 'markdown-collab-created'
   | 'markdown-collab-direct'
   | 'markdown-collab-enable-auto'
   | 'markdown-collab-expired'
