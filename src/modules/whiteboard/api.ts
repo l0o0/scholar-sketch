@@ -19,27 +19,31 @@ import type { CanvasNode } from "../../../packages/whiteboard/src/model/academic
 import type { CanvasPoint } from "../../../packages/whiteboard/src/model/core";
 import { digestJSON, itemRef, readArtifactItem } from "../artifacts/repository";
 import {
+  ArtifactError,
   parseRef,
   type ArtifactRef,
   type ArtifactSummary,
 } from "../artifacts/schema";
+import { withArtifactPinGuards } from "./artifact-revision-pins";
 import type { WhiteboardSession } from "./session-registry";
 /** Public in-process JSON Canvas API: Zotero.ScholarSketch.api.canvas. */
 import {
   canvasFileToDocument,
   canvasDocumentToFile,
+  parseStoredCanvas,
   type CanvasFile,
 } from "../../../packages/whiteboard/src/model/canvas-file";
 import {
   createAcademicNode,
   createBasicNode,
   emptyCanvasDocument,
+  type CanvasDocument,
 } from "./snapshot";
 import { createWhiteboardAttachment } from "./create";
 import { isWhiteboardAttachment } from "./detect";
 import { readCanvasFile } from "./file-io";
 import { persistCanvasAttachment } from "./persist";
-import { whiteboardRegistry } from "./session-registry";
+import { liveCanvasSession, whiteboardRegistry } from "./session-registry";
 import { createZoteroSourceGateway } from "./source-gateway";
 
 export type CanvasApiErrorCode =
@@ -209,6 +213,86 @@ export function canvasAllowsArtifactRef(libraryID: number, ref: ArtifactRef) {
   );
 }
 
+function pinsByTarget(document: CanvasDocument, libraryID: number) {
+  const targets = new Map<
+    string,
+    { ref: ArtifactRef; revisions: Set<string> }
+  >();
+  for (const node of document.nodes) {
+    const card = readCanvasArtifact(node);
+    if (!card?.pinned || !canvasAllowsArtifactRef(libraryID, card.ref))
+      continue;
+    const { library, key } = card.ref;
+    const id = canvasArtifactIdentity(card.ref);
+    let target = targets.get(id);
+    if (!target) {
+      target = {
+        ref: {
+          library:
+            library.type === "group"
+              ? { type: library.type, groupID: library.groupID }
+              : { type: library.type },
+          key,
+        },
+        revisions: new Set(),
+      };
+      targets.set(id, target);
+    }
+    target.revisions.add(card.snapshot.revisionId);
+  }
+  return targets;
+}
+
+function introducedPins(
+  document: CanvasDocument,
+  libraryID: number,
+  previous?: string,
+) {
+  const targets = pinsByTarget(document, libraryID);
+  if (!targets.size || previous === undefined) return [...targets.values()];
+  let saved: CanvasDocument;
+  try {
+    saved = parseStoredCanvas(previous).document;
+  } catch {
+    // A caller may use an exact revision to replace a malformed Canvas file.
+    return [...targets.values()];
+  }
+  for (const [id, target] of pinsByTarget(saved, libraryID)) {
+    const current = targets.get(id);
+    if (!current) continue;
+    for (const revision of target.revisions) current.revisions.delete(revision);
+    if (!current.revisions.size) targets.delete(id);
+  }
+  return [...targets.values()];
+}
+
+export async function assertPinsNotReclaimed(
+  targets: readonly { ref: ArtifactRef; revisions: ReadonlySet<string> }[],
+) {
+  if (!targets.length) return;
+  const { artifactService } = await import("../artifacts/service");
+  for (const { ref, revisions } of targets) {
+    const reclaimed = await artifactService
+      .listReclaimed(ref)
+      .catch((error: unknown) => {
+        if (
+          error instanceof ArtifactError &&
+          (error.code === "ITEM_NOT_FOUND" ||
+            error.code === "UNSUPPORTED_ATTACHMENT" ||
+            error.code === "INCOMPLETE_PACKAGE" ||
+            error.code === "LIMIT_EXCEEDED")
+        )
+          return [];
+        throw error;
+      });
+    if (reclaimed.some(({ revisionId }) => revisions.has(revisionId)))
+      throw new CanvasApiError(
+        "ARTIFACT_UNAVAILABLE",
+        "Restore the reclaimed revision from the artifact's local history, then retry saving the Canvas",
+      );
+  }
+}
+
 function placementOptions(options: CanvasArtifactOptions) {
   if (!options || !validNodeId(options.idempotencyKey))
     invalid("idempotencyKey is required and must be at most 200 characters");
@@ -267,16 +351,6 @@ function assertArtifactPlacement(result: CanvasPlacementResult) {
     SELECTION_CHANGED: "The selected cards are no longer available",
   } as const;
   throw new CanvasApiError(result.code, messages[result.code]);
-}
-
-export function liveCanvasSession(session: WhiteboardSession) {
-  return (
-    whiteboardRegistry.findByItem(session.itemID) === session &&
-    !session.win.closed &&
-    !session.closing &&
-    !session.closePromise &&
-    !session.transitioning
-  );
 }
 
 async function liveArtifactSnapshot(session: WhiteboardSession) {
@@ -354,7 +428,10 @@ export async function placeCanvasArtifacts(
       ]);
       const receiptPath = await canvasPlacementPath(item, idempotencyKey);
 
-      return whiteboardRegistry.withItemLock(itemID, async () => {
+      const pinnedRefs = requests.flatMap(({ ref, revisionId }) =>
+        revisionId ? [ref] : [],
+      );
+      const place = async () => {
         let receipt = await readCanvasPlacement(receiptPath).catch(() => {
           throw new CanvasApiError(
             "OPERATION_FAILED",
@@ -525,7 +602,10 @@ export async function placeCanvasArtifacts(
         }
         await completeArtifactPlacement(receiptPath, receipt);
         return result;
-      });
+      };
+      return withArtifactPinGuards(pinnedRefs, () =>
+        whiteboardRegistry.withItemLock(itemID, place),
+      );
     },
     { sanitize: true },
   );
@@ -816,16 +896,23 @@ export const canvasApi = {
         options.canvas === undefined
           ? emptyCanvasDocument()
           : validated(options.canvas);
-      const item = await createWhiteboardAttachment(parent, {
-        document,
-        libraryID,
-        collections: [],
-        filename,
-        select: false,
-        reportError: false,
-      });
-      if (!item) throw new Error("Canvas creation failed");
-      return info(item);
+      const pins = introducedPins(document, libraryID);
+      return withArtifactPinGuards(
+        pins.map(({ ref }) => ref),
+        async () => {
+          await assertPinsNotReclaimed(pins);
+          const item = await createWhiteboardAttachment(parent, {
+            document,
+            libraryID,
+            collections: [],
+            filename,
+            select: false,
+            reportError: false,
+          });
+          if (!item) throw new Error("Canvas creation failed");
+          return info(item);
+        },
+      );
     });
   },
   /** Replace a closed canvas using the exact revision returned by read(). */
@@ -834,25 +921,33 @@ export const canvasApi = {
     canvas: unknown,
     options: { expectedRevision: string },
   ) {
-    return apiCall(() =>
-      whiteboardRegistry.withItemLock(itemID, async () => {
-        const document = validated(canvas);
-        if (!options || typeof options.expectedRevision !== "string")
-          invalid("expectedRevision is required");
-        const item = canvasItem(itemID);
-        requireEditable(item.libraryID);
-        requireClosed(itemID);
-        await persistCanvasAttachment(item, document, {
-          revision: { content: options.expectedRevision },
-          mustMigrate: true,
-          writeUTF8: (target, content, writeOptions) => {
+    return apiCall(async () => {
+      const document = validated(canvas);
+      if (!options || typeof options.expectedRevision !== "string")
+        invalid("expectedRevision is required");
+      const { expectedRevision } = options;
+      const { libraryID } = canvasItem(itemID);
+      const pins = introducedPins(document, libraryID, expectedRevision);
+      return withArtifactPinGuards(
+        pins.map(({ ref }) => ref),
+        () =>
+          whiteboardRegistry.withItemLock(itemID, async () => {
+            const item = canvasItem(itemID);
+            requireEditable(item.libraryID);
             requireClosed(itemID);
-            return IOUtils.writeUTF8(target, content, writeOptions);
-          },
-        });
-        return info(item);
-      }),
-    );
+            await assertPinsNotReclaimed(pins);
+            await persistCanvasAttachment(item, document, {
+              revision: { content: expectedRevision },
+              mustMigrate: true,
+              writeUTF8: (target, content, writeOptions) => {
+                requireClosed(itemID);
+                return IOUtils.writeUTF8(target, content, writeOptions);
+              },
+            });
+            return info(item);
+          }),
+      );
+    });
   },
   open(itemID: number) {
     return apiCall(async () => {

@@ -1,3 +1,4 @@
+import { mountReclaimDialog } from "./reclaim-dialog";
 import { requestAttachmentSync } from "../attachment-sync";
 import { artifactString as label } from "./i18n";
 import { exportArtifactPackage } from "./package";
@@ -31,6 +32,10 @@ type ReaderService = Pick<
   | "get"
   | "getRevision"
   | "listRevisions"
+  | "planReclaim"
+  | "commitReclaim"
+  | "listReclaimed"
+  | "restoreReclaimed"
   | "getAsset"
   | "listFeedback"
   | "saveDraft"
@@ -45,6 +50,7 @@ interface ReaderPorts {
   service: ReaderService;
   onRevisionSelected?(id: string): void;
   onLeave?(): void;
+  canReclaim?(): boolean;
   exportPackage(revisionId: string): Promise<void>;
   exportFeedback(revisionId: string): Promise<void>;
   exportAsset(
@@ -240,6 +246,12 @@ export async function openArtifactView(
         state,
         {
           service: artifactService,
+          canReclaim: () => {
+            const item = Zotero.Items.get(summary.itemID);
+            if (!item || item.deleted || !item.isEditable()) return false;
+            const library = Zotero.Libraries.get(item.libraryID);
+            return !!(library && library.editable && library.filesEditable);
+          },
           onLeave: () => {
             const item = Zotero.Items.get(summary.itemID);
             if (item) requestAttachmentSync(item);
@@ -488,12 +500,28 @@ export function mountArtifactReader(
       .exportPackage(revision.revisionId)
       .catch((error) => reportError("export-failed", error));
   });
+  const reclaim = ports.canReclaim
+    ? mountReclaimDialog({
+        host: root,
+        ref,
+        service,
+        viewedRevision: () => revision.revisionId,
+        currentRevision: () => latestRevision,
+        onChanged: refreshRevisions,
+      })
+    : undefined;
   feedbackButton.setAttribute("aria-controls", review.id);
-  tools.append(back, revisionLabel, update, feedbackButton, exportButton);
+  tools.append(back, revisionLabel);
+  if (reclaim) tools.append(reclaim.trigger);
+  tools.append(update, feedbackButton, exportButton);
 
   function refreshControls() {
     update.hidden = revision.revisionId === latestRevision;
     revisionSelect.disabled = busy;
+    if (reclaim) {
+      reclaim.trigger.hidden = !ports.canReclaim?.();
+      reclaim.trigger.disabled = busy;
+    }
     update.disabled = busy;
     revisionSelect.value = revision.revisionId;
   }
@@ -845,18 +873,18 @@ export function mountArtifactReader(
   }
 
   async function selectRevision(id: string): Promise<boolean> {
-    if (disposed || busy) return false;
+    if (disposed || busy || reclaim?.isOpen()) return false;
     const request = ++revisionRequest;
     if (id === revision.revisionId) return true;
     const isCurrent = () => !disposed && request === revisionRequest;
     status.textContent = "";
     try {
       const next = await service.getRevision(ref, id);
-      if (!isCurrent() || busy) return false;
+      if (!isCurrent() || busy || reclaim?.isOpen()) return false;
       // While this write is outstanding, newly typed text remains attached to
       // the old composer. Save the latest text before committing a switch.
       await saveComposer(view, revision.revisionId);
-      if (!isCurrent() || busy) return false;
+      if (!isCurrent() || busy || reclaim?.isOpen()) return false;
       ports.onLeave?.();
       view.reading.scrollTop = scroller.scrollTop;
       const previous = view;
@@ -940,11 +968,17 @@ export function mountArtifactReader(
       back.hidden = !callback;
     },
     needsSave() {
-      return !!(actionPending || view.pending || view.composer?.dirty);
+      return !!(
+        actionPending ||
+        view.pending ||
+        view.composer?.dirty ||
+        reclaim?.pending()
+      );
     },
     async flushBeforeClose() {
       root.inert = true;
       try {
+        await reclaim?.pending();
         await actionPending;
         await saveComposer(view, revision.revisionId);
       } catch (error) {
@@ -960,11 +994,14 @@ export function mountArtifactReader(
       unsubscribe();
       view.reading.scrollTop = scroller.scrollTop;
       content?.dispose();
+      const reclaimPending = reclaim?.pending();
+      reclaim?.dispose();
       root.remove();
       const target = view;
       const revisionId = revision.revisionId;
       disposal = (async () => {
         try {
+          await reclaimPending;
           await actionPending;
           await saveComposer(target, revisionId);
           ports.onLeave?.();

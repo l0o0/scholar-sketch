@@ -1,3 +1,4 @@
+import { renderDocumentPdf } from "../print-document";
 import { getString } from "../../utils/locale";
 import { writeExclusive } from "../artifacts/repository";
 import { element } from "../artifacts/ui-content";
@@ -23,138 +24,64 @@ html, body { margin: 0; padding: 0; }
 .zmd-slides-blocks { height: 100%; }
 `;
 
-function settings(title: string, destination: string) {
-  const { classes, interfaces } = Components;
-  const contract = "@mozilla.org/gfx/printsettings-service;1";
-  const registry = classes as typeof classes &
-    Record<
-      typeof contract,
-      {
-        getService(
-          iid: typeof interfaces.nsIPrintSettingsService,
-        ): nsIPrintSettingsService;
-      }
-    >;
-  const services = registry[contract].getService(
-    interfaces.nsIPrintSettingsService,
-  );
-  const flags = interfaces.nsIPrintSettings;
-  const result = services.createNewPrintSettings();
-  result.title = title;
-  result.isInitializedFromPrinter = true;
-  result.isInitializedFromPrefs = true;
-  result.outputFormat = flags.kOutputFormatPDF!;
-  result.printerName = "Mozilla Save to PDF";
-  result.toFileName = destination;
-  result.outputDestination = flags.kOutputDestinationFile;
-  result.printSilent = true;
-  result.printInColor = true;
-  result.printBGColors = true;
-  result.printBGImages = true;
-  result.paperSizeUnit = flags.kPaperSizeInches!;
-  // Let the CSS page set the landscape size. The native base paper uses
-  // portrait orientation so Cocoa does not rotate that landscape canvas.
-  result.paperWidth = 7.5;
-  result.paperHeight = 1280 / 96;
-  result.orientation = flags.kPortraitOrientation!;
-  result.marginTop =
-    result.marginRight =
-    result.marginBottom =
-    result.marginLeft =
-      0;
-  result.headerStrLeft = result.headerStrCenter = result.headerStrRight = "";
-  result.footerStrLeft = result.footerStrCenter = result.footerStrRight = "";
-  result.honorPageRuleMargins = true;
-  result.usePageRuleSizeAsPaperSize = true;
-  result.ignoreUnwriteableMargins = true;
-  result.scaling = 1;
-  result.unwriteableMarginTop =
-    result.unwriteableMarginRight =
-    result.unwriteableMarginBottom =
-    result.unwriteableMarginLeft =
-      0;
-  result.shrinkToFit = false;
-  return result;
-}
-
 async function createPdf(
   win: Window,
   snapshot: SlidesSnapshot,
   path: string,
   assertCurrent: () => void,
 ) {
-  const frame = win.document.createXULElement("browser");
-  // A chrome browsing context rejects Gecko's print API. Mount a content
-  // browser for the generated document, outside the visible reader.
-  frame.setAttribute("type", "content");
-  frame.setAttribute("tabindex", "-1");
-  frame.setAttribute("aria-hidden", "true");
-  frame.style.cssText =
-    "position:fixed;left:-1400px;top:0;width:1280px;height:720px;pointer-events:none";
-  win.document.documentElement.append(frame);
-  try {
-    const doc = frame.contentDocument;
-    if (!doc) throw new Error(getString("slides-view-print-unavailable"));
-    const title = snapshot.deck.title;
-    doc.title = title;
-    doc.documentElement.lang = Zotero.locale || "en-US";
-    const style = element(doc, "style", slideLayout + printStyle);
-    doc.head.append(style);
-    // Sequentially resolve layouts and assets so a large deck cannot open a
-    // separate print job or fan out every image read at once.
-    for (const slide of snapshot.deck.slides) {
-      const page = await renderSlide(
-        doc,
-        snapshot,
-        slide,
-        await slideCitations(slide),
-      );
-      assertCurrent();
-      doc.body.append(page);
-    }
-    await doc.fonts.ready;
-    await Promise.all(
-      [...doc.images].map(async (image) => {
-        try {
-          await image.decode();
-        } catch (error) {
-          ztoolkit.log("Slide image could not be decoded for print", error);
-          const placeholder = element(
-            doc,
-            "p",
-            getString("slides-view-missing-image"),
-          );
-          placeholder.className = "zmd-slides-missing";
-          image.replaceWith(placeholder);
-        }
-      }),
-    );
-    for (const page of doc.querySelectorAll<HTMLElement>(".zmd-slides-page")) {
-      const layout = page.firstElementChild!;
-      let fontSize = 26;
-      while (layout.scrollHeight > layout.clientHeight + 1 && fontSize > 16) {
-        page.style.fontSize = `${--fontSize}px`;
-        page.style.setProperty("--slide-image-height", `${fontSize * 15}px`);
+  return renderDocumentPdf(
+    win,
+    snapshot.deck.title,
+    path,
+    "slides",
+    async (doc) => {
+      const style = element(doc, "style", slideLayout + printStyle);
+      doc.head.append(style);
+      // Sequentially resolve layouts and assets so a large deck cannot open a
+      // separate print job or fan out every image read at once.
+      for (const slide of snapshot.deck.slides) {
+        const page = await renderSlide(
+          doc,
+          snapshot,
+          slide,
+          await slideCitations(slide),
+        );
+        assertCurrent();
+        doc.body.append(page);
       }
-      if (layout.scrollHeight > layout.clientHeight + 1)
-        throw new Error(getString("slides-view-print-overflow"));
-    }
-    assertCurrent();
-    const printContext =
-      frame.browsingContext as CanonicalBrowsingContext | null;
-    if (!printContext?.print)
-      throw new Error(getString("slides-view-print-unavailable"));
-    await printContext.print(settings(title, path));
-    const pdf = new Uint8Array(await IOUtils.read(path));
-    if (
-      pdf.length < 5 ||
-      new TextDecoder().decode(pdf.subarray(0, 5)) !== "%PDF-"
-    )
-      throw new Error(getString("slides-view-print-unavailable"));
-    return pdf;
-  } finally {
-    frame.remove();
-  }
+      await doc.fonts.ready;
+      await Promise.all(
+        [...doc.images].map(async (image) => {
+          try {
+            await image.decode();
+          } catch (error) {
+            ztoolkit.log("Slide image could not be decoded for print", error);
+            const placeholder = element(
+              doc,
+              "p",
+              getString("slides-view-missing-image"),
+            );
+            placeholder.className = "zmd-slides-missing";
+            image.replaceWith(placeholder);
+          }
+        }),
+      );
+      for (const page of doc.querySelectorAll<HTMLElement>(
+        ".zmd-slides-page",
+      )) {
+        const layout = page.firstElementChild!;
+        let fontSize = 26;
+        while (layout.scrollHeight > layout.clientHeight + 1 && fontSize > 16) {
+          page.style.fontSize = `${--fontSize}px`;
+          page.style.setProperty("--slide-image-height", `${fontSize * 15}px`);
+        }
+        if (layout.scrollHeight > layout.clientHeight + 1)
+          throw new Error(getString("slides-view-print-overflow"));
+      }
+      assertCurrent();
+    },
+  );
 }
 
 function basename(title: string) {

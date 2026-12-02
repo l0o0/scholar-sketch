@@ -5,6 +5,10 @@ import {
   ARTIFACT_MIME_TYPE,
   digestJSON,
 } from "../src/modules/artifacts/repository.ts";
+import {
+  readArtifactPins,
+  withArtifactPinGuard,
+} from "../src/modules/whiteboard/artifact-revision-pins.ts";
 import { canvasApi } from "../src/modules/whiteboard/api.ts";
 import { whiteboardRegistry } from "../src/modules/whiteboard/session-registry.ts";
 import { openWhiteboardTab } from "../src/modules/whiteboard/tab.ts";
@@ -494,6 +498,7 @@ test("public canvas API validates, creates, reads and protects replacement write
         const io = globals.IOUtils as typeof IOUtils;
         const directories = new Set([directory, `${directory}/revisions`]);
         let failReceipt = true;
+        let beforeCanvasWrite: (() => Promise<void>) | undefined;
         globals.IOUtils = {
           ...io,
           exists: async (path: string) =>
@@ -518,6 +523,7 @@ test("public canvas API validates, creates, reads and protects replacement write
                 "Injected local receipt write failure /private/scratch",
               );
             }
+            if (path === "/board.canvas") await beforeCanvasWrite?.();
             disk.set(path, content);
           },
         };
@@ -639,6 +645,35 @@ test("public canvas API validates, creates, reads and protects replacement write
             afterRemoval.revision,
           );
           assert.equal((await canvasApi.listTargets())[0].available, true);
+          const ref = { library: { type: "user" as const }, key: artifact.key };
+          let signalWriting!: () => void;
+          const writing = new Promise<void>((resolve) => {
+            signalWriting = resolve;
+          });
+          let releaseWrite!: () => void;
+          const writeReleased = new Promise<void>((resolve) => {
+            releaseWrite = resolve;
+          });
+          beforeCanvasWrite = async () => {
+            signalWriting();
+            await writeReleased;
+          };
+          const placement = canvasApi.addArtifacts(
+            1,
+            [{ target: ref, revisionId }],
+            {
+              idempotencyKey: "explicit-pin",
+              expectedRevision: afterRemoval.revision,
+            },
+          );
+          await Promise.race([writing, placement]);
+          const scan = withArtifactPinGuard(ref, () => readArtifactPins(ref));
+          // While writing is suspended, the scanner would finish against the
+          // previous saved bytes if placement failed to take the artifact lock.
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          releaseWrite();
+          assert.equal((await placement).status, "placed");
+          assert.deepEqual((await scan).revisionIds, [revisionId]);
         } finally {
           items.delete(artifact.id);
           globals.IOUtils = originalGlobals.io;

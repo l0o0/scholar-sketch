@@ -17,6 +17,11 @@ export interface CanvasArtifactPreview {
   ai?: boolean;
 }
 
+export interface CanvasArtifactPin {
+  ref: CanvasArtifactRef;
+  revisionId: string;
+}
+
 export interface CanvasArtifactCard {
   ref: CanvasArtifactRef;
   snapshot: CanvasArtifactPreview;
@@ -45,6 +50,13 @@ export type CanvasPlacementResult =
 
 export type CanvasArtifactAction =
   | { action: "open"; nodeId: string; generation: number }
+  | {
+      action: "pin";
+      nodeId: string;
+      generation: number;
+      ref: CanvasArtifactRef;
+      preview: CanvasArtifactPreview;
+    }
   | { action: "create-slides"; generation: number }
   | { action: "add" | "import"; position: CanvasPoint; generation: number }
   | { action: "ask"; nodeIds: string[]; generation: number };
@@ -138,6 +150,17 @@ export function readCanvasArtifact(
   if (node.kind !== "text") return;
   const value = bamboo(node.extensions)?.artifact;
   if (artifactCard(value)) return value;
+}
+
+export function hasCanvasArtifactExtension(node: CanvasNode): boolean {
+  const extension = node.extensions?.bamboo;
+  return (
+    extension !== undefined &&
+    (typeof extension !== "object" ||
+      extension === null ||
+      Array.isArray(extension) ||
+      Object.hasOwn(extension, "artifact"))
+  );
 }
 
 export function updateCanvasArtifact(

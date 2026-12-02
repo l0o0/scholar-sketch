@@ -4,6 +4,7 @@ export interface PaperSettings {
   pandocPath: string;
   styleID: string;
   referenceDoc: string;
+  attachToItem?: boolean;
 }
 export interface PaperStyle {
   id: string;
@@ -14,6 +15,7 @@ export interface PaperStyle {
 export function choosePaperSettings(options: {
   mount: HTMLElement;
   initial: PaperSettings;
+  parentTitle?: string;
   styles: PaperStyle[];
   signal: AbortSignal;
   pickFile: (kind: "pandoc" | "template") => Promise<string | null>;
@@ -92,6 +94,19 @@ export function choosePaperSettings(options: {
   if (style.selectedIndex < 0) style.value = "";
   field(getString("paper-style")).append(style);
   addFileField(template, getString("paper-template"), "template");
+  const attach = el("input");
+  attach.type = "checkbox";
+  if (options.parentTitle !== undefined) {
+    const label = el("label");
+    label.className = "zotero-markdown-paper-attach";
+    label.append(
+      attach,
+      getString("paper-attach-to-item", {
+        args: { title: options.parentTitle },
+      }),
+    );
+    form.append(label);
+  }
   const errorMessage = el("p");
   errorMessage.setAttribute("role", "alert");
   errorMessage.hidden = true;
@@ -133,6 +148,7 @@ export function choosePaperSettings(options: {
           pandocPath: pandoc.value.trim(),
           styleID: style.value,
           referenceDoc: template.value.trim(),
+          ...(attach.checked ? { attachToItem: true } : {}),
         });
     });
     signal.addEventListener("abort", abort, { once: true });

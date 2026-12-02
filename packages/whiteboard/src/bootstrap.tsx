@@ -188,7 +188,9 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       pasteRequests.delete(data.payload.requestId);
       break;
     case "requestSnapshot": {
-      const artifactState = runtime?.getArtifactState();
+      const artifactState = runtime?.getArtifactState(
+        data.payload.includeHistoryPins,
+      );
       postToParent({
         type: "snapshot",
         payload: {
@@ -313,6 +315,12 @@ function boot() {
         }
         onCopyAssets={(token, paths) =>
           postToParent({ type: "canvasCopyAssets", payload: { token, paths } })
+        }
+        onPastePins={(payload) =>
+          new Promise((resolve) => {
+            pasteRequests.set(payload.requestId, resolve);
+            postToParent({ type: "canvasPastePins", payload });
+          })
         }
         onPasteAssets={(token, paths) =>
           new Promise((resolve) => {

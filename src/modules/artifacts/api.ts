@@ -12,7 +12,7 @@ import {
   MAX_REVISIONS,
   MAX_STORED_ASSET_BYTES,
 } from "./schema";
-import { artifactService } from "./service";
+import { ARTIFACT_RECOMMENDED_KEEP, artifactService } from "./service";
 
 export function getArtifactCapabilities() {
   return {
@@ -61,6 +61,7 @@ export function getArtifactCapabilities() {
         reportBlocks: MAX_REPORT_BLOCKS,
         reportRows: MAX_REPORT_ROWS,
         revisions: MAX_REVISIONS,
+        recommendedRetainedRevisions: ARTIFACT_RECOMMENDED_KEEP,
         feedbackEntries: MAX_FEEDBACK,
       },
     },

@@ -154,3 +154,44 @@ async function waitForPrintableImages(win: Window): Promise<void> {
     ),
   );
 }
+
+/** Print the same controlled document for Zotero attachment storage. */
+export async function attachPrintableDocument(
+  win: Window,
+  html: string,
+  filename: string,
+  itemID: number,
+  parentID: number,
+  current: () => boolean,
+) {
+  const { renderDocumentPdf } = await import("../print-document");
+  const { importPaperExport } = await import("./paper/attachment");
+  const directory = await IOUtils.createUniqueDirectory(
+    Zotero.getTempDirectory().path,
+    "scholar-paper-pdf",
+  );
+  const path = PathUtils.join(directory, filename + ".pdf");
+  const assertCurrent = () => {
+    if (!current()) throw new Error(getString("paper-export-parent-changed"));
+  };
+  try {
+    assertCurrent();
+    await renderDocumentPdf(win, filename, path, "paper", async (doc) => {
+      const parsed = new win.DOMParser().parseFromString(html, "text/html");
+      for (const sheet of parsed.head.querySelectorAll("style"))
+        doc.head.append(doc.importNode(sheet, true));
+      const margin = doc.createElement("style");
+      margin.textContent =
+        "@page { size: A4; margin: 16mm; } @media print { body { padding: 0; } }";
+      doc.head.append(margin);
+      doc.body.replaceWith(doc.importNode(parsed.body, true));
+      await doc.fonts.ready;
+      await Promise.all([...doc.images].map((image) => image.decode()));
+      assertCurrent();
+    });
+    assertCurrent();
+    await importPaperExport(itemID, parentID, path, "application/pdf");
+  } finally {
+    await IOUtils.remove(directory, { recursive: true, ignoreAbsent: true });
+  }
+}

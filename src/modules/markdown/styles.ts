@@ -1455,7 +1455,8 @@ select[name="whiteboardFontFamily"].zotero-markdown-settings-select {
 .zotero-markdown-paper-dialog h2 { margin: 0; font-size: 18px; }
 .zotero-markdown-paper-dialog p { margin: 0; color: var(--zmd-text-muted); }
 .zotero-markdown-paper-dialog label { display: grid; gap: 6px; }
-.zotero-markdown-paper-dialog input,
+.zotero-markdown-paper-dialog label.zotero-markdown-paper-attach { display: flex; align-items: center; gap: 8px; }
+.zotero-markdown-paper-dialog input:not([type="checkbox"]),
 .zotero-markdown-paper-dialog select {
   box-sizing: border-box;
   min-width: 0;

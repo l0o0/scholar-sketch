@@ -140,3 +140,13 @@ export class WhiteboardSessionRegistry {
 }
 
 export const whiteboardRegistry = new WhiteboardSessionRegistry();
+
+export function liveCanvasSession(session: WhiteboardSession) {
+  return (
+    whiteboardRegistry.findByItem(session.itemID) === session &&
+    !session.win.closed &&
+    !session.closing &&
+    !session.closePromise &&
+    !session.transitioning
+  );
+}

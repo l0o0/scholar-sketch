@@ -15,6 +15,7 @@ test("paper export dialog submits explicit paths and style, then restores focus"
     mount: mount as unknown as HTMLElement,
     initial: { pandocPath: "/opt/pandoc", styleID: "apa", referenceDoc: "" },
     styles: [{ id: "apa", title: "APA" }],
+    parentTitle: "Manuscript",
     signal: new AbortController().signal,
     pickFile: async () => null,
   });
@@ -22,11 +23,17 @@ test("paper export dialog submits explicit paths and style, then restores focus"
   assert.equal(dialog.open, true);
   const inputs = dialog.querySelectorAll("input");
   inputs[1].value = "/templates/School.docx";
+  const attach = dialog.querySelector<HTMLInputElement>(
+    'input[type="checkbox"]',
+  )!;
+  assert.equal(attach.checked, false);
+  attach.click();
   dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
   assert.deepEqual(await result, {
     pandocPath: "/opt/pandoc",
     styleID: "apa",
     referenceDoc: "/templates/School.docx",
+    attachToItem: true,
   });
   assert.equal(mount.querySelector("dialog"), null);
   assert.equal(window.document.activeElement, trigger);

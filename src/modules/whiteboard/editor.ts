@@ -73,7 +73,9 @@ export interface WhiteboardHandle {
   setSidebarFocus: (focused: boolean) => void;
   setTemplates: (templates: NoteTemplate[]) => void;
   loadSnapshot: (snapshot: CanvasDocument) => void;
-  requestSnapshot: () => Promise<WhiteboardSnapshot>;
+  requestSnapshot: (options?: {
+    includeHistoryPins?: true;
+  }) => Promise<WhiteboardSnapshot>;
   requestArtifactCommand: (
     generation: number,
     input: ArtifactCanvasCommand,
@@ -490,6 +492,9 @@ export function createWhiteboardEditor(
     ) => void;
     onDeletedCanvasAssets?: (paths: string[]) => void;
     onCopyAssets?: (token: string, paths: string[]) => void;
+    onPastePins?: (
+      request: import("./protocol").CanvasPinnedPaste,
+    ) => Promise<boolean>;
     onPasteAssets?: (token: string, paths: string[]) => Promise<boolean>;
     onExportFile?: (payload: {
       requestId: string;
@@ -811,9 +816,14 @@ export function createWhiteboardEditor(
       case "canvasCopyAssets":
         options.onCopyAssets?.(data.payload.token, data.payload.paths);
         break;
+      case "canvasPastePins":
       case "canvasPasteAssets": {
-        const { requestId, token, paths } = data.payload;
-        void Promise.resolve(options.onPasteAssets?.(token, paths))
+        const { requestId } = data.payload;
+        const prepared =
+          data.type === "canvasPastePins"
+            ? options.onPastePins?.(data.payload)
+            : options.onPasteAssets?.(data.payload.token, data.payload.paths);
+        void Promise.resolve(prepared)
           .catch((error) => {
             ztoolkit.log("Could not prepare copied canvas files", error);
             return false;
@@ -1041,7 +1051,7 @@ export function createWhiteboardEditor(
         payload: { snapshot },
       });
     },
-    requestSnapshot() {
+    requestSnapshot(options) {
       const requestId = `snap-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       return new Promise((resolve, reject) => {
         if (destroyed) {
@@ -1053,7 +1063,7 @@ export function createWhiteboardEditor(
         post({
           source: WHITEBOARD_MESSAGE_SOURCE,
           type: "requestSnapshot",
-          payload: { requestId },
+          payload: { requestId, ...options },
         });
         waiter.timeoutId = ownerWin?.setTimeout?.(() => {
           if (snapshotWaiters.delete(requestId)) {

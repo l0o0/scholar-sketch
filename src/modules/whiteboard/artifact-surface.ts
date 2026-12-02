@@ -3,16 +3,20 @@ import {
   readCanvasArtifact,
   type CanvasArtifactAction,
 } from "../../../packages/whiteboard/src/model/artifact";
+import { withArtifactPinGuard } from "./artifact-revision-pins";
 import { getString } from "../../utils/locale";
 import { pickZoteroItems } from "../item-picker";
 import {
   canvasAllowsArtifactRef,
   canvasAllowsArtifactWrites,
-  liveCanvasSession,
   placeCanvasArtifacts,
   previewFromArtifact,
 } from "./api";
-import { whiteboardRegistry, type WhiteboardSession } from "./session-registry";
+import {
+  liveCanvasSession,
+  whiteboardRegistry,
+  type WhiteboardSession,
+} from "./session-registry";
 
 export async function bindCanvasArtifactPreviews(session: WhiteboardSession) {
   const { artifactService } = await import("../artifacts/service");
@@ -158,6 +162,34 @@ export async function handleCanvasArtifactAction(
     }
     const library = Zotero.Libraries.get(canvas.libraryID);
     if (!library || !library.editable || !library.filesEditable) return;
+    if (action.action === "pin") {
+      const node = shot.snapshot.nodes.find(({ id }) => id === action.nodeId);
+      const card = node && readCanvasArtifact(node);
+      if (
+        !card ||
+        card.pinned ||
+        canvasArtifactIdentity(card.ref) !== canvasArtifactIdentity(action.ref)
+      )
+        return;
+      if (!canvasAllowsArtifactRef(canvas.libraryID, card.ref)) {
+        notify(getString("whiteboard-artifact-scope"));
+        return;
+      }
+      const { artifactService } = await import("../artifacts/service");
+      await withArtifactPinGuard(card.ref, async () => {
+        await artifactService.getRevision(card.ref, action.preview.revisionId);
+        if (!current()) return;
+        const result = await editor.requestArtifactCommand(action.generation, {
+          command: "pin",
+          nodeId: action.nodeId,
+          ref: card.ref,
+          preview: action.preview,
+        });
+        if (result.status === "failed" && current())
+          notify(getString("whiteboard-artifact-pin-failed"));
+      });
+      return;
+    }
     if (action.action === "ask") {
       const { prompt } = ztoolkit.getGlobal("Services") as {
         prompt: {
@@ -240,7 +272,9 @@ export async function handleCanvasArtifactAction(
             ? "whiteboard-artifact-import-placed-failed"
             : action.action === "open"
               ? "whiteboard-artifact-open-failed"
-              : "whiteboard-artifact-placement-failed",
+              : action.action === "pin"
+                ? "whiteboard-artifact-pin-failed"
+                : "whiteboard-artifact-placement-failed",
       ),
     );
   }

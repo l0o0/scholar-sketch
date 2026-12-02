@@ -5,6 +5,7 @@ import type { OpenSession } from "../session-registry";
 import { sessionRegistry } from "../session-registry";
 import { resolveImageAssets } from "../images/service";
 import { imageAssetFromMap } from "../images/model";
+import { exportParent, importPaperExport } from "./attachment";
 import { exportBasename } from "../export-document";
 import { renderMermaid } from "../mermaid";
 import { choosePaperSettings, type PaperSettings } from "./dialog";
@@ -105,7 +106,9 @@ export async function exportSessionPaper(
     const initial = await initialSettings();
     await Zotero.Styles.init();
     assertCurrent();
+    const parent = exportParent(session.itemID);
     const settings = await choosePaperSettings({
+      parentTitle: parent ? String(parent.getField("title")) : undefined,
       mount,
       initial,
       signal,
@@ -130,19 +133,22 @@ export async function exportSessionPaper(
     });
     if (!settings) return null;
     assertCurrent();
-    const target = await new ztoolkit.FilePicker(
-      getString("paper-export-title"),
-      "save",
-      [["Word", "*.docx"]],
-      `${exportBasename(editor.getValue())}.docx`,
-      session.win,
-    ).open();
-    if (!target) return null;
+    const filename = `${exportBasename(editor.getValue())}.docx`;
+    const target = settings.attachToItem
+      ? undefined
+      : await new ztoolkit.FilePicker(
+          getString("paper-export-title"),
+          "save",
+          [["Word", "*.docx"]],
+          filename,
+          session.win,
+        ).open();
+    if (!target && !settings.attachToItem) return null;
     assertCurrent();
-    if (!/\.docx$/i.test(target))
+    if (target && !/\.docx$/i.test(target))
       throw new Error(getString("paper-export-extension"));
     const readTarget = async () =>
-      (await IOUtils.exists(target)) ? IOUtils.read(target) : null;
+      target && (await IOUtils.exists(target)) ? IOUtils.read(target) : null;
     const baseline = await readTarget();
     if (editor.isComposing())
       throw new Error(getString("note-export-composing"));
@@ -205,6 +211,23 @@ export async function exportSessionPaper(
         },
       },
     );
+    if (!target) {
+      assertCurrent();
+      // Pandoc has already written and validated this file in the private workspace.
+      const tempDocx = path("paper.docx");
+      const namedDocx = path(filename);
+      if (tempDocx !== namedDocx)
+        await IOUtils.move(tempDocx, namedDocx, { noOverwrite: true });
+      assertCurrent();
+      const attachment = await importPaperExport(
+        session.itemID,
+        parent?.id,
+        namedDocx,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      );
+      feedback?.succeed(getString("paper-export-complete"));
+      return attachment.key;
+    }
     const temporary = `${target}.scholar-${Math.random().toString(36).slice(2)}.tmp`;
     try {
       await publishPaper(bytes, baseline, {
