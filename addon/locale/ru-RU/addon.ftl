@@ -1034,6 +1034,14 @@ feature-updates-annotation-hover-title = Быстрые действия со с
 feature-updates-annotation-hover-body = Наведите указатель на ссылку, чтобы показать запись или перейти к аннотации. Отключите предпросмотр PDF в настройках Markdown, чтобы при наведении отображались только действия.
 feature-updates-custom-shortcuts-title = Настраиваемые горячие клавиши в Markdown и на доске
 feature-updates-custom-shortcuts-body = В настройках можно изменить горячие клавиши, в том числе клавиши для удержания и перетаскивания на доске, или восстановить настройки по умолчанию.
+feature-updates-canvas-asset-migration-title = Перенос ресурсов досок
+feature-updates-canvas-asset-migration-body = При открытии редактируемой доски встроенные файлы переносятся в ресурсы доски или во вложения Zotero. Перед открытием обновите Scholar Sketch до версии 0.2.31 или новее на всех устройствах, где вы редактируете доски.
+
+feature-updates-research-artifacts-title = Исследовательские материалы
+feature-updates-research-artifacts-body = Открывайте отчёты в Zotero, проверяйте данные и отправляйте замечания агенту.
+feature-updates-canvas-compatibility-title = Совместимость и синхронизация досок
+feature-updates-canvas-compatibility-body = Открывайте и редактируйте доски, сохранённые более новыми версиями. Zotero Storage синхронизирует доски вместе с их файлами.
+
 feature-updates-russian-locale-title = Интерфейс на русском языке
 feature-updates-russian-locale-body = Выберите русский язык интерфейса Zotero, чтобы использовать Scholar Sketch на русском. Благодарим ashed за перевод.
 selection-translate-title = Перевод выделенного фрагмента

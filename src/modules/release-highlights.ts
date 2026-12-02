@@ -15,6 +15,28 @@ export interface ReleaseHighlights {
  */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "0.2.32",
+    features: [
+      {
+        title: "feature-updates-canvas-asset-migration-title",
+        body: "feature-updates-canvas-asset-migration-body",
+      },
+    ],
+  },
+  {
+    version: "0.2.31",
+    features: [
+      {
+        title: "feature-updates-research-artifacts-title",
+        body: "feature-updates-research-artifacts-body",
+      },
+      {
+        title: "feature-updates-canvas-compatibility-title",
+        body: "feature-updates-canvas-compatibility-body",
+      },
+    ],
+  },
+  {
     version: "0.2.30",
     features: [
       {
