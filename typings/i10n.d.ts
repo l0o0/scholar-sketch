@@ -137,6 +137,8 @@ export type FluentMessageId =
   | 'feature-updates-attachment-annotations-title'
   | 'feature-updates-canvas-annotation-filter-body'
   | 'feature-updates-canvas-annotation-filter-title'
+  | 'feature-updates-canvas-asset-migration-body'
+  | 'feature-updates-canvas-asset-migration-title'
   | 'feature-updates-canvas-body'
   | 'feature-updates-canvas-compatibility-body'
   | 'feature-updates-canvas-compatibility-title'

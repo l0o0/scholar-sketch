@@ -1115,6 +1115,9 @@ feature-updates-annotation-hover-title = 批注引注的悬停操作
 feature-updates-annotation-hover-body = 悬停引注可显示条目或跳到原批注。在 Markdown 设置中关闭 PDF 预览后，悬停仅显示操作。
 feature-updates-custom-shortcuts-title = 自定义 Markdown 和白板快捷键
 feature-updates-custom-shortcuts-body = 在设置中修改快捷键，包括白板的按住键和拖动修饰键，也可恢复默认。
+feature-updates-canvas-asset-migration-title = 白板资源迁移
+feature-updates-canvas-asset-migration-body = 打开可编辑的白板时，内嵌文件会移至白板资源或 Zotero 附件。打开前，请将所有用于编辑白板的设备升级到 Scholar Sketch 0.2.31 或更高版本。
+
 feature-updates-research-artifacts-title = 研究产物
 feature-updates-research-artifacts-body = 在 Zotero 中打开报告、审阅证据，并向智能体提交反馈。
 feature-updates-canvas-compatibility-title = 白板兼容与同步

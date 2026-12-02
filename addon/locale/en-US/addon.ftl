@@ -1115,6 +1115,9 @@ feature-updates-annotation-hover-title = Quick actions for annotation links
 feature-updates-annotation-hover-body = Hover over an annotation citation to show its item or go to the annotation. Turn off PDF previews in Markdown settings to show just the actions.
 feature-updates-custom-shortcuts-title = Customize Markdown and whiteboard shortcuts
 feature-updates-custom-shortcuts-body = Edit shortcuts, including whiteboard keys you hold or use while dragging, and restore defaults from settings.
+feature-updates-canvas-asset-migration-title = Whiteboard asset migration
+feature-updates-canvas-asset-migration-body = When you open an editable whiteboard, embedded files move to the whiteboard’s resources or to Zotero attachments. Before opening it, update every device you use to edit whiteboards to Scholar Sketch 0.2.31 or later.
+
 feature-updates-research-artifacts-title = Research artifacts
 feature-updates-research-artifacts-body = Open reports from Zotero, review evidence, and send feedback to the agent.
 feature-updates-canvas-compatibility-title = Whiteboard compatibility and sync
