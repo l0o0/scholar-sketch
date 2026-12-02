@@ -1,8 +1,12 @@
 import {
+  feedbackResolutionGuard,
+  humanReviewReceipts,
+} from "../mcp/feedback-receipts";
+import {
   markAttachmentForUpload,
   withAttachmentWrite,
 } from "../attachment-sync";
-import { randomID } from "../artifacts/repository";
+import { itemRef, randomID } from "../artifacts/repository";
 import {
   ArtifactError,
   array,
@@ -46,9 +50,7 @@ export interface SlideReviewAnchor extends SlideReviewLocation {
   snapshot: { slideIndex: number; text: string };
 }
 
-export interface SlideReviewMessage extends ReviewMessage {
-  inReplyTo?: string;
-}
+export type SlideReviewMessage = ReviewMessage;
 
 export interface SlideReviewThread {
   id: string;
@@ -133,27 +135,7 @@ function parseThreads(value: unknown, state: ReviewMessage["state"]) {
       invalid("slide review page index");
     const messages = unique(
       array(thread.messages, "slide review messages", MAX_REVIEW_MESSAGES).map(
-        (entry) => {
-          const { inReplyTo, ...message } = record(
-            entry,
-            [
-              "id",
-              "body",
-              "source",
-              "author",
-              "state",
-              "submittedAt",
-              "inReplyTo",
-            ],
-            "slide review message",
-          );
-          return {
-            ...parseReviewMessage(message, state),
-            ...(inReplyTo === undefined
-              ? {}
-              : { inReplyTo: id(inReplyTo, "replied message ID") }),
-          };
-        },
+        (entry) => parseReviewMessage(entry, state),
       ),
       (message) => message.id,
       "slide review message IDs",
@@ -308,6 +290,7 @@ async function writeShared(
   expected: string | undefined,
   author: ReviewAuthor,
   expectedRevision?: string,
+  assertAtCommit?: () => void,
 ) {
   const validate = async () => {
     assertEditable(item);
@@ -325,6 +308,7 @@ async function writeShared(
     },
     validate,
     author,
+    assertAtCommit,
   );
   notify(item.id);
 }
@@ -509,6 +493,12 @@ async function reviewBundle(
 
 export const slidesReview = {
   subscribe,
+  listPublished(target: ArtifactIdentifier) {
+    return run(
+      target,
+      async (item) => (await storage.readPublishedReview(item)).threads,
+    );
+  },
   getReviewBundle(target: ArtifactIdentifier) {
     return reviewBundle(target, false);
   },
@@ -597,6 +587,7 @@ export const slidesReview = {
                     author,
                     state: "submitted",
                     submittedAt: new Date().toISOString(),
+                    publicationId: randomID(),
                   },
                 ]
               : [];
@@ -644,6 +635,7 @@ export const slidesReview = {
           state: "draft",
         };
         delete draft.submittedAt;
+        delete draft.publicationId;
         const prior = drafts.find(({ id }) => id === thread.id);
         const local = {
           ...thread,
@@ -677,13 +669,22 @@ export const slidesReview = {
         const shared = published.threads.find(({ id }) => id === threadId);
         if (shared) {
           const next = { ...shared, resolved };
-          if (shared.resolved !== resolved)
+          if (shared.resolved !== resolved) {
+            const assertAtCommit = resolved
+              ? await feedbackResolutionGuard(
+                  { kind: "slides", ref: itemRef(item) },
+                  humanReviewReceipts(shared),
+                )
+              : undefined;
             await writeShared(
               item,
               setThread(published.threads, next),
               published.source,
               author,
+              undefined,
+              assertAtCommit,
             );
+          }
           return next;
         }
         const drafts = await reviewDrafts(item, author);
@@ -698,7 +699,11 @@ export const slidesReview = {
       }),
     );
   },
-  postQuestion(target: ArtifactIdentifier, input: PostSlideReviewQuestion) {
+  postQuestion(
+    target: ArtifactIdentifier,
+    input: PostSlideReviewQuestion,
+    assertAtCommit?: () => void,
+  ) {
     return run(target, (item, author) =>
       publish(item, async () => {
         record(
@@ -722,12 +727,20 @@ export const slidesReview = {
           published.source,
           author,
           snapshot.revision,
+          assertAtCommit,
         );
         return thread;
       }),
     );
   },
-  replyThread(target: ArtifactIdentifier, input: ReplySlideReviewThread) {
+  replyThread(
+    target: ArtifactIdentifier,
+    input: ReplySlideReviewThread,
+    receipt?: {
+      verify(thread: SlideReviewThread): Promise<void>;
+      assertAtCommit?: () => void;
+    },
+  ) {
     return run(target, (item, author) =>
       publish(item, async () => {
         record(
@@ -740,6 +753,7 @@ export const slidesReview = {
         const thread = findThread(published.threads, input.threadId);
         ensureOpen(thread);
         const inReplyTo = submittedParent(thread, input.messageId);
+        await receipt?.verify(thread);
         const next = {
           ...thread,
           messages: [
@@ -753,6 +767,7 @@ export const slidesReview = {
           published.source,
           author,
           revision,
+          receipt?.assertAtCommit,
         );
         return next;
       }),

@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs/promises";
+import { serializeCanvasDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
+import { emptyCanvasDocument } from "../packages/whiteboard/src/model/document.ts";
+import {
+  applyCanvasArtifactPlacement,
+  canvasQuestionNode,
+} from "../packages/whiteboard/src/model/artifact.ts";
+import { artifactService } from "../src/modules/artifacts/service.ts";
+import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
+import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
+import { setupSlides, sampleSource } from "./helpers/slides-fixture.ts";
+
+test("an artifact grant can read and retain only published revision assets", async (t) => {
+  const fixture = await setupSlides(t);
+  await fs.mkdir(fixture.storage);
+  const content = {
+    blocks: [{ id: "intro", type: "markdown", markdown: "Saved report." }],
+  };
+  const doc = await artifactService.create({
+    title: "Research",
+    source: sampleSource,
+    kind: "report",
+    content,
+  });
+  const tmp = await artifactService.putAsset(doc.ref, {
+    mimeType: "text/csv",
+    base64: Buffer.from("one,two\n").toString("base64"),
+  });
+  const target = { kind: "artifact", ref: doc.ref } as const;
+  const grant: McpGrant = {
+    id: "reader1",
+    name: "Review",
+    targets: [target],
+    scopes: ["read", "write"],
+  };
+  const call = (name: string, options: Record<string, unknown>) =>
+    dispatchMcp(
+      grant,
+      {
+        operation: "tool",
+        name,
+        arguments: { uri: targetURI(target), ...options },
+      },
+      () => {},
+    );
+  await assert.rejects(call("asset_read", { asset: tmp.id }), {
+    code: "ASSET_NOT_FOUND",
+  });
+  await assert.rejects(
+    call("artifact_revise", {
+      source: sampleSource,
+      expectedRevision: doc.currentRevision,
+      content,
+      assetIds: [tmp.id],
+    }),
+    { code: "INVALID_ARGUMENT" },
+  );
+  assert.equal(
+    (await artifactService.get(doc.ref)).currentRevision,
+    doc.currentRevision,
+  );
+  assert.equal(
+    (await artifactService.getAsset(doc.ref, tmp.id)).mimeType,
+    "text/csv",
+  );
+});
+
+test("a canvas question reveals a fixed report preview only to a separately authorized reader", async (t) => {
+  const fixture = await setupSlides(t);
+  await fs.mkdir(fixture.storage);
+  Object.assign(Zotero.Items, { get: (id: number) => fixture.items.get(id) });
+  const report = await artifactService.create({
+    title: "Field report",
+    source: sampleSource,
+    kind: "report",
+    content: {
+      blocks: [{ type: "markdown", id: "intro", markdown: "Observation." }],
+    },
+  });
+  const board = new Zotero.Item("attachment");
+  board.attachmentFilename = "Questions.canvas";
+  board.attachmentContentType = "application/json";
+  await Zotero.DB.executeTransaction(async () => {
+    await board.save();
+  });
+  const document = emptyCanvasDocument();
+  const placement = applyCanvasArtifactPlacement(document, {
+    nodeIds: ["report-card"],
+    items: [
+      {
+        ref: report.ref,
+        pinned: true,
+        snapshot: {
+          revisionId: report.currentRevision,
+          title: "Field report",
+          preview: "Private measurement",
+          sourceCount: 0,
+          unresolvedCount: 0,
+        },
+      },
+    ],
+  });
+  document.nodes = [
+    ...placement.nodes!,
+    canvasQuestionNode(
+      "question",
+      "Compare the measurements",
+      ["report-card"],
+      { x: 0, y: 150 },
+    ),
+  ];
+  await fs.mkdir(Zotero.Attachments.getStorageDirectory(board).path);
+  const path = await board.getFilePathAsync();
+  assert.ok(path);
+  await fs.writeFile(path, serializeCanvasDocument(document));
+  const target = {
+    kind: "canvas",
+    ref: { library: { type: "user" }, key: board.key },
+  } as const;
+  const grant: McpGrant = {
+    id: "board-reader",
+    name: "Researcher",
+    scopes: ["read"],
+    targets: [target],
+  };
+  const call = (name: string) =>
+    dispatchMcp(
+      grant,
+      { operation: "tool", name, arguments: { uri: targetURI(target) } },
+      () => {},
+    );
+  const read = async () =>
+    JSON.parse(JSON.stringify(await call("canvas_questions")));
+  const [question] = await read();
+  assert.equal(question.id, "question");
+  assert.deepEqual(question.cards, [
+    { id: "report-card", kind: "artifact", previewStatus: "unavailable" },
+  ]);
+  grant.targets.push({ kind: "artifact", ref: report.ref });
+  const [authorized] = await read();
+  assert.equal(authorized.cards[0].text, "Private measurement");
+  assert.equal(authorized.cards[0].revision, report.currentRevision);
+  await assert.rejects(call("canvas_selection"), { code: "CANVAS_CHANGED" });
+  await assert.rejects(call("research_finish_batch"), { code: "SCOPE_DENIED" });
+});

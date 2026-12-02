@@ -21,6 +21,7 @@ export interface CreateManuscriptOptions {
 export async function createManuscriptAttachment(
   options: CreateManuscriptOptions,
   externalDraft = false,
+  destinationParent?: { item: Zotero.Item; assertAtCommit: () => void },
 ): Promise<Zotero.Item> {
   record(
     options,
@@ -29,12 +30,26 @@ export async function createManuscriptAttachment(
   );
   const { title, content, collectionID, source } = options;
   const origin = source === undefined ? undefined : parseCollabSource(source);
-  const libraryID = options.libraryID ?? Zotero.Libraries.userLibraryID;
+  const libraryID =
+    destinationParent?.item.libraryID ??
+    options.libraryID ??
+    Zotero.Libraries.userLibraryID;
   if (typeof title !== "string" || !title.trim()) invalid("manuscript title");
   if (typeof content !== "string") invalid("manuscript content");
   if (!Number.isSafeInteger(libraryID) || libraryID <= 0)
     invalid("manuscript library");
   const checkTarget = () => {
+    if (destinationParent) {
+      destinationParent.assertAtCommit();
+      if (
+        destinationParent.item.itemType !== "manuscript" ||
+        !destinationParent.item.isEditable()
+      )
+        throw new ArtifactError(
+          "READ_ONLY",
+          "The manuscript parent is unavailable",
+        );
+    }
     const library = Zotero.Libraries.get(libraryID);
     if (!library || !library.editable || !library.filesEditable)
       throw new ArtifactError(
@@ -68,11 +83,12 @@ export async function createManuscriptAttachment(
       flush: true,
     });
     if (externalDraft || origin) await initializeAutoDraft(staging, origin);
+    checkTarget();
     await IOUtils.move(staging, destination, { noOverwrite: true });
     placed = true;
-    const manuscript = new Zotero.Item("manuscript");
+    const manuscript = destinationParent?.item ?? new Zotero.Item("manuscript");
     const attachment = new Zotero.Item("attachment");
-    manuscript.libraryID = attachment.libraryID = libraryID;
+    attachment.libraryID = libraryID;
     attachment.key = key;
     await Zotero.DB.executeTransaction(async () => {
       checkTarget();
@@ -82,9 +98,14 @@ export async function createManuscriptAttachment(
           "WRITE_CONFLICT",
           "Manuscript attachment key is in use",
         );
-      manuscript.setField("title", title.trim());
-      if (collectionID !== undefined) manuscript.setCollections([collectionID]);
-      await manuscript.save({ skipSelect: true });
+      if (!destinationParent) {
+        manuscript.libraryID = libraryID;
+        manuscript.setField("title", title.trim());
+        if (collectionID !== undefined)
+          manuscript.setCollections([collectionID]);
+        await manuscript.save({ skipSelect: true });
+      }
+      checkTarget();
       attachment.parentID = manuscript.id;
       attachment.attachmentLinkMode =
         Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
@@ -93,6 +114,7 @@ export async function createManuscriptAttachment(
       attachment.attachmentContentType = "text/markdown";
       attachment.setField("title", title.trim());
       await attachment.save({ skipSelect: true });
+      destinationParent?.assertAtCommit();
     });
     invalidateNoteLibrary(libraryID);
     return attachment;

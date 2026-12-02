@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { ArtifactError } from "../src/modules/artifacts/schema.ts";
 import { slidesService } from "../src/modules/slides/service.ts";
 import type { SlideDeck } from "../src/modules/slides/schema.ts";
 import {
@@ -301,6 +302,50 @@ test("a same-base directory replacement during upload reservation cannot publish
   assert.notEqual(
     (await slidesService.update(first.itemID, change)).revision,
     first.revision,
+  );
+});
+
+test("slide revision publication rechecks the granted parent after the final file read", async (t) => {
+  const f = await setupSlides(t);
+  const previous = await slidesService.create({ deck: sampleDeck });
+  const other = await slidesService.create({
+    deck: { ...sampleDeck, title: "Another deck" },
+  });
+  const attachment = f.item(previous.itemID);
+  const grantedParent = attachment.parentID;
+  const main = await attachment.getFilePathAsync();
+  const revisionsPath = path.join(path.dirname(main), "revisions");
+  const sourceBytes = await fs.readFile(main);
+  const revisions = await fs.readdir(revisionsPath);
+  const read = Zotero.File.getContentsAsync;
+  let reads = 0;
+  t.mock.method(Zotero.File, "getContentsAsync", async (file: string) => {
+    const bytes = await read(file);
+    if (file === main && ++reads === 2)
+      attachment.parentID = f.item(other.itemID).parentID;
+    return bytes;
+  });
+  await assert.rejects(
+    slidesService.update(
+      previous.ref,
+      {
+        expectedRevision: previous.revision,
+        deck: { ...sampleDeck, title: "Updated deck" },
+        source: sampleSource,
+      },
+      () => {
+        if (attachment.parentID !== grantedParent)
+          throw new ArtifactError("READ_ONLY", "Parent moved");
+      },
+    ),
+    { code: "READ_ONLY" },
+  );
+  assert.notEqual(attachment.parentID, grantedParent);
+  assert.deepEqual(await fs.readFile(main), sourceBytes);
+  assert.deepEqual(await fs.readdir(revisionsPath), revisions);
+  assert.equal(
+    (await slidesService.read(previous.ref)).revision,
+    previous.revision,
   );
 });
 

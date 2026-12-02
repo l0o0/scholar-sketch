@@ -1,3 +1,8 @@
+import {
+  artifactReceipt,
+  artifactThreadIds,
+  feedbackResolutionGuard,
+} from "../mcp/feedback-receipts";
 import { createWhiteboardSourceGateway } from "../whiteboard/source-file-open";
 import {
   withAttachmentWrite,
@@ -330,6 +335,7 @@ async function withLocalWrite<T>(
 
 async function create(
   options: CreateArtifactOptions,
+  assertAtCommit?: () => void,
 ): Promise<ArtifactSummary> {
   const input = record(
     options,
@@ -404,6 +410,7 @@ async function create(
       const item = await storage.itemForRef(ref);
       if (item || operation.state === "done") {
         const result = await currentSummary(await load(ref));
+        assertAtCommit?.();
         if (operation.state === "pending" && path)
           await storage.writeJSON(path, { ...operation, state: "done" });
         return result;
@@ -445,6 +452,7 @@ async function create(
       manifest,
       revision,
       prepared,
+      assertAtCommit,
     );
     if (path) await storage.writeJSON(path, { ...operation, state: "done" });
     const snapshot = await loadItem(item);
@@ -649,6 +657,7 @@ async function exportAsset(
 async function addRevision(
   ref: ArtifactIdentifier,
   options: AddRevisionOptions,
+  assertAtCommit?: () => void,
 ) {
   const input = record(
     options,
@@ -742,8 +751,10 @@ async function addRevision(
         source: previous.source,
         assets: previous.assets,
       })
-    )
+    ) {
+      assertAtCommit?.();
       return summary(snapshot, previous, feedback);
+    }
 
     const manifest: ArtifactManifest = {
       ...snapshot.manifest,
@@ -759,12 +770,14 @@ async function addRevision(
         created,
       );
       // Mark inside the sync gate before switching the manifest's immutable pointer.
+      assertAtCommit?.();
       await markAttachmentForUpload(item, { packageChanged: true });
       await storage.writeManifest(
         snapshot.path,
         item,
         manifest,
         snapshot.source,
+        assertAtCommit,
       );
     } catch (error) {
       // A protected write can succeed and still report an I/O error. Retain files
@@ -825,6 +838,7 @@ async function mutateFeedback(
     snapshot: Snapshot,
     updated: ArtifactFeedback,
   ) => Promise<void>,
+  assertAtCommit?: () => void,
 ) {
   const item = await storage.readArtifactItem(ref);
   storage.requireEditable(item.libraryID);
@@ -849,6 +863,10 @@ async function mutateFeedback(
         feedback,
         source,
         () => markAttachmentForUpload(item, { packageChanged: true }),
+        () => {
+          storage.requireEditable(item.libraryID);
+          assertAtCommit?.();
+        },
       );
       publish(summary(snapshot, revision, feedback));
     }
@@ -1168,6 +1186,7 @@ async function submitFeedback(ref: ArtifactIdentifier, feedbackId: string) {
           ...entry,
           state: "submitted",
           submittedAt: now(),
+          publicationId: storage.randomID(),
         };
         feedback.push(updated);
         return updated;
@@ -1192,18 +1211,40 @@ async function submitFeedback(ref: ArtifactIdentifier, feedbackId: string) {
 }
 
 async function resolveFeedback(ref: ArtifactIdentifier, feedbackId: string) {
-  return await mutateFeedback(ref, async (_snapshot, feedback) => {
-    const { entry, index } = findFeedback(feedback, feedbackId);
-    const updated: ArtifactFeedback = { ...entry, state: "resolved" };
-    feedback[index] = updated;
-    return updated;
-  });
+  let assertResolution: (() => void) | undefined;
+  return await mutateFeedback(
+    ref,
+    async (snapshot, feedback) => {
+      const { entry, index } = findFeedback(feedback, feedbackId);
+      if (entry.state === "resolved") return entry;
+      const rootId = artifactThreadIds(feedback);
+      const threadId = rootId(entry);
+      assertResolution = await feedbackResolutionGuard(
+        { kind: "artifact", ref: snapshot.ref },
+        feedback
+          .filter(
+            (message) =>
+              message.source.agent === "human" && rootId(message) === threadId,
+          )
+          .map((message) => artifactReceipt(threadId, message)),
+      );
+      const updated: ArtifactFeedback = { ...entry, state: "resolved" };
+      feedback[index] = updated;
+      return updated;
+    },
+    undefined,
+    () => assertResolution?.(),
+  );
 }
 
 async function reply(
   ref: ArtifactIdentifier,
   feedbackId: string,
   options: ReplyOptions,
+  receipt?: {
+    verify(entry: ArtifactFeedback, threadId: string): Promise<void>;
+    assertAtCommit?: () => void;
+  },
 ) {
   const input = record(
     options,
@@ -1216,35 +1257,45 @@ async function reply(
     input.suggestedRevision === undefined
       ? undefined
       : hashId(input.suggestedRevision, "suggested revision");
-  return await mutateFeedback(ref, async (snapshot, feedback) => {
-    expected(snapshot, input.expectedRevision);
-    const { entry, index } = findFeedback(feedback, feedbackId);
-    if (entry.state === "resolved")
-      throw new ArtifactError("INVALID_STATE", "Feedback is already resolved");
-    if (
-      suggestedRevision &&
-      !snapshot.manifest.revisions.includes(suggestedRevision)
-    )
-      throw new ArtifactError(
-        "REVISION_NOT_FOUND",
-        "Suggested revision is unavailable",
-      );
-    if (entry.replies.length >= MAX_FEEDBACK)
-      throw new ArtifactError(
-        "LIMIT_EXCEEDED",
-        "Feedback exceeds the reply limit",
-      );
-    const updated: ArtifactFeedback = {
-      ...entry,
-      state: "replied",
-      replies: [
-        ...entry.replies,
-        { message, source, suggestedRevision, at: now() },
-      ],
-    };
-    feedback[index] = updated;
-    return updated;
-  });
+  return await mutateFeedback(
+    ref,
+    async (snapshot, feedback) => {
+      expected(snapshot, input.expectedRevision);
+      const { entry, index } = findFeedback(feedback, feedbackId);
+      if (entry.state === "resolved")
+        throw new ArtifactError(
+          "INVALID_STATE",
+          "Feedback is already resolved",
+        );
+      if (receipt)
+        await receipt.verify(entry, artifactThreadIds(feedback)(entry));
+      if (
+        suggestedRevision &&
+        !snapshot.manifest.revisions.includes(suggestedRevision)
+      )
+        throw new ArtifactError(
+          "REVISION_NOT_FOUND",
+          "Suggested revision is unavailable",
+        );
+      if (entry.replies.length >= MAX_FEEDBACK)
+        throw new ArtifactError(
+          "LIMIT_EXCEEDED",
+          "Feedback exceeds the reply limit",
+        );
+      const updated: ArtifactFeedback = {
+        ...entry,
+        state: "replied",
+        replies: [
+          ...entry.replies,
+          { message, source, suggestedRevision, at: now() },
+        ],
+      };
+      feedback[index] = updated;
+      return updated;
+    },
+    undefined,
+    receipt?.assertAtCommit,
+  );
 }
 
 async function citationItem(citation: ArtifactCitation, artifact: ArtifactRef) {
@@ -1313,8 +1364,8 @@ async function openCitation(
 }
 
 export const artifactService = {
-  create: (options: CreateArtifactOptions) =>
-    artifactOperation(() => create(options)),
+  create: (options: CreateArtifactOptions, assertAtCommit?: () => void) =>
+    artifactOperation(() => create(options, assertAtCommit)),
   list: (options?: ListArtifactsOptions) =>
     artifactOperation(() => list(options)),
   get: (ref: ArtifactIdentifier) => artifactOperation(() => get(ref)),
@@ -1330,8 +1381,11 @@ export const artifactService = {
     artifactOperation(async () => listArtifactBackups(await load(ref))),
   restoreReclaimed: (ref: ArtifactIdentifier, revisionId: string) =>
     artifactOperation(() => restoreReclaimed(ref, revisionId)),
-  addRevision: (ref: ArtifactIdentifier, options: AddRevisionOptions) =>
-    artifactOperation(() => addRevision(ref, options)),
+  addRevision: (
+    ref: ArtifactIdentifier,
+    options: AddRevisionOptions,
+    assertAtCommit?: () => void,
+  ) => artifactOperation(() => addRevision(ref, options, assertAtCommit)),
   putAsset: (ref: ArtifactIdentifier, options: Omit<AssetInput, "id">) =>
     artifactOperation(() => putAsset(ref, options)),
   getAsset: (ref: ArtifactIdentifier, assetId: string, revisionId?: string) =>
@@ -1346,6 +1400,18 @@ export const artifactService = {
     artifactOperation(() => listFeedback(ref)),
   listSubmittedFeedback: (ref: ArtifactIdentifier) =>
     artifactOperation(() => listSubmittedFeedback(ref)),
+  readFeedbackSnapshot: (ref: ArtifactIdentifier) =>
+    artifactOperation(async () => {
+      const snapshot = await load(ref);
+      const { feedback } = await readFeedback(snapshot);
+      return { revision: snapshot.manifest.currentRevision, feedback };
+    }),
+  replyToAcknowledgedFeedback: (
+    ref: ArtifactIdentifier,
+    feedbackId: string,
+    options: ReplyOptions,
+    receipt: NonNullable<Parameters<typeof reply>[3]>,
+  ) => artifactOperation(() => reply(ref, feedbackId, options, receipt)),
   exportFeedback: (
     ref: ArtifactIdentifier,
     revisionId: string,

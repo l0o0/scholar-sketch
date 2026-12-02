@@ -1,3 +1,4 @@
+import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { mountCollaboration } from "./collab-panel";
 import { ChangeSet } from "@codemirror/state";
 import { writeExclusive } from "../artifacts/repository";
@@ -336,7 +337,11 @@ export function mountMarkdownReview(options: {
   function showError(error: unknown, load: boolean) {
     ztoolkit.log("Markdown review", error);
     status.textContent = getString(
-      load ? "markdown-review-load-failed" : "markdown-review-save-failed",
+      error instanceof FeedbackAwaitingAcknowledgment
+        ? "review-awaiting-acknowledgment"
+        : load
+          ? "markdown-review-load-failed"
+          : "markdown-review-save-failed",
     );
   }
 

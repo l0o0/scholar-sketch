@@ -495,14 +495,39 @@ export async function writeManifest(
   item: Zotero.Item,
   manifest: ArtifactManifest,
   expected: string,
+  assertAtCommit?: () => void,
 ) {
-  await writeProtectedFile(
-    path,
-    serialized(manifest),
-    { content: expected },
-    item,
-    (content) => writeText(path, content),
+  const content = serialized(manifest);
+  if (!assertAtCommit) {
+    await writeProtectedFile(
+      path,
+      content,
+      { content: expected },
+      item,
+      (value) => writeText(path, value),
+    );
+    return;
+  }
+  const staging = await IOUtils.createUniqueDirectory(
+    PathUtils.parent(path)!,
+    ".artifact-update",
   );
+  const pending = PathUtils.join(staging, ARTIFACT_FILENAME);
+  try {
+    await IOUtils.writeUTF8(pending, content, { flush: true });
+    await writeProtectedFile(
+      path,
+      content,
+      { content: expected },
+      item,
+      () => IOUtils.move(pending, path, { noOverwrite: false }),
+      undefined,
+      undefined,
+      assertAtCommit,
+    );
+  } finally {
+    await removeOwnedPaths([staging], true);
+  }
 }
 
 function feedbackPath(directory: string) {
@@ -563,6 +588,7 @@ export async function writeFeedback(
   feedback: ArtifactFeedback[],
   expected?: string,
   beforeWrite?: () => Promise<void>,
+  assertAtCommit?: () => void,
 ) {
   const path = feedbackPath(directory);
   const content = serialized({
@@ -575,14 +601,22 @@ export async function writeFeedback(
   await makeDirectory(PathUtils.join(directory, "review"));
   await beforeWrite?.();
   if (expected === undefined) {
-    await writeExclusive(path, new TextEncoder().encode(content));
+    await writeExclusive(
+      path,
+      new TextEncoder().encode(content),
+      undefined,
+      assertAtCommit,
+    );
   } else {
     await writeProtectedFile(
       path,
       content,
       { content: expected },
       identity,
-      (value) => writeText(path, value),
+      (value) => {
+        assertAtCommit?.();
+        return writeText(path, value);
+      },
     );
   }
 }
@@ -617,6 +651,7 @@ export async function createArtifactItem(
   manifest: ArtifactManifest,
   revision: StoredRevision,
   assets: readonly PreparedAsset[],
+  assertAtCommit?: () => void,
 ): Promise<Zotero.Item> {
   const { libraryID, attachmentKey, parentItem, parentKey } = target;
   const dest = Zotero.Attachments.getStorageDirectoryByLibraryAndKey(
@@ -688,7 +723,9 @@ export async function createArtifactItem(
       item.attachmentFilename = ARTIFACT_FILENAME;
       item.attachmentCharset = "utf-8";
       item.setField("title", manifest.title);
+      assertAtCommit?.();
       await item.save(saveOptions);
+      assertAtCommit?.();
     });
   } catch (error) {
     if (

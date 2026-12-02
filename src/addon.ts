@@ -7,6 +7,7 @@ import type { MarkdownApi } from "./modules/markdown/api";
 import type { CanvasApi } from "./modules/whiteboard/api";
 import type { slidesApi } from "./modules/slides/api";
 import type { artifactApi } from "./modules/artifacts/api";
+import type { localMcpManagement } from "./modules/mcp/server";
 import type { getCapabilities, syncApi } from "./modules/collaboration-api";
 
 class Addon {
@@ -31,6 +32,7 @@ class Addon {
     artifacts?: typeof artifactApi;
     slides?: typeof slidesApi;
     sync?: typeof syncApi;
+    mcp?: typeof localMcpManagement;
     capabilities?: {
       get: () => Promise<ReturnType<typeof getCapabilities>>;
     };

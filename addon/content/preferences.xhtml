@@ -34,6 +34,18 @@
     #zotero-markdown-preferences .zmd-pref-version { margin-top: 28px;
     padding-top: 16px; border-top: 1px solid color-mix(in srgb, currentColor
     12%, transparent); font-size: 0.85em; overflow-wrap: anywhere; }
+    #zotero-scholar-sketch-mcp { margin-top: 24px; } #zotero-scholar-sketch-mcp
+    form { display: grid; gap: 8px; justify-items: start; }
+    #zotero-scholar-sketch-mcp :is(input, fieldset, button) { font: inherit; }
+    #zotero-scholar-sketch-mcp label > input { margin-inline: 8px; }
+    #zotero-scholar-sketch-mcp button:disabled { opacity: .6; cursor: default; }
+    #zotero-scholar-sketch-mcp ul { margin-block: 0; }
+    #zotero-scholar-sketch-mcp ul:empty { display: none; }
+    #zotero-scholar-sketch-mcp :is(code, li) { overflow-wrap: anywhere; }
+    #zotero-scholar-sketch-mcp code { display: block; } .zmd-mcp-connection {
+    border-block-start: 1px solid color-mix(in srgb, currentColor 22%,
+    transparent); padding-block: 12px; } .zmd-mcp-connection button {
+    margin-inline-end: 8px; }
   </html:style>
   <html:div class="zmd-pref-settings">
     <html:div>
@@ -62,6 +74,7 @@
       ></html:button>
     </html:div>
   </html:div>
+  <html:section id="zotero-scholar-sketch-mcp"></html:section>
   <html:div class="zmd-pref-support">
     <html:h2 data-l10n-id="pref-support-title"></html:h2>
     <html:p data-l10n-id="pref-support-description"></html:p>

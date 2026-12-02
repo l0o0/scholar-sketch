@@ -87,7 +87,16 @@ export function parseReviewMessage(
 ): ReviewMessage {
   const input = record(
     value,
-    ["id", "body", "source", "author", "state", "submittedAt"],
+    [
+      "id",
+      "body",
+      "source",
+      "author",
+      "state",
+      "submittedAt",
+      "publicationId",
+      "inReplyTo",
+    ],
     "review message",
   );
   const source = parseSource(input.source);
@@ -102,7 +111,9 @@ export function parseReviewMessage(
   if (
     input.state !== state ||
     (state === "draft" &&
-      (input.submittedAt !== undefined || source.agent !== "human"))
+      (input.submittedAt !== undefined ||
+        input.publicationId !== undefined ||
+        source.agent !== "human"))
   )
     invalid("review message state");
   return {
@@ -111,6 +122,12 @@ export function parseReviewMessage(
     source,
     ...(author === undefined ? {} : { author: author as ReviewAuthor }),
     state,
+    ...(input.publicationId === undefined
+      ? {}
+      : { publicationId: id(input.publicationId, "review publication ID") }),
+    ...(input.inReplyTo === undefined
+      ? {}
+      : { inReplyTo: id(input.inReplyTo, "replied message ID") }),
     ...(state === "submitted"
       ? { submittedAt: date(input.submittedAt, "review submission timestamp") }
       : {}),
@@ -279,6 +296,7 @@ export function createReviewStorage<
     beforeWrite: () => Promise<void>,
     assertCurrentDocument: () => Promise<void>,
     author: ReviewAuthor,
+    assertAtCommit?: () => void,
   ) {
     const dir = packageDirectory(item);
     await checkDirectory(PathUtils.parent(dir)!);
@@ -303,6 +321,7 @@ export function createReviewStorage<
     const assertPublicationAllowed = () => {
       assertReviewAuthor(author);
       requireEditable(item.libraryID);
+      assertAtCommit?.();
     };
     if (expected === undefined) {
       await writeExclusive(

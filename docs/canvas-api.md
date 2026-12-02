@@ -141,7 +141,7 @@ their bytes.
 
 ## Errors
 
-Failures throw `CanvasApiError` with a stable `code`: `INVALID_ARGUMENT`, `ITEM_NOT_FOUND`, `NOT_CANVAS`, `CANVAS_OPEN`, `WRITE_CONFLICT`, `READ_ONLY`, or `OPERATION_FAILED`. Artifact placement can also return `CANVAS_CHANGED`, `FRAME_NOT_FOUND`, `FRAME_FULL`, `SELECTION_CHANGED`, `IDEMPOTENCY_CONFLICT`, `ARTIFACT_UNAVAILABLE`, `ARTIFACT_SCOPE`, `UNSUPPORTED_ATTACHMENT`, and `SAVE_FAILED`. Annotation listing can also return per-source failures without rejecting the entire call. This is a trusted in-process API; a future remote bridge must provide its own authentication and authorization.
+Failures throw `CanvasApiError` with a stable `code`: `INVALID_ARGUMENT`, `ITEM_NOT_FOUND`, `NOT_CANVAS`, `CANVAS_OPEN`, `WRITE_CONFLICT`, `READ_ONLY`, or `OPERATION_FAILED`. Artifact placement can also return `CANVAS_CHANGED`, `FRAME_NOT_FOUND`, `FRAME_FULL`, `SELECTION_CHANGED`, `IDEMPOTENCY_CONFLICT`, `ARTIFACT_UNAVAILABLE`, `ARTIFACT_SCOPE`, `UNSUPPORTED_ATTACHMENT`, and `SAVE_FAILED`. Annotation listing can also return per-source failures without rejecting the entire call. External clients use a separately authorized [local MCP connection](research-mcp.md).
 
 ## Research artifact placement
 
