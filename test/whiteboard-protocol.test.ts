@@ -2081,3 +2081,65 @@ test("attachment sync reports only supported states and accepts only a parameter
     false,
   );
 });
+
+test("pinned clipboard ingress accepts portable snapshots and validates asset paths and apply deadlines", () => {
+  const envelope = {
+    source: WHITEBOARD_MESSAGE_SOURCE,
+    v: WHITEBOARD_PROTOCOL_VERSION,
+    channel: "paste-board",
+  };
+  const payload = {
+    requestId: "clipboard-1",
+    generation: 4,
+    pins: [
+      {
+        ref: { key: "REPORT01", library: { type: "user" } },
+        revisionId: "older-portable-revision",
+      },
+    ],
+  };
+  const paste = { ...envelope, type: "canvasPastePins", payload };
+  assert.equal(
+    isWhiteboardToParentMessageForChannel(paste, envelope.channel),
+    true,
+  );
+  assert.equal(
+    isWhiteboardToParentMessageForChannel(
+      {
+        ...paste,
+        payload: {
+          ...payload,
+          assets: { token: "x", paths: ["../outside.pdf"] },
+        },
+      },
+      envelope.channel,
+    ),
+    false,
+  );
+  const request = {
+    ...envelope,
+    type: "artifactCanvasCommand",
+    payload: {
+      requestId: "command-1",
+      generation: 4,
+      input: { command: "paste", pasteId: "clipboard-1", expiresAt: 3000 },
+    },
+  };
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(request, envelope.channel),
+    true,
+  );
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(
+      {
+        ...request,
+        payload: {
+          ...request.payload,
+          input: { ...request.payload.input, expiresAt: Infinity },
+        },
+      },
+      envelope.channel,
+    ),
+    false,
+  );
+});
