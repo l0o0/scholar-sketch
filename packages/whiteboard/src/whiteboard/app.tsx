@@ -6,6 +6,8 @@ import {
   canvasQuestionNode,
   findCanvasPlacementPositions,
   readCanvasArtifact,
+  readCanvasArtifactExcerpt,
+  readCanvasArtifactPin,
   updateCanvasArtifact,
   type CanvasArtifactAction,
   type CanvasArtifactPreview,
@@ -3372,6 +3374,14 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [artifactPreviews, nodesRef],
   );
 
+  const openArtifactExcerpt = useCallback((nodeId: string) => {
+    propsRef.current.onArtifactAction?.({
+      action: "open-excerpt",
+      nodeId,
+      generation: sourceGenerationRef.current,
+    });
+  }, []);
+
   const openNode = useCallback(
     (node: CanvasFlowNode) => {
       const model = node.data.model;
@@ -3535,10 +3545,8 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       assets?: { token: string; paths: string[] },
     ) => {
       const pins = document.nodes.flatMap((node) => {
-        const card = readCanvasArtifact(node);
-        return card?.pinned
-          ? [{ ref: card.ref, revisionId: card.snapshot.revisionId }]
-          : [];
+        const pin = readCanvasArtifactPin(node);
+        return pin ? [pin] : [];
       });
       if (!pins.length) return false;
       const requestId = crypto.randomUUID();
@@ -4856,6 +4864,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               : "",
           ].filter(Boolean);
           const artifact = readCanvasArtifact(node.data.model);
+          const excerpt =
+            props.onArtifactAction &&
+            readCanvasArtifactExcerpt(node.data.model);
           const latest =
             artifact &&
             artifactPreviews.get(canvasArtifactIdentity(artifact.ref));
@@ -4873,8 +4884,16 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                   open: () => openArtifactNode(node.id),
                 },
               }
-            : node.data;
-          return highlights.length || artifact
+            : excerpt
+              ? {
+                  ...node.data,
+                  openArtifactExcerpt: {
+                    title: excerpt.title,
+                    open: () => openArtifactExcerpt(node.id),
+                  },
+                }
+              : node.data;
+          return highlights.length || artifact || excerpt
             ? {
                 ...node,
                 data,
@@ -4891,6 +4910,8 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       artifactPreviews,
       seenArtifactRevisions,
       openArtifactNode,
+      openArtifactExcerpt,
+      props.onArtifactAction,
       formatPainting,
       formatPainter?.sourceId,
       formatTargetId,

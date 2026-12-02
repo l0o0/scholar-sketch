@@ -28,7 +28,11 @@ import {
   openArtifactView,
   registerArtifactTabHooks,
 } from "../src/modules/artifacts/view";
-import { mountArtifactContent } from "../src/modules/artifacts/ui-content";
+import {
+  mountArtifactContent,
+  transferReadingState,
+  type ReadingState,
+} from "../src/modules/artifacts/ui-content";
 
 const source = parseSource({
   agent: "Study assistant",
@@ -806,4 +810,115 @@ test("the validated content delegates Mermaid to the isolated renderer and destr
     "Disposed diagram",
   ]);
   assert.equal(article.childNodes.length, 0);
+});
+
+test("chart point selection is keyboard accessible and survives only matching revisions", async (t) => {
+  const host = await openFixture(t);
+  const chart = {
+    type: "chart",
+    chartType: "bar",
+    id: "effect",
+    caption: "Effect sizes",
+    yLabel: "Difference",
+    points: [
+      { id: "one", label: "Control", y: -2 },
+      { id: "two", label: "Treatment", y: 5 },
+    ],
+  };
+  const first = await host.seed("report", { blocks: [chart] });
+  const initial = await artifactService.getRevision(host.item.id, first);
+  const article = host.win.document.createElement("article");
+  host.win.document.body.append(article);
+  const state: ReadingState = {
+    scrollTop: 0,
+    tables: new Map(),
+    zoom: new Map(),
+  };
+  const requests: unknown[] = [];
+  const content = mountArtifactContent(article, initial, state, {
+    addFeedback: (...args) => requests.push(args),
+    extract: (...args) => requests.push(args),
+    fetchAsset: async () => {
+      throw Error("Chart must not load an asset");
+    },
+    exportAsset() {},
+    canOpenSource: async () => false,
+    openSource() {},
+  });
+  t.after(() => content.dispose());
+  const marks = [
+    ...article.querySelectorAll<HTMLButtonElement>(
+      ".sketch-artifact-chart-mark",
+    ),
+  ];
+  assert.deepEqual(
+    marks.map((button) => button.tabIndex),
+    [0, -1],
+  );
+  marks[0].focus();
+  const event = article.ownerDocument.createEvent("KeyboardEvent");
+  Object.defineProperty(event, "key", { value: "ArrowRight" });
+  event.initEvent("keydown", true, true);
+  marks[0].dispatchEvent(event);
+  assert.equal(marks[1].getAttribute("aria-pressed"), "true");
+  assert.equal(article.ownerDocument.activeElement, marks[1]);
+  assert.deepEqual(
+    marks.map((button) => button.tabIndex),
+    [-1, 0],
+  );
+  const target = { type: "point", blockId: "effect", pointId: "two" };
+  assert.deepEqual(state.location, target);
+  assert.match(
+    article.querySelector("table")!.textContent ?? "",
+    /Control-2.*Treatment5/,
+  );
+  click(article, "bamboo-artifact-feedback-point");
+  click(article, "bamboo-artifact-extract-note");
+  assert.deepEqual(requests, [
+    [target, "Treatment · Difference: 5"],
+    [target, "Treatment · Difference: 5"],
+  ]);
+  click(article, "bamboo-artifact-chart-zoom-in");
+  assert.equal(marks[0].hidden, true);
+  click(article, "bamboo-artifact-chart-reset");
+  assert.ok(marks.every((mark) => !mark.hidden));
+  assert.equal(
+    content.locate(
+      { type: "point", blockId: "effect", pointId: "unused" },
+      false,
+    ),
+    false,
+  );
+
+  const reordered = await host.seed("report", {
+    blocks: [{ ...chart, points: [...chart.points].reverse() }],
+  });
+  const reorderedRevision = await artifactService.getRevision(
+    host.item.id,
+    reordered,
+  );
+  const matching: ReadingState = {
+    scrollTop: 0,
+    tables: new Map(),
+    zoom: new Map(),
+  };
+  assert.equal(
+    transferReadingState(initial, reorderedRevision, state, matching),
+    false,
+  );
+  assert.deepEqual(matching.location, target);
+  assert.equal(matching.charts?.get("effect")?.pointId, "two");
+
+  const next = await host.seed("report", {
+    blocks: [{ ...chart, points: [chart.points[0]] }],
+  });
+  const changed = await artifactService.getRevision(host.item.id, next);
+  const view: ReadingState = {
+    scrollTop: 0,
+    tables: new Map(),
+    zoom: new Map(),
+  };
+  assert.equal(transferReadingState(initial, changed, state, view), true);
+  assert.equal(view.location, undefined);
+  assert.equal(view.charts?.get("effect")?.pointId, undefined);
 });

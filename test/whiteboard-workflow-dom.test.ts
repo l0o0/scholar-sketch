@@ -2932,6 +2932,46 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       complete.kind === "note" &&
         complete.attachments?.at(-1)?.source?.attachmentKey === "PAPER123",
     );
+    await act(async () =>
+      runtime!.loadSnapshot({ version: 2, nodes: [], connections: [] }),
+    );
+    const excerptGeneration = runtime!.getArtifactState().generation;
+    await act(async () => {
+      assert.deepEqual(
+        runtime!.applyArtifactCommand(excerptGeneration, {
+          command: "place",
+          placement: {
+            nodeIds: ["excerpt"],
+            items: [
+              {
+                noteType: "evidence",
+                excerpt: {
+                  ref: { library: { type: "user" }, key: "REPORT01" },
+                  revisionId: "1".repeat(64),
+                  quote: "Quoted evidence",
+                  title: "Source report",
+                  anchor: {
+                    type: "row",
+                    blockId: "observations",
+                    rowId: "cohortA",
+                  },
+                },
+              },
+            ],
+          },
+        }),
+        { status: "placed", nodeIds: ["excerpt"] },
+      );
+    });
+    const sourceButton = container.querySelector(
+      '[data-id="excerpt"] button[title="Source report"]',
+    )!;
+    await dispatch(sourceButton, "click");
+    assert.deepEqual(artifactActions.at(-1), {
+      action: "open-excerpt",
+      nodeId: "excerpt",
+      generation: excerptGeneration,
+    });
     assert.deepEqual(errors, [], "workflow must render without React errors");
   } finally {
     console.error = previousConsoleError;

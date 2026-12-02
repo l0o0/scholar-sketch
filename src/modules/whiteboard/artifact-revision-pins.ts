@@ -1,7 +1,7 @@
 import {
   canvasArtifactIdentity,
-  hasCanvasArtifactExtension,
-  readCanvasArtifact,
+  hasUnrecognizedCanvasArtifactSource,
+  readCanvasArtifactPin,
 } from "../../../packages/whiteboard/src/model/artifact";
 import type { ArtifactRef } from "../artifacts/schema";
 import { isWhiteboardAttachment } from "./detect";
@@ -53,13 +53,10 @@ export async function readArtifactPins(ref: ArtifactRef): Promise<{
   let complete = true;
   const recordPins = (document: CanvasDocument) => {
     for (const node of document.nodes) {
-      const card = readCanvasArtifact(node);
-      if (card) {
-        if (card.pinned && canvasArtifactIdentity(card.ref) === key)
-          pins.add(card.snapshot.revisionId);
-      } else if (hasCanvasArtifactExtension(node)) {
-        complete = false;
-      }
+      const pin = readCanvasArtifactPin(node);
+      if (pin && canvasArtifactIdentity(pin.ref) === key)
+        pins.add(pin.revisionId);
+      if (hasUnrecognizedCanvasArtifactSource(node)) complete = false;
     }
   };
 

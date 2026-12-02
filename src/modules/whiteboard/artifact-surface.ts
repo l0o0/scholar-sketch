@@ -1,6 +1,7 @@
 import {
   canvasArtifactIdentity,
   readCanvasArtifact,
+  readCanvasArtifactExcerpt,
   type CanvasArtifactAction,
 } from "../../../packages/whiteboard/src/model/artifact";
 import { withArtifactPinGuard } from "./artifact-revision-pins";
@@ -116,13 +117,19 @@ export async function handleCanvasArtifactAction(
       if (current()) await createSlidesFromCanvas(canvas, session.win, current);
       return;
     }
-    if (action.action === "open") {
+    if (action.action === "open" || action.action === "open-excerpt") {
       const node = shot.snapshot.nodes.find(
         (node) => node.id === action.nodeId,
       );
-      const card = node && readCanvasArtifact(node);
-      if (!card) return;
-      if (!canvasAllowsArtifactRef(canvas.libraryID, card.ref)) {
+      const card =
+        node && action.action === "open" ? readCanvasArtifact(node) : undefined;
+      const excerpt =
+        node && action.action === "open-excerpt"
+          ? readCanvasArtifactExcerpt(node)
+          : undefined;
+      const ref = card?.ref ?? excerpt?.ref;
+      if (!ref) return;
+      if (!canvasAllowsArtifactRef(canvas.libraryID, ref)) {
         notify(getString("whiteboard-artifact-scope"));
         return;
       }
@@ -135,11 +142,14 @@ export async function handleCanvasArtifactAction(
       if (!win || !current()) return;
       const previousTab =
         session.surface === "sidebar" ? win.Zotero_Tabs.selectedID : undefined;
-      const revisionId = card.pinned
-        ? card.snapshot.revisionId
-        : (await artifactService.get(card.ref)).currentRevision;
-      await openArtifactView(card.ref, {
+      const revisionId =
+        excerpt?.revisionId ??
+        (card?.pinned
+          ? card.snapshot.revisionId
+          : (await artifactService.get(ref)).currentRevision);
+      await openArtifactView(ref, {
         revisionId,
+        anchor: excerpt?.anchor,
         win,
         shouldOpen: current,
         returnToCanvas: () => {
@@ -270,7 +280,7 @@ export async function handleCanvasArtifactAction(
           ? "whiteboard-artifact-save-pending"
           : imported
             ? "whiteboard-artifact-import-placed-failed"
-            : action.action === "open"
+            : action.action === "open" || action.action === "open-excerpt"
               ? "whiteboard-artifact-open-failed"
               : action.action === "pin"
                 ? "whiteboard-artifact-pin-failed"

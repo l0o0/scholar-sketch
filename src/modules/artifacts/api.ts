@@ -1,13 +1,16 @@
+import { MAX_ARTIFACT_EXCERPT_CHARS } from "../../../packages/whiteboard/src/model/artifact";
 import { MAX_ATTACHMENT_BYTES } from "../../../packages/whiteboard/src/model/file-attachment";
 import {
   ARTIFACT_SCHEMA_VERSION,
   ASSET_TYPES,
   MAX_ASSETS,
   MAX_ASSET_BYTES,
+  MAX_CHART_POINTS,
   MAX_FEEDBACK,
   MAX_JSON_BYTES,
   MAX_PACKAGE_BYTES,
   MAX_REPORT_BLOCKS,
+  MAX_REPORT_CHART_POINTS,
   MAX_REPORT_ROWS,
   MAX_REVISIONS,
   MAX_STORED_ASSET_BYTES,
@@ -16,7 +19,13 @@ import { ARTIFACT_RECOMMENDED_KEEP, artifactService } from "./service";
 
 export function getArtifactCapabilities() {
   return {
-    canvas: { limits: { localAssetBytes: MAX_ATTACHMENT_BYTES } },
+    canvas: {
+      extract: ["block", "row", "point"],
+      limits: {
+        localAssetBytes: MAX_ATTACHMENT_BYTES,
+        excerptChars: MAX_ARTIFACT_EXCERPT_CHARS,
+      },
+    },
     artifacts: {
       schemaVersion: ARTIFACT_SCHEMA_VERSION,
       formats: [
@@ -25,8 +34,9 @@ export function getArtifactCapabilities() {
           store: true,
           preview: true,
           interact: true,
-          annotate: ["artifact", "block", "row", "region"],
-          components: ["markdown", "table", "image", "mermaid"],
+          annotate: ["artifact", "block", "row", "region", "point"],
+          components: ["markdown", "table", "image", "mermaid", "chart"],
+          chartTypes: ["bar", "scatter"],
         },
         {
           kind: "image",
@@ -60,6 +70,8 @@ export function getArtifactCapabilities() {
         assetCount: MAX_ASSETS,
         reportBlocks: MAX_REPORT_BLOCKS,
         reportRows: MAX_REPORT_ROWS,
+        chartPoints: MAX_CHART_POINTS,
+        reportChartPoints: MAX_REPORT_CHART_POINTS,
         revisions: MAX_REVISIONS,
         recommendedRetainedRevisions: ARTIFACT_RECOMMENDED_KEEP,
         feedbackEntries: MAX_FEEDBACK,

@@ -1909,6 +1909,44 @@ test("artifact placement messages bind the batch to a request and document gener
     ),
     false,
   );
+  const extracted = (anchor: unknown) => ({
+    ...request,
+    payload: {
+      ...request.payload,
+      input: {
+        command: "place",
+        placement: {
+          nodeIds: placement.nodeIds,
+          items: [
+            {
+              noteType: "evidence",
+              excerpt: {
+                ref: item.ref,
+                revisionId: "a".repeat(64),
+                anchor,
+                title: "Report",
+                quote: "Selected point",
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(
+      extracted({ type: "point", blockId: "chart", pointId: "p1" }),
+      envelope.channel,
+    ),
+    true,
+  );
+  assert.equal(
+    isParentToWhiteboardMessageForChannel(
+      extracted({ type: "point", blockId: "chart", rowId: "p1" }),
+      envelope.channel,
+    ),
+    false,
+  );
   const pin = {
     nodeId: placement.nodeIds[0],
     ref: item.ref,

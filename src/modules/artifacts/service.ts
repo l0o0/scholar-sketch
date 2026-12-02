@@ -47,6 +47,7 @@ import {
   text,
   unique,
   type ArtifactAnchor,
+  type ArtifactBody,
   type ArtifactAsset,
   type ArtifactCitation,
   type ArtifactFeedback,
@@ -798,7 +799,10 @@ async function addRevision(
   });
 }
 
-function validAnchor(anchor: ArtifactAnchor, revision: StoredRevision) {
+export function assertArtifactAnchor(
+  anchor: ArtifactAnchor,
+  revision: ArtifactBody,
+) {
   if (anchor.type === "artifact") return;
   if (anchor.type === "region" && revision.kind === "image" && !anchor.blockId)
     return;
@@ -813,6 +817,12 @@ function validAnchor(anchor: ArtifactAnchor, revision: StoredRevision) {
       !target.rows.some((row) => row.id === anchor.rowId))
   )
     invalid("anchor row");
+  if (
+    anchor.type === "point" &&
+    (target.type !== "chart" ||
+      !target.points.some(({ id }) => id === anchor.pointId))
+  )
+    invalid("anchor chart point");
   if (anchor.type === "region" && target.type !== "image")
     invalid("anchor image");
 }
@@ -1109,7 +1119,7 @@ async function saveDraft(ref: ArtifactIdentifier, options: SaveDraftOptions) {
       snapshot.manifest,
       baseRevision,
     );
-    validAnchor(anchor, revision);
+    assertArtifactAnchor(anchor, revision);
     if (parentFeedbackId) {
       const { entry } = findFeedback(feedback, parentFeedbackId);
       if (

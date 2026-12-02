@@ -1,4 +1,10 @@
-import type { CanvasNode, NoteNode, ZoteroLibraryRef } from "./academic";
+import {
+  isNoteType,
+  type CanvasNode,
+  type NoteNode,
+  type NoteType,
+  type ZoteroLibraryRef,
+} from "./academic";
 import type { TextNode } from "./basic";
 import type { CanvasPoint } from "./core";
 import type { CanvasDocument } from "./document";
@@ -28,9 +34,31 @@ export interface CanvasArtifactCard {
   pinned?: true;
 }
 
+export const MAX_ARTIFACT_EXCERPT_CHARS = 4_000;
+
+export type CanvasArtifactExcerptAnchor =
+  | { type: "block"; blockId: string }
+  | { type: "row"; blockId: string; rowId: string }
+  | { type: "point"; blockId: string; pointId: string };
+
+export interface CanvasArtifactExcerpt extends CanvasArtifactPin {
+  anchor: CanvasArtifactExcerptAnchor;
+  quote: string;
+  title: string;
+}
+
+export interface CanvasArtifactExcerptItem {
+  excerpt: CanvasArtifactExcerpt;
+  noteType: NoteType;
+  noteTitle?: string;
+}
+
+export type CanvasArtifactPlacementItem =
+  CanvasArtifactCard | CanvasArtifactExcerptItem;
+
 export interface CanvasArtifactPlacement {
   nodeIds: string[];
-  items: CanvasArtifactCard[];
+  items: CanvasArtifactPlacementItem[];
   frameId?: string;
   nearNodeIds?: string[];
   position?: CanvasPoint;
@@ -50,6 +78,7 @@ export type CanvasPlacementResult =
 
 export type CanvasArtifactAction =
   | { action: "open"; nodeId: string; generation: number }
+  | { action: "open-excerpt"; nodeId: string; generation: number }
   | {
       action: "pin";
       nodeId: string;
@@ -152,14 +181,112 @@ export function readCanvasArtifact(
   if (artifactCard(value)) return value;
 }
 
-export function hasCanvasArtifactExtension(node: CanvasNode): boolean {
-  const extension = node.extensions?.bamboo;
+export function artifactExcerptAnchor(
+  value: unknown,
+): value is CanvasArtifactExcerptAnchor {
+  const anchor = record(value);
+  const blockId = anchor?.blockId;
+  const anchorId = (key: unknown) =>
+    typeof key === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(key);
+  if (
+    !anchor ||
+    !Object.hasOwn(anchor, "type") ||
+    !Object.hasOwn(anchor, "blockId") ||
+    !anchorId(blockId)
+  )
+    return false;
+  if (anchor.type === "block") return Object.keys(anchor).length === 2;
+  if (Object.keys(anchor).length !== 3) return false;
   return (
-    extension !== undefined &&
-    (typeof extension !== "object" ||
-      extension === null ||
-      Array.isArray(extension) ||
-      Object.hasOwn(extension, "artifact"))
+    (anchor.type === "row" &&
+      Object.hasOwn(anchor, "rowId") &&
+      anchorId(anchor.rowId)) ||
+    (anchor.type === "point" &&
+      Object.hasOwn(anchor, "pointId") &&
+      anchorId(anchor.pointId))
+  );
+}
+
+export function artifactExcerpt(
+  value: unknown,
+): value is CanvasArtifactExcerpt {
+  const excerpt = record(value);
+  return (
+    !!excerpt &&
+    ["ref", "revisionId", "anchor", "quote", "title"].every((key) =>
+      Object.hasOwn(excerpt, key),
+    ) &&
+    artifactRef(excerpt.ref) &&
+    typeof excerpt.revisionId === "string" &&
+    /^[a-f0-9]{64}$/.test(excerpt.revisionId) &&
+    artifactExcerptAnchor(excerpt.anchor) &&
+    text(excerpt.quote, MAX_ARTIFACT_EXCERPT_CHARS) &&
+    Boolean(excerpt.quote.trim()) &&
+    text(excerpt.title, 512) &&
+    Boolean(excerpt.title.trim())
+  );
+}
+
+export function artifactExcerptItem(
+  value: unknown,
+): value is CanvasArtifactExcerptItem {
+  const input = record(value);
+  return (
+    !!input &&
+    Object.hasOwn(input, "excerpt") &&
+    artifactExcerpt(input.excerpt) &&
+    Object.hasOwn(input, "noteType") &&
+    isNoteType(input.noteType) &&
+    (input.noteTitle === undefined || text(input.noteTitle, 512))
+  );
+}
+
+function portableArtifactRef({
+  key,
+  library,
+}: CanvasArtifactRef): CanvasArtifactRef {
+  return {
+    key,
+    library:
+      library.type === "group"
+        ? { type: library.type, groupID: library.groupID }
+        : { type: library.type },
+  };
+}
+
+export function readCanvasArtifactExcerpt(
+  node: CanvasNode,
+): CanvasArtifactExcerpt | undefined {
+  if (node.kind !== "note") return;
+  const value = bamboo(node.extensions)?.artifactExcerpt;
+  if (artifactExcerpt(value)) {
+    const { ref, revisionId, anchor, quote, title } = value;
+    return { ref: portableArtifactRef(ref), revisionId, anchor, quote, title };
+  }
+}
+
+export function readCanvasArtifactPin(
+  node: CanvasNode,
+): CanvasArtifactPin | undefined {
+  const excerpt = readCanvasArtifactExcerpt(node);
+  if (excerpt) return { ref: excerpt.ref, revisionId: excerpt.revisionId };
+  const card = readCanvasArtifact(node);
+  if (card?.pinned)
+    return {
+      ref: portableArtifactRef(card.ref),
+      revisionId: card.snapshot.revisionId,
+    };
+}
+
+export function hasUnrecognizedCanvasArtifactSource(node: CanvasNode): boolean {
+  const value = node.extensions?.bamboo;
+  if (value === undefined) return false;
+  const extension = record(value);
+  return (
+    !extension ||
+    (Object.hasOwn(extension, "artifact") && !readCanvasArtifact(node)) ||
+    (Object.hasOwn(extension, "artifactExcerpt") &&
+      !readCanvasArtifactExcerpt(node))
   );
 }
 
@@ -326,7 +453,7 @@ export function findCanvasPlacementPositions(
 export function applyCanvasArtifactPlacement(
   document: CanvasDocument,
   input: CanvasArtifactPlacement,
-): { result: CanvasPlacementResult; nodes?: TextNode[] } {
+): { result: CanvasPlacementResult; nodes?: (TextNode | NoteNode)[] } {
   if (canvasContextNodes(document, input.nodeIds).length) {
     return { result: { status: "reused", nodeIds: input.nodeIds } };
   }
@@ -337,19 +464,29 @@ export function applyCanvasArtifactPlacement(
   );
   if (!Array.isArray(positions)) return { result: positions };
 
-  const nodes = input.items.map((card, index) =>
-    updateCanvasArtifact(
-      {
-        id: input.nodeIds[index],
-        kind: "text",
-        width: WIDTH,
-        height: HEIGHT,
-        position: positions[index],
-        data: { title: "" },
-        ...(input.frameId ? { frameId: input.frameId } : {}),
-      },
-      card,
-    ),
-  );
+  const nodes = input.items.map((item, index): TextNode | NoteNode => {
+    const base = {
+      id: input.nodeIds[index],
+      width: WIDTH,
+      height: HEIGHT,
+      position: positions[index],
+      ...(input.frameId ? { frameId: input.frameId } : {}),
+    };
+    if ("excerpt" in item) {
+      const { excerpt, noteType, noteTitle } = item;
+      return {
+        ...base,
+        kind: "note",
+        content: excerpt.quote,
+        noteType,
+        ...(noteTitle ? { badge: noteTitle } : {}),
+        extensions: { bamboo: { artifactExcerpt: excerpt } },
+      };
+    }
+    return updateCanvasArtifact(
+      { ...base, kind: "text", data: { title: "" } },
+      item,
+    );
+  });
   return { nodes, result: { status: "placed", nodeIds: input.nodeIds } };
 }

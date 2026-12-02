@@ -16,9 +16,15 @@ import {
   type WhiteboardSession,
 } from "../src/modules/whiteboard/session-registry.ts";
 import { canvasApi } from "../src/modules/whiteboard/api.ts";
+import { chartGeometry } from "../src/modules/artifacts/chart.ts";
+import { importArtifactPackage } from "../src/modules/artifacts/package.ts";
+import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
 import { artifactApi } from "../src/modules/artifacts/api.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
-import { ArtifactError } from "../src/modules/artifacts/schema.ts";
+import {
+  ArtifactError,
+  type ChartBlock,
+} from "../src/modules/artifacts/schema.ts";
 import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
 
 const png = {
@@ -1558,4 +1564,119 @@ test("restore checks the original archived bytes even when modified JSON is sema
   );
   assert.equal(await fs.readFile(manifest, "utf8"), before);
   await assert.rejects(fs.access(revisionFile));
+});
+
+test("validated chart points keep their IDs across revisions, feedback export and package import", async (t) => {
+  const host = await setup(t);
+  const chart: ChartBlock = {
+    type: "chart",
+    id: "results",
+    chartType: "scatter",
+    xLabel: "Dose",
+    yLabel: "Effect",
+    points: [
+      { id: "low", label: "Low", x: -Number.MAX_VALUE, y: 4 },
+      { id: "high", label: "High", x: Number.MAX_VALUE, y: 8 },
+    ],
+  };
+  const options = { title: "Effect sizes", kind: "report" as const, source };
+  const geometry = chartGeometry(chart);
+  assert.deepEqual(
+    geometry.points.map(({ x, y }) => [x, y]),
+    [
+      [0, 1],
+      [1, 0],
+    ],
+  );
+  assert.equal(geometry.xAt?.(0.5), 0);
+  for (const malformed of [
+    { ...chart, points: [{ id: "x", x: NaN, y: 1 }] },
+    { ...chart, points: [{ id: "x", x: 1, y: Infinity }] },
+    {
+      ...chart,
+      points: [
+        { id: "same", x: 1, y: 2 },
+        { id: "same", x: 2, y: 3 },
+      ],
+    },
+    { ...chart, chartType: "bar" },
+    { ...chart, svg: "<svg/>" },
+  ]) {
+    await assert.rejects(
+      artifactApi.create({ ...options, content: { blocks: [malformed] } }),
+      { code: "INVALID_ARGUMENT" },
+    );
+  }
+  assert.equal(host.items.size, 0);
+  const artifact = await artifactApi.create({
+    ...options,
+    content: { blocks: [chart] },
+  });
+  const anchor = {
+    type: "point",
+    blockId: "results",
+    pointId: "high",
+  } as const;
+  const draft = {
+    baseRevision: artifact.currentRevision,
+    kind: "comment" as const,
+    message: "Check the high dose.",
+    anchor,
+  };
+  await assert.rejects(
+    artifactService.saveDraft(artifact.ref, {
+      ...draft,
+      anchor: { ...anchor, pointId: "unused" },
+    }),
+    { code: "INVALID_ARGUMENT" },
+  );
+  const entry = await artifactService.saveDraft(artifact.ref, draft);
+  await artifactService.submitFeedback(artifact.ref, entry.feedbackId);
+  const next = await artifactApi.addRevision(artifact.ref, {
+    expectedRevision: artifact.currentRevision,
+    content: { blocks: [{ ...chart, points: [...chart.points].reverse() }] },
+    source,
+  });
+  const [message] = (
+    await mcpFeedback.list("chart-reader", {
+      kind: "artifact",
+      ref: artifact.ref,
+    })
+  ).messages;
+  assert.equal(message.baseRevision, artifact.currentRevision);
+  assert.deepEqual(message.anchor, anchor);
+  assert.deepEqual(message.context, {
+    blockType: "chart",
+    chartType: "scatter",
+    point: chart.points[1],
+    text: `High · Dose: ${Number.MAX_VALUE} · Effect: 8`,
+  });
+  assert.equal(next.currentRevision !== artifact.currentRevision, true);
+
+  const exported = path.join(host.root, "points.json");
+  await artifactService.exportFeedback(
+    artifact.ref,
+    artifact.currentRevision,
+    exported,
+  );
+  assert.deepEqual(
+    JSON.parse(await fs.readFile(exported, "utf8")).feedback[0].anchor,
+    anchor,
+  );
+  const revision = await artifactApi.getRevision(artifact.ref);
+  const manifest = path.join(host.root, "portable-chart.json");
+  await fs.writeFile(
+    manifest,
+    JSON.stringify({
+      schemaVersion: 1,
+      ...options,
+      assets: [],
+      content: revision.content,
+    }),
+  );
+  const imported = await importArtifactPackage(manifest);
+  assert.deepEqual(
+    (await artifactApi.getRevision(imported.ref)).content,
+    revision.content,
+  );
 });

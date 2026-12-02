@@ -63,7 +63,7 @@ export const readerStyles = `
 }
 .sketch-artifact header select { max-width: min(40vw, 30rem); }
 .sketch-artifact-status:not(:empty) { margin-top: 6px; }
-.sketch-artifact-reclaim {
+.sketch-artifact-extract, .sketch-artifact-reclaim {
   width: min(34rem, 88vw);
   max-height: 82vh;
   color: CanvasText;
@@ -72,7 +72,10 @@ export const readerStyles = `
   border-radius: 9px;
   padding: 14px 18px;
 }
-.sketch-artifact-reclaim::backdrop { background: #19243566; }
+.sketch-artifact-extract label { display: flex; margin: 8px 0; }
+.sketch-artifact-extract select { max-width: 76%; }
+.sketch-artifact-extract blockquote { max-height: 8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sketch-artifact-extract::backdrop, .sketch-artifact-reclaim::backdrop { background: #19243566; }
 .sketch-artifact-reclaim h2, .sketch-artifact-reclaim h3 { margin-block: 0 8px; }
 .sketch-artifact-reclaim fieldset { border: 1px solid var(--artifact-line); min-width: 0; }
 .sketch-artifact-reclaim-list { display: grid; gap: 5px; max-height: 28vh; overflow: auto; }
@@ -122,6 +125,87 @@ export const readerStyles = `
 .sketch-artifact th[aria-sort="descending"] button::after { content: " ↓"; }
 .sketch-artifact figure { margin: 0; }
 .sketch-artifact figcaption { margin-top: 6px; }
+.sketch-artifact-chart {
+  position: relative;
+  min-height: 14rem;
+  height: clamp(14rem, 36vh, 26rem);
+  margin: 32px 22px 44px 5.5rem;
+  background: var(--artifact-subtle);
+  border: 1px solid var(--artifact-line);
+}
+.sketch-artifact-chart-marks { position: absolute; inset: 0; overflow: clip; }
+.sketch-artifact-chart-x, .sketch-artifact-chart-y,
+.sketch-artifact-chart-baseline {
+  position: absolute;
+  pointer-events: none;
+}
+.sketch-artifact-chart-x, .sketch-artifact-chart-y { font-size: .85em; }
+.sketch-artifact-chart-x {
+  inset: 100% 0 auto;
+  top: calc(100% + 6px);
+  text-align: center;
+}
+.sketch-artifact-chart-x[data-axis]::after {
+  content: attr(data-axis);
+  display: block;
+  margin-top: 18px;
+}
+.sketch-artifact-chart-y { inset: 0 calc(100% + 8px) 0 auto; }
+.sketch-artifact-chart-y[data-axis]::after {
+  content: attr(data-axis);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 0;
+  max-width: 7rem;
+  text-align: end;
+}
+.sketch-artifact-chart-x > span, .sketch-artifact-chart-y > span {
+  position: absolute;
+  white-space: nowrap;
+}
+.sketch-artifact-chart-x > span { transform: translateX(-50%); }
+.sketch-artifact-chart-x > .sketch-artifact-chart-category {
+  max-width: min(9ch, 12%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sketch-artifact-chart-y > span { right: 0; transform: translateY(-50%); }
+.sketch-artifact-chart-baseline {
+  inset-inline: 0;
+  height: 1px;
+  background: currentColor;
+  opacity: .45;
+}
+.sketch-artifact .sketch-artifact-chart-mark {
+  appearance: none;
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid Canvas;
+  padding: 0;
+  background: AccentColor;
+  cursor: pointer;
+}
+.sketch-artifact-chart-mark[data-shape="bar"] {
+  min-height: 5px;
+  transform: translate(-50%);
+}
+.sketch-artifact-chart-mark[data-shape="scatter"] {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.sketch-artifact .sketch-artifact-chart-mark:enabled:hover {
+  background: AccentColor;
+}
+.sketch-artifact-chart-mark[aria-pressed="true"],
+.sketch-artifact-chart-mark:focus-visible, .sketch-artifact-chart-mark:hover {
+  outline: 2px solid CanvasText;
+  outline-offset: -2px;
+  z-index: 1;
+}
+.sketch-artifact-chart + output:empty { display: none; }
+.sketch-artifact-chart + output { display: block; margin-block: 0 4px; }
 .sketch-artifact-image-scroll { overflow: auto; margin-top: 6px; }
 .sketch-artifact-image-frame {
   position: relative;

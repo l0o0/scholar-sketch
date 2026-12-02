@@ -1,5 +1,6 @@
 import {
   artifactCard,
+  artifactExcerptItem,
   artifactPreview,
   artifactRef,
   MAX_ARTIFACTS_PER_PLACEMENT,
@@ -2057,10 +2058,22 @@ function isArtifactCanvasCommand(value: unknown): boolean {
       placement.items,
       (item) =>
         isPlainRecord(item) &&
-        hasExactKeys(item, ["ref", "snapshot"], ["pinned"]) &&
-        artifactCard(item) &&
-        isCanvasArtifactRef(item.ref) &&
-        isCanvasArtifactPreview(item.snapshot),
+        ((hasExactKeys(item, ["ref", "snapshot"], ["pinned"]) &&
+          artifactCard(item) &&
+          isCanvasArtifactRef(item.ref) &&
+          isCanvasArtifactPreview(item.snapshot)) ||
+          (hasExactKeys(item, ["excerpt", "noteType"], ["noteTitle"]) &&
+            isPlainRecord(item.excerpt) &&
+            hasExactKeys(item.excerpt, [
+              "ref",
+              "revisionId",
+              "anchor",
+              "quote",
+              "title",
+            ]) &&
+            isPlainRecord(item.excerpt.anchor) &&
+            isCanvasArtifactRef(item.excerpt.ref) &&
+            artifactExcerptItem(item))),
     ) &&
     Array.isArray(placement.items) &&
     placement.items.length > 0 &&
@@ -2176,7 +2189,7 @@ function validateWhiteboardToParentMessageForChannel(
         return false;
       if (payload.action === "create-slides")
         return hasExactKeys(payload, ["action", "generation"]);
-      if (payload.action === "open") {
+      if (payload.action === "open" || payload.action === "open-excerpt") {
         return (
           hasExactKeys(payload, ["action", "generation", "nodeId"]) &&
           isNonEmptyString(payload.nodeId)

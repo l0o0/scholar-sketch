@@ -1,3 +1,4 @@
+import { chartPointText } from "../artifacts/chart";
 import { itemForRef } from "../artifacts/repository";
 import {
   ArtifactError,
@@ -210,9 +211,30 @@ function artifactContext(revision: ArtifactRevision, anchor: ArtifactAnchor) {
   const limit = 2048;
   if (anchor.type === "artifact") return;
   if (revision.kind !== "report")
-    return { text: revision.content.caption?.slice(0, limit) ?? "" };
+    return anchor.type === "point"
+      ? { available: false }
+      : { text: revision.content.caption?.slice(0, limit) ?? "" };
   const block = revision.content.blocks.find(({ id }) => id === anchor.blockId);
   if (!block) return { available: false };
+  if (anchor.type === "point") {
+    const point =
+      block.type === "chart" &&
+      block.points.find(({ id }) => id === anchor.pointId);
+    return point && block.type === "chart"
+      ? {
+          blockType: block.type,
+          chartType: block.chartType,
+          point,
+          text: chartPointText(block, point),
+        }
+      : { available: false };
+  }
+  if (block.type === "chart")
+    return {
+      blockType: block.type,
+      chartType: block.chartType,
+      text: block.caption?.slice(0, limit) ?? "",
+    };
   if (block.type === "markdown")
     return { blockType: block.type, text: block.markdown.slice(0, limit) };
   if (block.type === "image")
