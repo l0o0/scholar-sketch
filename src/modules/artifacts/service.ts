@@ -768,7 +768,25 @@ async function addRevision(
       revisions: [...snapshot.manifest.revisions, revision.revisionId],
     };
     const created: string[] = [];
+    const stage = assertAtCommit
+      ? await IOUtils.createUniqueDirectory(
+          snapshot.directory,
+          ".artifact-revision",
+        )
+      : undefined;
+    const marker = stage ? Zotero.File.pathToFile(stage) : undefined;
+    const ownsPackage = () => !marker || marker.exists();
+    const checkPublication = () => {
+      if (!ownsPackage())
+        throw new ArtifactError(
+          "WRITE_CONFLICT",
+          "The artifact package was replaced",
+          true,
+        );
+      assertAtCommit?.();
+    };
     try {
+      checkPublication();
       await storage.writeRevisionPackage(
         snapshot.directory,
         revision,
@@ -776,21 +794,30 @@ async function addRevision(
         created,
       );
       // Mark inside the sync gate before switching the manifest's immutable pointer.
-      assertAtCommit?.();
+      checkPublication();
       await markAttachmentForUpload(item, { packageChanged: true });
       await storage.writeManifest(
         snapshot.path,
         item,
         manifest,
         snapshot.source,
-        assertAtCommit,
+        assertAtCommit ? checkPublication : undefined,
       );
     } catch (error) {
+      if (!ownsPackage())
+        throw new ArtifactError(
+          "WRITE_CONFLICT",
+          "The artifact package was replaced",
+          true,
+        );
       // A protected write can succeed and still report an I/O error. Retain files
       // if the visible manifest already references the revision or is unreadable.
       try {
         const saved = await storage.readManifest(snapshot.path);
-        if (!saved.manifest.revisions.includes(revision.revisionId))
+        if (
+          ownsPackage() &&
+          !saved.manifest.revisions.includes(revision.revisionId)
+        )
           await storage.removeOwnedPaths(created);
       } catch (readError) {
         Zotero.logError(
@@ -798,6 +825,8 @@ async function addRevision(
         );
       }
       throw error;
+    } finally {
+      if (stage && ownsPackage()) await storage.removeOwnedPaths([stage], true);
     }
     await storage.removeOwnedPaths(promoted);
     return publish(summary({ ...snapshot, manifest }, revision, feedback));
@@ -817,6 +846,32 @@ async function restoreRevision(
   const expectedRevision = hashId(args.expectedRevision, "expected revision");
   const item = await storage.readArtifactItem(ref);
   storage.requireEditable(item.libraryID);
+  const { id: itemID, libraryID, key } = item;
+  const checkTarget = () => {
+    const current = Zotero.Items.get(itemID);
+    if (
+      !current ||
+      current.deleted ||
+      current.libraryID !== libraryID ||
+      current.key !== key ||
+      Zotero.Items.getIDFromLibraryAndKey(libraryID, key) !== itemID
+    )
+      throw new ArtifactError("ITEM_NOT_FOUND", "Artifact item is unavailable");
+    if (
+      !storage.isArtifactAttachment(current) ||
+      current.attachmentLinkMode !== Zotero.Attachments.LINK_MODE_IMPORTED_FILE
+    )
+      throw new ArtifactError(
+        "UNSUPPORTED_ATTACHMENT",
+        "Expected an imported Scholar Sketch artifact attachment",
+      );
+    storage.requireEditable(libraryID);
+    if (!current.isEditable())
+      throw new ArtifactError(
+        "READ_ONLY",
+        "Artifact attachment is not editable",
+      );
+  };
   return withArtifactPinGuard(storage.itemRef(item), async () => {
     const snapshot = await loadItem(item);
     expected(snapshot, expectedRevision);
@@ -844,17 +899,21 @@ async function restoreRevision(
         base64: storage.encodeBase64(bytes),
       });
     }
-    return addRevision(snapshot.ref, {
-      expectedRevision,
-      content: revision.content,
-      assets,
-      assetIds: [],
-      source: {
-        agent: "human",
-        sessionId: `restore-${storage.randomID()}`,
-        at: now(),
+    return addRevision(
+      snapshot.ref,
+      {
+        expectedRevision,
+        content: revision.content,
+        assets,
+        assetIds: [],
+        source: {
+          agent: "human",
+          sessionId: `restore-${storage.randomID()}`,
+          at: now(),
+        },
       },
-    });
+      checkTarget,
+    );
   });
 }
 

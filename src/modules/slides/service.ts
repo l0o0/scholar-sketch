@@ -791,7 +791,6 @@ async function restoreSlidesRevision(
       assets.push({
         id: asset.id,
         mimeType: asset.mimeType,
-        filename: PathUtils.filename(slideAssetPath(asset)),
         base64: encodeBase64(bytes),
       });
     }

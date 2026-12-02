@@ -335,6 +335,14 @@ test("restoring an old deck publishes a new current revision and preserves later
     (await slidesService.readSourceRevision(first.itemID, first.revision)).deck,
     first.deck,
   );
+  // Native PathUtils cannot inspect a relative package member as a file path.
+  t.mock.method(PathUtils, "filename", (file: string) => {
+    assert.ok(
+      path.isAbsolute(file),
+      "Native PathUtils.filename requires an absolute path",
+    );
+    return path.basename(file);
+  });
   const published = await slidesService.restoreRevision(first.ref, {
     revisionId: first.revision,
     expectedRevision: latest.revision,
