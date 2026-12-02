@@ -2595,6 +2595,15 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     assert.equal(pinnedReport()?.snapshot.revisionId, "latest");
     await act(async () => runtime!.undo());
     assert.equal(pinnedReport()?.pinned, undefined);
+    assert.equal(runtime!.getArtifactState().restorablePins, undefined);
+    assert.ok(
+      runtime!
+        .getArtifactState(true)
+        .restorablePins?.some(
+          ({ ref, revisionId }) =>
+            ref.key === pin.ref.key && revisionId === pin.preview.revisionId,
+        ),
+    );
     await act(async () => runtime!.redo());
     assert.equal(pinnedReport()?.snapshot.revisionId, "latest");
     await act(async () => runtime!.undo());

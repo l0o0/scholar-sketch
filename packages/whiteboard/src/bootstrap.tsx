@@ -188,7 +188,9 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       pasteRequests.delete(data.payload.requestId);
       break;
     case "requestSnapshot": {
-      const artifactState = runtime?.getArtifactState();
+      const artifactState = runtime?.getArtifactState(
+        data.payload.includeHistoryPins,
+      );
       postToParent({
         type: "snapshot",
         payload: {

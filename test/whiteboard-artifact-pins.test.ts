@@ -101,7 +101,15 @@ test("reads pinned revisions from saved and live canvases in eligible libraries"
     title: "Open Canvas",
     win: { closed: false } as Window,
     editor: {
-      requestSnapshot: async () => ({ rev: 1, snapshot: liveDocument }),
+      requestSnapshot: async () => ({
+        rev: 1,
+        snapshot: liveDocument,
+        artifactState: {
+          generation: 1,
+          selectedNodeIds: [],
+          restorablePins: [],
+        },
+      }),
     } as WhiteboardSession["editor"],
   };
   whiteboardRegistry.register(session);

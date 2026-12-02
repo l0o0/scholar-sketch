@@ -674,7 +674,7 @@ export interface WhiteboardRuntime {
   setTemplates: (templates: NoteTemplate[]) => void;
   loadSnapshot: (snapshot: CanvasDocument) => void;
   getSnapshot: () => CanvasDocument;
-  getArtifactState: () => ArtifactCanvasState;
+  getArtifactState: (includeHistoryPins?: boolean) => ArtifactCanvasState;
   applyArtifactCommand: (
     generation: number,
     input: ArtifactCanvasCommand,
@@ -4673,12 +4673,16 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       setSaveState(state) {
         setSaveState(state);
       },
-      getArtifactState() {
+      getArtifactState(includeHistoryPins) {
+        const restorablePins = includeHistoryPins
+          ? documentHistory.artifactPins()
+          : undefined;
         return {
           generation: sourceGenerationRef.current,
           selectedNodeIds: nodesRef.current
             .filter((node) => node.selected)
             .map((node) => node.id),
+          ...(restorablePins ? { restorablePins } : {}),
         };
       },
       applyArtifactCommand,
@@ -4698,6 +4702,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     applyNoteRefresh,
     applyAnnotationCandidates,
     clearMatchingNotice,
+    documentHistory,
     labels.noteRefreshFailed,
     loadCanvasSnapshot,
     noteRefreshRuntime,

@@ -1,5 +1,6 @@
 import {
   canvasArtifactIdentity,
+  hasCanvasArtifactExtension,
   readCanvasArtifact,
 } from "../../../packages/whiteboard/src/model/artifact";
 import type { ArtifactRef } from "../artifacts/schema";
@@ -56,16 +57,8 @@ export async function readArtifactPins(ref: ArtifactRef): Promise<{
       if (card) {
         if (card.pinned && canvasArtifactIdentity(card.ref) === key)
           pins.add(card.snapshot.revisionId);
-      } else {
-        const extensions = node.extensions?.bamboo;
-        if (
-          extensions !== undefined &&
-          (typeof extensions !== "object" ||
-            extensions === null ||
-            Array.isArray(extensions) ||
-            Object.hasOwn(extensions, "artifact"))
-        )
-          complete = false;
+      } else if (hasCanvasArtifactExtension(node)) {
+        complete = false;
       }
     }
   };
@@ -102,10 +95,22 @@ export async function readArtifactPins(ref: ArtifactRef): Promise<{
             complete = false;
             continue;
           }
-          const { snapshot } = await editor.requestSnapshot();
-          if (session.editor !== editor || !liveCanvasSession(session))
+          const { snapshot, artifactState } = await editor.requestSnapshot({
+            includeHistoryPins: true,
+          });
+          if (session.editor !== editor || !liveCanvasSession(session)) {
             complete = false;
-          else recordPins(snapshot);
+            continue;
+          }
+          recordPins(snapshot);
+          if (!artifactState?.restorablePins) {
+            complete = false;
+            continue;
+          }
+          for (const pin of artifactState.restorablePins) {
+            if (canvasArtifactIdentity(pin.ref) === key)
+              pins.add(pin.revisionId);
+          }
         } catch {
           complete = false;
         }

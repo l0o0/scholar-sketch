@@ -4,6 +4,7 @@ import {
   artifactRef,
   MAX_ARTIFACTS_PER_PLACEMENT,
   type CanvasArtifactAction,
+  type CanvasArtifactPin,
   type CanvasArtifactPlacement,
   type CanvasArtifactPreview,
   type CanvasArtifactRef,
@@ -599,6 +600,7 @@ export interface ArtifactCanvasReply {
 export interface ArtifactCanvasState {
   generation: number;
   selectedNodeIds: string[];
+  restorablePins?: CanvasArtifactPin[];
 }
 
 export interface CanvasArtifactUpdate {
@@ -622,7 +624,10 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
         type: "loadSnapshot";
         payload: { snapshot: CanvasDocument };
       }
-    | { type: "requestSnapshot"; payload: { requestId: string } }
+    | {
+        type: "requestSnapshot";
+        payload: { requestId: string; includeHistoryPins?: true };
+      }
     | {
         type: "canvasAssetResult";
         payload: { requestId: string; result: CanvasAssetReadResult };
@@ -2107,12 +2112,23 @@ function validateWhiteboardToParentMessageForChannel(
         isCanvasDocument(payload.snapshot) &&
         (!hasOwn(payload, "artifactState") ||
           (isPlainRecord(payload.artifactState) &&
-            hasExactKeys(payload.artifactState, [
-              "generation",
-              "selectedNodeIds",
-            ]) &&
+            hasExactKeys(
+              payload.artifactState,
+              ["generation", "selectedNodeIds"],
+              ["restorablePins"],
+            ) &&
             isArtifactGeneration(payload.artifactState.generation) &&
-            isArtifactNodeIds(payload.artifactState.selectedNodeIds)))
+            isArtifactNodeIds(payload.artifactState.selectedNodeIds) &&
+            (!hasOwn(payload.artifactState, "restorablePins") ||
+              isArrayOf(
+                payload.artifactState.restorablePins,
+                (pin) =>
+                  isPlainRecord(pin) &&
+                  hasExactKeys(pin, ["ref", "revisionId"]) &&
+                  isCanvasArtifactRef(pin.ref) &&
+                  isNonEmptyString(pin.revisionId) &&
+                  pin.revisionId.length <= 200,
+              ))))
       );
     case "readCanvasAsset":
       return (
@@ -2475,8 +2491,10 @@ function validateParentToWhiteboardMessageForChannel(
       return (
         hasOwn(data, "payload") &&
         isPlainRecord(payload) &&
-        hasExactKeys(payload, ["requestId"]) &&
-        isNonEmptyString(payload.requestId)
+        hasExactKeys(payload, ["requestId"], ["includeHistoryPins"]) &&
+        isNonEmptyString(payload.requestId) &&
+        (!hasOwn(payload, "includeHistoryPins") ||
+          payload.includeHistoryPins === true)
       );
     case "canvasAssetResult":
       return (

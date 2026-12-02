@@ -73,7 +73,9 @@ export interface WhiteboardHandle {
   setSidebarFocus: (focused: boolean) => void;
   setTemplates: (templates: NoteTemplate[]) => void;
   loadSnapshot: (snapshot: CanvasDocument) => void;
-  requestSnapshot: () => Promise<WhiteboardSnapshot>;
+  requestSnapshot: (options?: {
+    includeHistoryPins?: true;
+  }) => Promise<WhiteboardSnapshot>;
   requestArtifactCommand: (
     generation: number,
     input: ArtifactCanvasCommand,
@@ -1041,7 +1043,7 @@ export function createWhiteboardEditor(
         payload: { snapshot },
       });
     },
-    requestSnapshot() {
+    requestSnapshot(options) {
       const requestId = `snap-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       return new Promise((resolve, reject) => {
         if (destroyed) {
@@ -1053,7 +1055,7 @@ export function createWhiteboardEditor(
         post({
           source: WHITEBOARD_MESSAGE_SOURCE,
           type: "requestSnapshot",
-          payload: { requestId },
+          payload: { requestId, ...options },
         });
         waiter.timeoutId = ownerWin?.setTimeout?.(() => {
           if (snapshotWaiters.delete(requestId)) {

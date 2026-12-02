@@ -4,6 +4,17 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import {
+  applyCanvasArtifactPlacement,
+  readCanvasArtifact,
+} from "../packages/whiteboard/src/model/artifact.ts";
+import { serializeCanvasDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
+import type { CanvasDocument } from "../packages/whiteboard/src/model/document.ts";
+import { CanvasDocumentHistory } from "../packages/whiteboard/src/whiteboard/document.ts";
+import {
+  whiteboardRegistry,
+  type WhiteboardSession,
+} from "../src/modules/whiteboard/session-registry.ts";
 import { artifactApi } from "../src/modules/artifacts/api.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
 import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
@@ -914,6 +925,118 @@ test("artifact reclamation releases exclusive package bytes and restores the ori
     uniqueImage.base64,
   );
   assert.deepEqual(await artifactService.listReclaimed(first.ref), []);
+});
+
+test("a whiteboard Undo after the last pin scan restores a revision that remains available", async (t) => {
+  const f = await setup(t);
+  const first = await artifactApi.create(report());
+  const second = await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("Can be reclaimed"),
+    source,
+  });
+  await artifactApi.addRevision(first.ref, {
+    expectedRevision: second.currentRevision,
+    content: reclaimReport("Current"),
+    source,
+  });
+
+  const board: CanvasDocument = { version: 2, nodes: [], connections: [] };
+  const placed = applyCanvasArtifactPlacement(board, {
+    nodeIds: ["fixed-report"],
+    items: [
+      {
+        ref: first.ref,
+        snapshot: {
+          revisionId: first.currentRevision,
+          title: first.title,
+          preview: first.preview,
+          sourceCount: first.sourceCount,
+          unresolvedCount: first.unresolvedCount,
+        },
+        pinned: true,
+      },
+    ],
+  });
+  const history = new CanvasDocumentHistory(() => {});
+  history.commit({ ...board, nodes: placed.nodes! });
+  let live = board;
+  const canvasPath = path.join(f.root, "board.canvas");
+  await fs.writeFile(canvasPath, serializeCanvasDocument(board));
+  const canvasItem = {
+    id: 9901,
+    deleted: false,
+    isAttachment: () => true,
+    attachmentFilename: "board.canvas",
+    attachmentLinkMode: Zotero.Attachments.LINK_MODE_IMPORTED_FILE,
+    getFilePathAsync: async () => canvasPath,
+  } as unknown as Zotero.Item;
+  const getAll = Zotero.Items.getAll;
+  t.mock.method(Zotero.Items, "getAll", async (libraryID: number) => {
+    const items = await getAll(libraryID);
+    return libraryID === f.items.get(first.itemID)!.libraryID
+      ? [...items, canvasItem]
+      : items;
+  });
+  let pinScans = 0;
+  const session: WhiteboardSession = {
+    itemID: canvasItem.id,
+    tabID: "reclaim-undo",
+    canvasId: "reclaim-undo",
+    title: "Board",
+    path: canvasPath,
+    win: { closed: false } as Window,
+    editor: {
+      requestSnapshot: async (options) => {
+        assert.equal(options?.includeHistoryPins, true);
+        pinScans++;
+        return {
+          rev: history.revision,
+          snapshot: live,
+          artifactState: {
+            generation: 1,
+            selectedNodeIds: [],
+            restorablePins: history.artifactPins(),
+          },
+        };
+      },
+    } as WhiteboardSession["editor"],
+  };
+  whiteboardRegistry.register(session);
+  t.after(() => whiteboardRegistry.unregister(session.tabID));
+
+  const request = {
+    revisionIds: [first.currentRevision, second.currentRevision],
+  };
+  const plan = await artifactService.planReclaim(first.ref, request);
+  pinScans = 0;
+  const manifest = path.join(
+    f.directory(f.items.get(first.itemID)!),
+    "artifact.json",
+  );
+  const contents = Zotero.File.getContentsAsync;
+  let restored = false;
+  t.mock.method(Zotero.File, "getContentsAsync", async (file: string) => {
+    if (file === manifest && pinScans >= 2 && !restored) {
+      live = history.undo(live)!;
+      restored = true;
+    }
+    return await contents(file);
+  });
+
+  const reclaimed = await artifactService.commitReclaim(first.ref, {
+    ...request,
+    planId: plan.planId,
+  });
+  assert.ok(restored, "Undo ran after the final pin scan");
+  const restoredCard = readCanvasArtifact(live.nodes[0]);
+  assert.equal(restoredCard?.snapshot.revisionId, first.currentRevision);
+  assert.deepEqual(reclaimed.reclaimedRevisionIds, [second.currentRevision]);
+  assert.equal(
+    (await artifactApi.getRevision(first.ref, first.currentRevision))
+      .revisionId,
+    first.currentRevision,
+  );
 });
 
 test("a new review draft invalidates an old preview and still protects its historical revision after account change", async (t) => {
