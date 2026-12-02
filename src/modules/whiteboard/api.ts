@@ -32,6 +32,10 @@ import {
   type ArtifactRef,
   type ArtifactSummary,
 } from "../artifacts/schema";
+import {
+  markAttachmentForUpload,
+  withAttachmentWrite,
+} from "../attachment-sync";
 import { withArtifactPinGuards } from "./artifact-revision-pins";
 import type { WhiteboardSession } from "./session-registry";
 /** Public in-process JSON Canvas API: Zotero.ScholarSketch.api.canvas. */
@@ -430,12 +434,17 @@ export async function placeCanvasArtifacts(
   return apiCall(
     async () => {
       const item = canvasItem(itemID);
-      if (!canvasAllowsArtifactWrites(item))
-        throw new CanvasApiError(
-          "UNSUPPORTED_ATTACHMENT",
-          "Place artifacts on an imported Canvas attachment",
-        );
-      requireEditable(item.libraryID);
+      const assertCanPlace = () => {
+        const target = canvasItem(itemID);
+        if (!canvasAllowsArtifactWrites(target))
+          throw new CanvasApiError(
+            "UNSUPPORTED_ATTACHMENT",
+            "Place artifacts on an imported Canvas attachment",
+          );
+        requireEditable(target.libraryID);
+        assertAtCommit?.();
+      };
+      assertCanPlace();
       placementOptions(options);
       const initialSession = whiteboardRegistry.findByItem(itemID);
       if (origin && origin.session !== initialSession)
@@ -488,7 +497,7 @@ export async function placeCanvasArtifacts(
         revisionId ? [ref] : [],
       );
       const place = async () => {
-        assertAtCommit?.();
+        assertCanPlace();
         let receipt = await readCanvasPlacement(receiptPath).catch(() => {
           throw new CanvasApiError(
             "OPERATION_FAILED",
@@ -526,6 +535,19 @@ export async function placeCanvasArtifacts(
           );
         if (receipt && canvasContextNodes(document, receipt.nodeIds).length) {
           if (live && initialSession) await confirmArtifactSave(initialSession);
+          else if (saved) {
+            // Writing the nodes and registering their upload can fail independently.
+            await withAttachmentWrite(item, async () => {
+              if ((await readSavedCanvas(item)).source !== saved.source)
+                throw new CanvasApiError(
+                  "WRITE_CONFLICT",
+                  "The canvas changed before its upload could be registered",
+                );
+              requireClosed(itemID);
+              assertCanPlace();
+              await markAttachmentForUpload(item);
+            });
+          }
           await completeArtifactPlacement(receiptPath, receipt);
           return { status: "reused" as const, nodeIds: receipt.nodeIds };
         }
@@ -628,7 +650,7 @@ export async function placeCanvasArtifacts(
             },
           ),
         );
-        assertAtCommit?.();
+        assertCanPlace();
         receipt ??= await reserveCanvasPlacement(
           receiptPath,
           fingerprint,
@@ -656,7 +678,7 @@ export async function placeCanvasArtifacts(
               "CANVAS_CHANGED",
               "The canvas session changed",
             );
-          assertAtCommit?.();
+          assertCanPlace();
           const reply = await live.editor
             .requestArtifactCommand(live.artifactState.generation, {
               command: "place",
@@ -688,7 +710,7 @@ export async function placeCanvasArtifacts(
               revision: { content: saved.source },
               writeUTF8: (target, content, writeOptions) => {
                 requireClosed(itemID);
-                assertAtCommit?.();
+                assertCanPlace();
                 return IOUtils.writeUTF8(target, content, writeOptions);
               },
             },

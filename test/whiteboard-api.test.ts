@@ -714,11 +714,55 @@ test("public canvas API validates, creates, reads and protects replacement write
             ),
             { code: "INVALID_ARGUMENT" },
           );
+          const readBeforeChange = zotero.File.getContentsAsync;
+          let canvasReads = 0;
+          zotero.File.getContentsAsync = async (...args) => {
+            const value = await readBeforeChange(...args);
+            if (args[0] === "/board.canvas" && ++canvasReads === 2)
+              editable = false;
+            return value;
+          };
+          try {
+            await assert.rejects(
+              canvasApi.addArtifacts(
+                1,
+                [{ target: ref, revisionId, extract }],
+                extractOptions,
+              ),
+              { code: "READ_ONLY" },
+            );
+            assert.equal(disk.get("/board.canvas"), previous.revision);
+          } finally {
+            zotero.File.getContentsAsync = readBeforeChange;
+            editable = true;
+          }
+          const originalSave = board.saveTx;
+          board.attachmentSyncState = "in_sync";
+          board.saveTx = async () => {
+            throw new Error("Could not queue upload");
+          };
+          try {
+            await assert.rejects(
+              canvasApi.addArtifacts(
+                1,
+                [{ target: ref, revisionId, extract }],
+                extractOptions,
+              ),
+              { code: "OPERATION_FAILED" },
+            );
+            assert.equal(board.attachmentSyncState, "in_sync");
+          } finally {
+            board.saveTx = originalSave;
+          }
+          const writtenBeforeRetry = disk.get("/board.canvas");
           const excerpt = await canvasApi.addArtifacts(
             1,
             [{ target: ref, revisionId, extract }],
             extractOptions,
           );
+          assert.equal(excerpt.status, "reused");
+          assert.equal(disk.get("/board.canvas"), writtenBeforeRetry);
+          assert.equal(board.attachmentSyncState, "to_upload");
           const extractedFile = await canvasApi.read(1);
           const extracted = canvasFileToDocument(
             extractedFile.canvas,
