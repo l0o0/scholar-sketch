@@ -28,6 +28,7 @@ interface RangeEditOperation {
   undoSourceID?: string;
   beforeCommit?: (context: RangeEditContext) => Promise<void>;
   validateCommit?: (context: RangeEditContext) => Promise<boolean>;
+  assertAtCommit?: () => void;
   afterCommit?: (context: RangeEditContext) => Promise<void>;
 }
 
@@ -242,6 +243,7 @@ export async function withDocumentRangeEdit(
     function validateReplacement() {
       checkMembership();
       requireEditable(item.libraryID);
+      operation.assertAtCommit?.();
     }
 
     let persistenceFailure: unknown;

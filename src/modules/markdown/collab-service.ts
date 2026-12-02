@@ -56,6 +56,7 @@ import {
   readCollabDocument,
   recoverCollabCommit,
   removeUnusedStaging,
+  rollbackCollabCommit,
   stageImages,
   writeCollabDocument,
 } from "./collab-storage";
@@ -555,6 +556,7 @@ async function applyCandidate(
   kind: CollabContribution["kind"],
   undoSourceID?: string,
   summaries: typeof current.data.summaries = [],
+  assertAtCommit?: () => void,
 ) {
   const replacement = updateImageTargets(candidate.replacement, (target) => {
     if (!candidate.assets.some((asset) => assetName(asset) === target))
@@ -581,6 +583,7 @@ async function applyCandidate(
   const contributionID = randomID();
   let contribution: CollabContribution | undefined;
   let journal: Parameters<typeof persistCollabJournal>[1] | undefined;
+  let denied = false;
   const result = await withDocumentRangeEdit(item, anchor, replacement, {
     expectedRevision: revision,
     undoSourceID,
@@ -630,17 +633,42 @@ async function applyCandidate(
       await validateNewCollabImages(item, before, after);
       return (await readCollabDocument(item)).source === current.source;
     },
+    assertAtCommit() {
+      try {
+        assertAtCommit?.();
+      } catch (error) {
+        denied = true;
+        throw error;
+      }
+    },
     afterCommit: async () => {
       if (!journal) throw new Error("Missing prepared contribution");
       await finishCollabCommit(item, journal);
     },
+  }).catch(async (error) => {
+    if (denied && journal) {
+      // Revoke landed before the body commit. Clear the prepared transaction
+      // directly, including no-op body edits whose two revisions are equal.
+      await rollbackCollabCommit(item, journal);
+    }
+    throw error;
   });
-  if (result.kind === "conflict" && journal) await recoverCollabCommit(item);
+  if (result.kind === "conflict" && journal) {
+    if (assertAtCommit && journal.before === journal.after)
+      await rollbackCollabCommit(item, journal);
+    else await recoverCollabCommit(item);
+  }
   return { result, contribution };
 }
 
-function submitEdit(itemID: number, input: SubmitEdit, alwaysSuggest = false) {
+function submitEdit(
+  itemID: number,
+  input: SubmitEdit,
+  alwaysSuggest = false,
+  assertAtCommit?: () => void,
+) {
   return write(itemID, async (item) => {
+    assertAtCommit?.();
     const edit = await parseEdit(input);
     const [current, doc] = await Promise.all([
       readCollabDocument(item),
@@ -702,6 +730,7 @@ function submitEdit(itemID: number, input: SubmitEdit, alwaysSuggest = false) {
           "direct",
           undefined,
           edit.summaries,
+          assertAtCommit,
         );
         if (result.kind === "committed" && contribution) {
           return {
@@ -723,6 +752,7 @@ function submitEdit(itemID: number, input: SubmitEdit, alwaysSuggest = false) {
           summaries: [...current.data.summaries, ...edit.summaries],
         },
         assertCurrent,
+        assertAtCommit,
       );
       return { kind: "suggestion" as const, revision, suggestion };
     } catch (error) {
@@ -1018,8 +1048,13 @@ function revertContribution(
   });
 }
 
-function postSummary(itemID: number, input: PostCollabSummary) {
+function postSummary(
+  itemID: number,
+  input: PostCollabSummary,
+  assertAtCommit?: () => void,
+) {
   return write(itemID, async (item) => {
+    assertAtCommit?.();
     record(input, ["expectedRevision", "source", "body"], "session summary");
     const { expectedRevision, ...value } = input;
     const summary = parseCollabSummary(value);
@@ -1037,14 +1072,21 @@ function postSummary(itemID: number, input: PostCollabSummary) {
         const latest = await reviewRevision(await readCollabContent(item));
         checkRevision(expectedRevision, latest);
       },
+      assertAtCommit,
     );
     return summary;
   });
 }
 
-async function getReviewBundle(itemID: number, sinceRevision?: string) {
+async function getReviewBundle(
+  itemID: number,
+  sinceRevision?: string,
+  publicRead = false,
+) {
   return run(itemID, async (item) => {
-    await recoverIfPending(item);
+    // A read-only grant must not recover pending local writes or resolve library
+    // items outside the authorized manuscript.
+    if (!publicRead) await recoverIfPending(item);
     const [bundle, doc, { data, source }] = await Promise.all([
       reviewService.getReviewBundle(itemID),
       readCollabContent(item),
@@ -1067,7 +1109,7 @@ async function getReviewBundle(itemID: number, sinceRevision?: string) {
             ? editAnchor(doc, range.from, range.to).heading
             : thread.anchor.heading,
           adjacent,
-          citations: await getManuscriptCitations(adjacent),
+          citations: publicRead ? [] : await getManuscriptCitations(adjacent),
           range,
         };
       }),
@@ -1188,4 +1230,7 @@ export const collabService = {
   },
   postSummary,
   getReviewBundle,
+  getPublishedReviewBundle(itemID: number, sinceRevision?: string) {
+    return getReviewBundle(itemID, sinceRevision, true);
+  },
 };

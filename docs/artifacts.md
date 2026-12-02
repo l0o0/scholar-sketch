@@ -1,5 +1,7 @@
 # Agent 研究产物
 
+从外部程序创建报告、订阅反馈及提交修订，见[本机 MCP 连接](research-mcp.md)。
+
 ## 在 Zotero 中试用
 
 1. 在 Scholar Sketch 创建菜单中选择「导入产物包…」，选取[示例目录](../examples/artifacts/study-comparison)中的 `artifact.json`。请将同目录的 `assets/` 和 `files/` 一起保留。导入后可从 Zotero 条目树双击附件，或从创建菜单的「最近保存的产物」打开。

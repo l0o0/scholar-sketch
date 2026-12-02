@@ -28,6 +28,8 @@ export interface ReviewMessage {
   author?: ReviewAuthor;
   state: "draft" | "submitted";
   submittedAt?: string;
+  publicationId?: string;
+  inReplyTo?: string;
 }
 
 export interface ReviewThread {

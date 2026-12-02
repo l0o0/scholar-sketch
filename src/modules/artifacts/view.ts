@@ -1,3 +1,5 @@
+import { getString } from "../../utils/locale";
+import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { mountReclaimDialog } from "./reclaim-dialog";
 import { requestAttachmentSync } from "../attachment-sync";
 import { artifactString as label } from "./i18n";
@@ -644,7 +646,10 @@ export function mountArtifactReader(
     actionPending = action()
       .catch((error) => {
         if (!disposed) {
-          reviewStatus.textContent = label("feedback-failed");
+          reviewStatus.textContent =
+            error instanceof FeedbackAwaitingAcknowledgment
+              ? getString("review-awaiting-acknowledgment")
+              : label("feedback-failed");
           if (typeof ztoolkit !== "undefined")
             ztoolkit.log("Artifact feedback", error);
         }

@@ -18,6 +18,7 @@ import {
 import { canvasApi } from "../src/modules/whiteboard/api.ts";
 import { artifactApi } from "../src/modules/artifacts/api.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
+import { ArtifactError } from "../src/modules/artifacts/schema.ts";
 import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
 
 const png = {
@@ -1169,6 +1170,51 @@ test("whole Canvas create and update wait for cleanup before publishing new fixe
   assert.match(
     (await canvasApi.read(retried.itemID)).revision,
     new RegExp(first.currentRevision),
+  );
+});
+
+test("artifact revision publication rechecks the granted parent after the final file read", async (t) => {
+  const f = await setup(t);
+  const previous = await artifactApi.create(report());
+  const nextParent = await artifactApi.create(report("Unrelated report"));
+  const attachment = f.items.get(previous.itemID)!;
+  const grantedParent = attachment.parentID;
+  const directory = f.directory(attachment);
+  const manifest = path.join(directory, "artifact.json");
+  const sourceBytes = await fs.readFile(manifest);
+  const revisions = await fs.readdir(path.join(directory, "revisions"));
+  const read = Zotero.File.getContentsAsync;
+  let reads = 0;
+  t.mock.method(Zotero.File, "getContentsAsync", async (file: string) => {
+    const bytes = await read(file);
+    if (file === manifest && ++reads === 2)
+      attachment.parentID = f.items.get(nextParent.itemID)!.parentID;
+    return bytes;
+  });
+  await assert.rejects(
+    artifactService.addRevision(
+      previous.ref,
+      {
+        expectedRevision: previous.currentRevision,
+        source,
+        content: reclaimReport("A revision outside the permitted parent"),
+      },
+      () => {
+        if (attachment.parentID !== grantedParent)
+          throw new ArtifactError("READ_ONLY", "Parent moved");
+      },
+    ),
+    { code: "READ_ONLY" },
+  );
+  assert.notEqual(attachment.parentID, grantedParent);
+  assert.deepEqual(await fs.readFile(manifest), sourceBytes);
+  assert.deepEqual(
+    await fs.readdir(path.join(directory, "revisions")),
+    revisions,
+  );
+  assert.equal(
+    (await artifactApi.get(previous.ref)).currentRevision,
+    previous.currentRevision,
   );
 });
 

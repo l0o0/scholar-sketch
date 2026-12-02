@@ -1,4 +1,8 @@
 import {
+  feedbackResolutionGuard,
+  humanReviewReceipts,
+} from "../mcp/feedback-receipts";
+import {
   markAttachmentForUpload,
   withAttachmentWrite,
 } from "../attachment-sync";
@@ -228,6 +232,7 @@ async function writePublished(
   expected: string | undefined,
   author: ReviewAuthor,
   assertCurrent?: () => Promise<void>,
+  assertAtCommit?: () => void,
 ) {
   await writePublishedReview(
     item,
@@ -244,6 +249,7 @@ async function writePublished(
       assertReviewAuthor(author);
     },
     author,
+    assertAtCommit,
   );
   notify(item.id);
 }
@@ -326,6 +332,7 @@ async function submit(itemID: number, threadId: string, messageId: string) {
                 author,
                 state: "submitted",
                 submittedAt: new Date().toISOString(),
+                publicationId: randomID(),
               },
             ];
           }
@@ -415,9 +422,24 @@ async function setResolved(
     if (initial.threads.some(({ id }) => id === threadId)) {
       return publishState(item, async () => {
         const { published, drafts } = await readState(item, author);
-        const thread = { ...threadById(published.threads, threadId), resolved };
+        const shared = threadById(published.threads, threadId);
+        const thread = { ...shared, resolved };
         const updated = setThread(published.threads, thread);
-        await writePublished(item, updated, published.source, author);
+        const assertAtCommit =
+          resolved && !shared.resolved
+            ? await feedbackResolutionGuard(
+                { kind: "markdown", ref: itemRef(item) },
+                humanReviewReceipts(shared),
+              )
+            : undefined;
+        await writePublished(
+          item,
+          updated,
+          published.source,
+          author,
+          undefined,
+          assertAtCommit,
+        );
         return threadById(mergeThreads(updated, drafts), threadId);
       });
     }
@@ -471,7 +493,11 @@ async function writeExternal(
   expectedRevision: string,
   author: ReviewAuthor,
   assertCleanEditors: AssertCleanEditors,
-  update: (doc: string, threads: ReviewThread[]) => ReviewThread,
+  update: (
+    doc: string,
+    threads: ReviewThread[],
+  ) => ReviewThread | Promise<ReviewThread>,
+  assertAtCommit?: () => void,
 ) {
   return publishState(item, async () => {
     const doc = (await diskContent(item)).replace(/\r\n?/g, "\n");
@@ -488,7 +514,7 @@ async function writeExternal(
       throw conflict();
     await assertCleanEditors(item, doc, true);
     const { threads, source } = await readPublishedReview(item);
-    const next = update(doc, threads);
+    const next = await update(doc, threads);
     await writePublished(
       item,
       setThread(threads, next),
@@ -499,6 +525,7 @@ async function writeExternal(
           throw conflict();
         await assertCleanEditors(item, doc);
       },
+      assertAtCommit,
     );
     return next;
   });
@@ -564,6 +591,12 @@ export const reviewService = {
   exportSubmitted(itemID: number, threadIds: string[]) {
     return run(itemID, (item) => readBundle(item, [...new Set(threadIds)]));
   },
+  listPublished(itemID: number) {
+    return run(
+      itemID,
+      async (item) => (await readPublishedReview(item)).threads,
+    );
+  },
   getReviewBundle(itemID: number) {
     return run(itemID, (item) => readBundle(item));
   },
@@ -571,6 +604,7 @@ export const reviewService = {
     itemID: number,
     input: PostReviewQuestion,
     assertCleanEditors: AssertCleanEditors,
+    assertAtCommit?: () => void,
   ) {
     return run(itemID, (item, author) => {
       record(
@@ -598,6 +632,7 @@ export const reviewService = {
             ],
           };
         },
+        assertAtCommit,
       );
     });
   },
@@ -605,6 +640,11 @@ export const reviewService = {
     itemID: number,
     input: ReplyReviewThread,
     assertCleanEditors: AssertCleanEditors,
+    receipt?: {
+      messageId: string;
+      verify(thread: ReviewThread): Promise<void>;
+      assertAtCommit?: () => void;
+    },
   ) {
     return run(itemID, (item, author) => {
       record(
@@ -618,20 +658,25 @@ export const reviewService = {
         input.expectedRevision,
         author,
         assertCleanEditors,
-        (_doc, threads) => {
+        async (_doc, threads) => {
           const thread = threadById(
             threads,
             id(input.threadId, "review thread ID"),
           );
           if (thread.resolved) stateError("Review thread is resolved");
+          await receipt?.verify(thread);
           return {
             ...thread,
             messages: [
               ...thread.messages,
-              reviewMessage(input.body, source, new Date().toISOString()),
+              {
+                ...reviewMessage(input.body, source, new Date().toISOString()),
+                ...(receipt ? { inReplyTo: receipt.messageId } : {}),
+              },
             ],
           };
         },
+        receipt?.assertAtCommit,
       );
     });
   },

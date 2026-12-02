@@ -153,6 +153,7 @@ export async function writeCollabDocument(
   expected: string | undefined,
   data: CollabDocument,
   assertCurrent?: () => Promise<void>,
+  assertAtCommit?: () => void,
 ) {
   const content = serialized(parseCollabDocument(data), MAX_REVIEW_JSON_BYTES);
   const directory = await reviewDirectory(item);
@@ -166,23 +167,35 @@ export async function writeCollabDocument(
       "Markdown collaboration data changed concurrently",
       true,
     );
+  const authorizeReplacement = () => {
+    requireEditable(item.libraryID);
+    assertAtCommit?.();
+  };
   const beforeWrite = async () => {
     await assertCurrent?.();
-    requireEditable(item.libraryID);
+    authorizeReplacement();
   };
   const identity = documentIdentity(item);
   await beforeWrite();
   await preserveFileDraft(identity, content);
   await markAttachmentForUpload(item, { packageChanged: true });
   if (expected === undefined) {
-    await writeExclusive(path, new TextEncoder().encode(content), beforeWrite);
+    await writeExclusive(
+      path,
+      new TextEncoder().encode(content),
+      beforeWrite,
+      authorizeReplacement,
+    );
   } else {
     await writeProtectedFile(
       path,
       content,
       { content: expected },
       identity,
-      () => writeJSON(path, data, MAX_REVIEW_JSON_BYTES),
+      () => {
+        authorizeReplacement();
+        return writeJSON(path, data, MAX_REVIEW_JSON_BYTES);
+      },
       undefined,
       beforeWrite,
     );
@@ -646,8 +659,18 @@ export async function recoverCollabCommit(item: Zotero.Item) {
       return;
     }
   }
+  await rollbackCollabCommit(item, journal, doc);
+}
+
+export async function rollbackCollabCommit(
+  item: Zotero.Item,
+  journal: CollabJournal,
+  doc?: string,
+) {
   if (journal.uncommitted.length) {
-    const referenced = new Set(referencedAssets(doc));
+    const referenced = new Set(
+      referencedAssets(doc ?? (await readCollabContent(item))),
+    );
     const assets = PathUtils.join(
       PathUtils.parent(await reviewDirectory(item))!,
       "assets",

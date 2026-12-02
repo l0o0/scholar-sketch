@@ -85,6 +85,11 @@ import {
   unregisterCreationToolbar,
   unregisterAllCreationToolbars,
 } from "./modules/creation-toolbar";
+import {
+  localMcpManagement,
+  startLocalMcp,
+  stopLocalMcp,
+} from "./modules/mcp/server";
 
 let tutorialStartup: Promise<void> | undefined;
 let storageStartup: Promise<void> | undefined;
@@ -157,9 +162,14 @@ async function onStartup() {
     artifacts: artifactApi,
     slides: slidesApi,
     sync: syncApi,
+    mcp: localMcpManagement,
     capabilities: { get: async () => getCapabilities() },
     getString,
   };
+  await startLocalMcp().catch(() =>
+    ztoolkit.log("The local MCP listener could not start"),
+  );
+  if (stopped()) return;
   addon.data.initialized = true;
   const mainWindow = Zotero.getMainWindow();
   if (mainWindow)
@@ -239,13 +249,14 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
 
 async function onShutdown(isAppShutdown = false): Promise<void> {
   settingsPhase = "stopped";
-  // Startup reports migration failures. Finish its file operations before unload.
-  await storageStartup?.catch(() => undefined);
   // Zotero continues unloading after a rejected shutdown, removing native
   // sections while our sandbox registrations and singleton would remain.
   // Keep each cleanup independent without forcing unsaved editors closed.
   const reportError = (step: string, error: unknown) =>
     ztoolkit.log(`Shutdown cleanup failed (${step})`, error);
+  await runShutdownSteps([["localMcp", stopLocalMcp]], reportError);
+  // Startup reports migration failures. Finish its file operations before unload.
+  await storageStartup?.catch(() => undefined);
   const noteIndexSteps = [
     ["workspaceQuitObserver", unregisterWorkspaceQuitObserver],
     ["noteLibraries", clearNoteLibraries],
@@ -362,9 +373,13 @@ function registerPrefs() {
 
 async function onPrefsEvent(type: string, data: { [key: string]: any }) {
   switch (type) {
-    case "load":
-      bindMarkdownSettingsPreferencePane(data.window.document);
+    case "load": {
+      const doc = data.window.document;
+      bindMarkdownSettingsPreferencePane(doc);
+      const { bindMcpPreferencePane } = await import("./modules/mcp/prefs");
+      if (!data.window.closed) bindMcpPreferencePane(doc);
       break;
+    }
     default:
       break;
   }

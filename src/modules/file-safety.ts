@@ -124,6 +124,7 @@ export async function writeProtectedFile(
   write: (value: string) => Promise<unknown>,
   recoveryContent: () => string = () => content,
   beforeReplace?: () => Promise<void>,
+  assertAtCommit?: () => void,
 ): Promise<void> {
   const previous = queues.get(path) ?? Promise.resolve();
   const operation = previous
@@ -148,6 +149,7 @@ export async function writeProtectedFile(
           await archive(item, recoveryContent(), "conflict");
           throw new FileConflictError();
         }
+        assertAtCommit?.();
         try {
           await write(content);
         } catch (error) {

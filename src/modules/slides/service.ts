@@ -452,7 +452,10 @@ async function creationTarget(options: SlidePackageTarget) {
   return { libraryID, parent: parent || undefined };
 }
 
-async function createSlides(options: CreateSlidesOptions) {
+async function createSlides(
+  options: CreateSlidesOptions,
+  assertAtCommit?: () => void,
+) {
   return safe(async () => {
     record(
       options,
@@ -522,7 +525,9 @@ async function createSlides(options: CreateSlidesOptions) {
         item.attachmentFilename = SLIDES_FILENAME;
         item.attachmentCharset = "utf-8";
         item.setField("title", revision.deck.title);
+        assertAtCommit?.();
         await item.save({ skipSelect: true });
+        assertAtCommit?.();
       });
       return publicSnapshot(item, revision);
     } catch (error) {
@@ -547,6 +552,7 @@ function conflict(revision: string) {
 async function updateSlides(
   identifier: ArtifactIdentifier,
   options: UpdateSlidesOptions,
+  assertAtCommit?: () => void,
 ) {
   return safe(async () => {
     record(
@@ -609,6 +615,7 @@ async function updateSlides(
         try {
           const content = serialized(mainContent(revision));
           await IOUtils.writeUTF8(pendingMain, content, { flush: true });
+          assertAtCommit?.();
           await markAttachmentForUpload(item, { packageChanged: true });
           await writeProtectedFile(
             path,
@@ -640,6 +647,7 @@ async function updateSlides(
               for (const asset of revision.assets)
                 await readAsset(directory, asset);
             },
+            assertAtCommit,
           );
         } catch (error) {
           const latest = await readCurrent(item).catch(() => undefined);
@@ -686,8 +694,9 @@ async function updateSlides(
         }
         const title = item.getField("title");
         if (title !== revision.deck.title) {
-          item.setField("title", revision.deck.title);
           try {
+            assertAtCommit?.();
+            item.setField("title", revision.deck.title);
             await item.saveTx({
               skipSelect: true,
               notifierData: titleSyncNotifierData(item),

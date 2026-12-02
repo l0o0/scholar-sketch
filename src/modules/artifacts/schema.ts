@@ -156,6 +156,7 @@ export interface ArtifactFeedback {
   quote?: string;
   source: ArtifactSource;
   submittedAt?: string;
+  publicationId?: string;
   state: "draft" | "submitted" | "replied" | "resolved";
   replies: ArtifactReply[];
   parentFeedbackId?: string;
@@ -179,6 +180,7 @@ export const ASSET_TYPES = {
 
 export type AssetMimeType = keyof typeof ASSET_TYPES;
 export type ArtifactErrorCode =
+  | "TARGET_UNAVAILABLE"
   | "INVALID_ARGUMENT"
   | "ITEM_NOT_FOUND"
   | "UNSUPPORTED_ATTACHMENT"
@@ -717,6 +719,7 @@ function parseFeedback(value: unknown): ArtifactFeedback {
       "quote",
       "source",
       "submittedAt",
+      "publicationId",
       "state",
       "replies",
       "parentFeedbackId",
@@ -737,7 +740,8 @@ function parseFeedback(value: unknown): ArtifactFeedback {
       ? undefined
       : date(input.submittedAt, "submission timestamp");
   if (
-    (state === "draft" && input.submittedAt !== undefined) ||
+    (state === "draft" &&
+      (input.submittedAt !== undefined || input.publicationId !== undefined)) ||
     ((state === "draft" || state === "submitted") && replies.length) ||
     (state === "replied" && !replies.length)
   )
@@ -753,6 +757,9 @@ function parseFeedback(value: unknown): ArtifactFeedback {
     source: parseSource(input.source),
     state,
     submittedAt,
+    ...(input.publicationId === undefined
+      ? {}
+      : { publicationId: id(input.publicationId, "feedback publication ID") }),
     replies,
     parentFeedbackId:
       input.parentFeedbackId === undefined

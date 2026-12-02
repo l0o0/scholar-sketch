@@ -91,6 +91,7 @@ export async function setupSlides(t: TestContext) {
     async getFilePathAsync() {
       return path.join(storage, this.key, this.attachmentFilename);
     }
+    async loadDataType() {}
     async loadPrimaryData() {
       this.id = getIDFromLibraryAndKey(this.libraryID, this.key) ?? 0;
     }
@@ -162,6 +163,7 @@ export async function setupSlides(t: TestContext) {
     },
     Zotero: {
       Item,
+      logError: () => {},
       ItemTypes: { getName: (name: string) => name },
       DataDirectory: { dir: root },
       Prefs: {

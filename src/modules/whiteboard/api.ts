@@ -173,6 +173,8 @@ export interface CanvasArtifactInput {
 export interface CanvasArtifactOptions {
   idempotencyKey: string;
   expectedRevision?: string;
+  /** Digest of the saved Canvas for clients that do not receive the raw file. */
+  expectedRevisionHash?: string;
   frameId?: string;
   nearNodeIds?: string[];
   answerTo?: string;
@@ -301,6 +303,12 @@ function placementOptions(options: CanvasArtifactOptions) {
     typeof options.expectedRevision !== "string"
   )
     invalid("expectedRevision must be a string");
+  if (
+    options.expectedRevisionHash !== undefined &&
+    (options.expectedRevision !== undefined ||
+      !/^[a-f0-9]{64}$/.test(options.expectedRevisionHash))
+  )
+    invalid("Provide exactly one valid Canvas revision");
   if (options.frameId !== undefined && !validNodeId(options.frameId))
     invalid("frameId must be a node ID");
   if (
@@ -372,6 +380,7 @@ export async function placeCanvasArtifacts(
   items: CanvasArtifactInput[],
   options: CanvasArtifactOptions,
   origin?: PlacementOrigin,
+  assertAtCommit?: () => void,
 ) {
   return apiCall(
     async () => {
@@ -432,6 +441,7 @@ export async function placeCanvasArtifacts(
         revisionId ? [ref] : [],
       );
       const place = async () => {
+        assertAtCommit?.();
         let receipt = await readCanvasPlacement(receiptPath).catch(() => {
           throw new CanvasApiError(
             "OPERATION_FAILED",
@@ -472,9 +482,14 @@ export async function placeCanvasArtifacts(
           await completeArtifactPlacement(receiptPath, receipt);
           return { status: "reused" as const, nodeIds: receipt.nodeIds };
         }
+        const savedHash = options.expectedRevisionHash;
         if (
-          !live &&
-          (expectedRevision === undefined || expectedRevision !== saved?.source)
+          savedHash !== undefined
+            ? savedHash !==
+              (await digestJSON(
+                saved?.source ?? (await readSavedCanvas(item)).source,
+              ))
+            : !live && expectedRevision !== saved?.source
         )
           throw new CanvasApiError(
             "WRITE_CONFLICT",
@@ -537,6 +552,7 @@ export async function placeCanvasArtifacts(
             },
           ),
         );
+        assertAtCommit?.();
         receipt ??= await reserveCanvasPlacement(
           receiptPath,
           fingerprint,
@@ -564,6 +580,7 @@ export async function placeCanvasArtifacts(
               "CANVAS_CHANGED",
               "The canvas session changed",
             );
+          assertAtCommit?.();
           const reply = await live.editor
             .requestArtifactCommand(live.artifactState.generation, {
               command: "place",
@@ -595,6 +612,7 @@ export async function placeCanvasArtifacts(
               revision: { content: saved.source },
               writeUTF8: (target, content, writeOptions) => {
                 requireClosed(itemID);
+                assertAtCommit?.();
                 return IOUtils.writeUTF8(target, content, writeOptions);
               },
             },

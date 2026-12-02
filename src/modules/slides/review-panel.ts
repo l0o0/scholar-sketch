@@ -1,3 +1,4 @@
+import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { getString } from "../../utils/locale";
 import { button, element } from "../artifacts/ui-content";
 import {
@@ -305,7 +306,11 @@ export function mountSlidesReview(
       } catch (error) {
         if (!closed) {
           ztoolkit.log("Could not save slide review", error);
-          status.textContent = getString("markdown-review-save-failed");
+          status.textContent = getString(
+            error instanceof FeedbackAwaitingAcknowledgment
+              ? "review-awaiting-acknowledgment"
+              : "markdown-review-save-failed",
+          );
         }
       } finally {
         pending = undefined;
