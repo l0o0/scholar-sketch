@@ -59,6 +59,7 @@ import {
   stageImages,
   writeCollabDocument,
 } from "./collab-storage";
+import { validateNewCollabImages } from "./collab-images";
 import { withDocumentRangeEdit } from "./collab-transaction";
 import { parseMarkdownImages } from "./images/model";
 import { assertCleanEditors } from "./live-editors";
@@ -358,6 +359,15 @@ async function getState(
   });
 }
 
+function replacedRange(
+  doc: string,
+  from: number,
+  to: number,
+  replacement: string,
+) {
+  return doc.slice(0, from) + replacement + doc.slice(to);
+}
+
 function updateImageTargets(
   content: string,
   transform: (target: string) => string,
@@ -575,6 +585,12 @@ async function applyCandidate(
     expectedRevision: revision,
     undoSourceID,
     beforeCommit: async ({ before, after, from, revision: afterRevision }) => {
+      await validateNewCollabImages(
+        item,
+        before,
+        after,
+        new Set(candidate.assets.map((asset) => "assets/" + assetName(asset))),
+      );
       contribution = {
         id: contributionID,
         anchor: editAnchor(after, from, from + replacement.length),
@@ -610,8 +626,10 @@ async function applyCandidate(
       await markAttachmentForUpload(item, { packageChanged: true });
       await promoteImages(item, candidate.assets);
     },
-    validateCommit: async () =>
-      (await readCollabDocument(item)).source === current.source,
+    validateCommit: async ({ before, after }) => {
+      await validateNewCollabImages(item, before, after);
+      return (await readCollabDocument(item)).source === current.source;
+    },
     afterCommit: async () => {
       if (!journal) throw new Error("Missing prepared contribution");
       await finishCollabCommit(item, journal);
@@ -650,6 +668,14 @@ function submitEdit(itemID: number, input: SubmitEdit, alwaysSuggest = false) {
         getManuscriptCitations(candidate.replacement),
       ),
     );
+    for (const candidate of edit.candidates) {
+      await validateNewCollabImages(
+        item,
+        doc,
+        replacedRange(doc, edit.from, edit.to, candidate.replacement),
+        new Set(candidate.assets.map((asset) => "review/" + assetName(asset))),
+      );
+    }
     const assets = edit.assets.map(({ descriptor }) => descriptor);
     const assertCurrent = async () =>
       checkRevision(
@@ -726,11 +752,17 @@ function acceptCandidate(
   undoSourceID?: string,
 ) {
   return write(itemID, async (item) => {
-    const [current, doc] = await Promise.all([
-      readCollabDocument(item),
-      readCollabContent(item),
-    ]);
-    const revision = await reviewRevision(doc);
+    const current = await readCollabDocument(item);
+    id(suggestionId, "suggestion ID");
+    id(candidateId, "candidate ID");
+    const previous = current.data.contributions.find(
+      (entry) =>
+        entry.suggestionId === suggestionId &&
+        entry.candidateId === candidateId,
+    );
+    // A successful earlier acceptance remains recorded across text undo or
+    // a concurrent change to the suggestion state.
+    if (previous) return previous;
     const { suggestion, candidate } = findSuggestion(
       current.data.suggestions,
       suggestionId,
@@ -740,8 +772,7 @@ function acceptCandidate(
       const prior = current.data.contributions.find(
         (entry) =>
           entry.suggestionId === suggestion.id &&
-          (entry.candidateId === undefined ||
-            entry.candidateId === candidate.id),
+          entry.candidateId === undefined,
       );
       if (!prior)
         throw new ArtifactError(
@@ -755,6 +786,8 @@ function acceptCandidate(
         "INVALID_STATE",
         "Suggestion candidate is no longer pending",
       );
+    const doc = await readCollabContent(item);
+    const revision = await reviewRevision(doc);
     const snapshots =
       revision === suggestion.baseRevision
         ? []

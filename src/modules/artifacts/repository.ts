@@ -137,7 +137,10 @@ export function digestJSON(value: unknown): Promise<string> {
   return digest(new TextEncoder().encode(serialized(value)));
 }
 
-function assertRaster(bytes: Uint8Array, mimeType: AssetMimeType): void {
+export function assertRaster(
+  bytes: Uint8Array,
+  mimeType: AssetMimeType | "image/gif",
+): void {
   const match = (signature: number[], offset = 0) =>
     signature.every((byte, index) => bytes[offset + index] === byte);
   if (
@@ -146,6 +149,10 @@ function assertRaster(bytes: Uint8Array, mimeType: AssetMimeType): void {
         !match([0x49, 0x48, 0x44, 0x52], 12) ||
         bytes.length < 33)) ||
     (mimeType === "image/jpeg" && (!match(jpegSOI) || bytes.length < 4)) ||
+    (mimeType === "image/gif" &&
+      ((!match([0x47, 0x49, 0x46, 0x38, 0x37, 0x61]) &&
+        !match([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])) ||
+        bytes.length < 13)) ||
     (mimeType === "image/webp" &&
       (!match([0x52, 0x49, 0x46, 0x46]) ||
         !match([0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38], 8) ||

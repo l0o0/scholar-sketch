@@ -981,3 +981,193 @@ test("a failed second switch to auto preserves the previous human checkpoint unt
     checkpoint?.revision,
   );
 });
+
+test("explicit cleanup retains reusable pending images and acceptance still renders the original file", async (t) => {
+  const f = await setup(t);
+  const assets = path.join(f.storage, "assets");
+  const name = "1770000000000-0000001.gif";
+  const removable = "1770000000000-0000002.gif";
+  const pixels = Buffer.from(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    "base64",
+  );
+  await fs.mkdir(assets);
+  await fs.writeFile(path.join(assets, name), pixels);
+  await fs.writeFile(path.join(assets, removable), pixels);
+  const kept = await markdownApi.suggest(1, {
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    candidates: [
+      {
+        replacement: `![[assets/%31${name.slice(1)}|Study]]`,
+        reason: "Reuse the existing image",
+      },
+      {
+        replacement: `<img alt="Unused" src="assets/${removable}">`,
+        reason: "Alternative existing image",
+      },
+    ],
+  });
+  assert.equal(kept.kind, "suggestion");
+  if (kept.kind !== "suggestion") return;
+  await collabService.rejectCandidate(
+    1,
+    kept.suggestion.id,
+    kept.suggestion.candidates[1].id,
+  );
+  const sidecar = path.join(f.storage, "review", "markdown-collaboration.json");
+  const good = await fs.readFile(sidecar);
+  await fs.writeFile(sidecar, "{");
+  await assert.rejects(
+    persistMarkdownContent(f.item as unknown as Zotero.Item, doc, {
+      cleanupImages: true,
+      revision: { content: doc },
+    }),
+  );
+  assert.deepEqual(await fs.readFile(path.join(assets, name)), pixels);
+  assert.deepEqual(await fs.readFile(path.join(assets, removable)), pixels);
+  await fs.writeFile(sidecar, good);
+  await persistMarkdownContent(f.item as unknown as Zotero.Item, doc, {
+    cleanupImages: true,
+    revision: { content: doc },
+  });
+  assert.deepEqual(await fs.readFile(path.join(assets, name)), pixels);
+  await assert.rejects(fs.access(path.join(assets, removable)));
+  const accepted = await collabService.acceptCandidate(
+    1,
+    kept.suggestion.id,
+    kept.suggestion.candidates[0].id,
+  );
+  assert.equal(accepted.kind, "accepted");
+  assert.equal(
+    await fs.readFile(f.file, "utf8"),
+    doc.replace("twelve mice", kept.suggestion.candidates[0].replacement),
+  );
+  assert.deepEqual(await fs.readFile(path.join(assets, name)), pixels);
+});
+
+test("accept and auto mode reject missing or unsafe new local pictures while leaving existing broken examples alone", async (t) => {
+  const f = await setup(t);
+  const assets = path.join(f.storage, "assets");
+  const name = "1770000000000-0000001.gif";
+  const pixels = Buffer.from(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    "base64",
+  );
+  await fs.mkdir(assets);
+  await fs.writeFile(path.join(assets, name), pixels);
+  const edit = (replacement: string) => ({
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    candidates: [{ replacement, reason: "Insert result figure" }],
+  });
+  const created = await markdownApi.suggest(
+    1,
+    edit(`![Study][chart]\n\n[chart]: assets/${name}\n`),
+  );
+  assert.equal(created.kind, "suggestion");
+  if (created.kind !== "suggestion") return;
+  await fs.unlink(path.join(assets, name));
+  await assert.rejects(
+    collabService.acceptCandidate(
+      1,
+      created.suggestion.id,
+      created.suggestion.candidates[0].id,
+    ),
+    { code: "INCOMPLETE_PACKAGE" },
+  );
+  await collabService.setMode(1, "auto");
+  await assert.rejects(
+    markdownApi.submitEdit(1, edit(`<img src="assets/${name}">`)),
+    { code: "INCOMPLETE_PACKAGE" },
+  );
+  const outside = path.join(f.storage, "outside.gif");
+  await fs.writeFile(outside, pixels);
+  await fs.symlink(outside, path.join(assets, name));
+  await assert.rejects(
+    markdownApi.submitEdit(1, edit(`![Study](assets/${name})`)),
+    { code: "INCOMPLETE_PACKAGE" },
+  );
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+
+  const legacy = doc + "\n![Missing](assets/old.gif)\n";
+  await fs.writeFile(f.file, legacy);
+  const replacement = "fourteen mice `![example](assets/absent.gif)`";
+  const direct = await markdownApi.submitEdit(1, {
+    ...edit(replacement),
+    expectedRevision: await reviewRevision(legacy),
+  });
+  assert.equal(direct.kind, "applied");
+  assert.equal(
+    await fs.readFile(f.file, "utf8"),
+    legacy.replace("twelve mice", replacement),
+  );
+});
+
+test("reconciliation merges acceptance with rejection of another candidate and retries do not reapply undone text", async (t) => {
+  const f = await setup(t);
+  const response = await markdownApi.suggest(1, {
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    candidates: [
+      { replacement: "thirteen mice", reason: "Methods notebook" },
+      { replacement: "fourteen mice", reason: "Published supplement" },
+    ],
+  });
+  assert.equal(response.kind, "suggestion");
+  if (response.kind !== "suggestion") return;
+  const { suggestion } = response;
+  const [first, second] = suggestion.candidates;
+  const metadata = path.join(
+    f.storage,
+    "review",
+    "markdown-collaboration.json",
+  );
+  f.afterWrite(async (target) => {
+    if (target !== f.file) return;
+    f.afterWrite(undefined);
+    const downloaded = JSON.parse(await fs.readFile(metadata, "utf8"));
+    downloaded.suggestions[0].candidates[1].status = "rejected";
+    await fs.writeFile(metadata, JSON.stringify(downloaded));
+  });
+
+  const accepted = await collabService.acceptCandidate(
+    1,
+    suggestion.id,
+    first.id,
+  );
+  const edited = doc.replace("twelve mice", "thirteen mice");
+  assert.equal(await fs.readFile(f.file, "utf8"), edited);
+  const beforeUndo = await collabService.getState(1);
+  assert.equal(beforeUndo.suggestions[0].status, "accepted");
+  assert.deepEqual(
+    beforeUndo.suggestions[0].candidates.map(({ id, status }) => [id, status]),
+    [
+      [first.id, "accepted"],
+      [second.id, "rejected"],
+    ],
+  );
+
+  // An editor undo saves the original text without changing the review decision.
+  await persistMarkdownContent(f.item as unknown as Zotero.Item, doc, {
+    revision: { content: edited },
+  });
+  assert.equal(
+    (await collabService.acceptCandidate(1, suggestion.id, first.id)).id,
+    accepted.id,
+  );
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  assert.deepEqual(
+    (await collabService.getState(1)).contributions.map(({ id }) => id),
+    [accepted.id],
+  );
+});

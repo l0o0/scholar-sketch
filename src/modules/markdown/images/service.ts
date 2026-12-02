@@ -14,6 +14,7 @@ import {
 import type { ImageAssetMap } from "../editor-protocol";
 import { getString } from "../../../utils/locale";
 import { withAttachmentWrite } from "../../attachment-sync";
+import { pendingCollabAssetReferences } from "../collab-storage";
 import { ImageAssetCache } from "./asset-cache";
 import { autoRepairImageAssets } from "./auto-repair";
 import { getDeletedImageAssetPath } from "./deleted-assets";
@@ -169,7 +170,10 @@ export async function cleanupUnusedImageAssets(
         : `assets/${filename}/`;
     }),
   );
-  const plan = planUnusedImageCleanup(references, markdown);
+  const retained = (await IOUtils.exists(PathUtils.join(root, "review")))
+    ? await pendingCollabAssetReferences(item, markdown)
+    : [];
+  const plan = planUnusedImageCleanup(references, markdown, retained);
   const removeSet = new Set(plan.remove);
   for (let index = 0; index < children.length; index++) {
     if (removeSet.has(references[index])) {

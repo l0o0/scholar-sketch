@@ -27,7 +27,7 @@ interface RangeEditOperation {
   expectedRevision: string;
   undoSourceID?: string;
   beforeCommit?: (context: RangeEditContext) => Promise<void>;
-  validateCommit?: () => Promise<boolean>;
+  validateCommit?: (context: RangeEditContext) => Promise<boolean>;
   afterCommit?: (context: RangeEditContext) => Promise<void>;
 }
 
@@ -232,7 +232,10 @@ export async function withDocumentRangeEdit(
     async function beforeReplace() {
       checkMembership();
       await operation.beforeCommit?.(context);
-      if (operation.validateCommit && !(await operation.validateCommit()))
+      if (
+        operation.validateCommit &&
+        !(await operation.validateCommit(context))
+      )
         throw new RangeEditBusyError("Markdown collaboration data changed");
     }
 
