@@ -1372,3 +1372,6 @@ slides-view-export-cancelled = Экспорт презентации в PDF от
 slides-view-pdf-extension = Выберите имя файла с расширением .pdf.
 slides-view-print-unavailable = Не удалось создать PDF.
 slides-view-print-overflow = Содержимое слайда не помещается на страницу PDF. Сократите его перед экспортом.
+slides-view-export-package = Экспорт пакета слайдов…
+slides-view-package-exported = Пакет слайдов экспортирован.
+slides-view-package-failed = Не удалось экспортировать пакет слайдов.

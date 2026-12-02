@@ -1460,3 +1460,6 @@ slides-view-export-cancelled = Slide PDF export cancelled.
 slides-view-pdf-extension = Choose a filename ending in .pdf.
 slides-view-print-unavailable = PDF output is unavailable.
 slides-view-print-overflow = A slide is too dense to fit on a PDF page. Shorten it before exporting.
+slides-view-export-package = Export slide package…
+slides-view-package-exported = Slide package exported.
+slides-view-package-failed = Could not export the slide package.

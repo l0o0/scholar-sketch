@@ -273,7 +273,7 @@ export function mountSlidesView(
   let pageRequest = 0;
   let closed = false;
   let switching = false;
-  let printing = false;
+  let exporting = false;
   let index = locateSlide(initial, preferredSlideId);
   let reviewThreads: SlideReviewThread[] = [];
 
@@ -429,10 +429,51 @@ export function mountSlidesView(
     () => void print(true),
   );
 
+  const packageButton = button(
+    doc,
+    getString("slides-view-export-package"),
+    () => {
+      void savePackage();
+    },
+  );
+
+  function setExporting(value: boolean) {
+    exporting =
+      exportButton.disabled =
+      attachButton.disabled =
+      packageButton.disabled =
+        value;
+  }
+
+  async function savePackage() {
+    if (exporting || closed || snapshot.issue) return;
+    const { revision } = snapshot;
+    setExporting(true);
+    try {
+      const directory = await new ztoolkit.FilePicker(
+        getString("slides-view-export-package"),
+        "folder",
+        [],
+        undefined,
+        win,
+      ).open();
+      if (!directory || closed) return;
+      await slidesService.exportPackage(item.id, directory, revision);
+      report(getString("slides-view-package-exported"));
+    } catch (error) {
+      ztoolkit.log("Could not export slide package", error);
+      report(getString("slides-view-package-failed"));
+    } finally {
+      setExporting(false);
+      if (latest && latest.revision !== snapshot.revision)
+        banner.append(restore);
+    }
+  }
+
   async function print(attach: boolean) {
-    if (printing || closed) return;
+    if (exporting || closed) return;
     const printed = snapshot;
-    printing = exportButton.disabled = attachButton.disabled = true;
+    setExporting(true);
     report(getString("slides-view-exporting"));
     try {
       const completed = await exportSlidesPdf(
@@ -447,7 +488,7 @@ export function mountSlidesView(
           : "",
       );
     } catch (error) {
-      ztoolkit.log("Could not export slide deck PDF", error);
+      ztoolkit.log("Could not export slide deck PDF", String(error));
       report(
         error instanceof Error &&
           [
@@ -459,7 +500,7 @@ export function mountSlidesView(
           : getString("slides-view-export-fail"),
       );
     } finally {
-      printing = exportButton.disabled = attachButton.disabled = false;
+      setExporting(false);
       if (
         latest &&
         latest.revision !== snapshot.revision &&
@@ -474,7 +515,12 @@ export function mountSlidesView(
     editable: () => editable && !snapshot.issue,
     getSnapshot: () => snapshot,
     getSlideId: () => snapshot.deck.slides[index].id,
-    onChanged: (threads) => {
+    onChanged: (threads, busy) => {
+      addComment.disabled = busy;
+      for (const control of stage.querySelectorAll<HTMLButtonElement>(
+        ".zmd-slides-block-comment",
+      ))
+        control.disabled = busy;
       reviewThreads = threads;
       decorateReview();
     },
@@ -487,7 +533,7 @@ export function mountSlidesView(
   });
   aside.insertBefore(addComment, closeReview.nextSibling);
   addComment.hidden = !editable;
-  toolbar.append(title, reviewToggle, exportButton);
+  toolbar.append(title, reviewToggle, packageButton, exportButton);
   if (
     editable &&
     item.parentItem &&
@@ -503,7 +549,7 @@ export function mountSlidesView(
     const selected = snapshot;
     const slide = selected.deck.slides[index];
     title.textContent = selected.deck.title;
-    reviewToggle.hidden = !!selected.issue;
+    reviewToggle.hidden = packageButton.hidden = !!selected.issue;
     addComment.hidden = !editable || !!selected.issue;
     if (selected.issue && !aside.hidden) {
       aside.hidden = true;
@@ -535,6 +581,7 @@ export function mountSlidesView(
                   () => review.start({ anchor }, quote(block)),
                 );
                 control.className = "zmd-slides-block-comment";
+                control.disabled = review.isBusy();
                 return control;
               },
             }

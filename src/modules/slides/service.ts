@@ -377,7 +377,6 @@ async function writeRevision(
   directory: string,
   revision: SlidesRevision,
   prepared: PreparedAsset[],
-  created: string[],
 ) {
   const revisions = PathUtils.join(directory, "revisions");
   await makeDirectory(revisions);
@@ -415,7 +414,6 @@ async function writeRevision(
             "Slides stored images exceed the attachment limit",
           );
         await writeExclusive(path, bytes);
-        created.push(path);
       }
       await readAsset(directory, descriptor);
     }
@@ -424,7 +422,6 @@ async function writeRevision(
     await readRevision(directory, revision.revision);
   } else {
     await writeExclusive(path, new TextEncoder().encode(serialized(revision)));
-    created.push(path);
   }
 }
 
@@ -486,7 +483,7 @@ async function createSlides(options: CreateSlidesOptions) {
     item.libraryID = libraryID;
     item.key = key;
     try {
-      await writeRevision(staging, revision, resources.prepared, []);
+      await writeRevision(staging, revision, resources.prepared);
       await writeJSON(
         PathUtils.join(staging, SLIDES_FILENAME),
         mainContent(revision),
@@ -598,45 +595,49 @@ async function updateSlides(
           current.revision,
           feedbackIds,
         );
-        const created: string[] = [];
+        const pendingMain = await IOUtils.createUniqueFile(
+          directory,
+          ".slides-main",
+        );
         try {
-          await writeRevision(directory, revision, resources.prepared, created);
+          const content = serialized(mainContent(revision));
+          await IOUtils.writeUTF8(pendingMain, content, { flush: true });
+          await writeRevision(directory, revision, resources.prepared);
           await markAttachmentForUpload(item, { packageChanged: true });
           await writeProtectedFile(
             path,
-            serialized(mainContent(revision)),
+            content,
             { content: source },
             item,
             () => {
               assertEditable();
-              return writeJSON(path, mainContent(revision));
+              // If an on-demand download replaced this directory after the
+              // checks, this uniquely staged file is also gone. The move
+              // then fails without publishing a dangling main revision.
+              return IOUtils.move(pendingMain, path, { noOverwrite: false });
             },
             undefined,
             async () => {
+              assertEditable();
+              if (!(await IOUtils.exists(pendingMain)))
+                throw conflict(expected);
+              await readRevision(directory, revision.revision);
               await assertPublishedSlideFeedback(item, feedbackIds);
               for (const asset of revision.assets)
                 await readAsset(directory, asset);
             },
           );
         } catch (error) {
-          // A downloaded package can now reference any prewritten file. Remove
-          // only this operation's files when the old main document still owns it.
-          try {
-            const latest = await readCurrent(item);
-            if (latest.source === source) await removeOwnedPaths(created);
-            if (
-              latest.current.revision !== expected &&
-              (error as { code?: string })?.code === "WRITE_CONFLICT"
-            )
-              throw conflict(latest.current.revision);
-          } catch (inspectionError) {
-            if (
-              inspectionError instanceof ArtifactError &&
-              inspectionError.code === "WRITE_CONFLICT"
-            )
-              throw inspectionError;
+          if ((error as { code?: string })?.code === "WRITE_CONFLICT") {
+            const latest = await readCurrent(item).catch(() => undefined);
+            if (latest) throw conflict(latest.current.revision);
           }
           throw error;
+        } finally {
+          // A replacement package can reference immutable records or assets
+          // just written here even when its main document is still the base.
+          // Only the private, uniquely named pending main is safe to remove.
+          await removeOwnedPaths([pendingMain]);
         }
         const title = item.getField("title");
         if (title !== revision.deck.title) {

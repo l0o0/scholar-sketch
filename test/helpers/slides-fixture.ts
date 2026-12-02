@@ -151,7 +151,6 @@ export async function setupSlides(t: TestContext) {
         target: string,
         options?: { noOverwrite?: boolean },
       ) => {
-        await onWrite?.(target);
         if (options?.noOverwrite && (await exists(target)))
           throw new Error("Destination exists");
         await fs.rename(source, target);

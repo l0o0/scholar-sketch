@@ -1460,3 +1460,6 @@ slides-view-export-cancelled = 幻灯片 PDF 导出已取消。
 slides-view-pdf-extension = 请选择以 .pdf 结尾的文件名。
 slides-view-print-unavailable = 无法生成 PDF。
 slides-view-print-overflow = 某页内容过多，无法放入一张 PDF 页面。请缩短内容后重新导出。
+slides-view-export-package = 导出幻灯片包…
+slides-view-package-exported = 幻灯片包已导出。
+slides-view-package-failed = 无法导出幻灯片包。

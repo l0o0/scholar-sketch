@@ -23,7 +23,7 @@ html, body { margin: 0; padding: 0; }
 .zmd-slides-blocks { height: 100%; }
 `;
 
-function settings(target: string, title: string) {
+function settings(title: string) {
   const { classes, interfaces } = Components;
   const contract = "@mozilla.org/gfx/printsettings-service;1";
   const registry = classes as typeof classes &
@@ -41,9 +41,10 @@ function settings(target: string, title: string) {
   const flags = interfaces.nsIPrintSettings;
   const result = services.createNewPrintSettings();
   result.title = title;
-  result.outputDestination = flags.kOutputDestinationFile;
+  result.isInitializedFromPrinter = true;
+  result.isInitializedFromPrefs = true;
   result.outputFormat = flags.kOutputFormatPDF!;
-  result.toFileName = target;
+  result.printerName = "Scholar Sketch PDF";
   result.printSilent = true;
   result.printInColor = true;
   result.printBGColors = true;
@@ -62,6 +63,12 @@ function settings(target: string, title: string) {
   result.honorPageRuleMargins = true;
   result.usePageRuleSizeAsPaperSize = true;
   result.ignoreUnwriteableMargins = true;
+  result.scaling = 1;
+  result.unwriteableMarginTop =
+    result.unwriteableMarginRight =
+    result.unwriteableMarginBottom =
+    result.unwriteableMarginLeft =
+      0;
   result.shrinkToFit = false;
   return result;
 }
@@ -69,17 +76,20 @@ function settings(target: string, title: string) {
 async function createPdf(
   win: Window,
   snapshot: SlidesSnapshot,
-  path: string,
   assertCurrent: () => void,
 ) {
-  const printWin = win.open(
-    "about:blank",
-    "_blank",
-    "chrome,centerscreen,resizable,width=900,height=600",
-  );
-  if (!printWin) throw new Error(getString("slides-view-print-unavailable"));
+  const frame = win.document.createXULElement("browser");
+  // A chrome browsing context rejects Gecko's print API. Mount a content
+  // browser for the generated document, outside the visible reader.
+  frame.setAttribute("type", "content");
+  frame.setAttribute("tabindex", "-1");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText =
+    "position:fixed;left:-1400px;top:0;width:1280px;height:720px;pointer-events:none";
+  win.document.documentElement.append(frame);
   try {
-    const { document: doc } = printWin;
+    const doc = frame.contentDocument;
+    if (!doc) throw new Error(getString("slides-view-print-unavailable"));
     doc.open();
     doc.write("<!doctype html><html><head></head><body></body></html>");
     doc.close();
@@ -128,15 +138,11 @@ async function createPdf(
         throw new Error(getString("slides-view-print-overflow"));
     }
     assertCurrent();
-    const printContext = (
-      printWin as Window & {
-        browsingContext?: CanonicalBrowsingContext;
-      }
-    ).browsingContext;
+    const printContext =
+      frame.browsingContext as CanonicalBrowsingContext | null;
     if (!printContext?.print)
       throw new Error(getString("slides-view-print-unavailable"));
-    await printContext.print(settings(path, title));
-    const pdf = await IOUtils.read(path);
+    const pdf = await printPdfBytes(printContext, settings(title));
     if (
       pdf.length < 5 ||
       new TextDecoder().decode(pdf.subarray(0, 5)) !== "%PDF-"
@@ -144,7 +150,51 @@ async function createPdf(
       throw new Error(getString("slides-view-print-unavailable"));
     return pdf;
   } finally {
-    if (!printWin.closed) printWin.close();
+    frame.remove();
+  }
+}
+
+async function printPdfBytes(
+  context: CanonicalBrowsingContext,
+  printSettings: nsIPrintSettings,
+) {
+  const { classes, interfaces } = Components;
+  const registry = classes as typeof classes & {
+    "@mozilla.org/storagestream;1": {
+      createInstance(iid: typeof interfaces.nsIStorageStream): nsIStorageStream;
+    };
+    "@mozilla.org/binaryinputstream;1": {
+      createInstance(
+        iid: typeof interfaces.nsIBinaryInputStream,
+      ): nsIBinaryInputStream;
+    };
+  };
+  // Gecko's PDF destination writes to an in-process stream, independent of
+  // the physical printer's paper choices and the operating system dialog.
+  const stream = registry["@mozilla.org/storagestream;1"].createInstance(
+    interfaces.nsIStorageStream,
+  );
+  stream.init(4096, 128 * 1024 * 1024);
+  const output = stream.getOutputStream(0);
+  try {
+    printSettings.outputDestination =
+      interfaces.nsIPrintSettings.kOutputDestinationStream;
+    printSettings.outputStream = output;
+    await context.print(printSettings);
+    const source = registry["@mozilla.org/binaryinputstream;1"].createInstance(
+      interfaces.nsIBinaryInputStream,
+    );
+    source.setInputStream(stream.newInputStream(0));
+    try {
+      const bytes = new Uint8Array(source.available());
+      if (source.readArrayBuffer(bytes.length, bytes.buffer) !== bytes.length)
+        throw new Error(getString("slides-view-print-unavailable"));
+      return bytes;
+    } finally {
+      source.close();
+    }
+  } finally {
+    output.close();
   }
 }
 
@@ -200,20 +250,14 @@ export async function exportSlidesPdf(
   const readTarget = async () =>
     target && (await IOUtils.exists(target)) ? IOUtils.read(target) : null;
   const baseline = await readTarget();
-  const directory = await IOUtils.createUniqueDirectory(
-    Zotero.getTempDirectory().path,
-    "scholar-slides",
-  );
+  const pdf = await createPdf(win, snapshot, assertCurrent);
+  let directory: string | undefined;
   try {
-    const printPath = PathUtils.join(directory, filename);
-    const pdf = await createPdf(win, snapshot, printPath, assertCurrent);
     assertCurrent();
     if (target) {
       const destination = target;
       if (!baseline) {
-        await writeExclusive(destination, new Uint8Array(pdf), async () =>
-          assertCurrent(),
-        );
+        await writeExclusive(destination, pdf, async () => assertCurrent());
       } else {
         const temp = await IOUtils.createUniqueFile(
           PathUtils.parent(destination)!,
@@ -236,6 +280,13 @@ export async function exportSlidesPdf(
     } else if (attachment) {
       if (item.parentItemID !== attachment.id || !attachment.isEditable())
         throw new Error(getString("slides-view-print-unavailable"));
+      directory = await IOUtils.createUniqueDirectory(
+        Zotero.getTempDirectory().path,
+        "scholar-slides",
+      );
+      const printPath = PathUtils.join(directory, filename);
+      await writeExclusive(printPath, pdf);
+      assertCurrent();
       await Zotero.Attachments.importFromFile({
         file: printPath,
         parentItemID: attachment.id,
@@ -245,7 +296,11 @@ export async function exportSlidesPdf(
     return true;
   } finally {
     try {
-      await IOUtils.remove(directory, { recursive: true, ignoreAbsent: true });
+      if (directory)
+        await IOUtils.remove(directory, {
+          recursive: true,
+          ignoreAbsent: true,
+        });
     } catch (error) {
       ztoolkit.log("Slide PDF temporary directory cleanup failed", error);
     }

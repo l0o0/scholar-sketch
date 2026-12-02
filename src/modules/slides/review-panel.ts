@@ -35,7 +35,7 @@ export function mountSlidesReview(
     getSnapshot(): SlidesSnapshot;
     getSlideId(): string;
     locate(location: SlideReviewLocation): void;
-    onChanged(threads: SlideReviewThread[]): void;
+    onChanged(threads: SlideReviewThread[], busy: boolean): void;
   },
 ) {
   const { itemID, editable } = options;
@@ -252,7 +252,7 @@ export function mountSlidesReview(
           ),
         ),
       );
-    options.onChanged(threads);
+    options.onChanged(threads, !!pending || !!flushing);
   }
 
   async function refresh() {
@@ -340,10 +340,11 @@ export function mountSlidesReview(
 
   async function flushDraft() {
     await pending;
-    const draft = currentDraft();
     const unsaved = [...drafts.values()].filter((candidate) =>
       candidate.body.trim(),
     );
+    if (!unsaved.length) return;
+    const draft = currentDraft();
     if (unsaved.some((row) => row !== draft)) {
       panel.hidden = false;
       status.textContent = getString("markdown-review-account-draft");
@@ -369,7 +370,9 @@ export function mountSlidesReview(
       flushing = undefined;
       box.readOnly = false;
       save.disabled = cancel.disabled = false;
+      if (!closed) paintThreads();
     });
+    if (!closed) paintThreads();
     return flushing;
   }
 
@@ -388,6 +391,7 @@ export function mountSlidesReview(
     needsSave: () =>
       !!pending || [...drafts.values()].some(({ body }) => !!body.trim()),
     flush,
+    isBusy: () => !!pending || !!flushing,
     async dispose() {
       if (closed) return;
       closed = true;
