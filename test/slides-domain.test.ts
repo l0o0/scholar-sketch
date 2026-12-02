@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { ArtifactError } from "../src/modules/artifacts/schema.ts";
+import { slidesApi } from "../src/modules/slides/api.ts";
 import { slidesService } from "../src/modules/slides/service.ts";
 import type { SlideDeck } from "../src/modules/slides/schema.ts";
 import {
@@ -305,6 +306,104 @@ test("a same-base directory replacement during upload reservation cannot publish
   );
 });
 
+test("restoring an old deck publishes a new current revision and preserves later slides, assets and reviews", async (t) => {
+  await setupSlides(t);
+  const first = await slidesService.create({
+    deck: withImage(),
+    assets: [figure()],
+  });
+  const newImage = Buffer.concat([
+    Buffer.from(png, "base64"),
+    Buffer.from("newer"),
+  ]).toString("base64");
+  const postQuestion = (base: typeof first) =>
+    slidesApi.postQuestion(first.ref, {
+      expectedRevision: base.revision,
+      anchor: { slideId: base.deck.slides[0].id },
+      body: "A question bound to its original revision",
+      source: sampleSource,
+    });
+  const beforeFeedback = await postQuestion(first);
+  const latest = await slidesService.update(first.ref, {
+    expectedRevision: first.revision,
+    deck: withImage({ ...sampleDeck, title: "Later slide deck" }),
+    assets: [figure(newImage)],
+    source: sampleSource,
+  });
+  const newerFeedback = await postQuestion(latest);
+  assert.deepEqual(
+    (await slidesService.readSourceRevision(first.itemID, first.revision)).deck,
+    first.deck,
+  );
+  // Native PathUtils cannot inspect a relative package member as a file path.
+  t.mock.method(PathUtils, "filename", (file: string) => {
+    assert.ok(
+      path.isAbsolute(file),
+      "Native PathUtils.filename requires an absolute path",
+    );
+    return path.basename(file);
+  });
+  const published = await slidesService.restoreRevision(first.ref, {
+    revisionId: first.revision,
+    expectedRevision: latest.revision,
+  });
+  assert.notEqual(published.revision, first.revision);
+  assert.notEqual(published.revision, latest.revision);
+  assert.equal(published.parentRevision, latest.revision);
+  assert.deepEqual(published.deck, first.deck);
+  assert.equal(
+    (await slidesService.read(first.ref)).revision,
+    published.revision,
+  );
+  assert.equal(
+    (await slidesService.getAsset(first.ref, imagePath(first.deck))).base64,
+    png,
+  );
+  assert.equal(
+    (
+      await slidesService.getAsset(
+        first.ref,
+        imagePath(first.deck),
+        first.revision,
+      )
+    ).base64,
+    png,
+  );
+  assert.equal(
+    (
+      await slidesService.getAsset(
+        first.ref,
+        imagePath(latest.deck),
+        latest.revision,
+      )
+    ).base64,
+    newImage,
+  );
+  assert.deepEqual(
+    (await slidesService.listSourceRevisions(first.itemID)).map(
+      ({ revision }) => revision,
+    ),
+    [published.revision, latest.revision, first.revision],
+  );
+  assert.deepEqual(
+    (await slidesApi.getReviewBundle(first.ref)).threads
+      .map(({ id }) => id)
+      .sort(),
+    [beforeFeedback.id, newerFeedback.id].sort(),
+  );
+  await assert.rejects(
+    slidesService.restoreRevision(first.ref, {
+      revisionId: first.revision,
+      expectedRevision: latest.revision,
+    }),
+    { code: "WRITE_CONFLICT", currentRevision: published.revision },
+  );
+  assert.equal(
+    (await slidesService.listSourceRevisions(first.itemID)).length,
+    3,
+  );
+});
+
 test("slide revision publication rechecks the granted parent after the final file read", async (t) => {
   const f = await setupSlides(t);
   const previous = await slidesService.create({ deck: sampleDeck });
@@ -394,6 +493,10 @@ test("lost permission preserves the base main and immutable resources in the dow
   );
   assert.equal(await fs.readFile(main, "utf8"), before);
   assert.equal((await slidesService.read(first.ref)).revision, first.revision);
+  await assert.rejects(
+    slidesService.readSourceRevision(first.itemID, remote.revision),
+    { code: "REVISION_NOT_FOUND" },
+  );
   const historical = await slidesService.read(first.ref, remote.revision);
   assert.equal(
     (

@@ -1572,3 +1572,10 @@ source-history-load-failed = 无法加载会话历史。
 source-history-export = 导出 AI 辅助来源…
 source-history-exported = 已导出 AI 辅助来源。
 source-history-export-failed = 无法导出 AI 辅助来源。
+
+revision-history-title = 修订历史
+revision-history-restore = 恢复为新修订…
+revision-history-confirm = 使用所选版本创建新修订？已有修订和反馈均会保留。
+revision-history-stale = 当前修订已变化。请核对后重试恢复。
+revision-history-failed = 无法恢复旧修订。
+revision-history-load-failed = 无法加载修订历史。

@@ -131,7 +131,34 @@ test("native view owns its visible revision and carries unsaved review into a re
     listener = changed;
     return () => {};
   });
-  t.mock.method(slidesService, "read", async () => newer);
+  let current = newer;
+  t.mock.method(slidesService, "read", async (_itemID, revision) =>
+    revision === snapshot.revision ? snapshot : current,
+  );
+  t.mock.method(slidesService, "readSourceRevision", async (_id, revision) =>
+    revision === snapshot.revision ? snapshot : current,
+  );
+  t.mock.method(slidesService, "listSourceRevisions", async () =>
+    current.revision === newer.revision
+      ? [newer, snapshot]
+      : [current, newer, snapshot],
+  );
+  const restore = t.mock.method(
+    slidesService,
+    "restoreRevision",
+    async (_itemID, options) => {
+      assert.deepEqual(options, {
+        revisionId: snapshot.revision,
+        expectedRevision: newer.revision,
+      });
+      current = {
+        ...snapshot,
+        revision: "c".repeat(64),
+        parentRevision: newer.revision,
+      };
+      return current;
+    },
+  );
   t.mock.method(slidesService, "getAsset", async () => {
     throw new Error("Missing figure");
   });
@@ -215,4 +242,28 @@ test("native view owns its visible revision and carries unsaved review into a re
   ]);
   assert.equal(selected.at(-1), "middle");
   assert.equal(view.needsSave(), false);
+
+  const history = host.querySelector("header details")!;
+  const select = history.querySelector("select")!;
+  history.open = true;
+  history.dispatchEvent(new win.Event("toggle") as unknown as Event);
+  await settle();
+  assert.equal(select.options.length, 2);
+  select.value = snapshot.revision;
+  select.dispatchEvent(new win.Event("change") as unknown as Event);
+  await settle();
+  assert.match(stage.textContent!, /Original claim/);
+  const publish = action("revision-history-restore")!;
+  assert.equal(publish.hidden, false);
+  let approved = false;
+  Object.defineProperty(win, "confirm", { value: () => approved });
+  publish.click();
+  assert.equal(restore.mock.callCount(), 0);
+  approved = true;
+  publish.click();
+  await settle();
+  assert.equal(restore.mock.callCount(), 1);
+  assert.equal(select.value, current.revision);
+  assert.equal(select.options.length, 3);
+  assert.equal(publish.hidden, true);
 });

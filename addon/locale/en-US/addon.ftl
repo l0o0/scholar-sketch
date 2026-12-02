@@ -1572,3 +1572,10 @@ source-history-load-failed = Could not load session history.
 source-history-export = Export AI attribution…
 source-history-exported = AI attribution exported.
 source-history-export-failed = Could not export AI attribution.
+
+revision-history-title = Revision history
+revision-history-restore = Restore as new revision…
+revision-history-confirm = Create a new revision from the selected version? All existing revisions and feedback will stay in the history.
+revision-history-stale = The latest revision changed. Check it before restoring again.
+revision-history-failed = The old revision could not be restored.
+revision-history-load-failed = The revision history could not be loaded.

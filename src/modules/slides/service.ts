@@ -6,6 +6,7 @@ import {
   itemRef,
   makeDirectory,
   prepareAssets,
+  randomID,
   readAsset,
   readJSON,
   removeOwnedPaths,
@@ -67,6 +68,11 @@ export interface CreateSlidesOptions extends SlidePackageTarget {
   deck: SlideDeck;
   assets?: AssetInput[];
   source?: ArtifactSource;
+}
+
+export interface RestoreSlidesRevisionOptions {
+  revisionId: string;
+  expectedRevision: string;
 }
 
 export type UpdateSlidesOptions = {
@@ -718,6 +724,89 @@ async function updateSlides(
   });
 }
 
+async function* sourceRevisions(directory: string, current: SlidesRevision) {
+  const seen = new Set<string>();
+  let revision = current;
+  for (;;) {
+    if (seen.has(revision.revision) || seen.size >= SLIDES_LIMITS.revisions)
+      incomplete("Slide revision history is invalid");
+    seen.add(revision.revision);
+    yield revision;
+    if (!revision.parentRevision) return;
+    revision = await readRevision(directory, revision.parentRevision);
+  }
+}
+
+async function revisionFromHistory(
+  directory: string,
+  current: SlidesRevision,
+  requested: string,
+) {
+  for await (const revision of sourceRevisions(directory, current)) {
+    if (revision.revision === requested) return revision;
+  }
+  throw new ArtifactError(
+    "REVISION_NOT_FOUND",
+    "Historical slide revision is unavailable",
+  );
+}
+
+function readSourceRevision(itemID: number, revisionId: string) {
+  return safe(async () => {
+    const requested = hashId(revisionId, "historical slide revision");
+    const item = await readSlidesItem(itemID);
+    const { current, directory } = await readCurrent(item);
+    return publicSnapshot(
+      item,
+      await revisionFromHistory(directory, current, requested),
+    );
+  });
+}
+
+async function restoreSlidesRevision(
+  identifier: ArtifactIdentifier,
+  options: RestoreSlidesRevisionOptions,
+) {
+  return safe(async () => {
+    const args = record(
+      options,
+      ["revisionId", "expectedRevision"],
+      "slides restore options",
+    );
+    const revisionId = hashId(args.revisionId, "historical slide revision");
+    const expectedRevision = hashId(
+      args.expectedRevision,
+      "expected slide revision",
+    );
+    const item = await readSlidesItem(identifier);
+    requireEditable(item.libraryID);
+    const { current, directory } = await readCurrent(item);
+    if (current.revision !== expectedRevision) throw conflict(current.revision);
+    if (revisionId === expectedRevision) invalid("historical slide revision");
+
+    const snapshot = await revisionFromHistory(directory, current, revisionId);
+    const assets: AssetInput[] = [];
+    for (const asset of snapshot.assets) {
+      const { bytes } = await readAsset(directory, asset);
+      assets.push({
+        id: asset.id,
+        mimeType: asset.mimeType,
+        base64: encodeBase64(bytes),
+      });
+    }
+    return updateSlides(item.id, {
+      expectedRevision,
+      deck: snapshot.deck,
+      assets,
+      source: {
+        agent: "human",
+        sessionId: `restore-${randomID()}`,
+        at: new Date().toISOString(),
+      },
+    });
+  });
+}
+
 const listeners = new Map<number, Set<() => void>>();
 
 function subscribe(itemID: number, listener: () => void) {
@@ -848,26 +937,15 @@ async function importSlidesPackage(
 async function listSourceRevisions(itemID: number) {
   const item = await readSlidesItem(itemID);
   const { current, directory } = await readCurrent(item);
-  const seen = new Set<string>();
-  const entries: Array<
-    Pick<SlidesRevision, "revision" | "source" | "createdAt">
-  > = [];
-  let revision = current;
-  for (;;) {
-    if (
-      seen.has(revision.revision) ||
-      entries.length >= SLIDES_LIMITS.revisions
-    )
-      incomplete("Slide revision history is invalid");
-    seen.add(revision.revision);
-    entries.push({
-      revision: revision.revision,
-      source: revision.source,
-      createdAt: revision.createdAt,
-    });
-    if (!revision.parentRevision) return entries;
-    revision = await readRevision(directory, revision.parentRevision);
+  const entries: Pick<SlidesRevision, "revision" | "source" | "createdAt">[] =
+    [];
+  for await (const { revision, source, createdAt } of sourceRevisions(
+    directory,
+    current,
+  )) {
+    entries.push({ revision, source, createdAt });
   }
+  return entries;
 }
 
 export const slidesService = {
@@ -876,6 +954,8 @@ export const slidesService = {
   update: updateSlides,
   list: listSlides,
   listSourceRevisions,
+  readSourceRevision,
+  restoreRevision: restoreSlidesRevision,
   getAsset: getSlidesAsset,
   importPackage: importSlidesPackage,
   exportPackage: exportSlidesPackage,

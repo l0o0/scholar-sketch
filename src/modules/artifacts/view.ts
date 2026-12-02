@@ -65,6 +65,7 @@ interface ReaderPorts {
   onRevisionSelected?(id: string): void;
   onLeave?(): void;
   canReclaim?(): boolean;
+  restoreRevision?: typeof artifactService.restoreRevision;
   extract?(
     host: HTMLElement,
     revision: string,
@@ -269,6 +270,7 @@ export async function openArtifactView(
         state,
         {
           service: artifactService,
+          restoreRevision: artifactService.restoreRevision,
           item: Zotero.Items.get(summary.itemID) || undefined,
           isSelected: () => win.Zotero_Tabs.selectedID === tab.id,
           extract: (host, revisionId, anchor, quote, onSaved) => {
@@ -572,6 +574,13 @@ export function mountArtifactReader(
   const update = button(doc, label("new-revision"), () => {
     void selectRevision(latestRevision);
   });
+  const restoreAsNew = button(
+    doc,
+    getString("revision-history-restore"),
+    () => {
+      void restoreViewedRevision();
+    },
+  );
   const feedbackButton = button(doc, label("feedback"), () =>
     setReviewOpen(!view.reviewOpen),
   );
@@ -593,6 +602,7 @@ export function mountArtifactReader(
   feedbackButton.setAttribute("aria-controls", review.id);
   tools.append(back, revisionLabel);
   if (reclaim) tools.append(reclaim.trigger);
+  if (ports.restoreRevision) tools.append(restoreAsNew);
   tools.append(update, feedbackButton, exportButton);
 
   const attachSession =
@@ -644,6 +654,9 @@ export function mountArtifactReader(
       reclaim.trigger.disabled = busy;
     }
     update.disabled = busy;
+    restoreAsNew.hidden =
+      !ports.canReclaim?.() || revision.revisionId === latestRevision;
+    restoreAsNew.disabled = busy;
     revisionSelect.value = revision.revisionId;
   }
 
@@ -803,6 +816,43 @@ export function mountArtifactReader(
           void refreshFeedback();
         }
       });
+    return actionPending;
+  }
+
+  async function restoreViewedRevision() {
+    const restore = ports.restoreRevision;
+    if (
+      !restore ||
+      !ports.canReclaim?.() ||
+      busy ||
+      disposed ||
+      reclaim?.isOpen()
+    )
+      return;
+    const revisionId = revision.revisionId;
+    const expectedRevision = latestRevision;
+    if (
+      revisionId === expectedRevision ||
+      !doc.defaultView?.confirm(getString("revision-history-confirm"))
+    )
+      return;
+    let published: ArtifactSummary | undefined;
+    await runAction(async () => {
+      await saveComposer(view, revisionId);
+      if (disposed) return;
+      try {
+        published = await restore(ref, { revisionId, expectedRevision });
+      } catch (error) {
+        if (disposed) return;
+        status.textContent =
+          error instanceof ArtifactError && error.code === "WRITE_CONFLICT"
+            ? getString("revision-history-stale")
+            : getString("revision-history-failed");
+        void refreshRevisions();
+        refreshSummary();
+      }
+    });
+    if (published && !disposed) await selectRevision(published.currentRevision);
   }
 
   function startComposer(

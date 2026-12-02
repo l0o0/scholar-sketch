@@ -4,6 +4,8 @@ Choose **New slide deck** or **Import slide deck** from the Zotero creation menu
 
 In a whiteboard's insert menu, **Create slides from outline** uses the current canvas, including edits still open in its editor. Frame headings become slides in reading order. A canvas outline carries text, captions and portable source links. **Add slide deck** adds a link to the selected slide attachment. A shared board can reference slides from the same group. Removing the card leaves the presentation in Zotero.
 
+Open **Revision history** in the slide viewer to read a previous version. Choose **Restore as new revision…** to publish that version’s slides and images as a new latest revision. Existing versions and review threads remain in history. If the latest revision changes before the restore finishes, review the update and try again. Restore is a reader action confirmed by the researcher. Plugins continue to publish changes through `slides.update` with their own source metadata.
+
 ## Open file format
 
 A portable deck uses UTF-8 JSON. Its image files travel beside it under `assets/`. Slide IDs and block IDs within a slide identify review targets. Keep them stable when editing content or moving slides.

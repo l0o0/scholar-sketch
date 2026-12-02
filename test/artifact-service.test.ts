@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -310,6 +310,7 @@ async function setup(context: TestContext) {
       File: {
         getContentsAsync: (target: string) => fs.readFile(target, "utf8"),
         pathToFile: (target: string) => ({
+          exists: () => existsSync(target),
           isSymlink() {
             try {
               return lstatSync(target).isSymbolicLink();
@@ -831,6 +832,179 @@ function reclaimReport(markdown: string) {
   const blocks = report().content.blocks.slice();
   blocks[0] = { id: "summary", type: "markdown", markdown };
   return { blocks };
+}
+
+test("restoring an old report publishes a new current revision and retains newer history, asset bytes and feedback", async (t) => {
+  await setup(t);
+  const first = await artifactApi.create(report());
+  const newImage = {
+    ...png,
+    base64: Buffer.concat([
+      Buffer.from(png.base64, "base64"),
+      Buffer.from("newer"),
+    ]).toString("base64"),
+  };
+  const latest = await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("The newer report"),
+    assetIds: [],
+    assets: [newImage],
+    source,
+  });
+  const feedback = [];
+  for (const baseRevision of [first.currentRevision, latest.currentRevision]) {
+    const entry = await artifactService.saveDraft(first.ref, {
+      baseRevision,
+      anchor: { type: "artifact" },
+      message: "Preserve this revision-specific feedback.",
+      kind: "comment",
+    });
+    feedback.push(
+      await artifactService.submitFeedback(first.ref, entry.feedbackId),
+    );
+  }
+  const published = await artifactService.restoreRevision(first.ref, {
+    revisionId: first.currentRevision,
+    expectedRevision: latest.currentRevision,
+  });
+  assert.notEqual(published.currentRevision, first.currentRevision);
+  assert.notEqual(published.currentRevision, latest.currentRevision);
+  assert.equal(
+    (await artifactApi.get(first.ref)).currentRevision,
+    published.currentRevision,
+  );
+  const historical = await artifactApi.getRevision(
+    first.ref,
+    first.currentRevision,
+  );
+  const current = await artifactApi.getRevision(
+    first.ref,
+    published.currentRevision,
+  );
+  assert.deepEqual(current.content, historical.content);
+  assert.equal(
+    (await artifactApi.getAsset(first.ref, "figure")).base64,
+    png.base64,
+  );
+  assert.equal(
+    (await artifactApi.getAsset(first.ref, "figure", latest.currentRevision))
+      .base64,
+    newImage.base64,
+  );
+  assert.equal(
+    (await artifactApi.getAsset(first.ref, "figure", first.currentRevision))
+      .base64,
+    png.base64,
+  );
+  assert.deepEqual(
+    (await artifactService.listRevisions(first.ref)).map(
+      ({ revisionId }) => revisionId,
+    ),
+    [published.currentRevision, latest.currentRevision, first.currentRevision],
+  );
+  assert.deepEqual(
+    (await artifactService.listFeedback(first.ref))
+      .map(({ feedbackId }) => feedbackId)
+      .sort(),
+    feedback.map(({ feedbackId }) => feedbackId).sort(),
+  );
+  await assert.rejects(
+    artifactService.restoreRevision(first.ref, {
+      revisionId: first.currentRevision,
+      expectedRevision: latest.currentRevision,
+    }),
+    { code: "WRITE_CONFLICT", currentRevision: published.currentRevision },
+  );
+  assert.equal((await artifactService.listRevisions(first.ref)).length, 3);
+});
+
+for (const interruption of [
+  "permission",
+  "download",
+  "download before manifest staging",
+] as const) {
+  test(`report restore preserves the visible package after ${interruption} interruption`, async (t) => {
+    const f = await setup(t);
+    const first = await artifactApi.create({ ...report(), libraryID: 2 });
+    const latest = await artifactApi.addRevision(first.ref, {
+      expectedRevision: first.currentRevision,
+      content: {
+        blocks: [{ type: "markdown", id: "summary", markdown: "New report" }],
+      },
+      assetIds: [],
+      source,
+    });
+    const directory = f.directory(f.items.get(first.itemID)!);
+    const manifest = path.join(directory, "artifact.json");
+    const download = path.join(f.root, "download");
+    await fs.cp(directory, download, { recursive: true });
+    const packageFiles = async () => {
+      const paths = (
+        await fs.readdir(directory, { recursive: true, withFileTypes: true })
+      )
+        .filter((entry) => entry.isFile())
+        .map((entry) =>
+          path.relative(directory, path.join(entry.parentPath, entry.name)),
+        )
+        .sort();
+      return Promise.all(
+        paths.map(async (relative) => [
+          relative,
+          await fs.readFile(path.join(directory, relative)),
+        ]),
+      );
+    };
+    const before = await packageFiles();
+    const read = Zotero.File.getContentsAsync;
+    let reads = 0;
+    let interrupted = false;
+    const replacePackage = async () => {
+      await fs.rename(directory, path.join(f.root, "displaced"));
+      await fs.rename(download, directory);
+      interrupted = true;
+    };
+    if (interruption === "download before manifest staging") {
+      const write = IOUtils.setModificationTime;
+      t.mock.method(
+        IOUtils,
+        "setModificationTime",
+        async (file: string, timestamp: number) => {
+          if (file === manifest) await replacePackage();
+          return write(file, timestamp);
+        },
+      );
+    } else {
+      t.mock.method(Zotero.File, "getContentsAsync", async (file: string) => {
+        if (file === manifest && ++reads === 2) {
+          if (interruption === "permission") {
+            f.setGroupEditable(false);
+            interrupted = true;
+          } else await replacePackage();
+        }
+        return read(file);
+      });
+    }
+    await assert.rejects(
+      artifactService.restoreRevision(first.ref, {
+        revisionId: first.currentRevision,
+        expectedRevision: latest.currentRevision,
+      }),
+      { code: interruption === "permission" ? "READ_ONLY" : "WRITE_CONFLICT" },
+    );
+    assert.ok(interrupted, "the write must reach the injected fault");
+    assert.deepEqual(await packageFiles(), before);
+    assert.deepEqual(
+      (await artifactApi.listRevisions(first.ref)).map(
+        ({ revisionId }) => revisionId,
+      ),
+      [latest.currentRevision, first.currentRevision],
+    );
+    assert.equal(
+      (await artifactApi.getAsset(first.ref, "figure", first.currentRevision))
+        .base64,
+      png.base64,
+    );
+  });
 }
 
 test("artifact reclamation releases exclusive package bytes and restores the original revision without moving current", async (t) => {
