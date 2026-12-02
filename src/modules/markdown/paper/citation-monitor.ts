@@ -15,7 +15,7 @@ export function watchPaperCitations(
   ) => void,
 ) {
   let timer: number | undefined;
-  let pending: AbortController | undefined;
+  let generation = 0;
   let observer: string | undefined;
   let displayed = false;
   function unsubscribe() {
@@ -24,7 +24,7 @@ export function watchPaperCitations(
   }
   function schedule() {
     if (timer !== undefined) win.clearTimeout(timer);
-    pending?.abort();
+    const request = ++generation;
     const text = getSource();
     if (!text.includes("@zotero-")) {
       unsubscribe();
@@ -44,24 +44,22 @@ export function watchPaperCitations(
         "scholar-sketch-paper-citations",
       );
     }
-    const request = new AbortController();
-    pending = request;
     timer = win.setTimeout(async () => {
       timer = undefined;
       try {
         const refs = citationOccurrences(text.replace(/\r\n?/g, "\n"));
         const resolved = await resolveManuscriptCitations(
           refs.map((r) => r.id),
-          request.signal,
+          () => request === generation,
         );
-        if (request.signal.aborted || getSource() !== text) return;
+        if (request !== generation || getSource() !== text) return;
         const byID = new Map(resolved.map((c) => [c.id, c]));
         publish(
           refs.map((range) => ({ ...range, href: byID.get(range.id)?.href })),
           resolved,
         );
       } catch (error) {
-        if (!request.signal.aborted)
+        if (request === generation)
           ztoolkit.log("Could not read manuscript citations", error);
       }
     }, 160);
@@ -70,7 +68,7 @@ export function watchPaperCitations(
     schedule,
     dispose() {
       if (timer !== undefined) win.clearTimeout(timer);
-      pending?.abort();
+      generation++;
       unsubscribe();
     },
   };

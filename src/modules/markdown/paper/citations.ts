@@ -55,12 +55,12 @@ export function citationOccurrences(content: string): CitationOccurrence[] {
 
 export async function resolveManuscriptCitations(
   ids: Iterable<string>,
-  signal?: AbortSignal,
+  isCurrent = () => true,
 ) {
   const results: ManuscriptCitation[] = [];
   const unique = [...new Set(ids)];
   for (let from = 0; from < unique.length; from += 24) {
-    signal?.throwIfAborted();
+    if (!isCurrent()) break;
     const batch = await Promise.all(
       unique
         .slice(from, from + 24)
