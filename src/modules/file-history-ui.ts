@@ -1,9 +1,30 @@
 import { getString } from "../utils/locale";
-import { readFileVersions } from "./file-safety";
+import { readFileVersions, type HistoryItem } from "./file-safety";
 
 /** Restore to a separate file, so an open editor can never overwrite a recovery. */
-export async function showFileHistory(win: Window, item: Zotero.Item) {
-  const versions = await readFileVersions(item);
+export function showFileHistory(win: Window, item: Zotero.Item) {
+  return openFileHistory(win, item, item.attachmentFilename || "recovered.md");
+}
+
+export function showReviewFileHistory(
+  win: Window,
+  item: Zotero.Item,
+  kind: "artifact" | "slides",
+  isCurrent: () => boolean,
+) {
+  const suffix = kind === "slides" ? "slides-review" : "review";
+  const identity = { libraryID: item.libraryID, key: `${item.key}-${suffix}` };
+  return openFileHistory(win, identity, identity.key + ".json", isCurrent);
+}
+
+async function openFileHistory(
+  win: Window,
+  identity: HistoryItem,
+  filename: string,
+  isReviewCurrent?: () => boolean,
+): Promise<(() => void) | undefined> {
+  const versions = await readFileVersions(identity);
+  if (isReviewCurrent?.() === false || win.closed) return;
   const doc = win.document;
   const previousFocus = doc.activeElement as HTMLElement | null;
   const element = <K extends keyof HTMLElementTagNameMap>(tag: K) =>
@@ -18,7 +39,11 @@ export async function showFileHistory(win: Window, item: Zotero.Item) {
   const title = element("h2");
   title.textContent = getString("file-history");
   const description = element("p");
-  description.textContent = getString("file-history-description");
+  description.textContent = getString(
+    isReviewCurrent
+      ? "file-history-review-description"
+      : "file-history-description",
+  );
   const select = element("select");
   select.style.cssText = "width:100%;margin-bottom:12px";
   select.setAttribute("aria-label", getString("file-history-version"));
@@ -27,7 +52,9 @@ export async function showFileHistory(win: Window, item: Zotero.Item) {
     option.value = version.id;
     const label =
       version.kind === "draft"
-        ? "file-history-draft"
+        ? isReviewCurrent
+          ? "file-history-review-pending"
+          : "file-history-draft"
         : version.kind === "conflict"
           ? "file-history-conflict"
           : "file-history-saved";
@@ -56,7 +83,6 @@ export async function showFileHistory(win: Window, item: Zotero.Item) {
       save.disabled = true;
       try {
         const content = preview.value;
-        const filename = item.attachmentFilename || "recovered.md";
         const extension = filename.split(".").pop() || "md";
         const suggestion =
           filename.replace(/\.[^.]+$/, "") + `-recovered.${extension}`;
@@ -67,7 +93,8 @@ export async function showFileHistory(win: Window, item: Zotero.Item) {
           suggestion,
           win,
         ).open();
-        if (!path) return;
+        if (!path || (isReviewCurrent && (!dialog.open || !isReviewCurrent())))
+          return;
         // No replacement, even if the native picker confirmed overwriting.
         await IOUtils.writeUTF8(path, content, { mode: "create", flush: true });
         status.textContent = getString("file-history-copied");
@@ -87,13 +114,16 @@ export async function showFileHistory(win: Window, item: Zotero.Item) {
     "close",
     () => {
       dialog.remove();
-      previousFocus?.focus();
+      if (isReviewCurrent?.() !== false) previousFocus?.focus();
     },
     { once: true },
   );
   dialog.append(title, description, select, preview, status, save, close);
   doc.documentElement.append(dialog);
   dialog.showModal();
+  return () => {
+    if (dialog.open) dialog.close();
+  };
 }
 
 export function registerFileHistoryMenu(

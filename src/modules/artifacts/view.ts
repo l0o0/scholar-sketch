@@ -1,9 +1,17 @@
 import { MAX_ARTIFACT_EXCERPT_CHARS } from "../../../packages/whiteboard/src/model/artifact";
+import {
+  createSessionRecordButton,
+  mountSourceHistory,
+} from "../source-history";
 import { getString } from "../../utils/locale";
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { chooseExcerptTarget, type ExtractAnchor } from "./extract-dialog";
 import { mountReclaimDialog } from "./reclaim-dialog";
-import { requestAttachmentSync } from "../attachment-sync";
+import {
+  bindAttachmentSyncButton,
+  requestAttachmentSync,
+} from "../attachment-sync";
+import { showReviewFileHistory } from "../file-history-ui";
 import { artifactString as label } from "./i18n";
 import { exportArtifactPackage } from "./package";
 import { artifactService } from "./service";
@@ -52,6 +60,8 @@ type ReaderService = Pick<
 
 interface ReaderPorts {
   service: ReaderService;
+  item?: Zotero.Item;
+  isSelected?(): boolean;
   onRevisionSelected?(id: string): void;
   onLeave?(): void;
   canReclaim?(): boolean;
@@ -259,6 +269,8 @@ export async function openArtifactView(
         state,
         {
           service: artifactService,
+          item: Zotero.Items.get(summary.itemID) || undefined,
+          isSelected: () => win.Zotero_Tabs.selectedID === tab.id,
           extract: (host, revisionId, anchor, quote, onSaved) => {
             const item = Zotero.Items.get(summary.itemID);
             if (!item || item.deleted)
@@ -474,12 +486,42 @@ export function mountArtifactReader(
         );
     }),
   );
+  let closeFileHistory: (() => void) | undefined;
+  let openingFileHistory = false;
+  const reviewItem = ports.item;
+  if (reviewItem) {
+    reviewTools.append(
+      button(doc, getString("file-history-review"), async () => {
+        if (openingFileHistory) return;
+        openingFileHistory = true;
+        try {
+          closeFileHistory?.();
+          closeFileHistory = await showReviewFileHistory(
+            doc.defaultView!,
+            reviewItem,
+            "artifact",
+            () => !disposed && ports.isSelected?.() !== false,
+          );
+        } catch (error) {
+          reportError("feedback-load-failed", error);
+        } finally {
+          openingFileHistory = false;
+        }
+      }),
+    );
+  }
   review.append(reviewTools, reviewStatus, editor, feedback);
+  const sourceHistory = mountSourceHistory(review, reviewStatus);
   scroller.append(article);
   layout.append(scroller, review);
+  const syncButton = element(doc, "button");
+  const unbindSync = reviewItem
+    ? bindAttachmentSyncButton(syncButton, reviewItem, { showSaved: true })
+    : undefined;
   header.append(title, tools, status);
   root.append(style, header, layout);
   host.append(root);
+  if (unbindSync) title.after(syncButton);
 
   const service = ports.service;
   const ref = summary.ref;
@@ -553,6 +595,47 @@ export function mountArtifactReader(
   if (reclaim) tools.append(reclaim.trigger);
   tools.append(update, feedbackButton, exportButton);
 
+  const attachSession =
+    reviewItem &&
+    createSessionRecordButton(
+      doc,
+      reviewItem,
+      status,
+      () => !disposed && ports.isSelected?.() !== false,
+    );
+  if (attachSession) tools.append(attachSession);
+
+  function renderSourceHistory() {
+    sourceHistory.render([
+      ...new Map(
+        [...revisionEntries, revision].map((entry) => [
+          entry.revisionId,
+          {
+            source: entry.source,
+            revision: entry.revisionId,
+            createdAt: entry.createdAt,
+          },
+        ]),
+      ).values(),
+      ...feedbackEntries.flatMap((entry) => {
+        if (entry.state === "draft") return [];
+        const locateReview = () => {
+          void selectRevision(entry.baseRevision).then((selected) => {
+            if (selected && !disposed) locate(entry);
+          });
+        };
+        return [
+          { source: entry.source, review: entry.message, locate: locateReview },
+          ...entry.replies.map((reply) => ({
+            source: reply.source,
+            review: reply.message,
+            locate: locateReview,
+          })),
+        ];
+      }),
+    ]);
+  }
+
   function refreshControls() {
     update.hidden = revision.revisionId === latestRevision;
     revisionSelect.disabled = busy;
@@ -604,6 +687,7 @@ export function mountArtifactReader(
       group.append(option);
     }
     revisionSelect.replaceChildren(...sessions.values());
+    renderSourceHistory();
     refreshControls();
   }
 
@@ -917,6 +1001,7 @@ export function mountArtifactReader(
       if (disposed || request !== feedbackRequest) return;
       feedbackEntries = entries;
       renderFeedback();
+      renderSourceHistory();
     } catch (error) {
       if (disposed || request !== feedbackRequest) return;
       feedback.replaceChildren(
@@ -1059,6 +1144,8 @@ export function mountArtifactReader(
       if (disposal) return disposal;
       disposed = true;
       unsubscribe();
+      unbindSync?.();
+      closeFileHistory?.();
       view.reading.scrollTop = scroller.scrollTop;
       content?.dispose();
       const reclaimPending = reclaim?.pending();

@@ -88,6 +88,44 @@ export function observeAttachmentSync(
   };
 }
 
+/** The attachment status also offers an expedited native sync while enabled. */
+export function bindAttachmentSyncButton(
+  button: HTMLButtonElement,
+  item: Zotero.Item,
+  options: { showSaved?: boolean; onSynced?: () => void } = {},
+): () => void {
+  button.classList.add("zmd-attachment-sync");
+  button.type = "button";
+  const request = () => requestAttachmentSync(item);
+  function render() {
+    const state = getAttachmentSyncStatus(item);
+    button.hidden = !state;
+    if (!state) return;
+    button.textContent = getString(
+      state === "pending"
+        ? options.showSaved
+          ? "attachment-sync-saved-pending"
+          : "attachment-sync-pending"
+        : "attachment-sync-synced",
+    );
+    button.disabled =
+      state !== "pending" ||
+      !Zotero.Prefs.get("sync.autoSync") ||
+      !Zotero.Sync?.Runner?.enabled;
+    button.title = button.disabled ? "" : getString("attachment-sync-now");
+  }
+  button.addEventListener("click", request);
+  render();
+  const stop = observeAttachmentSync(item, () => {
+    render();
+    if (getAttachmentSyncStatus(item) === "synced") options.onSynced?.();
+  });
+  return () => {
+    stop();
+    button.removeEventListener("click", request);
+  };
+}
+
 // A heading saved alongside an already queued file is covered by its sync.
 // Suppressing the extra auto-sync notification keeps repeated heading edits
 // from pushing an existing timer further into the future.

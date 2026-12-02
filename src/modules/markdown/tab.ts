@@ -107,8 +107,7 @@ import { createMarkdownModalController, type DocumentModalData } from "./modal";
 import { renameMarkdownAttachment } from "./rename";
 import { markdownSettingsAbout, saveMarkdownSettings } from "./settings";
 import {
-  getAttachmentSyncStatus,
-  observeAttachmentSync,
+  bindAttachmentSyncButton,
   requestAttachmentSync,
 } from "../attachment-sync";
 import { formatSavedStatus, formatStats } from "./status";
@@ -1309,32 +1308,9 @@ function mountEditorUI(
     "http://www.w3.org/1999/xhtml",
     "button",
   ) as HTMLButtonElement;
-  syncButton.className = "zmd-attachment-sync";
-  syncButton.type = "button";
-  syncButton.addEventListener("click", () => requestAttachmentSync(item));
   view.saveStatusEl.after(syncButton);
-  const refreshSync = () => {
-    const state = getAttachmentSyncStatus(item);
-    syncButton.hidden = !state;
-    if (!state) return;
-    syncButton.textContent = getString(
-      state === "pending"
-        ? "attachment-sync-pending"
-        : "attachment-sync-synced",
-    );
-    syncButton.disabled =
-      state !== "pending" ||
-      !Zotero.Prefs.get("sync.autoSync") ||
-      !Zotero.Sync?.Runner?.enabled;
-    syncButton.title = syncButton.disabled
-      ? ""
-      : getString("attachment-sync-now");
-  };
-  refreshSync();
-  const stopWatchingSync = observeAttachmentSync(item, () => {
-    refreshSync();
-    if (getAttachmentSyncStatus(item) === "synced")
-      void markdownReviews.get(session)?.refresh();
+  const stopWatchingSync = bindAttachmentSyncButton(syncButton, item, {
+    onSynced: () => void markdownReviews.get(session)?.refresh(),
   });
   session.unbindAttachmentSync = () => {
     stopWatchingSync();

@@ -7,6 +7,8 @@ import {
   prepareAssets,
   randomID,
   requireEditable,
+  itemRef,
+  writeExclusive,
 } from "../artifacts/repository";
 import {
   ArtifactError,
@@ -1230,6 +1232,47 @@ export const collabService = {
   },
   postSummary,
   getReviewBundle,
+  exportAttribution(
+    itemID: number,
+    destination: string,
+    assertCurrent?: () => void,
+  ) {
+    return run(itemID, async (item) => {
+      await recoverIfPending(item);
+      const { data } = await readCollabDocument(item);
+      const contributions = data.contributions.map((entry) => ({
+        id: entry.id,
+        source: entry.source,
+        kind: entry.kind,
+        text: entry.replacement,
+        heading: entry.anchor.heading,
+        range: { from: entry.anchor.from, to: entry.anchor.to },
+        beforeRevision: entry.beforeRevision,
+        afterRevision: entry.afterRevision,
+        feedbackIds: entry.feedbackIds,
+        reverted: entry.reverted,
+      }));
+      await writeExclusive(
+        destination,
+        new TextEncoder().encode(
+          JSON.stringify(
+            {
+              schemaVersion: 1,
+              target: itemRef(item),
+              ...(data.origin
+                ? { origin: { source: data.origin, ...data.originLocation } }
+                : {}),
+              contributions,
+            },
+            null,
+            2,
+          ),
+        ),
+        undefined,
+        assertCurrent,
+      );
+    });
+  },
   getPublishedReviewBundle(itemID: number, sinceRevision?: string) {
     return getReviewBundle(itemID, sinceRevision, true);
   },

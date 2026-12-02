@@ -82,7 +82,8 @@ export async function createManuscriptAttachment(
     await IOUtils.writeUTF8(PathUtils.join(staging, filename), content, {
       flush: true,
     });
-    if (externalDraft || origin) await initializeAutoDraft(staging, origin);
+    if (externalDraft || origin)
+      await initializeAutoDraft(staging, content, origin);
     checkTarget();
     await IOUtils.move(staging, destination, { noOverwrite: true });
     placed = true;

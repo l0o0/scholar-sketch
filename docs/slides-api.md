@@ -60,3 +60,7 @@ A source includes `agent`, `sessionId`, `at` and an optional `model`. Use submit
 Select a page or block and enter a comment. A draft belongs to its author on this device. Submitting it makes it available to external tools and native file sync. Later replies have their own draft and submission. Threads retain their original text when an update removes their target.
 
 PDF export uses the Zotero print engine and renders one landscape page per slide with its embedded figures. Speaker notes are available in the reader. The portable JSON export retains the authored slide content and the images required to reopen it.
+
+Choose **Present** for full-screen playback. The arrow keys and Page Up/Page Down change slides. Home and End jump to the first and last slide. Speaker notes start collapsed. Escape returns to the reader on the current slide and restores the reader’s notes setting.
+
+The review panel groups revisions and submitted messages by tool and session ID. You can copy an ID or attach a session file to the parent presentation. A group library asks for confirmation before importing the file. **Export submitted feedback** saves feedback for the displayed revision as JSON. Review history can be saved as a separate local file. The sync control at the top shows the attachment’s status and can request an earlier sync.

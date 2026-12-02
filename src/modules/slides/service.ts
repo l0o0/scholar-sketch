@@ -845,11 +845,37 @@ async function importSlidesPackage(
   });
 }
 
+async function listSourceRevisions(itemID: number) {
+  const item = await readSlidesItem(itemID);
+  const { current, directory } = await readCurrent(item);
+  const seen = new Set<string>();
+  const entries: Array<
+    Pick<SlidesRevision, "revision" | "source" | "createdAt">
+  > = [];
+  let revision = current;
+  for (;;) {
+    if (
+      seen.has(revision.revision) ||
+      entries.length >= SLIDES_LIMITS.revisions
+    )
+      incomplete("Slide revision history is invalid");
+    seen.add(revision.revision);
+    entries.push({
+      revision: revision.revision,
+      source: revision.source,
+      createdAt: revision.createdAt,
+    });
+    if (!revision.parentRevision) return entries;
+    revision = await readRevision(directory, revision.parentRevision);
+  }
+}
+
 export const slidesService = {
   create: createSlides,
   read: getSnapshot,
   update: updateSlides,
   list: listSlides,
+  listSourceRevisions,
   getAsset: getSlidesAsset,
   importPackage: importSlidesPackage,
   exportPackage: exportSlidesPackage,
