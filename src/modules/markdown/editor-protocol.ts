@@ -177,6 +177,11 @@ export interface EditorImageLabels {
   resize: string;
 }
 
+export interface EditorReviewRange {
+  from: number;
+  to: number;
+}
+
 export interface EditorDocChange {
   from: number;
   to: number;
@@ -240,6 +245,11 @@ export type ParentToEditorMessage = (
       source: typeof EDITOR_MESSAGE_SOURCE;
       type: "revealPosition";
       payload: { position: number };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "setReviewRanges";
+      payload: { rev: number; ranges: EditorReviewRange[] };
     }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "focus" }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "requestMeasure" }
@@ -584,6 +594,21 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
     );
   }
   if (data.type === "viewState") return validViewState(data.payload);
+  if (data.type === "setReviewRanges") {
+    const payload = data.payload as { rev?: unknown; ranges?: unknown } | null;
+    return (
+      !!payload &&
+      validRequestID(payload.rev) &&
+      Array.isArray(payload.ranges) &&
+      payload.ranges.every(
+        (range) =>
+          range &&
+          validRequestID(range.from) &&
+          validRequestID(range.to) &&
+          range.from < range.to,
+      )
+    );
+  }
   if (data.type === "textSelection") {
     if (data.payload === null) return true;
     const payload = data.payload as Partial<EditorTextSelection> | undefined;

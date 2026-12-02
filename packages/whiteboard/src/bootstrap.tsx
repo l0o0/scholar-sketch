@@ -227,6 +227,9 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
     case "saveState":
       runtime?.setSaveState(data.payload.state);
       break;
+    case "attachmentSyncState":
+      runtime?.setAttachmentSyncState(data.payload);
+      break;
     case "noteTemplatesChanged":
       pendingTemplates = data.payload.templates;
       runtime?.setTemplates(pendingTemplates);
@@ -304,6 +307,7 @@ function boot() {
           postToParent({ type: "change", payload: { rev } });
         }}
         onSave={() => postToParent({ type: "save" })}
+        onSyncAttachment={() => postToParent({ type: "syncAttachment" })}
         onDeletedCanvasAssets={(paths) =>
           postToParent({ type: "deletedCanvasAssets", payload: { paths } })
         }

@@ -65,6 +65,7 @@ export interface OpenSession {
   documentSyncSourceID?: string;
   documentSyncRefresh?: Promise<void>;
   unbindDocumentSync?: () => void;
+  unbindAttachmentSync?: () => void;
   unbindPreviewOutline?: () => void;
   unbindBacklinks?: () => void;
   modal?: MarkdownModalController;

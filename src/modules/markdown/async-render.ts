@@ -52,10 +52,13 @@ export function utf8ByteLength(source: string): number {
   return unescape(encodeURIComponent(source)).length;
 }
 
-function syncResult(source: string): RenderedMarkdown {
+function syncResult(
+  source: string,
+  reviewSourceLines: boolean,
+): RenderedMarkdown {
   return {
     title: documentTitleCore(source),
-    bodyHtml: renderMarkdownCore(source),
+    bodyHtml: renderMarkdownCore(source, undefined, reviewSourceLines),
   };
 }
 
@@ -77,7 +80,11 @@ function renderError(error: unknown): AsyncRenderError {
 }
 
 export async function renderMarkdownAsync(
-  { source, title }: { source: string; title?: string },
+  {
+    source,
+    title,
+    reviewSourceLines = false,
+  }: { source: string; title?: string; reviewSourceLines?: boolean },
   options: AsyncRenderOptions & {
     worker?: PreviewWorkerClient;
   } = {},
@@ -93,8 +100,10 @@ export async function renderMarkdownAsync(
   const workerRender =
     options.workerRender ??
     (options.worker
-      ? (value: string) => options.worker!.render(value, title)
-      : (value: string) => defaultWorker().render(value, title));
+      ? (value: string) =>
+          options.worker!.render(value, title, undefined, reviewSourceLines)
+      : (value: string) =>
+          defaultWorker().render(value, title, undefined, reviewSourceLines));
   try {
     if (!workerRender)
       throw new PreviewWorkerClientError(
@@ -106,7 +115,9 @@ export async function renderMarkdownAsync(
   } catch (error) {
     const mapped = renderError(error);
     if (size < MAIN_THREAD_FALLBACK_BYTES) {
-      return (options.syncRender ?? syncResult)(source);
+      return (
+        options.syncRender?.(source) ?? syncResult(source, reviewSourceLines)
+      );
     }
     throw mapped;
   }

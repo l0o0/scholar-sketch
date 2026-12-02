@@ -77,6 +77,7 @@ function toolbarProps(
     }),
     activeNoteTemplateId: "bamboo.note",
     onSelectNoteTemplate,
+    attachmentSyncState: { canSync: false },
     saveState: "saved" as const,
     selectedNodeCount: 0,
     selectedEdgeCount: 0,

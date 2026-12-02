@@ -59,10 +59,14 @@ import {
   EditorState,
   Compartment,
   Prec,
+  StateEffect,
+  StateField,
   type Extension,
 } from "@codemirror/state";
 import {
   EditorView,
+  Decoration,
+  type DecorationSet,
   keymap,
   lineNumbers,
   highlightActiveLine,
@@ -1432,6 +1436,19 @@ function commandShortcutExtension(
   );
 }
 
+const setReviewDecorations = StateEffect.define<DecorationSet>();
+const reviewDecorations = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setReviewDecorations)) return effect.value;
+    }
+    return value.map(transaction.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+const reviewMark = Decoration.mark({ class: "zmd-review-anchor" });
+
 function buildExtensions(
   init: EditorInitPayload,
   disableLivePreview = false,
@@ -1537,6 +1554,14 @@ function buildExtensions(
     modeAttrCompartment.of(modeUiForMode(runtime.mode)),
     readOnlyCompartment.of(EditorState.readOnly.of(!!init.readOnly)),
     editorEditableCompartment.of(EditorView.editable.of(!init.readOnly)),
+    reviewDecorations,
+    EditorView.baseTheme({
+      ".zmd-review-anchor": {
+        backgroundColor: "color-mix(in srgb, #e3aa32 28%, transparent)",
+        textDecoration: "underline dotted #ba7f17",
+        textUnderlineOffset: "3px",
+      },
+    }),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && runtime.tableSelection) {
         const hasSelectionEffect = update.transactions.some((transaction) =>
@@ -2072,6 +2097,17 @@ function handleParentMessage(data: ParentToEditorMessage) {
       prefixLineInView(runtime.view, data.payload.prefix);
       break;
     }
+    case "setReviewRanges": {
+      const view = runtime.view;
+      if (!view || data.payload.rev !== runtime.docRev) return;
+      const ranges = data.payload.ranges
+        .filter(({ to }) => to <= view.state.doc.length)
+        .map(({ from, to }) => reviewMark.range(from, to));
+      view.dispatch({
+        effects: setReviewDecorations.of(Decoration.set(ranges, true)),
+      });
+      break;
+    }
     case "revealPosition": {
       if (!runtime.view) return;
       const position = clampOutlinePosition(
@@ -2337,6 +2373,7 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "wrapSelection",
   "prefixLine",
   "revealPosition",
+  "setReviewRanges",
   "focus",
   "requestMeasure",
   "setTopInset",

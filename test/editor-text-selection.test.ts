@@ -333,6 +333,35 @@ test("settled CodeMirror text selections cross bootstrap and the host bridge in 
     },
   );
   await t.test(
+    "review marks track real CodeMirror transactions and ignore stale revisions",
+    async () => {
+      editor.setValue(source);
+      editor.setReviewRanges([{ from: 0, to: 12 }]);
+      await tick();
+      const mark = () =>
+        view.contentDOM.querySelector(".zmd-review-anchor")?.textContent;
+      assert.equal(mark(), "this is test");
+      view.dispatch({ changes: { from: 0, insert: "prefix " } });
+      await tick();
+      assert.equal(mark(), "this is test");
+      frame.dispatchEvent(
+        new frame.MessageEvent("message", {
+          source: browser,
+          data: {
+            source: EDITOR_MESSAGE_SOURCE,
+            channel: "selection-editor",
+            type: "setReviewRanges",
+            payload: { rev: revision - 1, ranges: [] },
+          },
+        }),
+      );
+      assert.equal(mark(), "this is test");
+      editor.setReviewRanges([]);
+      await tick();
+      assert.equal(mark(), undefined);
+    },
+  );
+  await t.test(
     "destroy releases an active selection and its listeners",
     async () => {
       head = { ...head, top: 20, bottom: 42 };

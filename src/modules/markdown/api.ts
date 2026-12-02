@@ -16,6 +16,10 @@ import {
   isMarkdownFilename,
 } from "./detect";
 import { createMarkdownAttachment } from "./create";
+import {
+  createManuscriptAttachment,
+  type CreateManuscriptOptions,
+} from "./create-manuscript";
 import { sessionRegistry } from "./session-registry";
 import { applyFrontmatterPatch, parseFrontmatter } from "./frontmatter";
 import {
@@ -31,6 +35,14 @@ import { invalidateNoteLibrary } from "./note-library";
 import { editorSnapshotChanged } from "./api-guards";
 import type { MarkdownEditorHandle } from "./editor";
 import type { SaveCoordinator } from "./save-coordinator";
+import { ArtifactError } from "../artifacts/schema";
+import { reviewService } from "./review";
+import type {
+  PostReviewQuestion,
+  ReplyReviewThread,
+  ReviewBundle,
+  ReviewThread,
+} from "./review-model";
 
 export type MarkdownApiErrorCode =
   | "ITEM_NOT_FOUND"
@@ -158,6 +170,9 @@ export interface MarkdownApi {
     itemID: number,
   ): Promise<{ content: string; meta: MarkdownAttachmentInfo }>;
   create(options?: CreateOptions): Promise<MarkdownAttachmentInfo>;
+  createManuscript(
+    options: CreateManuscriptOptions,
+  ): Promise<MarkdownAttachmentInfo>;
   createLinked(options: CreateLinkedOptions): Promise<MarkdownAttachmentInfo>;
   update(itemID: number, options?: UpdateOptions): Promise<WriteResult>;
   patchFrontmatter(
@@ -177,6 +192,12 @@ export interface MarkdownApi {
   sessions(): SessionSummary[];
   /** Force-save open sessions (optionally for one item). Returns count. */
   flush(itemID?: number): Promise<number>;
+  getReviewBundle(itemID: number): Promise<ReviewBundle>;
+  postQuestion(
+    itemID: number,
+    input: PostReviewQuestion,
+  ): Promise<ReviewThread>;
+  replyThread(itemID: number, input: ReplyReviewThread): Promise<ReviewThread>;
   toHtml(itemID: number): Promise<string>;
   /** Pure markdown-it render. */
   render(source: string): string;
@@ -357,6 +378,37 @@ function liveEditorSessions(
   return sessions;
 }
 
+async function assertCleanReviewEditors(
+  item: Zotero.Item,
+  content: string,
+  refresh = false,
+) {
+  function conflict() {
+    return new ArtifactError(
+      "WRITE_CONFLICT",
+      "Save or reload the open Markdown editors before changing review",
+      true,
+    );
+  }
+  if (refresh) {
+    await Promise.all(
+      liveEditorSessions(item).map(async ({ editor, save }) => {
+        if (save.dirty || editor.isComposing()) throw conflict();
+        const snapshot = await editor.requestSnapshot();
+        if (snapshot.replace(/\r\n?/g, "\n") !== content) throw conflict();
+      }),
+    );
+  }
+  for (const { editor, save } of liveEditorSessions(item)) {
+    if (
+      save.dirty ||
+      editor.isComposing() ||
+      editor.getValue().replace(/\r\n?/g, "\n") !== content
+    )
+      throw conflict();
+  }
+}
+
 async function writeContent(
   item: Zotero.Item,
   content: string,
@@ -483,6 +535,18 @@ async function create(
     throw apiError("WRITE_FAILED", "Failed to create Markdown attachment");
   }
   return attachmentInfo(item);
+}
+
+async function createManuscript(
+  options: CreateManuscriptOptions,
+): Promise<MarkdownAttachmentInfo> {
+  try {
+    return await attachmentInfo(await createManuscriptAttachment(options));
+  } catch (error) {
+    if (error instanceof ArtifactError) throw error;
+    ztoolkit.log("Markdown manuscript creation failed", error);
+    throw apiError("WRITE_FAILED", "Failed to create manuscript");
+  }
 }
 
 async function createLinked(
@@ -729,11 +793,12 @@ function documentTitle(source: string): string {
 }
 
 export const markdownApi: MarkdownApi = {
-  version: 2,
+  version: 3,
   list,
   stat,
   read,
   create,
+  createManuscript,
   createLinked,
   update,
   patchFrontmatter,
@@ -743,6 +808,11 @@ export const markdownApi: MarkdownApi = {
   closeTab,
   sessions,
   flush,
+  getReviewBundle: reviewService.getReviewBundle,
+  postQuestion: (itemID, input) =>
+    reviewService.postQuestion(itemID, input, assertCleanReviewEditors),
+  replyThread: (itemID, input) =>
+    reviewService.replyThread(itemID, input, assertCleanReviewEditors),
   toHtml,
   render,
   documentTitle,

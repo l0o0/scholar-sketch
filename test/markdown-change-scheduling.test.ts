@@ -192,6 +192,7 @@ function executableScheduling() {
                 node.name.text === "modeMenus" ||
                 node.name.text === "linkPreviews" ||
                 node.name.text === "readingSelections" ||
+                node.name.text === "markdownReviews" ||
                 node.name.text === "toolbarVisibilities" ||
                 node.name.text === "readOnlySessions"),
           )
@@ -335,6 +336,7 @@ function fixture(initial = "# Untitled\n\nBody") {
   const context = createContext({
     session,
     linkPreview: { hide() {} },
+    review: { edited() {} },
     requestSave,
     cancelPaperExport,
     SaveCoordinator,
@@ -872,6 +874,7 @@ function editorPeer(
     );
   };
   let frontend = value;
+  let revision = 0;
   let mirrorAtFirstSnapshot: string | undefined;
   const commands: string[] = [];
   const held: (() => void)[] = [];
@@ -894,7 +897,7 @@ function editorPeer(
         send({
           source: EDITOR_MESSAGE_SOURCE,
           type: "change",
-          payload: { rev: 1, changes: [change] },
+          payload: { rev: ++revision, changes: [change] },
         });
       }
       if (message.type === "requestSnapshot") {
@@ -903,7 +906,7 @@ function editorPeer(
           type: "snapshot",
           payload: {
             requestId: message.payload.requestId,
-            rev: 1,
+            rev: revision,
             value: frontend,
             stats: computeStats(frontend),
           },
@@ -933,7 +936,7 @@ function editorPeer(
       send({
         source: EDITOR_MESSAGE_SOURCE,
         type: "change",
-        payload: { rev: 1, changes },
+        payload: { rev: ++revision, changes },
       });
     },
     releaseMessages() {
@@ -1298,6 +1301,7 @@ test("the sidebar's actual callbacks pause pending autosave during composition a
   const context = createContext({
     sourceID: "sidebar-ime",
     linkPreview: { hide() {} },
+    review: { edited() {} },
     documentSyncRegistry: { markEdited() {} },
   });
   runInContext(

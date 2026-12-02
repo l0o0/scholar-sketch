@@ -48,7 +48,8 @@ import {
 } from "./modules/whiteboard";
 import { canvasApi } from "./modules/whiteboard/api";
 import { markdownApi } from "./modules/markdown/api";
-import { artifactApi, getArtifactCapabilities } from "./modules/artifacts/api";
+import { artifactApi } from "./modules/artifacts/api";
+import { getCapabilities, syncApi } from "./modules/collaboration-api";
 import {
   registerArtifactMenus,
   unregisterArtifactMenus,
@@ -142,13 +143,14 @@ async function onStartup() {
   tutorialStartup = ensureTutorialWhiteboard();
 
   addon.api = {
-    version: 4,
+    version: 5,
     openMarkdown: openMarkdownAttachment,
     createMarkdown: createMarkdownAttachment,
     markdown: markdownApi,
     canvas: canvasApi,
     artifacts: artifactApi,
-    capabilities: { get: async () => getArtifactCapabilities() },
+    sync: syncApi,
+    capabilities: { get: async () => getCapabilities() },
     getString,
   };
   addon.data.initialized = true;

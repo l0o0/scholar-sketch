@@ -1,0 +1,531 @@
+import assert from "node:assert/strict";
+import { lstatSync } from "node:fs";
+import * as fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import { markdownApi } from "../src/modules/markdown/api.ts";
+import {
+  createReviewAnchor,
+  locateReviewAnchor,
+  reviewRevision,
+} from "../src/modules/markdown/review-model.ts";
+import { reviewService } from "../src/modules/markdown/review.ts";
+import {
+  sessionRegistry,
+  type OpenSession,
+} from "../src/modules/markdown/session-registry.ts";
+import { SaveCoordinator } from "../src/modules/markdown/save-coordinator.ts";
+
+const doc = "# Methods\n\nThe sample included twelve mice.\n";
+const source = {
+  agent: "Test Agent",
+  sessionId: "test-session",
+  at: "2026-12-01T08:00:00Z",
+};
+
+async function setup(t: TestContext) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "markdown-review-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const storage = path.join(root, "storage");
+  const file = path.join(storage, "Manuscript.md");
+  const review = path.join(storage, "review", "markdown-review.json");
+  await fs.mkdir(storage);
+  await fs.writeFile(file, doc);
+  let currentUser = 42;
+  const prefs = new Map<string, unknown>();
+  const library = { libraryType: "group", editable: true, filesEditable: true };
+  let failUpload = false;
+  let onReadSidecar: (() => Promise<void>) | undefined;
+  let onSaveItem: (() => void | Promise<void>) | undefined;
+  let sequence = 0;
+  const item = {
+    id: 1,
+    libraryID: 5,
+    key: "TESTNOTE",
+    attachmentFilename: "Manuscript.md",
+    attachmentLinkMode: 0,
+    attachmentSyncState: 2,
+    isAttachment: () => true,
+    isStoredFileAttachment: () => item.attachmentLinkMode < 2,
+    getFilePathAsync: async () => file,
+    saveTx: async () => {
+      await onSaveItem?.();
+      if (failUpload) throw new Error("Could not mark attachment");
+    },
+  };
+  const write = async (
+    target: string,
+    bytes: string | Uint8Array,
+    options?: { tmpPath?: string },
+  ) => {
+    await fs.writeFile(options?.tmpPath ?? target, bytes);
+    if (options?.tmpPath) await fs.rename(options.tmpPath, target);
+  };
+  const globals = {
+    PathUtils: {
+      join: path.join,
+      parent: path.dirname,
+      filename: path.basename,
+    },
+    IOUtils: {
+      exists: async (target: string) =>
+        fs.access(target).then(
+          () => true,
+          () => false,
+        ),
+      stat: async (target: string) => {
+        const info = await fs.stat(target);
+        return {
+          size: info.size,
+          type: info.isDirectory() ? "directory" : "regular",
+          lastModified: info.mtimeMs,
+        };
+      },
+      read: (target: string) => fs.readFile(target),
+      readUTF8: (target: string) => fs.readFile(target, "utf8"),
+      getChildren: async (target: string) =>
+        (await fs.readdir(target)).map((entry) => path.join(target, entry)),
+      remove: (target: string) => fs.rm(target, { force: true }),
+      createUniqueFile: async (dir: string, prefix: string) => {
+        const target = path.join(dir, prefix + sequence++);
+        await fs.writeFile(target, "", { flag: "wx" });
+        return target;
+      },
+      move: async (from: string, to: string) => {
+        await fs.link(from, to);
+        await fs.unlink(from);
+      },
+      makeDirectory: (target: string) => fs.mkdir(target, { recursive: true }),
+      write,
+      writeUTF8: write,
+      setModificationTime: async (target: string, time: number) =>
+        fs.utimes(target, new Date(), new Date(time)),
+    },
+    Zotero: {
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+      },
+      DataDirectory: { dir: root },
+      Items: { getAsync: async (id: number) => (id === 1 ? item : false) },
+      Libraries: { userLibraryID: 1, get: () => library },
+      Groups: { getGroupIDFromLibraryID: () => 17 },
+      Users: {
+        getCurrentUserID: () => currentUser,
+        getLocalUserKey: () => "LOCALKEY",
+      },
+      Attachments: {
+        LINK_MODE_IMPORTED_FILE: 0,
+        LINK_MODE_IMPORTED_URL: 1,
+        LINK_MODE_LINKED_FILE: 2,
+        LINK_MODE_LINKED_URL: 3,
+        getStorageDirectory: () => ({ path: storage }),
+      },
+      File: {
+        pathToFile: (target: string) => ({
+          isSymlink: () =>
+            lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() ??
+            false,
+        }),
+        getContentsAsync: async (target: string) => {
+          if (target === review && onReadSidecar) {
+            const replace = onReadSidecar;
+            onReadSidecar = undefined;
+            await replace();
+          }
+          return fs.readFile(target, "utf8");
+        },
+      },
+    },
+    ztoolkit: { log: () => {} },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const revision = await reviewRevision(doc);
+  const from = doc.indexOf("twelve mice");
+  const to = from + "twelve mice".length;
+  const anchor = createReviewAnchor(doc, from, to)!;
+  const draft = (body: string) =>
+    reviewService.createDraft(1, { anchor, body, baseRevision: revision });
+  const question = () =>
+    markdownApi.postQuestion(1, {
+      expectedRevision: revision,
+      from,
+      to,
+      body: "How many mice?",
+      source,
+    });
+  return {
+    file,
+    review,
+    revision,
+    draft,
+    question,
+    item,
+    library,
+    setUser: (id: number) => {
+      currentUser = id;
+    },
+    setLinked: () => {
+      item.attachmentLinkMode = 2;
+    },
+    setFailUpload: (fail: boolean) => {
+      failUpload = fail;
+    },
+    beforeReviewHistoryCheck: (fn: () => Promise<void>) => {
+      onReadSidecar = fn;
+    },
+    setSaveCallback: (fn: () => void | Promise<void>) => {
+      onSaveItem = fn;
+    },
+  };
+}
+
+test("review anchors disambiguate repeated quotes, survive offsets, and show lost locations", () => {
+  const original = "# First\n\nEarlier result.\n\n# Second\n\nFinal result.";
+  const from = original.lastIndexOf("result");
+  const anchor = createReviewAnchor(original, from, from + "result".length)!;
+  const moved = "Intro\n\n" + original;
+  assert.equal(anchor.heading, "Second");
+  assert.deepEqual(locateReviewAnchor(moved, anchor), {
+    from: from + 7,
+    to: from + 13,
+  });
+  assert.equal(locateReviewAnchor("No matching text", anchor), null);
+  assert.equal(
+    locateReviewAnchor("result result", {
+      ...anchor,
+      prefix: "",
+      suffix: "",
+      heading: "",
+    }),
+    null,
+  );
+});
+
+test("a matching quote in another section cannot inherit a rewritten sentence's review", () => {
+  const both =
+    "# Intervention\n\nResults were unchanged.\n\n# Placebo\n\nResults were unchanged.";
+  const quote = "Results were unchanged.";
+  const from = both.indexOf(quote);
+  const anchor = createReviewAnchor(both, from, from + quote.length)!;
+  assert.equal(
+    locateReviewAnchor(
+      both.replace(quote, "A difference was observed."),
+      anchor,
+    ),
+    null,
+  );
+});
+
+test("a sidecar replaced while reserving an upload is preserved and the draft can be retried", async (t) => {
+  const f = await setup(t);
+  const first = await f.draft("First comment");
+  await reviewService.submit(1, first.id, first.messages[0].id);
+  const replacement = JSON.stringify({ schemaVersion: 1, threads: [] });
+  const next = await f.draft("Second comment");
+  f.item.attachmentSyncState = 2;
+  f.setSaveCallback(() => fs.writeFile(f.review, replacement));
+  await assert.rejects(reviewService.submit(1, next.id, next.messages[0].id), {
+    code: "WRITE_CONFLICT",
+  });
+  assert.equal(await fs.readFile(f.review, "utf8"), replacement);
+  assert.ok(
+    (await reviewService.listLocal(1)).some(
+      (thread) => thread.id === next.id && thread.messages[0].state === "draft",
+    ),
+  );
+});
+
+test("an external reply remains unpublished when the body changes during review history I/O", async (t) => {
+  const f = await setup(t);
+  const thread = await f.question();
+  const prior = await fs.readFile(f.review, "utf8");
+  f.beforeReviewHistoryCheck(() =>
+    fs.writeFile(f.file, doc + "Human correction."),
+  );
+  await assert.rejects(
+    markdownApi.replyThread(1, {
+      threadId: thread.id,
+      body: "Reply based on old text",
+      source,
+      expectedRevision: f.revision,
+    }),
+    { code: "WRITE_CONFLICT" },
+  );
+  assert.equal(await fs.readFile(f.review, "utf8"), prior);
+  assert.ok((await fs.readFile(f.file, "utf8")).endsWith("Human correction."));
+});
+
+test("drafts remain per-user and private until each message is shared; withdrawal is reversible", async (t) => {
+  const { draft, file, item, review, revision } = await setup(t);
+  const thread = await draft("Check the sample count.");
+  assert.equal((await markdownApi.getReviewBundle(1)).threads.length, 0);
+  await assert.rejects(fs.access(review));
+  assert.equal(
+    (await reviewService.listLocal(1))[0].messages[0].state,
+    "draft",
+  );
+
+  await reviewService.submit(1, thread.id, thread.messages[0].id);
+  await reviewService.addDraft(1, thread.id, "Private follow-up");
+  const shared = await markdownApi.getReviewBundle(1);
+  assert.deepEqual(shared.target, {
+    type: "markdown",
+    library: { type: "group", groupID: 17 },
+    key: "TESTNOTE",
+  });
+  assert.equal(item.attachmentSyncState, "to_upload");
+  assert.equal(shared.revision, revision);
+  assert.deepEqual(
+    shared.threads[0].messages.map(({ body }) => body),
+    ["Check the sample count."],
+  );
+  assert.deepEqual(
+    (await reviewService.exportSubmitted(1, [thread.id])).threads,
+    shared.threads,
+  );
+  await markdownApi.replyThread(1, {
+    expectedRevision: revision,
+    threadId: thread.id,
+    body: "Cite the spreadsheet.",
+    source,
+  });
+  await reviewService.withdraw(1, thread.id, thread.messages[0].id);
+  assert.deepEqual(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages.map(
+      ({ body }) => body,
+    ),
+    ["Cite the spreadsheet."],
+  );
+  assert.deepEqual(
+    new Set(
+      (await reviewService.listLocal(1))[0].messages.map(({ body }) => body),
+    ),
+    new Set([
+      "Check the sample count.",
+      "Private follow-up",
+      "Cite the spreadsheet.",
+    ]),
+  );
+  assert.equal(await fs.readFile(file, "utf8"), doc);
+});
+
+test("AI questions, concurrent answers, local history recovery, and group permissions", async (t) => {
+  const { review, revision, question, setUser, library, setLinked } =
+    await setup(t);
+  const thread = await question();
+  assert.equal(thread.kind, "question");
+  await Promise.all([
+    reviewService.addDraft(1, thread.id, "We recruited twelve."),
+    reviewService.addDraft(1, thread.id, "Protocol has the details."),
+  ]);
+  const local = (await reviewService.listLocal(1))[0];
+  assert.equal(local.messages.length, 3);
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages.length,
+    1,
+  );
+  setUser(53);
+  assert.equal((await reviewService.listLocal(1))[0].messages.length, 1);
+  setUser(42);
+  const answer = local.messages.find(({ body }) => body.startsWith("We"))!;
+  await reviewService.submit(1, thread.id, answer.id);
+  await reviewService.setResolved(1, thread.id, true);
+  await assert.rejects(
+    markdownApi.replyThread(1, {
+      expectedRevision: revision,
+      threadId: thread.id,
+      body: "Thanks.",
+      source,
+    }),
+    { code: "INVALID_STATE" },
+  );
+
+  // A package chosen during Zotero conflict resolution may have no review file.
+  await fs.rm(review);
+  const [version] = await reviewService.listHistory(1);
+  assert.equal(
+    version.threads[0].messages.some(({ id }) => id === answer.id),
+    true,
+  );
+  await reviewService.restoreHistory(1, version.id);
+  assert.equal(
+    (await reviewService.listLocal(1))[0].messages.find(
+      ({ id }) => id === answer.id,
+    )?.state,
+    "draft",
+  );
+  assert.deepEqual((await markdownApi.getReviewBundle(1)).threads, []);
+
+  library.filesEditable = false;
+  await assert.rejects(question(), { code: "READ_ONLY", retryable: false });
+  await assert.rejects(reviewService.addDraft(1, thread.id, "blocked"), {
+    code: "READ_ONLY",
+  });
+  setLinked();
+  await assert.rejects(reviewService.listLocal(1), {
+    code: "UNSUPPORTED_ATTACHMENT",
+  });
+});
+
+test("stale or dirty Markdown surfaces reject external writes without changing the review package", async (t) => {
+  const { file, review, question, setSaveCallback } = await setup(t);
+  await fs.writeFile(file, doc + "Updated");
+  await assert.rejects(question(), { code: "WRITE_CONFLICT", retryable: true });
+  await fs.writeFile(file, doc);
+
+  for (const [index, win] of [{}, {}].entries()) {
+    const save = new SaveCoordinator({
+      getSnapshot: () => ({ rev: save.currentRev, value: doc }),
+      write: async () => {},
+    });
+    if (index === 1) setSaveCallback(() => save.markChanged());
+    const tabID = `review-${index}`;
+    sessionRegistry.register({
+      itemID: 1,
+      tabID,
+      win,
+      surface: "tab",
+      save,
+      editor: {
+        getValue: () => doc,
+        isComposing: () => false,
+        requestSnapshot: async () => doc,
+      },
+    } as unknown as OpenSession);
+    t.after(() => sessionRegistry.unregister(tabID));
+  }
+  await assert.rejects(question(), { code: "WRITE_CONFLICT", retryable: true });
+  await assert.rejects(fs.access(review));
+  assert.equal(await fs.readFile(file, "utf8"), doc);
+});
+
+test("upload-state failure preserves the local draft and makes submission retryable", async (t) => {
+  const { draft, review, setFailUpload } = await setup(t);
+  const thread = await draft("Local comment");
+  setFailUpload(true);
+  await assert.rejects(
+    reviewService.submit(1, thread.id, thread.messages[0].id),
+    { code: "OPERATION_FAILED", retryable: true },
+  );
+  await assert.rejects(fs.access(review));
+  assert.equal(
+    (await reviewService.listLocal(1))[0].messages[0].state,
+    "draft",
+  );
+  setFailUpload(false);
+  await reviewService.submit(1, thread.id, thread.messages[0].id);
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages[0].state,
+    "submitted",
+  );
+});
+
+test("a group member cannot claim another author's feedback or legacy published messages", async (t) => {
+  const { draft, review, setUser, revision, item } = await setup(t);
+  const thread = await draft("Author A's feedback");
+  const messageID = thread.messages[0].id;
+  await reviewService.submit(1, thread.id, messageID);
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages[0].author,
+    "zotero:42",
+  );
+
+  setUser(53);
+  await assert.rejects(reviewService.withdraw(1, thread.id, messageID), {
+    code: "INVALID_STATE",
+  });
+  await assert.rejects(reviewService.submit(1, thread.id, messageID), {
+    code: "INVALID_STATE",
+  });
+  const history = await reviewService.listHistory(1);
+  assert.ok(history.length);
+  const packageBefore = await fs.readFile(review, "utf8");
+  await fs.writeFile(review, JSON.stringify({ schemaVersion: 1, threads: [] }));
+  assert.deepEqual(await reviewService.restoreHistory(1, history[0].id), []);
+  await fs.writeFile(review, packageBefore);
+
+  setUser(42);
+  assert.equal(
+    (await reviewService.withdraw(1, thread.id, messageID)).messages[0].state,
+    "draft",
+  );
+  const legacy = JSON.parse(packageBefore);
+  delete legacy.threads[0].messages[0].author;
+  await fs.writeFile(review, JSON.stringify(legacy));
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages[0].body,
+    "Author A's feedback",
+  );
+  await assert.rejects(reviewService.withdraw(1, thread.id, messageID), {
+    code: "INVALID_STATE",
+  });
+  await assert.rejects(
+    markdownApi.postQuestion(1, {
+      expectedRevision: revision,
+      from: 0,
+      to: 1,
+      body: "Pretend to be a reviewer",
+      source: { ...source, agent: " HUMAN " },
+    }),
+    { code: "INVALID_ARGUMENT" },
+  );
+
+  item.attachmentLinkMode = 1;
+  assert.equal(item.isStoredFileAttachment(), true);
+  await assert.rejects(reviewService.listLocal(1), {
+    code: "UNSUPPORTED_ATTACHMENT",
+  });
+  await assert.rejects(draft("This is stored, but imported from URL."), {
+    code: "UNSUPPORTED_ATTACHMENT",
+  });
+  await assert.rejects(markdownApi.getReviewBundle(1), {
+    code: "UNSUPPORTED_ATTACHMENT",
+  });
+});
+
+test("first account binding keeps offline drafts, while an in-flight publication is refused before commit", async (t) => {
+  const { draft, review, setUser, setSaveCallback, item } = await setup(t);
+  setUser(0);
+  const beforeLogin = await draft("Already published offline");
+  await reviewService.submit(1, beforeLogin.id, beforeLogin.messages[0].id);
+  const before = await fs.readFile(review, "utf8");
+  const remaining = await draft("Still private");
+  item.attachmentSyncState = 2; // Native sync has completed the first upload.
+  setSaveCallback(() => setUser(42));
+  await assert.rejects(
+    reviewService.submit(1, remaining.id, remaining.messages[0].id),
+    { code: "READ_ONLY" },
+  );
+  assert.equal(await fs.readFile(review, "utf8"), before);
+  setSaveCallback(() => {});
+  assert.equal(
+    (await reviewService.listLocal(1)).find((t) => t.id === remaining.id)
+      ?.messages[0].state,
+    "draft",
+  );
+  await reviewService.withdraw(1, beforeLogin.id, beforeLogin.messages[0].id);
+  await reviewService.submit(1, remaining.id, remaining.messages[0].id);
+  assert.equal((await markdownApi.getReviewBundle(1)).threads.length, 1);
+  setUser(51);
+  assert.deepEqual(
+    (await reviewService.listLocal(1)).map((t) => t.id),
+    [remaining.id],
+  );
+  await assert.rejects(
+    reviewService.withdraw(1, remaining.id, remaining.messages[0].id),
+    { code: "INVALID_STATE" },
+  );
+});

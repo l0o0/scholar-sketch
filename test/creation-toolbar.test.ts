@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import { Window } from "happy-dom";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 
-type DocumentKind = "markdown" | "whiteboard";
+type DocumentKind = "markdown" | "whiteboard" | "manuscript";
 type Library = { libraryID: number; editable: boolean; filesEditable: boolean };
 type Item = {
   id: number;
@@ -162,6 +162,10 @@ function setup(t: TestContext) {
         parent: Item,
         options: Record<string, unknown>,
       ) => create("markdown", parent, options),
+    },
+    "./markdown/create-manuscript": {
+      createManuscriptAttachment: (options: Record<string, unknown>) =>
+        create("manuscript", null, options),
     },
     "./whiteboard/create": {
       createWhiteboardAttachment: (
@@ -370,7 +374,7 @@ test("mounts one native dropdown after the note button without changing its menu
   assert.equal(button.previousElementSibling, nativeNote);
   assert.equal(button.nextElementSibling?.id, "native-next-button");
   assert.equal(button.querySelectorAll("menupopup").length, 1);
-  assert.equal(button.querySelectorAll("menuitem").length, 4);
+  assert.equal(button.querySelectorAll("menuitem").length, 5);
   assert.equal(nativeNote?.innerHTML, nativeContents);
   assert.equal(menuItem(win, "markdown").parentElement?.localName, "menupopup");
   assert.equal(
@@ -411,6 +415,23 @@ test("each document command creates, selects and opens in its owning window", as
   assert.equal(fixture.opened[1].win, second.win);
   assert.deepEqual(first.selected, [fixture.opened[0].attachment.id]);
   assert.deepEqual(second.selected, [fixture.opened[1].attachment.id]);
+});
+
+test("a manuscript command creates a new container in the selected collection and opens its Markdown editor", async (t) => {
+  const fixture = setup(t);
+  const { win, selection } = fixture.makeWindow();
+  selection.libraryID = 2;
+  selection.collectionID = 203;
+  selection.items = [item(42, 2)];
+  fixture.registerCreationToolbar(win);
+  await command(win, "manuscript");
+  const created = fixture.calls[0];
+  assert.equal(created.kind, "manuscript");
+  assert.equal(created.parent, null);
+  assert.equal(created.options.libraryID, 2);
+  assert.equal(created.options.collectionID, 203);
+  assert.equal(created.options.content, "# markdown-manuscript-untitled\n\n");
+  assert.equal(fixture.opened[0].kind, "markdown");
 });
 
 test("single regular items and their attachment or note resolve to a regular parent", async (t) => {

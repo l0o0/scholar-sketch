@@ -312,6 +312,7 @@ function writeText(path: string, value: string) {
 export async function writeExclusive(
   path: string,
   bytes: Uint8Array<ArrayBuffer>,
+  beforeMove?: () => Promise<void>,
 ) {
   const temporary = await IOUtils.createUniqueFile(
     PathUtils.parent(path)!,
@@ -319,6 +320,7 @@ export async function writeExclusive(
   );
   try {
     await IOUtils.write(temporary, bytes, { mode: "overwrite", flush: true });
+    if (beforeMove) await beforeMove();
     await IOUtils.move(temporary, path, { noOverwrite: true });
   } finally {
     await removeOwnedPaths([temporary]);

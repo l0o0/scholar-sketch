@@ -38,6 +38,7 @@ import {
   type IndexedAcademicAcquisition,
   type SourceResolutionPriority,
   type SourceResolutionResult,
+  type WhiteboardAttachmentSyncState,
   type WhiteboardLabels,
   type WhiteboardAppearance,
   type CanvasFileImportResult,
@@ -125,6 +126,7 @@ export interface WhiteboardHandle {
     failure: AnnotationListFailure,
   ) => void;
   setSaveState: (state: "saved" | "saving" | "error") => void;
+  setAttachmentSyncState: (state: WhiteboardAttachmentSyncState) => void;
 }
 
 export type NativeAcademicDropResolution =
@@ -394,6 +396,7 @@ type PendingCommand = Extract<
       | "sourceActionFailed"
       | "sourceActionSucceeded"
       | "saveState"
+      | "attachmentSyncState"
       | "noteTemplatesChanged";
   }
 >;
@@ -415,6 +418,7 @@ export function createWhiteboardEditor(
     colorScheme?: ColorSchemeID;
     onChange?: (rev: number) => void;
     onSave?: () => void;
+    onSyncAttachment?: () => void;
     onOpenSettings?: () => void;
     onSwitchWindow?: () => void;
     onOpenTab?: () => void;
@@ -678,6 +682,9 @@ export function createWhiteboardEditor(
         break;
       case "save":
         options.onSave?.();
+        break;
+      case "syncAttachment":
+        options.onSyncAttachment?.();
         break;
       case "saveNoteTemplate":
         options.onSaveNoteTemplate?.(data.payload.template);
@@ -1158,6 +1165,13 @@ export function createWhiteboardEditor(
         source: WHITEBOARD_MESSAGE_SOURCE,
         type: "annotationListFailed",
         payload: { requestId, source, failure },
+      });
+    },
+    setAttachmentSyncState(state) {
+      sendOrQueue({
+        source: WHITEBOARD_MESSAGE_SOURCE,
+        type: "attachmentSyncState",
+        payload: state,
       });
     },
     setSaveState(state) {

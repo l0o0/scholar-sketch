@@ -8,7 +8,11 @@ import { canvasNodeUiSurfaceDefaults } from "../model/academic";
 import { NoteTypeIcon } from "../whiteboard/icons";
 import { noteTypePrompt } from "./labels";
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import type { WhiteboardLabels, WhiteboardTheme } from "../model/protocol";
+import type {
+  WhiteboardAttachmentSyncState,
+  WhiteboardLabels,
+  WhiteboardTheme,
+} from "../model/protocol";
 import type { NoteTemplate } from "../model/note-template";
 import {
   IconAlignBottom,
@@ -39,6 +43,7 @@ import {
   IconRoundedRect,
   IconRedo,
   IconSave,
+  IconRefresh,
   IconExport,
   IconSelect,
   IconText,
@@ -88,6 +93,8 @@ export interface TopIslandProps {
   activeNoteTemplateId: string;
   onSelectNoteTemplate: (templateId: string) => void;
   saveState: "saved" | "saving" | "error";
+  attachmentSyncState: WhiteboardAttachmentSyncState;
+  onSyncAttachment?: () => void;
   selectedNodeCount: number;
   selectedEdgeCount: number;
   onUndo: () => void;
@@ -518,6 +525,22 @@ export function TopIsland(props: TopIslandProps) {
         <IconSave />
         <span>{labels.save}</span>
       </button>
+      {props.attachmentSyncState.canSync &&
+      props.attachmentSyncState.status === "pending" &&
+      props.onSyncAttachment &&
+      labels.attachmentSyncNow ? (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            closeMoreMenu();
+            props.onSyncAttachment?.();
+          }}
+        >
+          <IconRefresh />
+          <span>{labels.attachmentSyncNow}</span>
+        </button>
+      ) : null}
       {props.onExportPng ? (
         <button
           type="button"
@@ -976,7 +999,11 @@ export function TopIsland(props: TopIslandProps) {
             ? labels.saving
             : props.saveState === "error"
               ? labels.saveFailed
-              : labels.saved}
+              : props.attachmentSyncState.status === "pending"
+                ? (labels.attachmentSyncPending ?? labels.saved)
+                : props.attachmentSyncState.status === "synced"
+                  ? (labels.attachmentSynced ?? labels.saved)
+                  : labels.saved}
         </span>
       </div>
     </div>

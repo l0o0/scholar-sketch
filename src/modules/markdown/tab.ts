@@ -105,6 +105,11 @@ import { openImageRepairDialog } from "./images/repair-dialog";
 import { createMarkdownModalController, type DocumentModalData } from "./modal";
 import { renameMarkdownAttachment } from "./rename";
 import { markdownSettingsAbout, saveMarkdownSettings } from "./settings";
+import {
+  getAttachmentSyncStatus,
+  observeAttachmentSync,
+  requestAttachmentSync,
+} from "../attachment-sync";
 import { formatSavedStatus, formatStats } from "./status";
 import { createStatusFeedback, type StatusTask } from "./status-feedback";
 import { MARKDOWN_TAB_TYPE, resolveMarkdownTabTitle } from "./tabHooks";
@@ -152,6 +157,8 @@ import {
 } from "./shortcut";
 import { readMarkdownInsertShortcuts } from "./insert-shortcut-preferences";
 
+import { mountMarkdownReview } from "./review-sidebar";
+
 const responsiveToolbars = new WeakMap<OpenSession, ResponsiveToolbar>();
 const modeMenus = new WeakMap<OpenSession, ModeMenuController>();
 const linkPreviews = new WeakMap<OpenSession, LinkPreviewController>();
@@ -164,6 +171,10 @@ const toolbarVisibilities = new WeakMap<
   ToolbarVisibilityController
 >();
 const tablePickerAnchors = new WeakMap<OpenSession, HTMLElement>();
+const markdownReviews = new WeakMap<
+  OpenSession,
+  ReturnType<typeof mountMarkdownReview>
+>();
 const readOnlySessions = new WeakSet<OpenSession>();
 const AUTOSAVE_MS = 800;
 const TITLE_SYNC_MS = 1000;
@@ -248,8 +259,11 @@ export function mountMarkdownEditorSurface(
     }
     return session;
   } catch (error) {
+    session.unbindAttachmentSync?.();
     readingSelections.get(session)?.dispose();
     readingSelections.delete(session);
+    markdownReviews.get(session)?.dispose();
+    markdownReviews.delete(session);
     sessionRegistry.unregister(options.sessionID);
     void session.deletedImages?.release().catch((error) => ztoolkit.log(error));
     throw error;
@@ -1035,6 +1049,23 @@ function mountEditorUI(
                   {
                     tag: "button",
                     namespace: "html",
+                    classList: [
+                      "zotero-markdown-btn",
+                      "zotero-markdown-review-toggle",
+                    ],
+                    properties: {
+                      type: "button",
+                      innerHTML: iconOnlyButtonHtml(iconAnnotation()),
+                    },
+                    attributes: {
+                      title: getString("markdown-review-title"),
+                      "aria-label": getString("markdown-review-title"),
+                      "aria-expanded": "false",
+                    },
+                  },
+                  {
+                    tag: "button",
+                    namespace: "html",
                     classList: ["zotero-markdown-btn", "zotero-markdown-more"],
                     properties: {
                       type: "button",
@@ -1247,6 +1278,41 @@ function mountEditorUI(
     ) as HTMLElement,
   };
   session.view = view;
+  const syncButton = doc.createElementNS(
+    "http://www.w3.org/1999/xhtml",
+    "button",
+  ) as HTMLButtonElement;
+  syncButton.className = "zmd-attachment-sync";
+  syncButton.type = "button";
+  syncButton.addEventListener("click", () => requestAttachmentSync(item));
+  view.saveStatusEl.after(syncButton);
+  const refreshSync = () => {
+    const state = getAttachmentSyncStatus(item);
+    syncButton.hidden = !state;
+    if (!state) return;
+    syncButton.textContent = getString(
+      state === "pending"
+        ? "attachment-sync-pending"
+        : "attachment-sync-synced",
+    );
+    syncButton.disabled =
+      state !== "pending" ||
+      !Zotero.Prefs.get("sync.autoSync") ||
+      !Zotero.Sync?.Runner?.enabled;
+    syncButton.title = syncButton.disabled
+      ? ""
+      : getString("attachment-sync-now");
+  };
+  refreshSync();
+  const stopWatchingSync = observeAttachmentSync(item, () => {
+    refreshSync();
+    if (getAttachmentSyncStatus(item) === "synced")
+      void markdownReviews.get(session)?.refresh();
+  });
+  session.unbindAttachmentSync = () => {
+    stopWatchingSync();
+    requestAttachmentSync(item);
+  };
   session.statusFeedback = createStatusFeedback(view.saveStatusEl, {
     labels: {
       details: getString("status-details"),
@@ -1304,6 +1370,20 @@ function mountEditorUI(
   });
   linkPreviews.set(session, linkPreview);
   linkPreview.bindLinks(root);
+  const review = mountMarkdownReview({
+    item,
+    initialContent: content,
+    root,
+    toggle: root.querySelector<HTMLButtonElement>(
+      ".zotero-markdown-review-toggle",
+    )!,
+    preview: view.previewEl,
+    editor: () => session.editor,
+    reveal: (position) => revealMarkdownSessionPosition(session, position),
+    isCurrent: () => sessionRegistry.get(session.tabID) === session,
+    isClosing: () => !!session.closing,
+  });
+  markdownReviews.set(session, review);
   const readingSelection = mountReadingSelectionPopup({
     root: view.previewEl,
     isActive: (source) =>
@@ -1316,6 +1396,12 @@ function mountEditorUI(
     translate: translateReadingSelection,
     getServices: getReadingTranslationServices,
     onShow: () => linkPreview.hide(),
+    comment: review.editable
+      ? {
+          label: getString("markdown-review-add-comment"),
+          open: review.openComment,
+        }
+      : undefined,
     labels: {
       translate: getString("selection-translate-action"),
       loading: getString("selection-translate-loading"),
@@ -1333,27 +1419,30 @@ function mountEditorUI(
       servicesEmpty: getString("selection-translate-services-empty"),
     },
   });
-  const readingSelectionObserver =
-    session.surface === "tab"
-      ? Zotero.Notifier.registerObserver(
-          {
-            notify: (event, type) => {
-              if (event === "select" && type === "tab" && !session.isActive())
-                readingSelection.hide();
-            },
-          },
-          ["tab"],
-          "sketch-reading-selection",
-        )
-      : undefined;
+  let readingSelectionObserver: string | undefined;
   readingSelections.set(session, {
     popup: readingSelection,
     dispose: () => {
-      if (readingSelectionObserver !== undefined)
-        Zotero.Notifier.unregisterObserver(readingSelectionObserver);
-      readingSelection.dispose();
+      try {
+        if (readingSelectionObserver !== undefined)
+          Zotero.Notifier.unregisterObserver(readingSelectionObserver);
+      } finally {
+        readingSelection.dispose();
+      }
     },
   });
+  if (session.surface === "tab") {
+    readingSelectionObserver = Zotero.Notifier.registerObserver(
+      {
+        notify: (event, type) => {
+          if (event === "select" && type === "tab" && !session.isActive())
+            readingSelection.hide();
+        },
+      },
+      ["tab"],
+      "sketch-reading-selection",
+    );
+  }
   const unbindBacklinksSidebar = mountBacklinksSidebar(
     view.root,
     view.backlinksSidebarEl,
@@ -1489,7 +1578,9 @@ function mountEditorUI(
         if (session.save.dirty) scheduleAutosave(session);
       }
     },
-    onChange: (value, deletedImages) => {
+    onDocumentReplace: review.replaced,
+    onChange: (value, deletedImages, changes) => {
+      review.edited(value, changes);
       linkPreview.hide();
       if (deletedImages?.length) session.deletedImages?.record(deletedImages);
       const appliedTitleSync = !!session.applyingTitleSync;
@@ -1554,6 +1645,7 @@ function mountEditorUI(
   });
   // Default iframe mode is live (init.mode)
   session.editor.setMode("live");
+  void session.editor.ready.then(review.refresh);
   toolbarVisibilities.set(
     session,
     mountToolbarVisibility({
@@ -2782,6 +2874,7 @@ function setMode(session: OpenSession, mode: "live" | "source" | "preview") {
   }
   session.previewRenderGeneration = (session.previewRenderGeneration ?? 0) + 1;
   session.mode = mode;
+  markdownReviews.get(session)?.showPreview(null);
   rememberDocument(session.itemID, { mode });
   applyModeVisibility(session, mode);
   updateModeToggle(session);
@@ -2820,7 +2913,10 @@ async function showReadOnlyPreview(session: OpenSession) {
     "";
   if (!session.view?.previewEl) return;
   try {
-    const rendered = await renderMarkdownAsync({ source });
+    const rendered = await renderMarkdownAsync({
+      source,
+      reviewSourceLines: true,
+    });
     if (
       !isCurrentPreviewGeneration(
         generation,
@@ -2837,6 +2933,7 @@ async function showReadOnlyPreview(session: OpenSession) {
       rendered,
       session.outlineItems || [],
     );
+    markdownReviews.get(session)?.showPreview(source);
     applyPreviewStyle(
       session.view.previewEl,
       currentMarkdownStyle(),
@@ -3375,6 +3472,21 @@ export async function closeMarkdownSession(
   cancelPaperExport(session);
   session.closeAnnotationInsert?.();
   session.closePromise = (async () => {
+    try {
+      const reviewFlush = markdownReviews.get(session)?.flush(!!opts.flush);
+      if (reviewFlush) await reviewFlush;
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : getString("markdown-review-save-failed");
+      setStatus(session, "error", message);
+      if (opts.throwOnSaveError) throw error;
+      ztoolkit.log(
+        "Saving Markdown review draft during session teardown failed",
+        error,
+      );
+    }
     if (opts.flush) {
       // The same iframe channel applies this replace before the final snapshot.
       prepareSessionSave(session);
@@ -3433,6 +3545,8 @@ export async function closeMarkdownSession(
     linkPreviews.delete(session);
     readingSelections.get(session)?.dispose();
     readingSelections.delete(session);
+    markdownReviews.get(session)?.dispose();
+    markdownReviews.delete(session);
     if (session.view?.previewEl) disposePreviewMermaid(session.view.previewEl);
     session.editor?.destroy();
     await session.deletedImages
@@ -3441,6 +3555,7 @@ export async function closeMarkdownSession(
         // Recovery-cache cleanup must not reopen an already destroyed editor.
         ztoolkit.log("Failed to release deleted image cache", error);
       });
+    session.unbindAttachmentSync?.();
     sessionRegistry.unregister(tabID);
     if (!sessionRegistry.all().some((other) => other.itemID === session.itemID))
       forgetOpenDocument(session.itemID);
@@ -3450,6 +3565,7 @@ export async function closeMarkdownSession(
   } catch (error) {
     session.closing = false;
     session.closePromise = undefined;
+    markdownReviews.get(session)?.resumeAfterCloseFailure();
     throw error;
   }
 }

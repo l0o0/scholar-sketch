@@ -6,6 +6,13 @@ import {
   closeMarkdownSession,
 } from "../src/modules/markdown/tab.ts";
 import { clearNoteLibraries } from "../src/modules/markdown/note-library.ts";
+import { reviewService } from "../src/modules/markdown/review.ts";
+import {
+  createReviewAnchor,
+  reviewRevision,
+  type ReviewThread,
+} from "../src/modules/markdown/review-model.ts";
+import { getString } from "../src/utils/locale.ts";
 import { sessionRegistry } from "../src/modules/markdown/session-registry.ts";
 import {
   EDITOR_MESSAGE_SOURCE,
@@ -27,7 +34,11 @@ function uiElement(doc: Document, tag: string, options: any = {}): HTMLElement {
   return node;
 }
 
-async function fixture(t: TestContext, surface: "tab" | "window") {
+async function fixture(
+  t: TestContext,
+  surface: "tab" | "window",
+  linkMode = 2,
+) {
   const globals = globalThis as any;
   const previous = new Map(
     Reflect.ownKeys(globals).map((key) => [
@@ -46,12 +57,12 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
     libraryID: 1,
     attachmentFilename: "Reading.md",
     attachmentContentType: "text/markdown",
-    attachmentLinkMode: 2,
+    attachmentLinkMode: linkMode,
     isAttachment: () => true,
     isRegularItem: () => false,
     isNote: () => false,
     isEditable: () => true,
-    isStoredFileAttachment: () => false,
+    isStoredFileAttachment: () => linkMode < 2,
     getField: (field: string) => (field === "title" ? "Reading" : ""),
     getFilePathAsync: async () => "/fixture/Reading.md",
   };
@@ -59,6 +70,7 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
   const observers = new Map<number, { notify(...args: any[]): void }>();
   let nextObserver = 0;
   let active = true;
+  let currentUser = 42;
   const requests: {
     text: string;
     options: unknown;
@@ -91,9 +103,21 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
         registerObserver: () => Symbol(),
         unregisterObserver() {},
       },
-      Libraries: { userLibraryID: 1 },
+      Libraries: {
+        userLibraryID: 1,
+        get: () => ({ editable: true, filesEditable: true }),
+      },
       Items: { get: () => item, getAll: async () => [item] },
-      Attachments: { LINK_MODE_LINKED_FILE: 2, LINK_MODE_LINKED_URL: 3 },
+      Users: {
+        getCurrentUserID: () => currentUser,
+        getLocalUserKey: () => "LOCALKEY",
+      },
+      Attachments: {
+        LINK_MODE_IMPORTED_FILE: 0,
+        LINK_MODE_IMPORTED_URL: 1,
+        LINK_MODE_LINKED_FILE: 2,
+        LINK_MODE_LINKED_URL: 3,
+      },
       File: { getContentsAsync: async () => source },
       Notifier: {
         registerObserver: (observer: { notify(...args: any[]): void }) => {
@@ -163,13 +187,16 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
         source: frame.contentWindow as any,
       }),
     );
+  const outbound: Array<{ type: string; payload: any }> = [];
+  let revision = 0;
   t.mock.method(frame.contentWindow!, "postMessage", (command: any) => {
+    outbound.push(command);
     if (command.type === "requestSnapshot")
       message("snapshot", {
         requestId: command.payload.requestId,
-        rev: 0,
-        value: source,
-        stats: computeStats(source),
+        rev: revision,
+        value: session.editor!.getValue(),
+        stats: computeStats(session.editor!.getValue()),
       });
   });
   message("ready");
@@ -213,6 +240,13 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
     select,
     message,
     source,
+    outbound,
+    change(from: number, to: number, insert: string) {
+      message("change", { rev: ++revision, changes: [{ from, to, insert }] });
+    },
+    setUser: (id: number) => {
+      currentUser = id;
+    },
     setActive: (value: boolean) => {
       active = value;
       for (const observer of observers.values())
@@ -401,3 +435,363 @@ test("a failed standalone close hides stale results while retaining the translat
   app.select();
   assert.equal(panel.style.display, "block");
 });
+
+test("Markdown review shares selection, draft, question and lost-anchor controls with the document surface", async (t) => {
+  const threads: ReviewThread[] = [];
+  const human = {
+    agent: "human",
+    sessionId: "local",
+    at: new Date().toISOString(),
+  };
+  let notify: (() => void) | undefined;
+  t.mock.method(reviewService, "subscribe", (_itemID, changed) => {
+    notify = changed;
+    return () => {
+      notify = undefined;
+    };
+  });
+  t.mock.method(reviewService, "listLocal", async () =>
+    structuredClone(threads),
+  );
+  const created = t.mock.method(
+    reviewService,
+    "createDraft",
+    async (_itemID, input) => {
+      const thread: ReviewThread = {
+        id: "comment",
+        kind: "comment",
+        resolved: false,
+        anchor: input.anchor,
+        baseRevision: input.baseRevision,
+        messages: [
+          {
+            id: "draft",
+            body: input.body,
+            source: human,
+            author: "zotero:42",
+            state: "draft",
+          },
+        ],
+      };
+      threads.push(thread);
+      notify?.();
+      return thread;
+    },
+  );
+  const submitted = t.mock.method(
+    reviewService,
+    "submit",
+    async (_itemID, threadID, messageID) => {
+      const thread = threads.find(({ id }) => id === threadID)!;
+      const message = thread.messages.find(({ id }) => id === messageID)!;
+      message.state = "submitted";
+      notify?.();
+      return thread;
+    },
+  );
+  const withdrawn = t.mock.method(
+    reviewService,
+    "withdraw",
+    async (_itemID, threadID, messageID) => {
+      const thread = threads.find(({ id }) => id === threadID)!;
+      thread.messages.find(({ id }) => id === messageID)!.state = "draft";
+      notify?.();
+      return thread;
+    },
+  );
+  let failDraftSave = false;
+  const replied = t.mock.method(
+    reviewService,
+    "addDraft",
+    async (_itemID, threadID, body) => {
+      if (failDraftSave) throw new Error("Fixture review write failed");
+      const thread = threads.find(({ id }) => id === threadID)!;
+      thread.messages.push({
+        id: "answer",
+        body,
+        source: human,
+        author: "zotero:42",
+        state: "draft",
+      });
+      notify?.();
+      return thread;
+    },
+  );
+  const app = await fixture(t, "tab", 0);
+  const review = app.win.document.querySelector(".zmd-review-sidebar")!;
+  const text = "Selected reading sentence.";
+  const from = app.source.indexOf(text);
+  const to = from + text.length;
+  const findButton = (
+    label: Parameters<typeof getString>[0],
+    context = review,
+  ) =>
+    [...context.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === getString(label),
+    )!;
+  const reviewSettled = () =>
+    new Promise<void>((resolve) => {
+      const observer = new app.win.MutationObserver(() => {
+        if (review.hasAttribute("aria-busy")) return;
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(review, {
+        attributes: true,
+        attributeFilter: ["aria-busy"],
+      });
+      if (!review.hasAttribute("aria-busy")) {
+        observer.disconnect();
+        resolve();
+      }
+    });
+  const saveDraft = async (body: string) => {
+    review.querySelector<HTMLTextAreaElement>("textarea")!.value = body;
+    review
+      .querySelector("form")!
+      .dispatchEvent(
+        new app.win.Event("submit", { bubbles: true, cancelable: true }),
+      );
+    await reviewSettled();
+  };
+
+  await app.mode("source");
+  app.message("textSelection", {
+    rev: 0,
+    from,
+    to,
+    text,
+    rect: { left: 30, top: 60, right: 200, bottom: 82 },
+  });
+  app.win.document
+    .querySelector<HTMLButtonElement>(".zmd-reading-selection-comment")!
+    .click();
+  assert.equal(review.hasAttribute("hidden"), false);
+  await saveDraft("Check this statement");
+  assert.equal(created.mock.callCount(), 1);
+  assert.equal(submitted.mock.callCount(), 0);
+  assert.equal(created.mock.calls[0].arguments[1].anchor.quote, text);
+  assert.equal(
+    created.mock.calls[0].arguments[1].baseRevision,
+    await reviewRevision(app.source),
+  );
+  assert.match(review.textContent!, /Check this statement/);
+  assert.deepEqual(
+    app.outbound.findLast(({ type }) => type === "setReviewRanges")?.payload
+      .ranges,
+    [{ from, to }],
+  );
+  findButton("markdown-review-submit").click();
+  await reviewSettled();
+  assert.equal(submitted.mock.callCount(), 1);
+  app.setUser(53);
+  notify?.();
+  await flush();
+  assert.equal(findButton("markdown-review-withdraw"), undefined);
+  assert.ok(
+    review.textContent?.includes(getString("markdown-review-researcher")),
+  );
+  app.setUser(42);
+  notify?.();
+  await flush();
+  assert.ok(findButton("markdown-review-withdraw"));
+
+  const heading = "New paragraph.\n\n";
+  app.change(0, 0, heading);
+  findButton("markdown-review-locate").click();
+  assert.equal(
+    app.outbound.findLast(({ type }) => type === "revealPosition")?.payload
+      .position,
+    from + heading.length,
+  );
+  await app.mode("preview");
+  const mark = app.session.view!.previewEl.querySelector(
+    "mark[data-zmd-review]",
+  );
+  assert.equal(mark?.textContent, text);
+
+  const current = app.session.editor!.getValue();
+  threads.push({
+    id: "question",
+    kind: "question",
+    resolved: false,
+    anchor: createReviewAnchor(current, 0, "New paragraph.".length)!,
+    baseRevision: await reviewRevision(current),
+    messages: [
+      {
+        id: "question-message",
+        body: "How many samples?",
+        source: { ...human, agent: "Research tool", sessionId: "tool-session" },
+        state: "submitted",
+      },
+    ],
+  });
+  notify?.();
+  await flush();
+  const question = review.querySelector('[data-thread-id="question"]')!;
+  assert.match(question.textContent!, /How many samples\?/);
+  findButton("markdown-review-answer", question).click();
+  await saveDraft("Thirty samples");
+  assert.equal(replied.mock.callCount(), 1);
+  assert.equal(submitted.mock.callCount(), 1, "a draft answer stays private");
+  findButton(
+    "markdown-review-submit",
+    review.querySelector('[data-thread-id="question"]')!,
+  ).click();
+  await reviewSettled();
+  assert.equal(submitted.mock.calls[1].arguments[2], "answer");
+  findButton(
+    "markdown-review-withdraw",
+    review.querySelector('[data-thread-id="question"]')!,
+  ).click();
+  await reviewSettled();
+  assert.equal(withdrawn.mock.calls[0].arguments[2], "answer");
+
+  await app.mode("live");
+  app.change(
+    from + heading.length,
+    to + heading.length,
+    "Completely rewritten.",
+  );
+  const comment = review.querySelector('[data-thread-id="comment"]')!;
+  assert.equal(comment.querySelector("blockquote")?.textContent, text);
+  assert.ok(
+    comment.textContent?.includes(getString("markdown-review-location-lost")),
+  );
+  assert.equal(findButton("markdown-review-locate", comment), undefined);
+
+  findButton(
+    "markdown-review-answer",
+    review.querySelector('[data-thread-id="question"]')!,
+  ).click();
+  const draftInput = review.querySelector<HTMLTextAreaElement>("textarea")!;
+  draftInput.value = "Unfinished reply";
+  failDraftSave = true;
+  t.mock.method(app.session.save, "request", async () => {});
+  const userClose = () =>
+    closeMarkdownSession(app.session.tabID, {
+      flush: true,
+      throwOnSaveError: true,
+    });
+  await assert.rejects(userClose(), {
+    message: getString("markdown-review-save-failed"),
+  });
+  assert.equal(draftInput.value, "Unfinished reply");
+  assert.equal(sessionRegistry.get(app.session.tabID), app.session);
+  assert.equal(app.session.closing, false);
+  failDraftSave = false;
+  await userClose();
+  assert.equal(replied.mock.calls.at(-1)?.arguments[2], "Unfinished reply");
+  assert.equal(
+    submitted.mock.callCount(),
+    2,
+    "closing only saves a private draft",
+  );
+  assert.equal(sessionRegistry.get(app.session.tabID), undefined);
+  assert.equal(notify, undefined, "closing unregisters the review observer");
+});
+
+test("a URL-imported Markdown attachment can edit and translate but offers no document review creation", async (t) => {
+  const app = await fixture(t, "window", 1);
+  const toggle = app.win.document.querySelector<HTMLButtonElement>(
+    ".zotero-markdown-review-toggle",
+  )!;
+  toggle.click();
+  const review = app.win.document.querySelector(".zmd-review-sidebar")!;
+  assert.ok(review.textContent?.includes(getString("markdown-review-linked")));
+  assert.equal(
+    app.win.document.querySelector(".zmd-reading-selection-comment"),
+    null,
+  );
+  assert.equal(app.session.editor!.getValue(), app.source);
+});
+
+for (const beforeSignIn of [false, true]) {
+  const name = beforeSignIn
+    ? "the first account binding preserves and saves a local review composer"
+    : "account changes hide unsaved review comments, and switching back restores them before close";
+  test(name, async (t) => {
+    let notify: (() => void) | undefined;
+    t.mock.method(reviewService, "subscribe", (_itemID, listener) => {
+      notify = listener;
+      return () => {
+        notify = undefined;
+      };
+    });
+    t.mock.method(reviewService, "listLocal", async () => []);
+    const saved: Array<{ author: number; body: string }> = [];
+    const created = t.mock.method(
+      reviewService,
+      "createDraft",
+      async (_itemID, payload) => {
+        saved.push({
+          author: Zotero.Users.getCurrentUserID(),
+          body: payload.body,
+        });
+        return {
+          ...payload,
+          id: "private",
+          kind: "comment",
+          resolved: false,
+          messages: [],
+        };
+      },
+    );
+    const app = await fixture(t, "tab", 0);
+    if (beforeSignIn) app.setUser(0);
+    const text = "Selected reading sentence.";
+    const from = app.source.indexOf(text);
+    await app.mode("source");
+    app.message("textSelection", {
+      rev: 0,
+      from,
+      to: from + text.length,
+      text,
+      rect: { left: 30, top: 60, right: 200, bottom: 82 },
+    });
+    app.win.document
+      .querySelector<HTMLButtonElement>(".zmd-reading-selection-comment")!
+      .click();
+    await flush();
+    const panel = app.win.document.querySelector(".zmd-review-sidebar")!;
+    const form = panel.querySelector("form")!;
+    const input = panel.querySelector("textarea")!;
+    input.value = "  Unfinished private comment\n";
+    t.mock.method(app.session.save, "request", async () => {});
+    const userClose = () =>
+      closeMarkdownSession(app.session.tabID, {
+        flush: true,
+        throwOnSaveError: true,
+      });
+
+    if (!beforeSignIn) {
+      app.setUser(53);
+      notify?.();
+      await flush();
+      assert.equal(form.hasAttribute("hidden"), true);
+      assert.equal(input.value, "");
+      assert.equal(form.querySelector("blockquote")?.textContent, "");
+      form.dispatchEvent(new app.win.Event("submit", { cancelable: true }));
+      await flush();
+      assert.equal(created.mock.callCount(), 0);
+      await assert.rejects(userClose(), {
+        message: getString("markdown-review-account-draft"),
+      });
+      assert.equal(sessionRegistry.get(app.session.tabID), app.session);
+      assert.equal(input.value, "");
+      assert.equal(created.mock.callCount(), 0);
+    }
+
+    app.setUser(42);
+    app.win.dispatchEvent(new app.win.Event("focus"));
+    await flush();
+    assert.equal(form.hasAttribute("hidden"), false);
+    assert.equal(input.value, "  Unfinished private comment\n");
+    assert.equal(form.querySelector("blockquote")?.textContent, text);
+    await userClose();
+    assert.deepEqual(saved, [
+      { author: 42, body: "Unfinished private comment" },
+    ]);
+    assert.equal(sessionRegistry.get(app.session.tabID), undefined);
+  });
+}

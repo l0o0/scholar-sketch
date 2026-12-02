@@ -1,3 +1,4 @@
+import { requestAttachmentSync } from "../attachment-sync";
 import { artifactString as label } from "./i18n";
 import { exportArtifactPackage } from "./package";
 import { artifactService } from "./service";
@@ -43,6 +44,7 @@ type ReaderService = Pick<
 interface ReaderPorts {
   service: ReaderService;
   onRevisionSelected?(id: string): void;
+  onLeave?(): void;
   exportPackage(revisionId: string): Promise<void>;
   exportFeedback(revisionId: string): Promise<void>;
   exportAsset(
@@ -238,6 +240,10 @@ export async function openArtifactView(
         state,
         {
           service: artifactService,
+          onLeave: () => {
+            const item = Zotero.Items.get(summary.itemID);
+            if (item) requestAttachmentSync(item);
+          },
           onRevisionSelected: (artifactRevision) => {
             data.artifactRevision = artifactRevision;
             rememberDocument(summary.itemID, { artifactRevision });
@@ -851,6 +857,7 @@ export function mountArtifactReader(
       // the old composer. Save the latest text before committing a switch.
       await saveComposer(view, revision.revisionId);
       if (!isCurrent() || busy) return false;
+      ports.onLeave?.();
       view.reading.scrollTop = scroller.scrollTop;
       const previous = view;
       const seen = state.revisions.has(next.revisionId);
@@ -960,6 +967,7 @@ export function mountArtifactReader(
         try {
           await actionPending;
           await saveComposer(target, revisionId);
+          ports.onLeave?.();
         } catch (error) {
           // The revision owns its unsaved composer until the user can reopen and retry.
           if (typeof ztoolkit !== "undefined") {

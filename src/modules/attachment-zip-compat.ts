@@ -80,7 +80,7 @@ export function planZipAssetPathRepair(entries: ZipEntry[]): PlannedEntry[] {
   return plan;
 }
 
-function isSupportedAttachment(item: Zotero.Item): boolean {
+export function isManagedDocumentAttachment(item: Zotero.Item): boolean {
   return (
     !!item &&
     !!item.isStoredFileAttachment?.() &&
@@ -104,7 +104,7 @@ function createReader(): nsIZipReader {
 export async function normalizeAttachmentUploadZip(
   item: Zotero.Item,
 ): Promise<boolean> {
-  if (!isSupportedAttachment(item)) return false;
+  if (!isManagedDocumentAttachment(item)) return false;
   // The host names upload ZIPs with the item key, not an attachment filename.
   // Validate before appending so even a malformed adapter cannot escape tmp.
   if (!/^[A-Z0-9]{8}$/.test(item.key)) {
@@ -294,7 +294,7 @@ export function registerAttachmentZipCompatibility(): void {
       ...args: unknown[]
     ) {
       const item = enabled && utilities.getItemFromRequest(request);
-      if (!item || !isSupportedAttachment(item))
+      if (!item || !isManagedDocumentAttachment(item))
         return originalUpload.call(this, request, ...args);
       uploads.set(item, (uploads.get(item) || 0) + 1);
       try {
