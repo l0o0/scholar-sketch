@@ -54,6 +54,7 @@ test("Markdown update checks the caller's revision before writes and no-ops", as
   Object.assign(globals, {
     Zotero: {
       Items: { get: (id: number) => (id === item.id ? item : undefined) },
+      Libraries: { get: () => ({ editable: true, filesEditable: true }) },
       Attachments: { LINK_MODE_LINKED_URL: 3 },
       DataDirectory: { dir: root },
       File: { getContentsAsync: (file: string) => fs.readFile(file, "utf8") },

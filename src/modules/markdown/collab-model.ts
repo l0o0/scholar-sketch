@@ -80,6 +80,7 @@ export interface CollabContribution {
   afterRevision: string;
   /** Stores the reviewer decision when this contribution came from a suggestion. */
   suggestionId?: string;
+  candidateId?: string;
 }
 
 export interface CollabSummary {
@@ -96,6 +97,7 @@ export interface CollabCheckpoint {
 export interface CollabDocument {
   schemaVersion: 1;
   origin?: ArtifactSource;
+  checkpointId?: string;
   mode: CollabMode;
   suggestions: CollabSuggestion[];
   contributions: CollabContribution[];
@@ -261,6 +263,7 @@ function parseContribution(value: unknown): CollabContribution {
       "beforeRevision",
       "afterRevision",
       "suggestionId",
+      "candidateId",
     ],
     "contribution",
   );
@@ -277,7 +280,10 @@ function parseContribution(value: unknown): CollabContribution {
     true,
   );
   if (anchor.quote !== replacement) invalid("contribution range");
-  if ((input.kind === "accepted") !== (input.suggestionId !== undefined))
+  if (
+    (input.kind === "accepted") !== (input.suggestionId !== undefined) ||
+    (input.candidateId !== undefined && input.kind !== "accepted")
+  )
     invalid("contribution suggestion");
   return {
     id: id(input.id, "contribution ID"),
@@ -301,6 +307,9 @@ function parseContribution(value: unknown): CollabContribution {
     ...(input.suggestionId === undefined
       ? {}
       : { suggestionId: id(input.suggestionId, "contribution suggestion ID") }),
+    ...(input.candidateId === undefined
+      ? {}
+      : { candidateId: id(input.candidateId, "contribution candidate ID") }),
   };
 }
 
@@ -322,6 +331,7 @@ export function parseCollabDocument(value: unknown): CollabDocument {
       "contributions",
       "summaries",
       "origin",
+      "checkpointId",
     ],
     "collaboration data",
   );
@@ -332,6 +342,9 @@ export function parseCollabDocument(value: unknown): CollabDocument {
     ...(input.origin === undefined
       ? {}
       : { origin: parseCollabSource(input.origin) }),
+    ...(input.checkpointId === undefined
+      ? {}
+      : { checkpointId: id(input.checkpointId, "checkpoint ID") }),
     suggestions: unique(
       array(input.suggestions, "suggestions", MAX_COLLAB_RECORDS).map(
         parseSuggestion,

@@ -1,4 +1,5 @@
 import { diff } from "@codemirror/merge";
+import { requireEditable } from "../artifacts/repository";
 import { FileConflictError } from "../file-safety";
 import type { MarkdownEditorHandle, EditorRangeReservation } from "./editor";
 import type { EditorDocChange } from "./editor-protocol";
@@ -26,6 +27,7 @@ interface RangeEditOperation {
   expectedRevision: string;
   undoSourceID?: string;
   beforeCommit?: (context: RangeEditContext) => Promise<void>;
+  validateCommit?: () => Promise<boolean>;
   afterCommit?: (context: RangeEditContext) => Promise<void>;
 }
 
@@ -230,21 +232,28 @@ export async function withDocumentRangeEdit(
     async function beforeReplace() {
       checkMembership();
       await operation.beforeCommit?.(context);
+      if (operation.validateCommit && !(await operation.validateCommit()))
+        throw new RangeEditBusyError("Markdown collaboration data changed");
+    }
+
+    function validateReplacement() {
+      checkMembership();
+      requireEditable(item.libraryID);
     }
 
     let persistenceFailure: unknown;
     try {
       if (disk === after) {
         await beforeReplace();
-        checkMembership();
         if (String(await Zotero.File.getContentsAsync(path)) !== disk)
           return conflict("revision");
+        validateReplacement();
       }
       await persistMarkdownContentNow(item, after, {
         path,
         revision: { content: disk },
         beforeReplace: disk === after ? undefined : beforeReplace,
-        validateReplacement: checkMembership,
+        validateReplacement,
         onReplaced: () => {
           committed = true;
         },

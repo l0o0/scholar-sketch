@@ -47,7 +47,8 @@ import {
   finishCollabCommit,
   hasPendingCollabCommit,
   persistCollabJournal,
-  pinCheckpoint,
+  prepareCheckpoint,
+  finalizeCheckpoint,
   promoteImages,
   readCheckpoint,
   readCheckpointInfo,
@@ -263,27 +264,22 @@ function stateSnapshots(
   return snapshots;
 }
 
+async function recoverIfPending(item: Zotero.Item) {
+  if (!(await hasPendingCollabCommit(item))) return;
+  await withAttachmentWrite(item, () => recoverCollabCommit(item), undefined, {
+    waitForSync: false,
+  });
+}
+
 async function getState(
   itemID: number,
   editorDoc?: string,
   includeContributionRanges = true,
 ): Promise<CollabState> {
   return run(itemID, async (item) => {
-    if (await hasPendingCollabCommit(item)) {
-      await withAttachmentWrite(
-        item,
-        async () => {
-          requireEditable(item.libraryID);
-          await recoverCollabCommit(item);
-        },
-        undefined,
-        { waitForSync: false },
-      );
-    }
-    const [{ data }, checkpoint] = await Promise.all([
-      readCollabDocument(item),
-      readCheckpointInfo(item),
-    ]);
+    await recoverIfPending(item);
+    const { data } = await readCollabDocument(item);
+    const checkpoint = await readCheckpointInfo(item, data.checkpointId);
     const revisions = new Set([
       ...data.suggestions
         .filter((item) => item.status === "pending")
@@ -590,7 +586,9 @@ async function applyCandidate(
         reverted: false,
         beforeRevision: await reviewRevision(before),
         afterRevision,
-        ...(kind === "accepted" ? { suggestionId: suggestion.id } : {}),
+        ...(kind === "accepted"
+          ? { suggestionId: suggestion.id, candidateId: candidate.id }
+          : {}),
       };
       journal = {
         before: contribution.beforeRevision,
@@ -612,6 +610,8 @@ async function applyCandidate(
       await markAttachmentForUpload(item, { packageChanged: true });
       await promoteImages(item, candidate.assets);
     },
+    validateCommit: async () =>
+      (await readCollabDocument(item)).source === current.source,
     afterCommit: async () => {
       if (!journal) throw new Error("Missing prepared contribution");
       await finishCollabCommit(item, journal);
@@ -738,7 +738,10 @@ function acceptCandidate(
     );
     if (candidate.status === "accepted") {
       const prior = current.data.contributions.find(
-        (entry) => entry.suggestionId === suggestion.id,
+        (entry) =>
+          entry.suggestionId === suggestion.id &&
+          (entry.candidateId === undefined ||
+            entry.candidateId === candidate.id),
       );
       if (!prior)
         throw new ArtifactError(
@@ -827,6 +830,8 @@ function setMode(itemID: number, mode: CollabMode) {
     const current = await readCollabDocument(item);
     if (mode === current.data.mode) return mode;
     let assertCurrent: (() => Promise<void>) | undefined;
+    let checkpointId = current.data.checkpointId;
+    let finalizeId: string | undefined;
     if (mode === "auto") {
       const doc = await readCollabContent(item);
       const revision = await reviewRevision(doc);
@@ -837,18 +842,33 @@ function setMode(itemID: number, mode: CollabMode) {
       };
       await assertCleanEditors(item, doc, true);
       await assertCurrent();
-      await pinCheckpoint(item, {
-        revision,
-        at: new Date().toISOString(),
-        content: doc,
-      });
+      const prepared = await prepareCheckpoint(
+        item,
+        {
+          revision,
+          at: new Date().toISOString(),
+          content: doc,
+        },
+        checkpointId,
+      );
+      checkpointId = prepared.id;
+      if (prepared.prepared) finalizeId = prepared.id;
     }
     await writeCollabDocument(
       item,
       current.source,
-      { ...current.data, mode },
+      { ...current.data, checkpointId, mode },
       assertCurrent,
     );
+    if (finalizeId !== undefined) {
+      try {
+        await finalizeCheckpoint(item, finalizeId);
+      } catch (error) {
+        // The sidecar committed the pin. Its staged local bytes remain
+        // authoritative until the checkpoint can be finalized.
+        ztoolkit.log("Markdown checkpoint finalization deferred", error);
+      }
+    }
     return mode;
   });
 }
@@ -860,10 +880,11 @@ function restoreCheckpoint(
   checkpointRevision?: string,
 ) {
   return write(itemID, async (item) => {
-    const [checkpoint, doc] = await Promise.all([
-      readCheckpoint(item),
+    const [{ data }, doc] = await Promise.all([
+      readCollabDocument(item),
       readCollabContent(item),
     ]);
+    const checkpoint = await readCheckpoint(item, data.checkpointId);
     if (!checkpoint)
       throw new ArtifactError(
         "REVISION_NOT_FOUND",
@@ -948,6 +969,8 @@ function revertContribution(
           };
           await persistCollabJournal(item, journal);
         },
+        validateCommit: async () =>
+          (await readCollabDocument(item)).source === current.source,
         afterCommit: async () => {
           if (!journal) throw new Error("Missing prepared reversion");
           await finishCollabCommit(item, journal);
@@ -988,7 +1011,8 @@ function postSummary(itemID: number, input: PostCollabSummary) {
 
 async function getReviewBundle(itemID: number, sinceRevision?: string) {
   return run(itemID, async (item) => {
-    const [bundle, doc, { data }] = await Promise.all([
+    await recoverIfPending(item);
+    const [bundle, doc, { data, source }] = await Promise.all([
       reviewService.getReviewBundle(itemID),
       readCollabContent(item),
       readCollabDocument(item),
@@ -1028,6 +1052,16 @@ async function getReviewBundle(itemID: number, sinceRevision?: string) {
             baseline,
             data.contributions,
           );
+    const [latestDoc, latestData] = await Promise.all([
+      readCollabContent(item),
+      readCollabDocument(item),
+    ]);
+    if (
+      latestDoc !== doc ||
+      latestData.source !== source ||
+      (await hasPendingCollabCommit(item))
+    )
+      throw collabConflict(await reviewRevision(latestDoc));
     // Do not expose private drafts, checkpoints, pending alternatives or their bytes.
     return {
       ...bundle,
@@ -1106,7 +1140,10 @@ export const collabService = {
   getState,
   setMode,
   readCheckpoint(itemID: number) {
-    return run(itemID, readCheckpoint);
+    return run(itemID, async (item) => {
+      const { data } = await readCollabDocument(item);
+      return readCheckpoint(item, data.checkpointId);
+    });
   },
   restoreCheckpoint,
   acceptCandidate,

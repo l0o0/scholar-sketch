@@ -41,7 +41,7 @@ async function proposeRevision(itemID, threadID, candidates, previousRevision) {
     to,
     quote,
     source,
-    feedbackIds: [thread.id],
+    feedbackIds: thread.messages.map((message) => message.id),
     candidates,
   });
   await md.postSummary(itemID, {

@@ -5,6 +5,7 @@ import {
   digest,
   makeDirectory,
   readBounded,
+  randomID,
   removeOwnedPaths,
   requireEditable,
   serialized,
@@ -155,63 +156,116 @@ export async function writeCollabDocument(
 }
 
 type CheckpointInfo = Omit<CollabCheckpoint, "content">;
-const checkpointInfo = new WeakMap<Zotero.Item, CheckpointInfo>();
+const checkpointInfo = new WeakMap<
+  Zotero.Item,
+  { checkpointId?: string; info: CheckpointInfo | null }
+>();
 
-export async function readCheckpointInfo(item: Zotero.Item) {
+export async function readCheckpointInfo(
+  item: Zotero.Item,
+  checkpointId?: string,
+) {
   const known = checkpointInfo.get(item);
-  if (known) return known;
-  const checkpoint = await readCheckpoint(item);
-  if (!checkpoint) return null;
-  const { revision, at } = checkpoint;
-  const info = { revision, at };
-  checkpointInfo.set(item, info);
+  if (known && known.checkpointId === checkpointId) return known.info;
+  const checkpoint = await readCheckpoint(item, checkpointId);
+  const info = checkpoint && {
+    revision: checkpoint.revision,
+    at: checkpoint.at,
+  };
+  checkpointInfo.set(item, { checkpointId, info });
   return info;
 }
 
-export async function readCheckpoint(
-  item: Zotero.Item,
-): Promise<CollabCheckpoint | null> {
-  const file = await tryReadJSON(
-    PathUtils.join(localDirectory(item), "checkpoint.json"),
-    MAX_CHECKPOINT_BYTES,
-  );
-  if (!file) return null;
-  const value = record(
-    file.value,
+async function readCheckpointFile(value: unknown): Promise<CollabCheckpoint> {
+  const input = record(
+    value,
     ["revision", "at", "content"],
     "human checkpoint",
   );
   const content = text(
-    value.content,
+    input.content,
     "checkpoint content",
     MAX_CHECKPOINT_BYTES,
     true,
   );
-  const revision = hashId(value.revision, "checkpoint revision");
+  const revision = hashId(input.revision, "checkpoint revision");
   if ((await reviewRevision(content)) !== revision)
     throw new ArtifactError(
       "INCOMPLETE_PACKAGE",
       "Markdown checkpoint bytes do not match the pinned revision",
     );
-  return { revision, at: date(value.at, "checkpoint timestamp"), content };
+  return { revision, at: date(input.at, "checkpoint timestamp"), content };
 }
 
-export async function pinCheckpoint(
+function pendingCheckpointPath(item: Zotero.Item) {
+  return PathUtils.join(localDirectory(item), "pending-checkpoint.json");
+}
+
+export async function readCheckpoint(
+  item: Zotero.Item,
+  checkpointId?: string,
+): Promise<CollabCheckpoint | null> {
+  const file = await tryReadJSON(
+    pendingCheckpointPath(item),
+    MAX_CHECKPOINT_BYTES,
+  );
+  if (file && checkpointId !== undefined) {
+    const pending = record(
+      file.value,
+      ["id", "checkpoint"],
+      "prepared checkpoint",
+    );
+    if (pending.id === checkpointId)
+      return readCheckpointFile(pending.checkpoint);
+  }
+  const current = await tryReadJSON(
+    PathUtils.join(localDirectory(item), "checkpoint.json"),
+    MAX_CHECKPOINT_BYTES,
+  );
+  return current ? readCheckpointFile(current.value) : null;
+}
+
+/** Stage the pin locally. The synced mode change makes it visible by ID. */
+export async function prepareCheckpoint(
   item: Zotero.Item,
   checkpoint: CollabCheckpoint,
+  currentId?: string,
 ) {
-  if ((await readCheckpoint(item))?.revision === checkpoint.revision) return;
-  const directory = localDirectory(item);
-  await makeDirectory(directory);
+  const current = await readCheckpoint(item, currentId);
+  if (currentId !== undefined) await finalizeCheckpoint(item, currentId);
+  if (current?.revision === checkpoint.revision)
+    return { id: currentId, prepared: false } as const;
+  const id = randomID();
+  await makeDirectory(localDirectory(item));
   await writeJSON(
-    PathUtils.join(directory, "checkpoint.json"),
+    pendingCheckpointPath(item),
+    { id, checkpoint },
+    MAX_CHECKPOINT_BYTES,
+  );
+  return { id, prepared: true } as const;
+}
+
+export async function finalizeCheckpoint(
+  item: Zotero.Item,
+  checkpointId: string,
+) {
+  const path = pendingCheckpointPath(item);
+  const file = await tryReadJSON(path, MAX_CHECKPOINT_BYTES);
+  if (!file) return;
+  const pending = record(
+    file.value,
+    ["id", "checkpoint"],
+    "prepared checkpoint",
+  );
+  if (pending.id !== checkpointId) return;
+  const checkpoint = await readCheckpointFile(pending.checkpoint);
+  await writeJSON(
+    PathUtils.join(localDirectory(item), "checkpoint.json"),
     checkpoint,
     MAX_CHECKPOINT_BYTES,
   );
-  checkpointInfo.set(item, {
-    revision: checkpoint.revision,
-    at: checkpoint.at,
-  });
+  await removeOwnedPaths([path]);
+  checkpointInfo.delete(item);
 }
 
 export function assetName(descriptor: StoredAsset) {
@@ -348,14 +402,101 @@ export async function persistCollabJournal(
   await writeJSON(journalPath(item), journal, MAX_JOURNAL_BYTES);
 }
 
+function mergeCollabCommit(
+  before: CollabDocument,
+  committed: CollabDocument,
+  current: CollabDocument,
+): CollabDocument {
+  const oldSuggestions = new Map(
+    before.suggestions.map((entry) => [entry.id, entry]),
+  );
+  const accepted = new Map(
+    committed.suggestions
+      .filter(
+        (entry) =>
+          entry.status === "accepted" &&
+          oldSuggestions.get(entry.id)?.status === "pending",
+      )
+      .map((entry) => [entry.id, entry]),
+  );
+  const oldContributions = new Map(
+    before.contributions.map((entry) => [entry.id, entry]),
+  );
+  const contributions = new Map(
+    current.contributions.map((entry) => [entry.id, entry]),
+  );
+  for (const entry of committed.contributions) {
+    const old = oldContributions.get(entry.id);
+    const existing = contributions.get(entry.id);
+    if (!old && !existing) contributions.set(entry.id, entry);
+    if (old && !old.reverted && entry.reverted)
+      contributions.set(entry.id, { ...(existing ?? entry), reverted: true });
+  }
+  const summaries = current.summaries.slice();
+  const existingSummaries = new Set(
+    summaries.map((entry) => JSON.stringify(entry)),
+  );
+  for (const summary of committed.summaries.slice(before.summaries.length)) {
+    const key = JSON.stringify(summary);
+    if (!existingSummaries.has(key)) {
+      summaries.push(summary);
+      existingSummaries.add(key);
+    }
+  }
+  return {
+    ...current,
+    suggestions: current.suggestions.map((entry) => {
+      const selected = accepted.get(entry.id);
+      return selected &&
+        JSON.stringify(entry) === JSON.stringify(oldSuggestions.get(entry.id))
+        ? selected
+        : entry;
+    }),
+    contributions: [...contributions.values()],
+    summaries,
+  };
+}
+
 export async function finishCollabCommit(
   item: Zotero.Item,
   journal: CollabJournal,
 ) {
+  requireEditable(item.libraryID);
   await promoteImages(item, journal.assets);
-  await writeCollabDocument(item, journal.expected, journal.data);
-  await removeUnusedStaging(item, journal.cleanup, journal.data);
-  await removeOwnedPaths([journalPath(item)]);
+  const base =
+    journal.expected === undefined
+      ? newCollabDocument("human")
+      : parseCollabDocument(JSON.parse(journal.expected));
+  for (let attempt = 0; ; attempt++) {
+    const current = await readCollabDocument(item);
+    const data =
+      current.source === journal.expected
+        ? journal.data
+        : mergeCollabCommit(base, journal.data, current.data);
+    try {
+      await writeCollabDocument(item, current.source, data);
+    } catch (error) {
+      // A package can change between reading it and the new CAS. Retry with
+      // its actual state instead of replaying stale reviews or user decisions.
+      const concurrent =
+        (error as { code?: string })?.code === "WRITE_CONFLICT" ||
+        (error as DOMException)?.name === "NotAllowedError";
+      if (
+        concurrent &&
+        attempt === 0 &&
+        (await readCollabDocument(item)).source !== current.source
+      )
+        continue;
+      throw error;
+    }
+    await removeUnusedStaging(
+      item,
+      journal.cleanup,
+      (await readCollabDocument(item)).data,
+    );
+    await removeOwnedPaths([journalPath(item)]);
+    return;
+  }
 }
 
 /**

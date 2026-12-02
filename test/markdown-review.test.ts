@@ -43,6 +43,7 @@ async function setup(t: TestContext) {
   let onSaveItem: (() => void | Promise<void>) | undefined;
   let sequence = 0;
   let failWrite: ((target: string) => boolean) | undefined;
+  let onWrite: ((target: string) => Promise<void>) | undefined;
   let title = "Manuscript.md";
   const item = {
     id: 1,
@@ -73,6 +74,7 @@ async function setup(t: TestContext) {
     if (failWrite?.(target)) throw new Error("Simulated file write failure");
     await fs.writeFile(options?.tmpPath ?? target, bytes);
     if (options?.tmpPath) await fs.rename(options.tmpPath, target);
+    await onWrite?.(target);
   };
   const globals = {
     PathUtils: {
@@ -187,6 +189,9 @@ async function setup(t: TestContext) {
     review,
     from,
     to,
+    afterWrite: (callback: typeof onWrite) => {
+      onWrite = callback;
+    },
     setWriteFailure: (fail?: (target: string) => boolean) => {
       failWrite = fail;
     },
@@ -831,5 +836,148 @@ test("auto drafting turns an overlapping unsaved editor change into a stale sugg
   assert.equal(
     (await collabService.getState(1, human)).suggestions[0].stale,
     true,
+  );
+});
+
+async function proposeCorrection(
+  f: Awaited<ReturnType<typeof setup>>,
+  feedbackIds?: string[],
+) {
+  const result = await markdownApi.suggest(1, {
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    feedbackIds,
+    candidates: [
+      { replacement: "thirteen mice", reason: "Confirm against records" },
+    ],
+  });
+  assert.equal(result.kind, "suggestion");
+  if (result.kind !== "suggestion") throw new Error("Expected suggestion");
+  const { suggestion } = result;
+  const pathname = path.join(
+    f.storage,
+    "review",
+    "markdown-collaboration.json",
+  );
+  return {
+    suggestion,
+    accept: () =>
+      collabService.acceptCandidate(
+        1,
+        suggestion.id,
+        suggestion.candidates[0].id,
+      ),
+    pathname,
+    async rejectInDownloadedSidecar() {
+      const data = JSON.parse(await fs.readFile(pathname, "utf8"));
+      data.suggestions[0].status = "rejected";
+      data.suggestions[0].candidates[0].status = "rejected";
+      await fs.writeFile(pathname, JSON.stringify(data));
+    },
+  };
+}
+
+test("a downloaded rejection during upload reservation prevents the range write", async (t) => {
+  const f = await setup(t);
+  const correction = await proposeCorrection(f);
+  f.item.attachmentSyncState = 2;
+  f.setSaveCallback(async () => {
+    f.setSaveCallback(() => {});
+    await correction.rejectInDownloadedSidecar();
+  });
+  await assert.rejects(correction.accept(), { code: "WRITE_CONFLICT" });
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  const state = await collabService.getState(1);
+  assert.equal(state.suggestions[0].status, "rejected");
+  assert.deepEqual(state.contributions, []);
+  assert.equal(await collabService.setMode(1, "auto"), "auto");
+});
+
+test("a permission loss during upload reservation leaves the manuscript unchanged and the review readable", async (t) => {
+  const f = await setup(t);
+  const correction = await proposeCorrection(f);
+  f.item.attachmentSyncState = 2;
+  f.setSaveCallback(() => {
+    f.library.filesEditable = false;
+  });
+  await assert.rejects(correction.accept(), { code: "READ_ONLY" });
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+  const state = await collabService.getState(1);
+  assert.equal(state.suggestions[0].status, "pending");
+  assert.deepEqual(state.contributions, []);
+});
+
+test("post-commit reconciliation preserves a downloaded rejection and records the committed AI range", async (t) => {
+  const f = await setup(t);
+  const draft = await f.draft("Check records");
+  await reviewService.submit(1, draft.id, draft.messages[0].id);
+  const correction = await proposeCorrection(f, [draft.messages[0].id]);
+  f.afterWrite(async (target) => {
+    if (target !== f.file) return;
+    f.afterWrite(undefined);
+    await correction.rejectInDownloadedSidecar();
+    await fs.writeFile(
+      f.review,
+      JSON.stringify({ schemaVersion: 1, threads: [] }),
+    );
+  });
+  const contribution = await correction.accept();
+  const delta = await markdownApi.getReviewBundle(1, f.revision);
+  assert.deepEqual(delta.threads, []);
+  assert.deepEqual(delta.changes?.changes, []);
+  const state = await collabService.getState(1);
+  assert.equal(state.suggestions[0].status, "rejected");
+  assert.deepEqual(
+    state.contributions.map((entry) => entry.id),
+    [contribution.id],
+  );
+  assert.equal(
+    await fs.readFile(f.file, "utf8"),
+    doc.replace("twelve mice", "thirteen mice"),
+  );
+  await collabService.revertContribution(1, contribution.id);
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
+});
+
+test("the public bundle recovers committed AI provenance before computing human changes", async (t) => {
+  const f = await setup(t);
+  const correction = await proposeCorrection(f);
+  f.setWriteFailure((target) => target === correction.pathname);
+  await assert.rejects(correction.accept(), { code: "OPERATION_FAILED" });
+  assert.equal(
+    await fs.readFile(f.file, "utf8"),
+    doc.replace("twelve mice", "thirteen mice"),
+  );
+  f.setWriteFailure();
+  const delta = await markdownApi.getReviewBundle(1, f.revision);
+  assert.deepEqual(delta.changes?.changes, []);
+  assert.equal((await collabService.getState(1)).contributions.length, 1);
+});
+
+test("a failed second switch to auto preserves the previous human checkpoint until a successful retry", async (t) => {
+  const f = await setup(t);
+  await collabService.setMode(1, "auto");
+  await collabService.setMode(1, "human");
+  const secondDraft = doc + "\nSecond human draft.\n";
+  await persistMarkdownContent(f.item as unknown as Zotero.Item, secondDraft, {
+    revision: { content: doc },
+  });
+  f.setWriteFailure((target) => target.endsWith("markdown-collaboration.json"));
+  await assert.rejects(collabService.setMode(1, "auto"), {
+    code: "OPERATION_FAILED",
+  });
+  assert.equal((await collabService.getState(1)).mode, "human");
+  assert.equal((await collabService.readCheckpoint(1))?.content, doc);
+  f.setWriteFailure((target) => path.basename(target) === "checkpoint.json");
+  assert.equal(await collabService.setMode(1, "auto"), "auto");
+  f.setWriteFailure();
+  const checkpoint = await collabService.readCheckpoint(1);
+  assert.equal(checkpoint?.content, secondDraft);
+  assert.equal(
+    (await collabService.getState(1)).checkpoint?.revision,
+    checkpoint?.revision,
   );
 });
