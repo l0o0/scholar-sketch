@@ -1180,6 +1180,11 @@ whiteboard-export-ungrouped = 未分组
 
 more-export-docx = Word 文档…
 more-insert-citation = 插入文献引用…
+paper-attach-to-item = 将 Word 文档保存到“{ $title }”
+paper-export-parent-changed = 父条目已更改或不再允许添加附件。请重新打开文稿后再试。
+paper-pdf-print = 打印或保存为文件…
+paper-pdf-attach = 将 PDF 保存到条目
+paper-pdf-attached = PDF 已保存到父条目
 paper-export-title = 导出论文为 Word
 paper-export-hint = 引文在 Markdown 中维护，导出时生成排好版的正文引文与参考文献表。Word 中的引文为静态文本；修改后请重新导出。需要本机安装 Pandoc。
 paper-pandoc = Pandoc 程序

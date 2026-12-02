@@ -1180,6 +1180,11 @@ whiteboard-export-ungrouped = Ungrouped
 
 more-export-docx = Word document…
 more-insert-citation = Insert citation…
+paper-attach-to-item = Save the Word document to “{ $title }”
+paper-export-parent-changed = The parent item changed or no longer accepts attachments. Open the manuscript again and retry.
+paper-pdf-print = Print or save a file…
+paper-pdf-attach = Save PDF to item
+paper-pdf-attached = PDF saved to the parent item
 paper-export-title = Export manuscript to Word
 paper-export-hint = Maintain citations in Markdown. Export produces formatted citations and a bibliography as static text in Word; edit the manuscript and export again to update them. Requires Pandoc installed on this computer.
 paper-pandoc = Pandoc executable

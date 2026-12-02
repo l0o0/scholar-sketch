@@ -83,6 +83,7 @@ import {
   buildExportHtml,
   exportBasename,
   openPrintableDocument,
+  attachPrintableDocument,
   saveHtmlFile,
 } from "./export-document";
 import {
@@ -3042,7 +3043,45 @@ async function exportSessionHtml(session: OpenSession) {
 
 async function exportSessionPdf(session: OpenSession) {
   try {
-    const { html } = await renderedExportHtml(session);
+    const { exportParent } = await import("./paper/attachment");
+    const parent = exportParent(session.itemID);
+    const current = () =>
+      !session.closing && sessionRegistry.get(session.tabID) === session;
+    let attach = false;
+    if (parent) {
+      const { prompt } = ztoolkit.getGlobal("Services") as typeof Services;
+      const choice = prompt.confirmEx(
+        session.win as Window & mozIDOMWindowProxy,
+        getString("more-export-pdf"),
+        String(parent.getField("title")),
+        prompt.BUTTON_POS_0! * prompt.BUTTON_TITLE_IS_STRING! +
+          prompt.BUTTON_POS_1! * prompt.BUTTON_TITLE_CANCEL! +
+          prompt.BUTTON_POS_2! * prompt.BUTTON_TITLE_IS_STRING!,
+        getString("paper-pdf-print"),
+        "",
+        getString("paper-pdf-attach"),
+        "",
+        { value: false },
+      );
+      if (choice === 1) return;
+      attach = choice === 2;
+    }
+    if (!current()) return;
+    const { source, html } = await renderedExportHtml(session);
+    if (!current()) return;
+    if (attach && parent) {
+      await attachPrintableDocument(
+        session.win,
+        html,
+        exportBasename(source),
+        session.itemID,
+        parent.id,
+        current,
+      );
+      if (current())
+        setStatus(session, "info", getString("paper-pdf-attached"));
+      return;
+    }
     if (!openPrintableDocument(session.win, html)) {
       throw new Error(getString("error-print-window"));
     }

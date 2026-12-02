@@ -1,0 +1,96 @@
+import { getString } from "../utils/locale";
+
+function settings(
+  title: string,
+  destination: string,
+  layout: "paper" | "slides",
+) {
+  const { classes, interfaces } = Components;
+  const contract = "@mozilla.org/gfx/printsettings-service;1";
+  const registry = classes as typeof classes &
+    Record<
+      typeof contract,
+      {
+        getService(
+          iid: typeof interfaces.nsIPrintSettingsService,
+        ): nsIPrintSettingsService;
+      }
+    >;
+  const services = registry[contract].getService(
+    interfaces.nsIPrintSettingsService,
+  );
+  const flags = interfaces.nsIPrintSettings;
+  const result = services.createNewPrintSettings();
+  result.title = title;
+  result.isInitializedFromPrinter = true;
+  result.isInitializedFromPrefs = true;
+  result.outputFormat = flags.kOutputFormatPDF!;
+  result.printerName = "Mozilla Save to PDF";
+  result.toFileName = destination;
+  result.outputDestination = flags.kOutputDestinationFile;
+  result.printSilent = true;
+  result.printInColor = true;
+  result.printBGColors = true;
+  result.printBGImages = true;
+  result.paperSizeUnit = flags.kPaperSizeInches!;
+  // Let the CSS page set the landscape size. The native base paper uses
+  // portrait orientation so Cocoa does not rotate that landscape canvas.
+  result.paperWidth = layout === "slides" ? 7.5 : 210 / 25.4;
+  result.paperHeight = layout === "slides" ? 1280 / 96 : 297 / 25.4;
+  result.orientation = flags.kPortraitOrientation!;
+  result.marginTop =
+    result.marginRight =
+    result.marginBottom =
+    result.marginLeft =
+      0;
+  result.headerStrLeft = result.headerStrCenter = result.headerStrRight = "";
+  result.footerStrLeft = result.footerStrCenter = result.footerStrRight = "";
+  result.honorPageRuleMargins = true;
+  result.usePageRuleSizeAsPaperSize = true;
+  result.ignoreUnwriteableMargins = true;
+  result.scaling = 1;
+  result.unwriteableMarginTop =
+    result.unwriteableMarginRight =
+    result.unwriteableMarginBottom =
+    result.unwriteableMarginLeft =
+      0;
+  result.shrinkToFit = false;
+  return result;
+}
+
+export async function renderDocumentPdf(
+  win: Window,
+  title: string,
+  path: string,
+  layout: "paper" | "slides",
+  prepare: (doc: Document) => Promise<void>,
+) {
+  const frame = win.document.createXULElement("browser");
+  // Gecko printing needs a content browsing context.
+  frame.setAttribute("type", "content");
+  frame.setAttribute("tabindex", "-1");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText =
+    "position:fixed;left:-1400px;top:0;width:1280px;height:720px;pointer-events:none";
+  win.document.documentElement.append(frame);
+  try {
+    const doc = frame.contentDocument;
+    if (!doc) throw new Error(getString("error-print-window"));
+    doc.title = title;
+    doc.documentElement.lang = Zotero.locale || "en-US";
+    await prepare(doc);
+    const printContext =
+      frame.browsingContext as CanonicalBrowsingContext | null;
+    if (!printContext?.print) throw new Error(getString("error-print-window"));
+    await printContext.print(settings(title, path, layout));
+    const pdf = new Uint8Array(await IOUtils.read(path));
+    if (
+      pdf.length < 5 ||
+      new TextDecoder().decode(pdf.subarray(0, 5)) !== "%PDF-"
+    )
+      throw new Error(getString("error-print-window"));
+    return pdf;
+  } finally {
+    frame.remove();
+  }
+}

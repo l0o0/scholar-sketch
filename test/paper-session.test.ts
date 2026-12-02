@@ -53,6 +53,7 @@ test("paper export starts in the host sandbox using its session window and relea
         };
       if (name === "../../../utils/locale") return { getString };
       if (name === "../session-registry") return { sessionRegistry: registry };
+      if (name === "./attachment") return { exportParent: () => undefined };
       if (name === "./dialog") return { choosePaperSettings };
       return {};
     },
