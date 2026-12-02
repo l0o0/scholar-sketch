@@ -42,11 +42,7 @@ import {
   type CollabSuggestion,
 } from "./collab-model";
 import { referencedAssets } from "./images/model";
-import {
-  locateReviewAnchor,
-  MAX_REVIEW_JSON_BYTES,
-  reviewRevision,
-} from "./review-model";
+import { MAX_REVIEW_JSON_BYTES, reviewRevision } from "./review-model";
 
 const DOCUMENT_FILE = "markdown-collaboration.json";
 const MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024;
@@ -106,33 +102,34 @@ export async function readCollabDocument(item: Zotero.Item) {
   };
 }
 
-/** Explicit image cleanup must preserve assets still offered by a pending candidate. */
+/** A candidate can change image syntax outside its recorded context excerpt. */
 export async function pendingCollabAssetReferences(
   item: Zotero.Item,
   markdown: string,
-) {
+): Promise<Set<string> | null> {
   const { data } = await readCollabDocument(item);
+  const pending = data.suggestions.filter(({ status }) => status === "pending");
   const retained = new Set<string>();
-  for (const { status, anchor, candidates } of data.suggestions) {
-    if (status !== "pending") continue;
-    const range = locateReviewAnchor(markdown, anchor);
-    const from = range ? markdown.lastIndexOf("\n", range.from - 1) + 1 : 0;
-    const end = range ? markdown.indexOf("\n", range.to) : -1;
+  if (!pending.length) return retained;
+
+  const content = markdown.replace(/\r\n?/g, "\n");
+  const revision = await reviewRevision(content);
+  for (const { baseRevision, anchor, candidates } of pending) {
+    // A stale or invalid anchor cannot establish that a file is unused.
+    if (
+      baseRevision !== revision ||
+      anchor.to > content.length ||
+      content.slice(anchor.from, anchor.to) !== anchor.quote
+    )
+      return null;
+
     for (const candidate of candidates) {
       if (candidate.status !== "pending") continue;
-      for (const excerpt of [
-        candidate.replacement,
-        anchor.prefix + candidate.replacement + anchor.suffix,
-        ...(range
-          ? [
-              markdown.slice(from, range.from) +
-                candidate.replacement +
-                markdown.slice(range.to, end === -1 ? markdown.length : end),
-            ]
-          : []),
-      ]) {
-        for (const path of referencedAssets(excerpt)) retained.add(path);
-      }
+      const proposed =
+        content.slice(0, anchor.from) +
+        candidate.replacement +
+        content.slice(anchor.to);
+      for (const path of referencedAssets(proposed)) retained.add(path);
     }
   }
   return retained;

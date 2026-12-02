@@ -173,6 +173,7 @@ export async function cleanupUnusedImageAssets(
   const retained = (await IOUtils.exists(PathUtils.join(root, "review")))
     ? await pendingCollabAssetReferences(item, markdown)
     : [];
+  if (retained === null) return 0;
   const plan = planUnusedImageCleanup(references, markdown, retained);
   const removeSet = new Set(plan.remove);
   for (let index = 0; index < children.length; index++) {

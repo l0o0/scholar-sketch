@@ -1171,3 +1171,56 @@ test("reconciliation merges acceptance with rejection of another candidate and r
     [accepted.id],
   );
 });
+
+test("explicit cleanup preserves a pending empty-range edit that turns a long link into an image", async (t) => {
+  const f = await setup(t);
+  const name = "1770000000000-0000001.gif";
+  const assets = path.join(f.storage, "assets");
+  const image = path.join(assets, name);
+  const pixels = Buffer.from(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    "base64",
+  );
+  await fs.mkdir(assets);
+  await fs.writeFile(image, pixels);
+  await fs.writeFile(path.join(assets, "custom.gif"), pixels);
+  const label = "Long figure description ".repeat(10).trim();
+  const before = doc + `\n[${label}](assets/${name})\n`;
+  await fs.writeFile(f.file, before);
+  const from = before.indexOf("[");
+  const pending = await markdownApi.suggest(1, {
+    expectedRevision: await reviewRevision(before),
+    from,
+    to: from,
+    quote: "",
+    source,
+    candidates: [{ replacement: "!", reason: "Render the figure inline" }],
+  });
+  assert.equal(pending.kind, "suggestion");
+  if (pending.kind !== "suggestion") return;
+
+  const cleanup = (value: string, previous: string) =>
+    persistMarkdownContent(f.item as unknown as Zotero.Item, value, {
+      cleanupImages: true,
+      revision: { content: previous },
+    });
+  await cleanup(before, before);
+  assert.deepEqual(await fs.readFile(image), pixels);
+  const changed = before + "\nUnrelated paragraph.\n";
+  await cleanup(changed, before);
+  assert.equal(await fs.readFile(f.file, "utf8"), changed);
+  assert.deepEqual(await fs.readFile(image), pixels);
+
+  await fs.writeFile(f.file, before);
+  const suggestion = pending.suggestion;
+  await collabService.acceptCandidate(
+    1,
+    suggestion.id,
+    suggestion.candidates[0].id,
+  );
+  assert.equal(
+    await fs.readFile(f.file, "utf8"),
+    before.slice(0, from) + "!" + before.slice(from),
+  );
+  assert.deepEqual(await fs.readFile(image), pixels);
+});
