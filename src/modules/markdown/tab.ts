@@ -3476,7 +3476,10 @@ export async function closeMarkdownSession(
       const reviewFlush = markdownReviews.get(session)?.flush(!!opts.flush);
       if (reviewFlush) await reviewFlush;
     } catch (error) {
-      const message = getString("markdown-review-save-failed");
+      const message =
+        error instanceof Error
+          ? error.message
+          : getString("markdown-review-save-failed");
       setStatus(session, "error", message);
       if (opts.throwOnSaveError) throw error;
       ztoolkit.log(

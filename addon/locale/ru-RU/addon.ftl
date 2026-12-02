@@ -1274,6 +1274,7 @@ markdown-review-add-comment = Прокомментировать выделен�
 markdown-review-location-lost = Не удалось найти место в тексте.
 markdown-review-load-failed = Не удалось загрузить рецензии. Повторите попытку.
 markdown-review-save-failed = Не удалось сохранить изменения. Повторите попытку.
+markdown-review-account-draft = Переключитесь на учётную запись Zotero, в которой был создан черновик рецензии. Сохраните или отмените черновик перед закрытием.
 markdown-review-linked = Рецензирование доступно для файлов Markdown, импортированных с диска в Zotero.
 markdown-review-retry = Повторить
 markdown-review-loading = Загрузка рецензий…

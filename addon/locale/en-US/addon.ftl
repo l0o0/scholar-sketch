@@ -1362,6 +1362,7 @@ markdown-review-add-comment = Comment on selection
 markdown-review-location-lost = Anchor could not be located.
 markdown-review-load-failed = Could not load review. Try again.
 markdown-review-save-failed = Could not save the review change. Try again.
+markdown-review-account-draft = Switch back to the Zotero account that wrote the unsaved review draft. Save or discard the draft before closing.
 markdown-review-linked = Review is available for Markdown files imported from disk into Zotero.
 markdown-review-retry = Retry
 markdown-review-loading = Loading review…

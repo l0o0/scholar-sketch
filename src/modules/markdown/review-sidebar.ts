@@ -20,12 +20,22 @@ import {
   assertReviewAuthor,
   currentReviewAuthor,
   isReviewAttachment,
+  matchesReviewAuthor,
   ownsReviewMessage,
 } from "./review-identity";
 import { paintPreviewReview } from "./review-preview";
 import { reviewService } from "./review";
 
 const normalize = (value: string) => value.replace(/\r\n?/g, "\n");
+type ComposerTarget =
+  { anchor: ReviewAnchor; source: string } | { threadID: string };
+interface ReviewComposerDraft {
+  author: ReviewAuthor;
+  target: ComposerTarget;
+  label: string;
+  quote: string;
+  body: string;
+}
 
 export function mountMarkdownReview(options: {
   item: Zotero.Item;
@@ -61,10 +71,8 @@ export function mountMarkdownReview(options: {
   let disposed = false;
   let pending: Promise<void> | undefined;
   let loadID = 0;
-  let composerAuthor: ReviewAuthor | undefined;
-  let composerTarget:
-    { anchor: ReviewAnchor; source: string } | { threadID: string } | null =
-    null;
+  const composers = new Map<ReviewAuthor, ReviewComposerDraft>();
+  let visibleComposer: ReviewComposerDraft | undefined;
   const isCurrent = () => !disposed && options.isCurrent();
 
   function element<K extends keyof HTMLElementTagNameMap>(
@@ -107,11 +115,15 @@ export function mountMarkdownReview(options: {
   input.rows = 3;
   input.required = true;
   input.maxLength = MAX_REVIEW_MESSAGE_LENGTH;
+  input.addEventListener("beforeinput", (event) => {
+    if (refreshAuthor()) event.preventDefault();
+  });
   const controls = element("div");
   const save = element("button", getString("markdown-review-save-draft"));
   save.type = "submit";
   const cancel = button(getString("markdown-review-cancel"), () => {
-    closeComposer();
+    if (refreshAuthor()) return;
+    if (visibleComposer) finishComposer(visibleComposer);
     toggle.focus();
   });
   controls.append(save, cancel);
@@ -186,31 +198,50 @@ export function mountMarkdownReview(options: {
   const togglePanel = () => setOpen(panel.hasAttribute("hidden"));
   toggle.addEventListener("click", togglePanel);
 
-  function closeComposer() {
-    composerTarget = null;
-    composerAuthor = undefined;
-    composer.hidden = true;
-    input.value = "";
+  function rememberComposer() {
+    if (visibleComposer) visibleComposer.body = input.value;
+    return visibleComposer;
   }
 
-  function startComposer(
-    target: NonNullable<typeof composerTarget>,
-    label: string,
-    quote: string,
-  ) {
+  function composerFor(author: ReviewAuthor) {
+    return (
+      composers.get(author) ??
+      [...composers.values()].find((draft) =>
+        matchesReviewAuthor(draft.author, author),
+      )
+    );
+  }
+
+  function showComposer(draft: ReviewComposerDraft | undefined) {
+    visibleComposer = draft;
+    composer.hidden = !draft;
+    input.value = draft?.body ?? "";
+    composerQuote.hidden = !draft?.quote;
+    composerQuote.textContent = draft?.quote ?? "";
+    input.placeholder = draft?.label ?? "";
+    if (draft) input.setAttribute("aria-label", draft.label);
+    else input.removeAttribute("aria-label");
+  }
+
+  function finishComposer(draft: ReviewComposerDraft) {
+    composers.delete(draft.author);
+    if (visibleComposer === draft && visibleAuthor)
+      showComposer(composerFor(visibleAuthor));
+  }
+
+  function startComposer(target: ComposerTarget, label: string, quote: string) {
     if (!isCurrent() || options.isClosing() || !editable || pending) return;
     setOpen(true);
-    if (composerTarget && input.value.trim()) {
+    const previous = rememberComposer();
+    if (previous?.body.trim()) {
       input.focus();
       return;
     }
-    composerTarget = target;
-    composerAuthor = currentReviewAuthor();
-    composerQuote.hidden = !quote;
-    composerQuote.textContent = quote;
-    input.setAttribute("aria-label", label);
-    input.placeholder = label;
-    composer.hidden = false;
+    if (previous) composers.delete(previous.author);
+    const author = currentReviewAuthor();
+    const draft = { author, target, label, quote, body: "" };
+    composers.set(author, draft);
+    showComposer(draft);
     input.focus();
   }
 
@@ -278,7 +309,8 @@ export function mountMarkdownReview(options: {
   }
 
   async function mutate(write: () => Promise<unknown>, after?: () => void) {
-    if (pending || !isCurrent() || options.isClosing()) return;
+    if (pending || !isCurrent() || options.isClosing() || refreshAuthor())
+      return;
     const author = currentReviewAuthor();
     panel.setAttribute("aria-busy", "true");
     status.textContent = "";
@@ -290,11 +322,16 @@ export function mountMarkdownReview(options: {
           assertReviewAuthor(author);
           return write();
         });
-        if (!isCurrent() || author !== currentReviewAuthor()) return;
+        if (!isCurrent()) return;
+        // A successful write owns its original composer even if another
+        // account is now visible.
         after?.();
         await refresh();
       } catch (error) {
-        if (isCurrent()) showError(error, false);
+        if (isCurrent()) {
+          refreshAuthor();
+          showError(error, false);
+        }
       } finally {
         pending = undefined;
         if (isCurrent()) {
@@ -307,30 +344,36 @@ export function mountMarkdownReview(options: {
     await pending;
   }
 
-  function composerWrite() {
-    const target = composerTarget;
-    const author = composerAuthor;
-    const body = input.value.trim();
-    if (!target || !author || !body) return null;
-    return async () => {
-      if ("threadID" in target) {
-        assertReviewAuthor(author);
-        return reviewService.addDraft(itemID, target.threadID, body);
-      }
+  async function writeComposer(
+    draft: ReviewComposerDraft,
+    author: ReviewAuthor,
+  ) {
+    const { target } = draft;
+    const body = draft.body.trim();
+    if ("threadID" in target) {
+      assertReviewAuthor(author);
+      await reviewService.addDraft(itemID, target.threadID, body);
+    } else {
       const baseRevision = await reviewRevision(target.source);
       assertReviewAuthor(author);
-      return reviewService.createDraft(itemID, {
+      await reviewService.createDraft(itemID, {
         anchor: target.anchor,
         body,
         baseRevision,
       });
-    };
+    }
   }
 
   composer.addEventListener("submit", (event) => {
     event.preventDefault();
-    const write = composerWrite();
-    if (write) void mutate(write, closeComposer);
+    if (refreshAuthor()) return;
+    const draft = rememberComposer();
+    if (!draft?.body.trim()) return;
+    const author = currentReviewAuthor();
+    void mutate(
+      () => writeComposer(draft, author),
+      () => finishComposer(draft),
+    );
   });
 
   function installThreads(next: ReviewThread[]) {
@@ -352,14 +395,24 @@ export function mountMarkdownReview(options: {
     render();
   }
 
+  function refreshAuthor(): boolean {
+    if (!supported || !isCurrent() || visibleAuthor === currentReviewAuthor())
+      return false;
+    void refresh();
+    return true;
+  }
+
   async function refresh() {
     if (!supported || !isCurrent()) return;
     const request = ++loadID;
     const author = currentReviewAuthor();
     if (visibleAuthor !== author) {
+      const previous = rememberComposer();
+      if (previous && !previous.body.trim()) composers.delete(previous.author);
       visibleAuthor = author;
       loaded = false;
-      closeComposer();
+      showComposer(composerFor(author));
+      status.textContent = "";
       installThreads([]);
     }
     try {
@@ -480,7 +533,7 @@ export function mountMarkdownReview(options: {
   }
 
   function render() {
-    if (panel.hasAttribute("hidden")) return;
+    if (panel.hasAttribute("hidden") || refreshAuthor()) return;
     if (!supported) {
       list.replaceChildren(element("p", getString("markdown-review-linked")));
       return;
@@ -623,25 +676,49 @@ export function mountMarkdownReview(options: {
   const stop = supported
     ? reviewService.subscribe(itemID, () => void refresh())
     : undefined;
+  const onFocus = () => {
+    if (visibleAuthor !== undefined) refreshAuthor();
+  };
+  if (supported) {
+    doc.defaultView?.addEventListener("focus", onFocus);
+    panel.addEventListener("focusin", onFocus);
+  }
   return {
     editable,
     openComment,
     refresh,
     async flush(saveComposer: boolean) {
       await pending;
+      if (!supported) return;
+      refreshAuthor();
+      rememberComposer();
       input.readOnly = true;
       save.disabled = cancel.disabled = true;
-      const write = saveComposer ? composerWrite() : null;
-      if (!write) return;
+      const drafts = [...composers.values()].filter((draft) =>
+        draft.body.trim(),
+      );
+      if (!drafts.length) return;
+      const author = currentReviewAuthor();
+      if (drafts.some((draft) => !matchesReviewAuthor(draft.author, author))) {
+        const message = getString("markdown-review-account-draft");
+        if (isCurrent()) {
+          setOpen(true);
+          status.textContent = message;
+        }
+        throw new Error(message);
+      }
+      const message = getString("markdown-review-save-failed");
+      if (!saveComposer) throw new Error(message);
       try {
-        await write();
-        if (isCurrent()) closeComposer();
+        for (const draft of drafts) {
+          await writeComposer(draft, author);
+          if (isCurrent()) finishComposer(draft);
+        }
       } catch (error) {
-        const message = getString("markdown-review-save-failed");
         if (isCurrent()) {
           setOpen(true);
           showError(error, false);
-          input.focus();
+          if (visibleComposer) input.focus();
         }
         throw new Error(message, { cause: error });
       }
@@ -693,6 +770,8 @@ export function mountMarkdownReview(options: {
     dispose() {
       disposed = true;
       stop?.();
+      doc.defaultView?.removeEventListener("focus", onFocus);
+      panel.removeEventListener("focusin", onFocus);
       toggle.removeEventListener("click", togglePanel);
       panel.remove();
     },

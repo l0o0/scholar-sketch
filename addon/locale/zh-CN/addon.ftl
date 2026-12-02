@@ -1362,6 +1362,7 @@ markdown-review-add-comment = 批注选中文本
 markdown-review-location-lost = 正文中已无法定位这条批注。
 markdown-review-load-failed = 无法加载审阅，请重试。
 markdown-review-save-failed = 无法保存审阅更改，请重试。
+markdown-review-account-draft = 请切回撰写这份审阅草稿的 Zotero 账户，在关闭前保存或取消该草稿。
 markdown-review-linked = 审阅功能适用于从本地磁盘导入 Zotero 的 Markdown 文件。
 markdown-review-retry = 重试
 markdown-review-loading = 正在加载审阅…

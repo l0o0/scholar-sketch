@@ -345,6 +345,7 @@ export type FluentMessageId =
   | 'markdown-outline-resize-help'
   | 'markdown-outline-title'
   | 'markdown-outline-toggle'
+  | 'markdown-review-account-draft'
   | 'markdown-review-add-comment'
   | 'markdown-review-answer'
   | 'markdown-review-cancel'

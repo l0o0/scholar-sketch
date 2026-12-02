@@ -108,7 +108,10 @@ async function fixture(
         get: () => ({ editable: true, filesEditable: true }),
       },
       Items: { get: () => item, getAll: async () => [item] },
-      Users: { getCurrentUserID: () => currentUser },
+      Users: {
+        getCurrentUserID: () => currentUser,
+        getLocalUserKey: () => "LOCALKEY",
+      },
       Attachments: {
         LINK_MODE_IMPORTED_FILE: 0,
         LINK_MODE_IMPORTED_URL: 1,
@@ -702,3 +705,93 @@ test("a URL-imported Markdown attachment can edit and translate but offers no do
   );
   assert.equal(app.session.editor!.getValue(), app.source);
 });
+
+for (const beforeSignIn of [false, true]) {
+  const name = beforeSignIn
+    ? "the first account binding preserves and saves a local review composer"
+    : "account changes hide unsaved review comments, and switching back restores them before close";
+  test(name, async (t) => {
+    let notify: (() => void) | undefined;
+    t.mock.method(reviewService, "subscribe", (_itemID, listener) => {
+      notify = listener;
+      return () => {
+        notify = undefined;
+      };
+    });
+    t.mock.method(reviewService, "listLocal", async () => []);
+    const saved: Array<{ author: number; body: string }> = [];
+    const created = t.mock.method(
+      reviewService,
+      "createDraft",
+      async (_itemID, payload) => {
+        saved.push({
+          author: Zotero.Users.getCurrentUserID(),
+          body: payload.body,
+        });
+        return {
+          ...payload,
+          id: "private",
+          kind: "comment",
+          resolved: false,
+          messages: [],
+        };
+      },
+    );
+    const app = await fixture(t, "tab", 0);
+    if (beforeSignIn) app.setUser(0);
+    const text = "Selected reading sentence.";
+    const from = app.source.indexOf(text);
+    await app.mode("source");
+    app.message("textSelection", {
+      rev: 0,
+      from,
+      to: from + text.length,
+      text,
+      rect: { left: 30, top: 60, right: 200, bottom: 82 },
+    });
+    app.win.document
+      .querySelector<HTMLButtonElement>(".zmd-reading-selection-comment")!
+      .click();
+    await flush();
+    const panel = app.win.document.querySelector(".zmd-review-sidebar")!;
+    const form = panel.querySelector("form")!;
+    const input = panel.querySelector("textarea")!;
+    input.value = "  Unfinished private comment\n";
+    t.mock.method(app.session.save, "request", async () => {});
+    const userClose = () =>
+      closeMarkdownSession(app.session.tabID, {
+        flush: true,
+        throwOnSaveError: true,
+      });
+
+    if (!beforeSignIn) {
+      app.setUser(53);
+      notify?.();
+      await flush();
+      assert.equal(form.hasAttribute("hidden"), true);
+      assert.equal(input.value, "");
+      assert.equal(form.querySelector("blockquote")?.textContent, "");
+      form.dispatchEvent(new app.win.Event("submit", { cancelable: true }));
+      await flush();
+      assert.equal(created.mock.callCount(), 0);
+      await assert.rejects(userClose(), {
+        message: getString("markdown-review-account-draft"),
+      });
+      assert.equal(sessionRegistry.get(app.session.tabID), app.session);
+      assert.equal(input.value, "");
+      assert.equal(created.mock.callCount(), 0);
+    }
+
+    app.setUser(42);
+    app.win.dispatchEvent(new app.win.Event("focus"));
+    await flush();
+    assert.equal(form.hasAttribute("hidden"), false);
+    assert.equal(input.value, "  Unfinished private comment\n");
+    assert.equal(form.querySelector("blockquote")?.textContent, text);
+    await userClose();
+    assert.deepEqual(saved, [
+      { author: 42, body: "Unfinished private comment" },
+    ]);
+    assert.equal(sessionRegistry.get(app.session.tabID), undefined);
+  });
+}
