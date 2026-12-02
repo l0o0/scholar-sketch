@@ -75,6 +75,11 @@ export interface CreateArtifactOptions {
   parentItemID?: number;
 }
 
+export interface RestoreArtifactRevisionOptions {
+  revisionId: string;
+  expectedRevision: string;
+}
+
 export interface AddRevisionOptions {
   expectedRevision: string;
   content: unknown;
@@ -799,6 +804,60 @@ async function addRevision(
   });
 }
 
+async function restoreRevision(
+  ref: ArtifactIdentifier,
+  options: RestoreArtifactRevisionOptions,
+) {
+  const args = record(
+    options,
+    ["revisionId", "expectedRevision"],
+    "revision restore options",
+  );
+  const revisionId = hashId(args.revisionId, "historical revision");
+  const expectedRevision = hashId(args.expectedRevision, "expected revision");
+  const item = await storage.readArtifactItem(ref);
+  storage.requireEditable(item.libraryID);
+  return withArtifactPinGuard(storage.itemRef(item), async () => {
+    const snapshot = await loadItem(item);
+    expected(snapshot, expectedRevision);
+    if (revisionId === expectedRevision) invalid("historical revision");
+
+    const { revision, issues } = await storage.readRevision(
+      snapshot.directory,
+      snapshot.manifest,
+      revisionId,
+    );
+    if (issues.length)
+      throw new ArtifactError(
+        "INCOMPLETE_PACKAGE",
+        "Historical revision has damaged blocks",
+        true,
+      );
+
+    const assets: AssetInput[] = [];
+    for (const descriptor of revision.assets) {
+      const { bytes } = await storage.readAsset(snapshot.directory, descriptor);
+      assets.push({
+        id: descriptor.id,
+        mimeType: descriptor.mimeType,
+        filename: descriptor.filename,
+        base64: storage.encodeBase64(bytes),
+      });
+    }
+    return addRevision(snapshot.ref, {
+      expectedRevision,
+      content: revision.content,
+      assets,
+      assetIds: [],
+      source: {
+        agent: "human",
+        sessionId: `restore-${storage.randomID()}`,
+        at: now(),
+      },
+    });
+  });
+}
+
 export function assertArtifactAnchor(
   anchor: ArtifactAnchor,
   revision: ArtifactBody,
@@ -1396,6 +1455,10 @@ export const artifactService = {
     options: AddRevisionOptions,
     assertAtCommit?: () => void,
   ) => artifactOperation(() => addRevision(ref, options, assertAtCommit)),
+  restoreRevision: (
+    ref: ArtifactIdentifier,
+    options: RestoreArtifactRevisionOptions,
+  ) => artifactOperation(() => restoreRevision(ref, options)),
   putAsset: (ref: ArtifactIdentifier, options: Omit<AssetInput, "id">) =>
     artifactOperation(() => putAsset(ref, options)),
   getAsset: (ref: ArtifactIdentifier, assetId: string, revisionId?: string) =>

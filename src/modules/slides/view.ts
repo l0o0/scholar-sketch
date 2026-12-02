@@ -1,5 +1,5 @@
 import { getString } from "../../utils/locale";
-import type { ArtifactIdentifier } from "../artifacts/schema";
+import { ArtifactError, type ArtifactIdentifier } from "../artifacts/schema";
 import { button, element } from "../artifacts/ui-content";
 import {
   bindAttachmentSyncButton,
@@ -279,7 +279,12 @@ export function mountSlidesView(
     library.filesEditable
   );
   let snapshot = initial;
-  let latest: SlidesSnapshot | undefined;
+  let latest: SlidesSnapshot | undefined = initial;
+  let revisionHistoryRequest = 0;
+  let revisionHistory: Awaited<
+    ReturnType<typeof slidesService.listSourceRevisions>
+  > = [];
+  let switchingWork: Promise<void> | undefined;
   let revisionRequest = 0;
   let pageRequest = 0;
   let closed = false;
@@ -299,11 +304,97 @@ export function mountSlidesView(
     if (!closed) banner.replaceChildren(doc.createTextNode(message));
   }
 
-  const restore = button(
-    doc,
-    getString("slides-view-load-new"),
-    () => void adoptLatest(),
+  const restore = button(doc, getString("slides-view-load-new"), () =>
+    switchRevision(() => latest),
   );
+  const historyDetails = element(doc, "details");
+  historyDetails.append(
+    element(doc, "summary", getString("revision-history-title")),
+  );
+  const historySelector = element(doc, "select");
+  historySelector.setAttribute(
+    "aria-label",
+    getString("revision-history-title"),
+  );
+  const historyStatus = element(doc, "span");
+  historyStatus.setAttribute("role", "status");
+  const restoreAsNew = button(
+    doc,
+    getString("revision-history-restore"),
+    () => {
+      const revisionId = snapshot.revision;
+      const expectedRevision = revisionHistory[0]?.revision;
+      if (
+        closed ||
+        switching ||
+        !editable ||
+        snapshot.issue ||
+        !expectedRevision ||
+        revisionId === expectedRevision ||
+        !win.confirm(getString("revision-history-confirm"))
+      )
+        return;
+      switchRevision(
+        () =>
+          slidesService.restoreRevision(item.id, {
+            revisionId,
+            expectedRevision,
+          }),
+        true,
+      );
+    },
+  );
+  historyDetails.append(historySelector, restoreAsNew, historyStatus);
+  historyDetails.addEventListener("toggle", () => {
+    if (historyDetails.open) void refreshHistory();
+  });
+  historySelector.addEventListener("change", () => {
+    const revision = historySelector.value;
+    historySelector.value = snapshot.revision;
+    switchRevision(() => slidesService.readSourceRevision(item.id, revision));
+  });
+
+  function historyControls() {
+    historyDetails.hidden = !!snapshot.issue;
+    historySelector.disabled = switching || !revisionHistory.length;
+    restoreAsNew.hidden =
+      !editable ||
+      !revisionHistory.some(({ revision }) => revision === snapshot.revision) ||
+      revisionHistory[0]?.revision === snapshot.revision;
+    restoreAsNew.disabled = switching;
+    historySelector.value = snapshot.revision;
+  }
+
+  async function refreshHistory() {
+    const request = ++revisionHistoryRequest;
+    try {
+      const entries = await slidesService.listSourceRevisions(item.id);
+      if (closed || request !== revisionHistoryRequest) return;
+      revisionHistory = entries;
+      historySelector.replaceChildren(
+        ...entries.map(({ revision, createdAt }) => {
+          const option = element(
+            doc,
+            "option",
+            getString("artifact-revision-entry", {
+              args: {
+                revision: revision.slice(0, 8),
+                date: new Date(createdAt).toLocaleString(),
+              },
+            }),
+          );
+          option.value = revision;
+          return option;
+        }),
+      );
+    } catch {
+      if (closed || request !== revisionHistoryRequest) return;
+      historyStatus.textContent = getString("revision-history-load-failed");
+    } finally {
+      if (!closed && request === revisionHistoryRequest) historyControls();
+    }
+  }
+
   function showIssue() {
     if (snapshot.issue)
       report(
@@ -329,6 +420,12 @@ export function mountSlidesView(
       const result = await slidesService.read(item.id);
       if (closed || request !== revisionRequest) return;
       latest = result;
+      if (
+        historyDetails.open &&
+        !result.issue &&
+        revisionHistory[0]?.revision !== result.revision
+      )
+        void refreshHistory();
       if (result.revision === snapshot.revision) {
         if (result.issue !== snapshot.issue) {
           latest = result;
@@ -362,27 +459,57 @@ export function mountSlidesView(
     }
   }
 
-  async function adoptLatest() {
-    if (switching || !latest || closed) return;
+  function switchRevision(
+    select: () =>
+      SlidesSnapshot | undefined | Promise<SlidesSnapshot | undefined>,
+    restoring = false,
+  ) {
+    if (switching || closed) return;
     switching = true;
     restore.disabled = true;
+    historyStatus.textContent = "";
+    historyControls();
     const slideId = snapshot.deck.slides[index].id;
-    try {
-      await review.flush();
-      if (closed || !latest) return;
-      snapshot = latest;
-      banner.replaceChildren();
-      showIssue();
-      index = locateSlide(snapshot, slideId);
-      await paintPage();
-    } catch (error) {
-      report(getString("markdown-review-save-failed"));
-      banner.append(restore);
-      ztoolkit.log("Could not switch slide deck with an unsaved draft", error);
-    } finally {
+    switchingWork = (async () => {
+      try {
+        await review.flush();
+      } catch (error) {
+        report(getString("markdown-review-save-failed"));
+        banner.append(restore);
+        ztoolkit.log(
+          "Could not switch slide deck with an unsaved draft",
+          error,
+        );
+        return;
+      }
+      if (closed) return;
+      try {
+        const next = await select();
+        if (closed || !next) return;
+        snapshot = next;
+        banner.replaceChildren();
+        showIssue();
+        showLatest();
+        index = locateSlide(snapshot, slideId);
+        await paintPage();
+        if (restoring && historyDetails.open) void refreshHistory();
+      } catch (error) {
+        if (closed) return;
+        historyStatus.textContent = getString(
+          restoring
+            ? error instanceof ArtifactError && error.code === "WRITE_CONFLICT"
+              ? "revision-history-stale"
+              : "revision-history-failed"
+            : "revision-history-load-failed",
+        );
+        if (restoring && historyDetails.open) void refreshHistory();
+      }
+    })().finally(() => {
       switching = false;
+      switchingWork = undefined;
       restore.disabled = false;
-    }
+      if (!closed) historyControls();
+    });
   }
 
   function decorateReview() {
@@ -693,6 +820,7 @@ export function mountSlidesView(
     title,
     syncButton,
     present,
+    historyDetails,
     reviewToggle,
     packageButton,
     exportButton,
@@ -712,6 +840,7 @@ export function mountSlidesView(
     const selected = snapshot;
     const slide = selected.deck.slides[index];
     title.textContent = selected.deck.title;
+    historyControls();
     reviewToggle.hidden = packageButton.hidden = !!selected.issue;
     addComment.hidden = !editable || !!selected.issue;
     if (selected.issue && !aside.hidden) {
@@ -847,8 +976,11 @@ export function mountSlidesView(
   return {
     goTo: (slideId: string) => void reveal({ slideId }),
     focus: () => stage.focus(),
-    needsSave: review.needsSave,
-    flush: review.flush,
+    needsSave: () => !!switchingWork || review.needsSave(),
+    async flush() {
+      await switchingWork;
+      await review.flush();
+    },
     async dispose() {
       if (closed) return;
       closed = true;
@@ -860,6 +992,7 @@ export function mountSlidesView(
       win.removeEventListener("focus", onFocus);
       if (observer !== undefined) Zotero.Notifier.unregisterObserver(observer);
       root.remove();
+      await switchingWork;
       await review.dispose();
     },
   };

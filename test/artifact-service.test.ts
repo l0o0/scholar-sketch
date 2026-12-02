@@ -833,6 +833,90 @@ function reclaimReport(markdown: string) {
   return { blocks };
 }
 
+test("restoring an old report publishes a new current revision and retains newer history, asset bytes and feedback", async (t) => {
+  await setup(t);
+  const first = await artifactApi.create(report());
+  const newImage = {
+    ...png,
+    base64: Buffer.concat([
+      Buffer.from(png.base64, "base64"),
+      Buffer.from("newer"),
+    ]).toString("base64"),
+  };
+  const latest = await artifactApi.addRevision(first.ref, {
+    expectedRevision: first.currentRevision,
+    content: reclaimReport("The newer report"),
+    assetIds: [],
+    assets: [newImage],
+    source,
+  });
+  const feedback = [];
+  for (const baseRevision of [first.currentRevision, latest.currentRevision]) {
+    const entry = await artifactService.saveDraft(first.ref, {
+      baseRevision,
+      anchor: { type: "artifact" },
+      message: "Preserve this revision-specific feedback.",
+      kind: "comment",
+    });
+    feedback.push(
+      await artifactService.submitFeedback(first.ref, entry.feedbackId),
+    );
+  }
+  const published = await artifactService.restoreRevision(first.ref, {
+    revisionId: first.currentRevision,
+    expectedRevision: latest.currentRevision,
+  });
+  assert.notEqual(published.currentRevision, first.currentRevision);
+  assert.notEqual(published.currentRevision, latest.currentRevision);
+  assert.equal(
+    (await artifactApi.get(first.ref)).currentRevision,
+    published.currentRevision,
+  );
+  const historical = await artifactApi.getRevision(
+    first.ref,
+    first.currentRevision,
+  );
+  const current = await artifactApi.getRevision(
+    first.ref,
+    published.currentRevision,
+  );
+  assert.deepEqual(current.content, historical.content);
+  assert.equal(
+    (await artifactApi.getAsset(first.ref, "figure")).base64,
+    png.base64,
+  );
+  assert.equal(
+    (await artifactApi.getAsset(first.ref, "figure", latest.currentRevision))
+      .base64,
+    newImage.base64,
+  );
+  assert.equal(
+    (await artifactApi.getAsset(first.ref, "figure", first.currentRevision))
+      .base64,
+    png.base64,
+  );
+  assert.deepEqual(
+    (await artifactService.listRevisions(first.ref)).map(
+      ({ revisionId }) => revisionId,
+    ),
+    [published.currentRevision, latest.currentRevision, first.currentRevision],
+  );
+  assert.deepEqual(
+    (await artifactService.listFeedback(first.ref))
+      .map(({ feedbackId }) => feedbackId)
+      .sort(),
+    feedback.map(({ feedbackId }) => feedbackId).sort(),
+  );
+  await assert.rejects(
+    artifactService.restoreRevision(first.ref, {
+      revisionId: first.currentRevision,
+      expectedRevision: latest.currentRevision,
+    }),
+    { code: "WRITE_CONFLICT", currentRevision: published.currentRevision },
+  );
+  assert.equal((await artifactService.listRevisions(first.ref)).length, 3);
+});
+
 test("artifact reclamation releases exclusive package bytes and restores the original revision without moving current", async (t) => {
   const f = await setup(t);
   const uniqueImage = {

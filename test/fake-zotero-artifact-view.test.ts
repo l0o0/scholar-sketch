@@ -20,6 +20,7 @@ import {
   type ReportContent,
   type StoredRevision,
 } from "../src/modules/artifacts/schema";
+import { getString } from "../src/utils/locale";
 import { artifactService } from "../src/modules/artifacts/service";
 import { openArtifactAttachment } from "../src/modules/artifacts/open";
 import {
@@ -921,4 +922,59 @@ test("chart point selection is keyboard accessible and survives only matching re
   assert.equal(transferReadingState(initial, changed, state, view), true);
   assert.equal(view.location, undefined);
   assert.equal(view.charts?.get("effect")?.pointId, undefined);
+});
+
+test("the report revision chooser restores a selected older version as a new current version", async (t) => {
+  const host = await openFixture(t);
+  const early = await host.seed("report", {
+    blocks: [
+      {
+        id: "evidence",
+        type: "markdown",
+        markdown: "First version evidence",
+      },
+    ],
+  });
+  const latest = await artifactApi.addRevision(host.item.id, {
+    expectedRevision: early,
+    content: {
+      blocks: [
+        {
+          id: "evidence",
+          type: "markdown",
+          markdown: "Later version evidence",
+        },
+      ],
+    },
+    source,
+  });
+  await openArtifactView(host.item.id, {
+    win: host.win,
+    revisionId: early,
+  });
+  const action = [...host.reader.querySelectorAll("header button")].find(
+    (button) => button.textContent === getString("revision-history-restore"),
+  );
+  assert.ok(action && !action.hidden);
+  Object.defineProperty(host.win, "confirm", { value: () => true });
+  action.click();
+  await waitFor(
+    () => action.hidden && host.reader.querySelector("select")?.value !== early,
+  );
+  const current = await artifactApi.get(host.item.id);
+  assert.notEqual(current.currentRevision, latest.currentRevision);
+  assert.equal(
+    host.reader.querySelector("select")?.value,
+    current.currentRevision,
+  );
+  assert.match(
+    host.reader.querySelector("article")!.textContent!,
+    /First version evidence/,
+  );
+  assert.deepEqual(
+    (await artifactService.listRevisions(host.item.id)).map(
+      ({ revisionId }) => revisionId,
+    ),
+    [current.currentRevision, latest.currentRevision, early],
+  );
 });

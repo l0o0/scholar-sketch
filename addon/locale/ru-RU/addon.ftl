@@ -1484,3 +1484,10 @@ source-history-load-failed = Не удалось загрузить истори
 source-history-export = Экспортировать сведения об использовании ИИ…
 source-history-exported = Сведения об использовании ИИ экспортированы.
 source-history-export-failed = Не удалось экспортировать сведения об использовании ИИ.
+
+revision-history-title = История редакций
+revision-history-restore = Восстановить как новую редакцию…
+revision-history-confirm = Создать новую редакцию на основе выбранной? Все редакции и отзывы сохранятся.
+revision-history-stale = Последняя редакция изменилась. Проверьте её перед повторной попыткой.
+revision-history-failed = Не удалось восстановить старую редакцию.
+revision-history-load-failed = Не удалось загрузить историю редакций.
