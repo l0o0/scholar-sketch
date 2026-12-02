@@ -1362,6 +1362,9 @@ slides-linked = Импортируйте презентацию в Zotero, чт�
 slides-open-error = Не удалось открыть презентацию. Проверьте, загружен ли файл.
 slides-action-error = Не удалось сохранить или открыть презентацию. Проверьте вложение и права доступа к библиотеке.
 
+slides-view-present = Начать показ
+slides-view-exit-presentation = Завершить показ
+slides-view-present-failed = Не удалось запустить полноэкранный показ.
 slides-view-preview = Просмотр слайда
 slides-view-notes = Заметки докладчика
 slides-view-previous = Предыдущий слайд
@@ -1462,3 +1465,22 @@ artifact-extract-empty = Сначала создайте доступный дл
 artifact-extract-failed = Не удалось добавить карточку. Проверьте доступ на запись и повторите попытку.
 artifact-extract-saved = Карточка добавлена на холст.
 artifact-extract-length = Выберите фрагмент от 1 до 4 000 символов.
+
+attachment-sync-saved-pending = Сохранено · Ожидает синхронизации
+
+file-history-review = Локальная история отзывов
+
+file-history-review-description = Здесь хранятся локальные копии, созданные при отправке отзывов и восстановлении после конфликта синхронизации. Личные черновики хранятся отдельно. Сохранение копии не меняет вложение.
+
+file-history-review-pending = Локальная копия отправки
+
+source-history-revision = Редакция { $revision }
+source-history-attach = Прикрепить файл внешнего сеанса…
+source-history-group-confirm = При синхронизации вложений Zotero этот файл станет доступен участникам группы. Прикрепить файл?
+source-history-attached = Файл сеанса прикреплён.
+source-history-attach-failed = Не удалось прикрепить выбранный файл сеанса.
+source-history-parent-changed = Родительская запись или права на файлы изменились. Выберите файл заново.
+source-history-load-failed = Не удалось загрузить историю сеансов.
+source-history-export = Экспортировать сведения об использовании ИИ…
+source-history-exported = Сведения об использовании ИИ экспортированы.
+source-history-export-failed = Не удалось экспортировать сведения об использовании ИИ.

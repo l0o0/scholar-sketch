@@ -1450,6 +1450,9 @@ slides-linked = 请将幻灯片导入 Zotero，然后在此阅读和审阅。
 slides-open-error = 无法打开幻灯片，请检查附件是否已下载。
 slides-action-error = 无法保存或打开幻灯片，请检查附件和文库权限。
 
+slides-view-present = 开始演示
+slides-view-exit-presentation = 退出演示
+slides-view-present-failed = 无法开始全屏演示。
 slides-view-preview = 幻灯片预览
 slides-view-notes = 演讲者备注
 slides-view-previous = 上一页
@@ -1550,3 +1553,22 @@ artifact-extract-empty = 请先在当前文库或个人文库中创建可编辑�
 artifact-extract-failed = 未能添加卡片。请确认白板可写后重试。
 artifact-extract-saved = 卡片已添加到白板。
 artifact-extract-length = 请选择 1 至 4,000 个字符的摘录。
+
+attachment-sync-saved-pending = 已保存 · 待同步
+
+file-history-review = 本机反馈历史
+
+file-history-review-description = 这里保留提交反馈及处理同步冲突时生成的本机副本。私人草稿单独保存。另存副本不会修改当前附件。
+
+file-history-review-pending = 本机提交副本
+
+source-history-revision = 修订 { $revision }
+source-history-attach = 附加外部会话文件…
+source-history-group-confirm = Zotero 同步附件时，此文件将共享给群组文库。是否继续附加？
+source-history-attached = 已附加会话文件。
+source-history-attach-failed = 无法附加所选会话文件。
+source-history-parent-changed = 父条目或文件权限已更改。请重新选择文件。
+source-history-load-failed = 无法加载会话历史。
+source-history-export = 导出 AI 辅助来源…
+source-history-exported = 已导出 AI 辅助来源。
+source-history-export-failed = 无法导出 AI 辅助来源。

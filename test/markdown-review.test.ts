@@ -1,3 +1,4 @@
+import { initializeAutoDraft } from "../src/modules/markdown/collab-storage.ts";
 import assert from "node:assert/strict";
 import { lstatSync } from "node:fs";
 import * as fs from "node:fs/promises";
@@ -1223,4 +1224,88 @@ test("explicit cleanup preserves a pending empty-range edit that turns a long li
     before.slice(0, from) + "!" + before.slice(from),
   );
   assert.deepEqual(await fs.readFile(image), pixels);
+});
+
+test("AI attribution preserves initial draft identity without copying text or inventing a legacy range", async (t) => {
+  const f = await setup(t);
+  const staging = path.dirname(f.file);
+  const original = "# Initial 🐁\r\nOne line.\r\n";
+  const normalized = "# Initial 🐁\nOne line.\n";
+  await initializeAutoDraft(staging, original, source);
+  const file = path.join(staging, "review", "markdown-collaboration.json");
+  const output = path.join(staging, "initial-disclosure.json");
+  await collabService.exportAttribution(1, output);
+  const data = JSON.parse(await fs.readFile(output, "utf8"));
+  assert.deepEqual(data.origin, {
+    source: { ...source, at: new Date(source.at).toISOString() },
+    revision: await reviewRevision(original),
+    range: { from: 0, to: normalized.length },
+  });
+  assert.deepEqual(data.contributions, []);
+  const legacy = JSON.parse(await fs.readFile(file, "utf8"));
+  delete legacy.originLocation;
+  await fs.writeFile(file, JSON.stringify(legacy));
+  await collabService.exportAttribution(1, output + ".legacy");
+  assert.deepEqual(
+    JSON.parse(await fs.readFile(output + ".legacy", "utf8")).origin,
+    { source: data.origin.source },
+  );
+});
+
+test("AI attribution exports only applied contribution text, including explicit reverted state", async (t) => {
+  const f = await setup(t);
+  const feedbackID = (await f.question()).messages[0].id;
+  const instruction = {
+    expectedRevision: f.revision,
+    from: f.from,
+    to: f.to,
+    quote: "twelve mice",
+    source,
+    feedbackIds: [feedbackID],
+  };
+  const applied = await collabService.submitEdit(1, {
+    ...instruction,
+    candidates: [
+      { replacement: "thirteen mice", reason: "Recount the records" },
+    ],
+  });
+  assert.equal(applied.kind, "suggestion");
+  const suggestion = applied.suggestion;
+  const contribution = await collabService.acceptCandidate(
+    1,
+    suggestion.id,
+    suggestion.candidates[0].id,
+  );
+  const current = await fs.readFile(f.file, "utf8");
+  await collabService.submitEdit(1, {
+    ...instruction,
+    expectedRevision: await reviewRevision(current),
+    to: f.from + "thirteen mice".length,
+    quote: "thirteen mice",
+    candidates: [
+      {
+        replacement: "private pending proposal",
+        reason: "Pending author decision",
+      },
+    ],
+  });
+  await collabService.revertContribution(1, contribution.id);
+  const output = path.join(path.dirname(f.file), "disclosure.json");
+  await collabService.exportAttribution(1, output);
+  const data = JSON.parse(await fs.readFile(output, "utf8"));
+  assert.deepEqual(data.contributions, [
+    {
+      id: contribution.id,
+      source: { ...source, at: new Date(source.at).toISOString() },
+      kind: "accepted",
+      text: "thirteen mice",
+      heading: "Methods",
+      range: { from: f.from, to: f.from + "thirteen mice".length },
+      beforeRevision: contribution.beforeRevision,
+      afterRevision: contribution.afterRevision,
+      feedbackIds: [feedbackID],
+      reverted: true,
+    },
+  ]);
+  assert.equal(await fs.readFile(f.file, "utf8"), doc);
 });

@@ -17,7 +17,11 @@ import {
   type SlideReviewLocation,
   type SlideReviewThread,
 } from "./review";
-import type { SlidesSnapshot } from "./service";
+import { slidesService, type SlidesSnapshot } from "./service";
+import {
+  createSessionRecordButton,
+  mountSourceHistory,
+} from "../source-history";
 
 type Draft = {
   author: ReviewAuthor;
@@ -31,15 +35,17 @@ type Draft = {
 export function mountSlidesReview(
   panel: HTMLElement,
   options: {
-    itemID: number;
+    item: Zotero.Item;
     editable(): boolean;
+    isSelected(): boolean;
     getSnapshot(): SlidesSnapshot;
     getSlideId(): string;
     locate(location: SlideReviewLocation): void;
     onChanged(threads: SlideReviewThread[], busy: boolean): void;
   },
 ) {
-  const { itemID, editable } = options;
+  const { item, editable } = options;
+  const itemID = item.id;
   const doc = panel.ownerDocument;
   const win = doc.defaultView!;
   const composer = element(doc, "form");
@@ -66,6 +72,7 @@ export function mountSlidesReview(
     () => (panel.hidden = true),
   );
   panel.append(heading, close, composer, status, threadsEl);
+  const history = mountSourceHistory(panel, status);
   let threads: SlideReviewThread[] = [];
   let displayedAuthor = currentReviewAuthor();
   let loaded = false;
@@ -74,6 +81,77 @@ export function mountSlidesReview(
   let pending: Promise<void> | undefined;
   let flushing: Promise<void> | undefined;
   const drafts = new Map<ReviewAuthor, Draft>();
+  const attach = createSessionRecordButton(
+    doc,
+    item,
+    status,
+    () => !closed && options.isSelected(),
+  );
+  if (attach) panel.append(attach);
+  let historyRevision: string | undefined;
+  let revisions: Awaited<ReturnType<typeof slidesService.listSourceRevisions>> =
+    [];
+  let historyRequest = 0;
+
+  function paintHistory() {
+    const snapshot = options.getSnapshot();
+    const known = new Map(revisions.map((entry) => [entry.revision, entry]));
+    if (snapshot.source)
+      known.set(snapshot.revision, {
+        revision: snapshot.revision,
+        source: snapshot.source,
+        createdAt: snapshot.createdAt,
+      });
+    history.render([
+      ...[...known.values()].flatMap((entry) =>
+        entry.source ? [{ ...entry, source: entry.source }] : [],
+      ),
+      ...threads.flatMap(({ messages, anchor }) =>
+        messages
+          .filter(({ state }) => state === "submitted")
+          .map(({ source, body }) => ({
+            source,
+            review: body,
+            locate: hasLocation(anchor)
+              ? () => options.locate(anchor)
+              : undefined,
+          })),
+      ),
+    ]);
+    // A human-authored latest revision can still have earlier agent sessions.
+    if (snapshot.parentRevision && historyRevision !== snapshot.revision)
+      history.details.hidden = false;
+  }
+
+  async function loadHistory() {
+    const snapshot = options.getSnapshot();
+    if (
+      closed ||
+      !history.details.open ||
+      snapshot.issue ||
+      snapshot.revision === historyRevision
+    )
+      return;
+    const version = ++historyRequest;
+    try {
+      const listed = await slidesService.listSourceRevisions(itemID);
+      if (
+        closed ||
+        version !== historyRequest ||
+        options.getSnapshot().revision !== snapshot.revision
+      )
+        return;
+      historyRevision = snapshot.revision;
+      revisions = listed;
+      paintHistory();
+    } catch (error) {
+      if (!closed && version === historyRequest) {
+        ztoolkit.log("Load slide source history", error);
+        status.textContent = getString("source-history-load-failed");
+      }
+    }
+  }
+  history.details.addEventListener("toggle", () => void loadHistory());
   function currentDraft() {
     const author = currentReviewAuthor();
     return [...drafts.values()].find((draft) =>
@@ -270,6 +348,8 @@ export function mountSlidesReview(
       if (status.textContent === getString("markdown-review-load-failed"))
         status.textContent = "";
       paintThreads();
+      paintHistory();
+      void loadHistory();
     } catch (error) {
       if (closed || version !== loadVersion) return;
       ztoolkit.log("Could not load slide review", error);

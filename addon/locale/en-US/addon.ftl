@@ -1450,6 +1450,9 @@ slides-linked = Import the slide deck into Zotero to read and review it here.
 slides-open-error = Could not open the slide deck. Check that its file has downloaded.
 slides-action-error = Could not save or open the slide deck. Check the attachment and library permissions.
 
+slides-view-present = Present
+slides-view-exit-presentation = Exit presentation
+slides-view-present-failed = Could not start full-screen presentation.
 slides-view-preview = Slide preview
 slides-view-notes = Speaker notes
 slides-view-previous = Previous slide
@@ -1550,3 +1553,22 @@ artifact-extract-empty = Create an editable canvas in this library or your perso
 artifact-extract-failed = Could not add the card. Check that the canvas is writable and retry.
 artifact-extract-saved = Card added to the canvas.
 artifact-extract-length = Select an excerpt of 1–4,000 characters.
+
+attachment-sync-saved-pending = Saved · Pending sync
+
+file-history-review = Local feedback history
+
+file-history-review-description = This history contains local copies created during feedback submission and sync conflict recovery. Private drafts are stored separately. Saving a copy leaves the attachment untouched.
+
+file-history-review-pending = Local submission copy
+
+source-history-revision = Revision { $revision }
+source-history-attach = Attach external session file…
+source-history-group-confirm = This file will be shared with the group library when Zotero syncs attachments. Attach it?
+source-history-attached = Session file attached.
+source-history-attach-failed = Could not attach the selected session file.
+source-history-parent-changed = The parent item or its file permissions changed. Select the file again.
+source-history-load-failed = Could not load session history.
+source-history-export = Export AI attribution…
+source-history-exported = AI attribution exported.
+source-history-export-failed = Could not export AI attribution.

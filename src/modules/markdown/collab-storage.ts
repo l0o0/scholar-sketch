@@ -137,13 +137,26 @@ export async function pendingCollabAssetReferences(
 
 export async function initializeAutoDraft(
   staging: string,
+  content: string,
   origin?: ArtifactSource,
 ) {
+  const normalized = content.replace(/\r\n?/g, "\n");
   const directory = PathUtils.join(staging, "review");
   await makeDirectory(directory);
   await writeJSON(
     PathUtils.join(directory, DOCUMENT_FILE),
-    { ...newCollabDocument("auto"), ...(origin ? { origin } : {}) },
+    {
+      ...newCollabDocument("auto"),
+      ...(origin
+        ? {
+            origin,
+            originLocation: {
+              revision: await reviewRevision(normalized),
+              range: { from: 0, to: normalized.length },
+            },
+          }
+        : {}),
+    },
     MAX_REVIEW_JSON_BYTES,
   );
 }

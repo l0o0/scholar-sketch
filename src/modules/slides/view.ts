@@ -1,7 +1,12 @@
 import { getString } from "../../utils/locale";
 import type { ArtifactIdentifier } from "../artifacts/schema";
 import { button, element } from "../artifacts/ui-content";
-import { requestAttachmentSync } from "../attachment-sync";
+import {
+  bindAttachmentSyncButton,
+  requestAttachmentSync,
+} from "../attachment-sync";
+import { showReviewFileHistory } from "../file-history-ui";
+import { writeExclusive } from "../artifacts/repository";
 import { navigateDocumentLink } from "../markdown/document-links";
 import {
   forgetOpenDocument,
@@ -11,7 +16,11 @@ import {
 import { exportSlidesPdf } from "./pdf";
 import { renderSlide, renderSlideText, slideCitations } from "./render";
 import { mountSlidesReview } from "./review-panel";
-import type { SlideReviewLocation, SlideReviewThread } from "./review";
+import {
+  slidesReview,
+  type SlideReviewLocation,
+  type SlideReviewThread,
+} from "./review";
 import type { SlideBlock } from "./schema";
 import { slidesService, type SlidesSnapshot } from "./service";
 import { slideLayout, viewStyle } from "./styles";
@@ -209,6 +218,7 @@ export async function openSlidesView(
         rememberDocument(itemID, { slideId });
         win.Zotero_Tabs.rename(tab.id, title);
       },
+      () => win.Zotero_Tabs.selectedID === tab.id,
     );
   } catch (error) {
     dispose(entry);
@@ -228,6 +238,7 @@ export function mountSlidesView(
   initial: SlidesSnapshot,
   preferredSlideId: string | undefined,
   onLocation: (slideId: string, title: string) => void,
+  isSelected = () => true,
 ) {
   const doc = host.ownerDocument;
   const win = doc.defaultView!;
@@ -404,6 +415,75 @@ export function mountSlidesView(
     getString("slides-view-next"),
     () => void show(index + 1),
   );
+  let preparingPresentation = false;
+  let presenting = false;
+  let readerNotesOpen = false;
+  const present = button(doc, getString("slides-view-present"), () => {
+    if (preparingPresentation || presenting || closed) return;
+    preparingPresentation = true;
+    void root
+      .requestFullscreen()
+      .catch((error) => {
+        ztoolkit.log("Could not present slide deck", error);
+        report(getString("slides-view-present-failed"));
+      })
+      .finally(() => {
+        preparingPresentation = false;
+      });
+  });
+  function exitPresentation() {
+    if (doc.fullscreenElement !== root) return;
+    void doc.exitFullscreen().catch((error) => {
+      ztoolkit.log("Could not exit slide presentation", error);
+    });
+  }
+
+  const finish = button(
+    doc,
+    getString("slides-view-exit-presentation"),
+    exitPresentation,
+  );
+  finish.hidden = true;
+
+  function presentationChanged() {
+    const fullscreen = doc.fullscreenElement === root;
+    if (fullscreen === presenting) return;
+    presenting = fullscreen;
+    finish.hidden = !presenting;
+    if (presenting) {
+      readerNotesOpen = notes.open;
+      notes.open = false;
+      stage.focus();
+    } else {
+      notes.open = readerNotesOpen;
+      if (!closed && isSelected()) present.focus();
+    }
+  }
+
+  function onPresentationKey(event: KeyboardEvent) {
+    if (
+      doc.fullscreenElement !== root ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      exitPresentation();
+      return;
+    }
+    const page = keyboardPage(event.key, true);
+    if (page === undefined) return;
+    event.preventDefault();
+    void show(page);
+  }
+
+  doc.addEventListener("fullscreenchange", presentationChanged);
+  doc.addEventListener("keydown", onPresentationKey, true);
+
   const reviewToggle = button(doc, getString("markdown-review-title"), () => {
     aside.hidden = !aside.hidden;
     root.classList.toggle("review-open", !aside.hidden);
@@ -511,8 +591,9 @@ export function mountSlidesView(
   }
 
   const review = mountSlidesReview(aside, {
-    itemID: item.id,
+    item,
     editable: () => editable && !snapshot.issue,
+    isSelected,
     getSnapshot: () => snapshot,
     getSlideId: () => snapshot.deck.slides[index].id,
     onChanged: (threads, busy) => {
@@ -531,16 +612,98 @@ export function mountSlidesView(
     syncReviewVisibility();
     reviewToggle.focus();
   });
+  const reviewActions = element(doc, "div");
+  const reviewActionStatus = element(doc, "p");
+  reviewActionStatus.setAttribute("role", "status");
+  let closeFileHistory: (() => void) | undefined;
+  let openingFileHistory = false;
+  const history = button(doc, getString("file-history-review"), async () => {
+    if (openingFileHistory) return;
+    openingFileHistory = true;
+    try {
+      closeFileHistory?.();
+      closeFileHistory = await showReviewFileHistory(
+        win,
+        item,
+        "slides",
+        () => !closed && isSelected(),
+      );
+    } catch (error) {
+      if (!closed)
+        reviewActionStatus.textContent = getString(
+          "markdown-review-load-failed",
+        );
+      ztoolkit.log("Could not open slide review history", error);
+    } finally {
+      openingFileHistory = false;
+    }
+  });
+  const reviewExport = button(
+    doc,
+    getString("markdown-review-export"),
+    async () => {
+      if (reviewExport.disabled) return;
+      reviewExport.disabled = true;
+      const selected = snapshot;
+      const isCurrent = () => !closed && isSelected() && snapshot === selected;
+      reviewActionStatus.textContent = "";
+      try {
+        const path = await new ztoolkit.FilePicker(
+          getString("markdown-review-export"),
+          "save",
+          [["JSON", "*.json"]],
+          `slides-feedback-${selected.revision.slice(0, 10)}.json`,
+          win,
+        ).open();
+        if (!path || !isCurrent()) return;
+        const bundle = await slidesReview.exportSubmitted(
+          item.id,
+          selected.revision,
+        );
+        if (!isCurrent()) return;
+        await writeExclusive(
+          path,
+          new TextEncoder().encode(JSON.stringify(bundle, null, 2) + "\n"),
+        );
+        if (isCurrent())
+          reviewActionStatus.textContent = getString(
+            "markdown-review-exported",
+          );
+      } catch (error) {
+        if (isCurrent())
+          reviewActionStatus.textContent = getString(
+            "artifact-feedback-export-failed",
+          );
+        ztoolkit.log("Could not export slide feedback", error);
+      } finally {
+        if (!closed) reviewExport.disabled = false;
+      }
+    },
+  );
+  reviewActions.append(history, reviewExport, reviewActionStatus);
+  aside.insertBefore(reviewActions, closeReview.nextSibling);
   aside.insertBefore(addComment, closeReview.nextSibling);
   addComment.hidden = !editable;
-  toolbar.append(title, reviewToggle, packageButton, exportButton);
+  const syncButton = element(doc, "button");
+  const unbindSync = bindAttachmentSyncButton(syncButton, item, {
+    showSaved: true,
+    onSynced: () => void review.refresh(),
+  });
+  toolbar.append(
+    title,
+    syncButton,
+    present,
+    reviewToggle,
+    packageButton,
+    exportButton,
+  );
   if (
     editable &&
     item.parentItem &&
     Zotero.ItemTypes.getName(item.parentItem.itemTypeID) === "presentation"
   )
     toolbar.append(attachButton);
-  footer.append(previous, position, next, notes);
+  footer.append(previous, position, next, notes, finish);
   root.append(style, toolbar, banner, main, footer);
   host.append(root);
 
@@ -627,8 +790,28 @@ export function mountSlidesView(
     if (!blockId && !closed) stage.focus();
   }
 
+  function keyboardPage(key: string, fullscreen: boolean): number | undefined {
+    switch (key) {
+      case "ArrowLeft":
+        return index - 1;
+      case "ArrowRight":
+        return index + 1;
+      case "Home":
+        return 0;
+      case "End":
+        return snapshot.deck.slides.length - 1;
+      case "ArrowUp":
+      case "PageUp":
+        return fullscreen ? index - 1 : undefined;
+      case "ArrowDown":
+      case "PageDown":
+        return fullscreen ? index + 1 : undefined;
+    }
+  }
+
   root.addEventListener("keydown", (event) => {
     if (
+      presenting ||
       event.isComposing ||
       event.defaultPrevented ||
       event.altKey ||
@@ -641,12 +824,7 @@ export function mountSlidesView(
       )
     )
       return;
-    const page = {
-      ArrowLeft: index - 1,
-      ArrowRight: index + 1,
-      Home: 0,
-      End: snapshot.deck.slides.length - 1,
-    }[event.key];
+    const page = keyboardPage(event.key, false);
     if (page === undefined) return;
     event.preventDefault();
     void show(page);
@@ -675,6 +853,10 @@ export function mountSlidesView(
       if (closed) return;
       closed = true;
       stop();
+      unbindSync();
+      closeFileHistory?.();
+      doc.removeEventListener("fullscreenchange", presentationChanged);
+      doc.removeEventListener("keydown", onPresentationKey, true);
       win.removeEventListener("focus", onFocus);
       if (observer !== undefined) Zotero.Notifier.unregisterObserver(observer);
       root.remove();

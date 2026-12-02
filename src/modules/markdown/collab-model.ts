@@ -97,6 +97,7 @@ export interface CollabCheckpoint {
 export interface CollabDocument {
   schemaVersion: 1;
   origin?: ArtifactSource;
+  originLocation?: { revision: string; range: { from: 0; to: number } };
   checkpointId?: string;
   mode: CollabMode;
   suggestions: CollabSuggestion[];
@@ -331,17 +332,40 @@ export function parseCollabDocument(value: unknown): CollabDocument {
       "contributions",
       "summaries",
       "origin",
+      "originLocation",
       "checkpointId",
     ],
     "collaboration data",
   );
   if (input.schemaVersion !== 1) invalid("collaboration schema version");
+  let originLocation: CollabDocument["originLocation"];
+  if (input.originLocation !== undefined) {
+    const location = record(
+      input.originLocation,
+      ["revision", "range"],
+      "initial draft location",
+    );
+    const range = record(location.range, ["from", "to"], "initial draft range");
+    if (
+      input.origin === undefined ||
+      range.from !== 0 ||
+      typeof range.to !== "number" ||
+      !Number.isSafeInteger(range.to) ||
+      range.to < 0
+    )
+      invalid("initial draft range");
+    originLocation = {
+      revision: hashId(location.revision, "initial draft revision"),
+      range: { from: 0, to: range.to },
+    };
+  }
   return {
     schemaVersion: 1,
     mode: parseCollabMode(input.mode),
     ...(input.origin === undefined
       ? {}
       : { origin: parseCollabSource(input.origin) }),
+    ...(originLocation ? { originLocation } : {}),
     ...(input.checkpointId === undefined
       ? {}
       : { checkpointId: id(input.checkpointId, "checkpoint ID") }),

@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { slidesApi } from "../src/modules/slides/api.ts";
+import { slidesService } from "../src/modules/slides/service.ts";
 import { slidesReview } from "../src/modules/slides/review.ts";
 import {
   sampleDeck,
@@ -170,6 +171,17 @@ test("slide review is private until submitted, follows specific feedback, and ke
     "draft",
   );
 
+  const exported = await slidesReview.exportSubmitted(target, initial.revision);
+  assert.equal(exported.revision, initial.revision);
+  assert.deepEqual(exported.threads, shared.threads);
+  assert.equal(
+    JSON.stringify(exported).includes(oldAnchorDraft.messages[0].body),
+    false,
+  );
+  assert.deepEqual(
+    (await slidesReview.exportSubmitted(target, updated.revision)).threads,
+    [],
+  );
   const item = await Zotero.Items.getAsync(initial.itemID);
   assert.ok(item);
   const sidecar = path.join(
@@ -286,4 +298,26 @@ test("losing group file access during the final shared review read keeps feedbac
   fixture.group.filesEditable = true;
   await slidesReview.submit(target, draft.id, draft.messages[0].id);
   assert.equal((await slidesApi.getReviewBundle(target)).threads.length, 2);
+});
+
+test("slide source history reads attached revision ancestry after reopening", async (t) => {
+  await setupSlides(t);
+  const first = await slidesApi.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  const updatedSource = { ...sampleSource, sessionId: "revision-agent" };
+  const second = await slidesApi.update(first.ref, {
+    deck: { ...sampleDeck, title: "Revised results" },
+    expectedRevision: first.revision,
+    source: updatedSource,
+  });
+  const history = await slidesService.listSourceRevisions(first.itemID);
+  assert.deepEqual(
+    history.map(({ revision, source }) => [revision, source.sessionId]),
+    [
+      [second.revision, "revision-agent"],
+      [first.revision, sampleSource.sessionId],
+    ],
+  );
 });

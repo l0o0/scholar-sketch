@@ -1,5 +1,6 @@
 import { createSuggestionDiff } from "../../editor/suggestion-diff";
 import { getString } from "../../utils/locale";
+import { createSessionRecordButton } from "../source-history";
 import { collabService } from "./collab-service";
 import type { MarkdownEditorHandle } from "./editor";
 import { reviewRevision } from "./review-model";
@@ -12,7 +13,7 @@ type State = Awaited<ReturnType<typeof collabService.getState>>;
 type Mode = State["mode"];
 
 export function mountCollaboration(options: {
-  itemID: number;
+  item: Zotero.Item;
   initialContent: string;
   sourceID: string;
   editable: boolean;
@@ -26,7 +27,8 @@ export function mountCollaboration(options: {
   isCurrent(): boolean;
   isClosing(): boolean;
 }) {
-  const { itemID, toggle, suggestions, history, editable, sourceID } = options;
+  const { item, toggle, suggestions, history, editable, sourceID } = options;
+  const itemID = item.id;
   const doc = toggle.ownerDocument;
   const win = doc.defaultView!;
   const canAct = () => options.isCurrent() && !options.isClosing() && editable;
@@ -42,7 +44,42 @@ export function mountCollaboration(options: {
   status.setAttribute("role", "status");
   suggestions.before(status);
   const historyList = element("div");
-  history.append(historyList);
+  const tools = element("div");
+  tools.className = "zmd-collab-byline";
+  const isCurrent = () => options.isCurrent() && !options.isClosing();
+  const attach = createSessionRecordButton(doc, item, status, isCurrent);
+  if (attach) tools.append(attach);
+  const exportAttribution = button(getString("source-history-export"), () => {
+    if (!isCurrent() || exportAttribution.disabled) return;
+    exportAttribution.disabled = true;
+    void (async () => {
+      const destination = await new ztoolkit.FilePicker(
+        getString("source-history-export"),
+        "save",
+        [],
+        "ai-attribution.json",
+        win,
+      ).open();
+      if (!destination || !isCurrent()) return;
+      await collabService.exportAttribution(itemID, destination, () => {
+        if (!isCurrent()) throw new Error("Manuscript view closed");
+      });
+      if (isCurrent())
+        status.textContent = getString("source-history-exported");
+    })()
+      .catch((error) => {
+        if (isCurrent()) {
+          ztoolkit.log("Export AI attribution history", error);
+          status.textContent = getString("source-history-export-failed");
+        }
+      })
+      .finally(() => {
+        if (isCurrent()) exportAttribution.disabled = false;
+      });
+  });
+  exportAttribution.hidden = true;
+  tools.append(exportAttribution);
+  history.append(tools, historyList);
   history.hidden = true;
   const onHistoryToggle = () => {
     if (history.open) void refresh();
@@ -284,12 +321,14 @@ export function mountCollaboration(options: {
         return card;
       });
     suggestions.replaceChildren(...cards);
+    exportAttribution.hidden = !state.origin && !state.contributions.length;
     history.hidden =
       !state.checkpoint &&
       !state.origin &&
       !state.contributions.length &&
       !state.summaries.length &&
-      !state.suggestions.length;
+      !state.suggestions.length &&
+      !attach;
     if (history.open) renderHistory(state);
     syncControls();
   }
@@ -347,7 +386,12 @@ export function mountCollaboration(options: {
         if (details.open) openGroups.add(key);
         else openGroups.delete(key);
       });
-      details.append(element("summary", source.agent));
+      const title = element("summary", source.agent);
+      title.append(
+        doc.createTextNode(" · "),
+        element("code", source.sessionId),
+      );
+      details.append(title);
       const copy = button(getString("markdown-review-copy-session"), () => {
         try {
           new ztoolkit.Clipboard()
@@ -361,7 +405,7 @@ export function mountCollaboration(options: {
       });
       const session = element("div");
       session.className = "zmd-collab-byline";
-      session.append(element("code", source.sessionId), copy);
+      session.append(copy);
       details.append(session);
       groups.set(key, details);
       return details;

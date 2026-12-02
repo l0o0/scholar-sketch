@@ -499,6 +499,23 @@ export const slidesReview = {
       async (item) => (await storage.readPublishedReview(item)).threads,
     );
   },
+  exportSubmitted(target: ArtifactIdentifier, revision: string) {
+    return run(target, async (item, author): Promise<SlideReviewBundle> => {
+      const snapshot = await readSlidesSnapshot(
+        item,
+        hashId(revision, "slide review export revision"),
+      );
+      const { threads } = await storage.readPublishedReview(item);
+      assertReviewAuthor(author);
+      return {
+        target: { ...snapshot.ref, type: "slides" },
+        revision: snapshot.revision,
+        threads: threads.filter(
+          ({ baseRevision }) => baseRevision === revision,
+        ),
+      };
+    });
+  },
   getReviewBundle(target: ArtifactIdentifier) {
     return reviewBundle(target, false);
   },

@@ -202,7 +202,7 @@ test("review controls show the missing-citation warning, separate candidates, an
     async () => {},
   );
   const ui = mountCollaboration({
-    itemID: 42,
+    item: { id: 42, parentItem: false } as Zotero.Item,
     initialContent: "Original",
     sourceID: "tab:42",
     editable: true,
