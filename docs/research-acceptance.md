@@ -39,7 +39,7 @@
 
 | 范围             | 已合并的改动                                                                                                                                                                                                             |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 兼容与白板资源   | [#96 兼容旧白板](https://github.com/l0o0/scholar-sketch/pull/96)、[#97 资源自动迁移](https://github.com/l0o0/scholar-sketch/pull/97)                                                                                     |
+| 报告与白板兼容   | [#96 研究产物、审阅与白板引用，含迁移前兼容保护](https://github.com/l0o0/scholar-sketch/pull/96)、[#97 资源自动迁移](https://github.com/l0o0/scholar-sketch/pull/97)                                                     |
 | 稿件与演示稿     | [#99 审阅与同步](https://github.com/l0o0/scholar-sketch/pull/99)、[#100 文稿协作](https://github.com/l0o0/scholar-sketch/pull/100)、[#101 演示稿](https://github.com/l0o0/scholar-sketch/pull/101)                       |
 | 产物与白板       | [#102 修订回收与固定引用](https://github.com/l0o0/scholar-sketch/pull/102)、[#103 本机 MCP](https://github.com/l0o0/scholar-sketch/pull/103)、[#104 卡片摘取与交互图表](https://github.com/l0o0/scholar-sketch/pull/104) |
 | 来源、演示与恢复 | [#105 会话归组、AI 使用声明与全屏演示](https://github.com/l0o0/scholar-sketch/pull/105)、[#106 将历史版本恢复为新修订](https://github.com/l0o0/scholar-sketch/pull/106)                                                  |
