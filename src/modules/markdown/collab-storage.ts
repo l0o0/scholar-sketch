@@ -6,6 +6,7 @@ import {
   makeDirectory,
   readBounded,
   removeOwnedPaths,
+  requireEditable,
   serialized,
   tryReadJSON,
   writeExclusive,
@@ -130,15 +131,16 @@ export async function writeCollabDocument(
       "Markdown collaboration data changed concurrently",
       true,
     );
+  const beforeWrite = async () => {
+    await assertCurrent?.();
+    requireEditable(item.libraryID);
+  };
   const identity = documentIdentity(item);
+  await beforeWrite();
   await preserveFileDraft(identity, content);
   await markAttachmentForUpload(item, { packageChanged: true });
   if (expected === undefined) {
-    await writeExclusive(
-      path,
-      new TextEncoder().encode(content),
-      assertCurrent,
-    );
+    await writeExclusive(path, new TextEncoder().encode(content), beforeWrite);
   } else {
     await writeProtectedFile(
       path,
@@ -147,7 +149,7 @@ export async function writeCollabDocument(
       identity,
       () => writeJSON(path, data, MAX_REVIEW_JSON_BYTES),
       undefined,
-      assertCurrent,
+      beforeWrite,
     );
   }
 }

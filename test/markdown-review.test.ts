@@ -808,6 +808,7 @@ test("auto drafting turns an overlapping unsaved editor change into a stale sugg
   t.after(
     registerRangeEditSurface(1, {
       sourceID: "dirty-surface",
+      diskBase: () => doc,
       editor,
       save,
       adopt() {},

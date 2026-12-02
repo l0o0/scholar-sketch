@@ -2485,6 +2485,8 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "prefixLine",
   "revealPosition",
   "setReviewRanges",
+  "setSuggestionRanges",
+
   "setPaperCitations",
   "focus",
   "requestMeasure",

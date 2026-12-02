@@ -384,12 +384,12 @@ export function locateEditAnchor(
   anchor: ReviewAnchor,
   sameRevision: boolean,
 ): EditRange | null {
-  if (
-    sameRevision &&
-    doc.slice(anchor.from, anchor.to) === anchor.quote &&
-    anchor.to <= doc.length
-  )
-    return { from: anchor.from, to: anchor.to };
+  if (sameRevision) {
+    return anchor.to <= doc.length &&
+      doc.slice(anchor.from, anchor.to) === anchor.quote
+      ? { from: anchor.from, to: anchor.to }
+      : null;
+  }
   if (anchor.quote.trim()) {
     const range = locateReviewAnchor(doc, anchor);
     if (!range) return null;

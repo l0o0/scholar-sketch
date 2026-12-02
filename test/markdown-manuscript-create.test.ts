@@ -138,7 +138,7 @@ test("manuscript creation publishes the Zotero parent and Markdown together and 
     source: {
       agent: "Drafting Agent",
       sessionId: "manuscript-1",
-      at: "2026-12-01T14:30:00Z",
+      at: "2026-12-01T14:30:00.000Z",
     },
   };
   const result = await markdownApi.createManuscript(options);

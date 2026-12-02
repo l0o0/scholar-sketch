@@ -650,45 +650,72 @@ function submitEdit(itemID: number, input: SubmitEdit, alwaysSuggest = false) {
         getManuscriptCitations(candidate.replacement),
       ),
     );
-    // Mark changed package data even if a later I/O failure leaves only staging.
-    if (edit.assets.length)
-      await markAttachmentForUpload(item, { packageChanged: true });
-    await stageImages(item, edit.assets);
-    if (
-      !alwaysSuggest &&
-      current.data.mode === "auto" &&
-      edit.candidates.length === 1
-    ) {
-      const { result, contribution } = await applyCandidate(
-        item,
-        current,
-        suggestion,
-        edit.candidates[0],
-        suggestion.anchor,
+    const assets = edit.assets.map(({ descriptor }) => descriptor);
+    const assertCurrent = async () =>
+      checkRevision(
         revision,
-        "direct",
-        undefined,
-        edit.summaries,
+        await reviewRevision(await readCollabContent(item)),
       );
-      if (result.kind === "committed" && contribution)
-        return {
-          kind: "applied" as const,
-          revision: result.revision,
-          contribution,
-        };
-      // A last-moment prepared-then-aborted edit may have cleaned staging.
+    try {
+      // Reserve an upload before staged bytes become visible in the package.
+      if (assets.length)
+        await markAttachmentForUpload(item, { packageChanged: true });
       await stageImages(item, edit.assets);
+      if (
+        !alwaysSuggest &&
+        current.data.mode === "auto" &&
+        edit.candidates.length === 1
+      ) {
+        const { result, contribution } = await applyCandidate(
+          item,
+          current,
+          suggestion,
+          edit.candidates[0],
+          suggestion.anchor,
+          revision,
+          "direct",
+          undefined,
+          edit.summaries,
+        );
+        if (result.kind === "committed" && contribution) {
+          return {
+            kind: "applied" as const,
+            revision: result.revision,
+            contribution,
+          };
+        }
+        await assertCurrent();
+        // A last-moment prepared-then-aborted edit may have cleaned staging.
+        await stageImages(item, edit.assets);
+      }
+      await writeCollabDocument(
+        item,
+        current.source,
+        {
+          ...current.data,
+          suggestions: [...current.data.suggestions, suggestion],
+          summaries: [...current.data.summaries, ...edit.summaries],
+        },
+        assertCurrent,
+      );
+      return { kind: "suggestion" as const, revision, suggestion };
+    } catch (error) {
+      if (assets.length) {
+        try {
+          // A prepared body transaction owns its staged bytes until recovery.
+          if (!(await hasPendingCollabCommit(item))) {
+            const { data } = await readCollabDocument(item);
+            await removeUnusedStaging(item, assets, data);
+          }
+        } catch (cleanupError) {
+          ztoolkit.log(
+            "Could not clear unpublished suggestion images",
+            cleanupError,
+          );
+        }
+      }
+      throw error;
     }
-    await publishReview(item, current, {
-      ...current.data,
-      suggestions: [...current.data.suggestions, suggestion],
-      summaries: [...current.data.summaries, ...edit.summaries],
-    });
-    return {
-      kind: "suggestion" as const,
-      revision: await reviewRevision(await readCollabContent(item)),
-      suggestion,
-    };
   });
 }
 
