@@ -84,6 +84,8 @@ function fixture(t: TestContext) {
         String(item.attachmentFilename ?? "").endsWith(".canvas"),
     },
     "./tutorial": { createExampleWhiteboard: async () => {} },
+    "./canvas-package": {},
+    "./file-io": { pickCanvasFile: async () => null },
     "../file-history-ui": {
       registerFileHistoryMenu: (_win: NativeWindow, popup: HTMLElement) => {
         const item = popup.ownerDocument.createElement("menuitem");
@@ -119,6 +121,7 @@ function fixture(t: TestContext) {
     registerCreationToolbar(win: NativeWindow): void;
     unregisterCreationToolbar(win: NativeWindow): void;
   };
+  mocks["../creation-toolbar"] = toolbar;
   const menu = load("../src/modules/whiteboard/menu.ts") as {
     registerWhiteboardMenus(win: NativeWindow): void;
     unregisterWhiteboardMenus(win: NativeWindow): void;
@@ -198,6 +201,7 @@ test("toolbar keeps the two primary actions and owns secondary whiteboard comman
       "bamboo-export-markdown",
       "bamboo-toolbar-whiteboard-separator",
       "bamboo-toolbar-whiteboard-collection",
+      "bamboo-toolbar-whiteboard-import",
       "bamboo-toolbar-whiteboard-recent",
     ],
   );
@@ -230,10 +234,10 @@ test("deferred and recreated native toolbars retain a single secondary menu set"
   f.registerWhiteboardMenus(win);
   f.registerCreationToolbar(win);
   await setImmediate();
-  assert.equal(f.popup(win).children.length, 8);
+  assert.equal(f.popup(win).children.length, 9);
   f.registerCreationToolbar(win);
   await setImmediate();
-  assert.equal(f.popup(win).children.length, 8);
+  assert.equal(f.popup(win).children.length, 9);
   assert.equal(
     win.document.querySelectorAll("#bamboo-toolbar-whiteboard-recent").length,
     1,
@@ -318,7 +322,7 @@ test("recent boards open in their source window and skip deleted or unsupported 
   assert.equal(f.opened[1].options.win, second);
   assert.deepEqual(f.remembered, [10, 10]);
   f.unregisterWhiteboardMenus(first);
-  assert.equal(f.popup(second).children.length, 8);
+  assert.equal(f.popup(second).children.length, 9);
 });
 
 test("pending recent-board opens inherit disposal cancellation and do not update history", async (t) => {

@@ -40,6 +40,7 @@
 - **适用场景：** 扩展图片语法、清理未引用资产或实现选中图片删除。
 - **做法：** 按当前 [文件安全契约](docs/file-safety.md#删除选中图片) 区分普通保存、明确删除和显式清理。显式清理仅处理符合插件生成命名规则且未被引用的候选文件，保留用户自定义文件；删除前仍须检查正文及开放编辑器是否变化。不要把历史清理策略重新套到普通保存上。
 - **当前证据：** [图片模型](src/modules/markdown/images/model.ts) 的 `referencedAssets`、`planUnusedImageCleanup`，以及 [清理服务](src/modules/markdown/images/service.ts) 的过期检查；[持久化行为测试](test/markdown-sync-persist.test.ts) 核对普通保存保留图片、显式清理保留引用及自定义文件、其他脏视图推迟删除。
+- **白板实例：** 便签能显示 HTML 或 Wiki 图片时，删除共享图片卡和导出白板包也必须识别同一张图片。使用可显示的便签走删除和导出入口，核对留在附件目录或进入包的实际字节。见[白板资源传输测试](test/whiteboard-asset-transfer.test.ts)。
 - **验证边界：** 这些用例检查本地文件与宿主替身；Zotero 原生同步、跨设备传播和崩溃恢复需要各自证据。
 
 ## L-004：验收结论必须绑定版本和实际运行环境

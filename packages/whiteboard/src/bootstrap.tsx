@@ -7,6 +7,10 @@ import { defaultWhiteboardShortcuts } from "./model/shortcuts";
 import { normalizeColorScheme, type ColorSchemeID } from "./model/colorSchemes";
 
 import { createRoot, type Root } from "react-dom/client";
+import {
+  CanvasAssetReaderContext,
+  createCanvasAssetClient,
+} from "./whiteboard/canvas-assets";
 import { WhiteboardApp, type WhiteboardRuntime } from "./whiteboard/app";
 import {
   WHITEBOARD_MESSAGE_SOURCE,
@@ -16,6 +20,8 @@ import {
   type WhiteboardToParentBody,
   type WhiteboardAppearance,
   type WhiteboardTheme,
+  type CanvasFileImportResult,
+  type CanvasFileImportInput,
 } from "./model/protocol";
 import { emptyCanvasDocument, type CanvasDocument } from "./model/document";
 import type { NoteTemplate } from "./model/note-template";
@@ -34,6 +40,53 @@ let appearance: WhiteboardAppearance = {
 };
 let pendingSnapshot: CanvasDocument | null = null;
 let pendingTemplates: NoteTemplate[] = [];
+let fileImport = false;
+let nextImport = 0;
+const fileImports = new Map<
+  string,
+  (results?: CanvasFileImportResult[]) => void
+>();
+function storeImportedFile(
+  files: CanvasFileImportInput[],
+  accept: (results: CanvasFileImportResult[]) => boolean,
+): Promise<void> {
+  const requestId = `file-${++nextImport}`;
+  return new Promise((resolve) => {
+    fileImports.set(requestId, (results) => {
+      if (!results) {
+        resolve();
+        return;
+      }
+      let accepted = false;
+      try {
+        accepted = accept(results);
+      } catch (error) {
+        // A throwing callback may have applied part of the edit. Keep its files.
+        accepted = true;
+        postToParent({ type: "error", payload: { message: String(error) } });
+      } finally {
+        try {
+          postToParent({
+            type: "canvasFilesAccepted",
+            payload: { requestId, accepted },
+          });
+        } finally {
+          resolve();
+        }
+      }
+    });
+    try {
+      postToParent({
+        type: "importCanvasFile",
+        payload: { requestId, files },
+      });
+    } catch {
+      fileImports.delete(requestId);
+      accept(files.map(() => ({ error: "failed" })));
+      resolve();
+    }
+  });
+}
 let editable = true;
 let sidebar = false;
 let sidebarFocused = false;
@@ -41,6 +94,7 @@ const deferredLabels = createDeferredLabels();
 let runtime: WhiteboardRuntime | null = null;
 let reactRoot: Root | null = null;
 let rev = 0;
+const pasteRequests = new Map<string, (ok: boolean) => void>();
 let shortcuts = defaultWhiteboardShortcuts();
 
 function postToParent(message: WhiteboardToParentBody) {
@@ -54,6 +108,10 @@ function postToParent(message: WhiteboardToParentBody) {
     "*",
   );
 }
+
+const canvasAssets = createCanvasAssetClient((requestId, path, mode) =>
+  postToParent({ type: "readCanvasAsset", payload: { requestId, path, mode } }),
+);
 
 function applyDocumentTheme(next: WhiteboardTheme) {
   theme = next;
@@ -74,6 +132,7 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       shortcuts = data.payload.shortcuts ?? defaultWhiteboardShortcuts();
       runtime?.setShortcuts(shortcuts);
       editable = data.payload.editable ?? true;
+      fileImport = data.payload.fileImport === true;
       runtime?.setEditable(editable);
       runtime?.setArtifactWritable(data.payload.artifactWritable ?? true);
       sidebar = data.payload.sidebar ?? false;
@@ -96,6 +155,9 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       runtime?.setAppearance(appearance);
       runtime?.setTemplates(pendingTemplates);
       if (data.payload.snapshot) runtime?.loadSnapshot(data.payload.snapshot);
+      break;
+    case "canvasAssetResult":
+      canvasAssets.accept(data.payload.requestId, data.payload.result);
       break;
     case "setSidebarFocus":
       sidebarFocused = data.payload.focused;
@@ -120,6 +182,10 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
     case "loadSnapshot":
       pendingSnapshot = data.payload.snapshot;
       runtime?.loadSnapshot(data.payload.snapshot);
+      break;
+    case "canvasPasteAssetsReady":
+      pasteRequests.get(data.payload.requestId)?.(data.payload.ok);
+      pasteRequests.delete(data.payload.requestId);
       break;
     case "requestSnapshot": {
       const artifactState = runtime?.getArtifactState();
@@ -154,6 +220,10 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       if (data.payload.command === "undo") runtime?.undo();
       if (data.payload.command === "redo") runtime?.redo();
       break;
+    case "canvasFileImported":
+      fileImports.get(data.payload.requestId)?.(data.payload.results);
+      fileImports.delete(data.payload.requestId);
+      break;
     case "saveState":
       runtime?.setSaveState(data.payload.state);
       break;
@@ -166,8 +236,12 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       document.getElementById("whiteboard-root")?.focus();
       break;
     case "destroy":
+      for (const finish of fileImports.values()) finish();
+      fileImports.clear();
       runtime = null;
       deferredLabels.detach();
+      for (const resolve of pasteRequests.values()) resolve(false);
+      pasteRequests.clear();
       reactRoot?.unmount();
       reactRoot = null;
       window.removeEventListener("message", onWindowMessage);
@@ -208,83 +282,106 @@ function boot() {
   window.addEventListener("message", onWindowMessage);
   reactRoot = createRoot(host);
   reactRoot.render(
-    <WhiteboardApp
-      theme={theme}
-      editable={editable}
-      sidebar={sidebar}
-      sidebarFocused={sidebarFocused}
-      colorScheme={colorScheme}
-      appearance={appearance}
-      shortcuts={shortcuts}
-      labels={deferredLabels.current}
-      initialSnapshot={pendingSnapshot ?? emptyCanvasDocument()}
-      onReady={(next) => {
-        const firstMount = runtime === null;
-        runtime = next;
-        deferredLabels.attach(next);
-        if (firstMount) postToParent({ type: "ready" });
-      }}
-      onChange={(nextRev) => {
-        rev = nextRev;
-        postToParent({ type: "change", payload: { rev } });
-      }}
-      onSave={() => postToParent({ type: "save" })}
-      onOpenSettings={() => postToParent({ type: "openSettings" })}
-      onSwitchWindow={() => postToParent({ type: "switchWindow" })}
-      onOpenTab={() => postToParent({ type: "openTab" })}
-      onToggleSidebarFocus={() => postToParent({ type: "toggleSidebarFocus" })}
-      onSaveNoteTemplate={(template) =>
-        postToParent({ type: "saveNoteTemplate", payload: { template } })
-      }
-      onDeleteNoteTemplate={(templateId) =>
-        postToParent({ type: "deleteNoteTemplate", payload: { templateId } })
-      }
-      onPickAcademicSource={(requestId, nodeId, kind) =>
-        postToParent({
-          type: "pickAcademicSource",
-          payload: { requestId, nodeId, kind },
-        })
-      }
-      onOpenLink={(href) =>
-        postToParent({ type: "openLink", payload: { href } })
-      }
-      onArtifactAction={(payload) =>
-        postToParent({ type: "artifactCanvasAction", payload })
-      }
-      onOpenFile={(payload) => postToParent({ type: "openFile", payload })}
-      onOpenItem={(payload) => postToParent({ type: "openItem", payload })}
-      onDropAcademicSources={(requestId, nodeId, sources) =>
-        postToParent({
-          type: "dropAcademicSources",
-          payload: { requestId, nodeId, sources },
-        })
-      }
-      onResolveAcademicSources={(requestId, generation, priority, sources) =>
-        postToParent({
-          type: "resolveAcademicSources",
-          payload: { requestId, generation, priority, sources },
-        })
-      }
-      onOpenAcademicSource={(requestId, nodeId, source) =>
-        postToParent({
-          type: "openAcademicSource",
-          payload: { requestId, nodeId, source },
-        })
-      }
-      onListLiteratureAnnotations={(requestId, source) =>
-        postToParent({
-          type: "listLiteratureAnnotations",
-          payload: { requestId, source },
-        })
-      }
-      onRefreshZoteroNote={(requestId, nodeId, source) =>
-        postToParent({
-          type: "refreshZoteroNote",
-          payload: { requestId, nodeId, source },
-        })
-      }
-      onExportFile={(payload) => postToParent({ type: "exportFile", payload })}
-    />,
+    <CanvasAssetReaderContext.Provider value={canvasAssets.read}>
+      <WhiteboardApp
+        theme={theme}
+        editable={editable}
+        sidebar={sidebar}
+        sidebarFocused={sidebarFocused}
+        colorScheme={colorScheme}
+        appearance={appearance}
+        shortcuts={shortcuts}
+        labels={deferredLabels.current}
+        initialSnapshot={pendingSnapshot ?? emptyCanvasDocument()}
+        onReady={(next) => {
+          const firstMount = runtime === null;
+          runtime = next;
+          deferredLabels.attach(next);
+          if (firstMount) postToParent({ type: "ready" });
+        }}
+        onChange={(nextRev) => {
+          rev = nextRev;
+          postToParent({ type: "change", payload: { rev } });
+        }}
+        onSave={() => postToParent({ type: "save" })}
+        onDeletedCanvasAssets={(paths) =>
+          postToParent({ type: "deletedCanvasAssets", payload: { paths } })
+        }
+        onCopyAssets={(token, paths) =>
+          postToParent({ type: "canvasCopyAssets", payload: { token, paths } })
+        }
+        onPasteAssets={(token, paths) =>
+          new Promise((resolve) => {
+            const requestId = crypto.randomUUID();
+            pasteRequests.set(requestId, resolve);
+            postToParent({
+              type: "canvasPasteAssets",
+              payload: { requestId, token, paths },
+            });
+          })
+        }
+        onOpenSettings={() => postToParent({ type: "openSettings" })}
+        onSwitchWindow={() => postToParent({ type: "switchWindow" })}
+        onOpenTab={() => postToParent({ type: "openTab" })}
+        onToggleSidebarFocus={() =>
+          postToParent({ type: "toggleSidebarFocus" })
+        }
+        onSaveNoteTemplate={(template) =>
+          postToParent({ type: "saveNoteTemplate", payload: { template } })
+        }
+        onDeleteNoteTemplate={(templateId) =>
+          postToParent({ type: "deleteNoteTemplate", payload: { templateId } })
+        }
+        onPickAcademicSource={(requestId, nodeId, kind) =>
+          postToParent({
+            type: "pickAcademicSource",
+            payload: { requestId, nodeId, kind },
+          })
+        }
+        onOpenLink={(href) =>
+          postToParent({ type: "openLink", payload: { href } })
+        }
+        onArtifactAction={(payload) =>
+          postToParent({ type: "artifactCanvasAction", payload })
+        }
+        getFileStore={() => (fileImport ? storeImportedFile : undefined)}
+        onOpenFile={(payload) => postToParent({ type: "openFile", payload })}
+        onOpenItem={(payload) => postToParent({ type: "openItem", payload })}
+        onDropAcademicSources={(requestId, nodeId, sources) =>
+          postToParent({
+            type: "dropAcademicSources",
+            payload: { requestId, nodeId, sources },
+          })
+        }
+        onResolveAcademicSources={(requestId, generation, priority, sources) =>
+          postToParent({
+            type: "resolveAcademicSources",
+            payload: { requestId, generation, priority, sources },
+          })
+        }
+        onOpenAcademicSource={(requestId, nodeId, source) =>
+          postToParent({
+            type: "openAcademicSource",
+            payload: { requestId, nodeId, source },
+          })
+        }
+        onListLiteratureAnnotations={(requestId, source) =>
+          postToParent({
+            type: "listLiteratureAnnotations",
+            payload: { requestId, source },
+          })
+        }
+        onRefreshZoteroNote={(requestId, nodeId, source) =>
+          postToParent({
+            type: "refreshZoteroNote",
+            payload: { requestId, nodeId, source },
+          })
+        }
+        onExportFile={(payload) =>
+          postToParent({ type: "exportFile", payload })
+        }
+      />
+    </CanvasAssetReaderContext.Provider>,
   );
 }
 

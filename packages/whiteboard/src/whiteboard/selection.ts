@@ -62,10 +62,18 @@ export function cloneSelection(
 }
 
 const CLIPBOARD_KIND = "scholar-canvas-selection";
-export function serializeSelection(document: CanvasDocument): string {
-  return JSON.stringify({ type: CLIPBOARD_KIND, document });
+export function serializeSelection(
+  document: CanvasDocument,
+  assetToken?: string,
+): string {
+  return JSON.stringify({ type: CLIPBOARD_KIND, document, assetToken });
 }
 export function parseSelection(value: string): CanvasDocument | null {
+  return readSelection(value)?.document ?? null;
+}
+export function readSelection(
+  value: string,
+): { document: CanvasDocument; assetToken?: string } | null {
   if (value.length > 20 * 1024 * 1024) return null;
   try {
     const payload = JSON.parse(value);
@@ -73,7 +81,13 @@ export function parseSelection(value: string): CanvasDocument | null {
     const parsed = parseCanvasDocument(payload.document);
     return parsed.issues.length || !parsed.document.nodes.length
       ? null
-      : parsed.document;
+      : {
+          document: parsed.document,
+          assetToken:
+            typeof payload.assetToken === "string"
+              ? payload.assetToken
+              : undefined,
+        };
   } catch {
     return null;
   }

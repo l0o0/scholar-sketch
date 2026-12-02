@@ -1,9 +1,12 @@
 import { assetReferenceCandidates, referencedAssets } from "./model";
 
+type AssetReferences = string | readonly string[];
+
 export interface DeletedImageAssets {
+  readonly pending?: boolean;
   record(sources: string[]): void;
-  restore(markdown: string): Promise<boolean>;
-  remove(markdown: string, canRemove: () => boolean): Promise<boolean>;
+  restore(markdown: AssetReferences): Promise<boolean>;
+  remove(markdown: AssetReferences, canRemove: () => boolean): Promise<boolean>;
   release(keepForRecovery?: boolean): Promise<void>;
 }
 
@@ -29,6 +32,7 @@ function assetPath(item: Zotero.Item, reference: string): string {
 /** The caller owns the attachment write gate and waits for saves before release. */
 export function acquireDeletedImageAssets(
   item: Zotero.Item,
+  verifyCopy?: (reference: string, source: string) => Promise<void>,
 ): DeletedImageAssets {
   let state = attachments.get(item.id);
   if (!state) {
@@ -40,6 +44,9 @@ export function acquireDeletedImageAssets(
   let released = false;
 
   return {
+    get pending() {
+      return assets.sources.size > 0 || assets.backups.size > 0;
+    },
     record(sources) {
       if (!item.isStoredFileAttachment() || !item.isEditable()) return;
       for (const source of sources) {
@@ -53,12 +60,15 @@ export function acquireDeletedImageAssets(
 
     async restore(markdown) {
       if (!assets.backups.size) return false;
-      const references = new Set(referencedAssets(markdown));
+      const references = new Set(
+        typeof markdown === "string" ? referencedAssets(markdown) : markdown,
+      );
       let restored = false;
       for (const [reference, backup] of assets.backups) {
         if (!references.has(reference)) continue;
         const target = assetPath(item, reference);
         if (await IOUtils.exists(target)) continue;
+        await verifyCopy?.(reference, backup);
         await IOUtils.makeDirectory(PathUtils.parent(target)!, {
           ignoreExisting: true,
         });
@@ -76,7 +86,9 @@ export function acquireDeletedImageAssets(
 
     async remove(markdown, canRemove) {
       if (!assets.sources.size || !canRemove()) return false;
-      const references = new Set(referencedAssets(markdown));
+      const references = new Set(
+        typeof markdown === "string" ? referencedAssets(markdown) : markdown,
+      );
       let removed = false;
       for (const [source, knownReference] of assets.sources) {
         let reference = knownReference;
@@ -114,6 +126,7 @@ export function acquireDeletedImageAssets(
         );
         // Keep the source until its undo copy is complete. Copies live outside
         // attachment storage and therefore never enter Zotero's upload ZIP.
+        await verifyCopy?.(reference, original);
         await IOUtils.copy(original, backup);
         assets.backups.set(reference, backup);
         if (!canRemove()) return removed;

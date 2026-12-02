@@ -164,7 +164,7 @@ test("architecture limits the no-local-ID promise to Academic source data", () =
 });
 
 test("new Zotero acquisition uses the academic gateway for file attachments", () => {
-  assert.match(tab, /createZoteroSourceGateway\(\)/);
+  assert.match(tab, /createWhiteboardSourceGateway\(\)/);
   assert.match(tab, /gateway\.acquireItem\(item\)/);
   assert.match(tab, /onPickAcademicSource/);
   assert.match(tab, /onDropAcademicSources/);

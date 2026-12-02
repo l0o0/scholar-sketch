@@ -1,3 +1,5 @@
+import { inferAttachmentContentType } from "../model/file-attachment";
+import { useCanvasAsset } from "./canvas-assets";
 import {
   applyCanvasArtifactPlacement,
   canvasArtifactIdentity,
@@ -14,6 +16,9 @@ import type {
   ArtifactCanvasState,
   CanvasArtifactUpdate,
 } from "../model/protocol";
+import { CanvasAssetReaderContext } from "./canvas-assets";
+import { embedCanvasExportAssets } from "./export-assets";
+import { canvasAssetReferences } from "../model/asset-references";
 import { keyboardShortcutKeyBinding } from "../../../../src/modules/markdown/shortcut";
 import {
   defaultWhiteboardShortcuts,
@@ -24,7 +29,7 @@ import {
   selectedDocument,
   cloneSelection,
   serializeSelection,
-  parseSelection,
+  readSelection,
   layoutSelection,
 } from "./selection";
 import { THEME_TOKENS, UI_METRICS } from "../../../../src/ui/theme";
@@ -50,6 +55,7 @@ import {
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -198,10 +204,12 @@ import {
   canAcceptNativeFileTransfer,
   fileImportFailureMessage,
   importedImageMarkdown,
+  consumesNoteAttachmentSlot,
   importWhiteboardFiles,
   isEditingImportSessionCurrent,
   originalImagePreview,
-  type ImportedWhiteboardFile,
+  type ImportedCanvasFile,
+  type StoreCanvasFile,
 } from "./file-import";
 import {
   acceptAnnotationListFailure,
@@ -598,6 +606,9 @@ export interface WhiteboardAppProps {
   onOpenTab?: () => void;
   onToggleSidebarFocus?: () => void;
   onOpenSettings?: () => void;
+  onDeletedCanvasAssets?: (paths: string[]) => void;
+  onCopyAssets?: (token: string, paths: string[]) => void;
+  onPasteAssets?: (token: string, paths: string[]) => Promise<boolean>;
   onSaveNoteTemplate?: (template: NoteTemplate) => void;
   onDeleteNoteTemplate?: (templateId: string) => void;
   onPickAcademicSource: (
@@ -612,6 +623,7 @@ export interface WhiteboardAppProps {
     pdfPage?: number;
   }) => void;
   onArtifactAction?: (action: CanvasArtifactAction) => void;
+  getFileStore?: () => StoreCanvasFile | undefined;
   onOpenFile?: (payload: { nodeId: string; attachmentId?: string }) => void;
   onDropAcademicSources: (
     requestId: string,
@@ -851,6 +863,7 @@ export function CanvasNoticeRegion(props: {
 }
 
 interface ContextMenuState {
+  attachmentId?: string;
   x: number;
   y: number;
   nodeId: string;
@@ -873,7 +886,8 @@ interface EmbeddedFileInfo {
   title: string;
   contentType: string;
   size: number;
-  fileData: string;
+  fileData?: string;
+  fileAsset?: string;
   image?: string;
   imageWidth?: number;
   imageHeight?: number;
@@ -883,12 +897,14 @@ interface EmbeddedFileInfo {
 function embeddedFileInfo(model: CanvasNode): EmbeddedFileInfo | undefined {
   if (model.kind !== "attachment" && model.kind !== "pdf") return undefined;
   const data = model.data as Record<string, unknown>;
-  if (typeof data.fileData !== "string") return undefined;
+  if (typeof data.fileData !== "string" && typeof data.fileAsset !== "string")
+    return undefined;
   return {
     title: typeof data.title === "string" ? data.title : "File",
     contentType: typeof data.contentType === "string" ? data.contentType : "",
     size: typeof data.size === "number" ? data.size : 0,
-    fileData: data.fileData,
+    fileData: typeof data.fileData === "string" ? data.fileData : undefined,
+    fileAsset: typeof data.fileAsset === "string" ? data.fileAsset : undefined,
     ...(typeof data.image === "string" ? { image: data.image } : {}),
     ...(typeof data.imageWidth === "number"
       ? { imageWidth: data.imageWidth }
@@ -910,13 +926,19 @@ function embeddedImageInfo(model: CanvasNode): EmbeddedFileInfo | undefined {
     typeof data.fileData === "string" ? data.fileData : undefined,
     typeof data.contentType === "string" ? data.contentType : undefined,
   );
-  if (!image) return undefined;
+  const fileAsset =
+    typeof data.fileAsset === "string" &&
+    inferAttachmentContentType(data.fileAsset).startsWith("image/")
+      ? data.fileAsset
+      : undefined;
+  if (!image && !fileAsset) return undefined;
   return {
     title: typeof data.title === "string" ? data.title : "Image",
     contentType:
       typeof data.contentType === "string" ? data.contentType : "image/*",
     size: typeof data.size === "number" ? data.size : 0,
     fileData: typeof data.fileData === "string" ? data.fileData : image,
+    fileAsset,
     image,
     ...(typeof data.imageWidth === "number"
       ? { imageWidth: data.imageWidth }
@@ -1309,6 +1331,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     connectionCanceledRef.current = true;
   }, [editable]);
   const [imageViewer, setImageViewer] = useState<EmbeddedFileInfo | null>(null);
+  const originalAssetImage = useCanvasAsset(imageViewer?.fileAsset, "image");
   const [fileNotice, setFileNotice] = useState<string | null>(null);
   const [fileDropTargetId, setFileDropTargetId] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -1591,6 +1614,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       setSearchOpen(false);
       setSearchQuery("");
       setMarkdownExportOpen(false);
+      setExportStatus(null);
       continuationRef.current = null;
       connectionCanceledRef.current = true;
       importGenerationRef.current += 1;
@@ -1915,6 +1939,12 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         nodeIds.some((id) => nodeDragRef.current!.ids.has(id))
       )
         nodeDragRef.current.ending = true;
+      const deletedAssets = canvasAssetReferences({
+        ...document,
+        nodes: document.nodes.filter((node) => nodeIdSet.has(node.id)),
+      });
+      if (deletedAssets.length)
+        propsRef.current.onDeletedCanvasAssets?.(deletedAssets);
       pushHistory();
       for (const nodeId of nodeIdSet) {
         document = deleteNodeFromDocument(document, nodeId);
@@ -2322,13 +2352,20 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const openContextMenu = useCallback(
     (
-      event: { clientX: number; clientY: number },
+      event: { clientX: number; clientY: number; target?: EventTarget | null },
       nodeId: string,
       flowPosition?: { x: number; y: number },
     ) => {
       const width = 220;
       const height = 480;
+      const attachmentId =
+        event.target instanceof Element
+          ? event.target
+              .closest("[data-zmd-note-attachment]")
+              ?.getAttribute("data-zmd-note-attachment")
+          : null;
       setMenu({
+        ...(attachmentId ? { attachmentId } : {}),
         x: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)),
         y: Math.max(
           8,
@@ -2359,6 +2396,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         failures
           .map((failure) =>
             fileImportFailureMessage(failure, {
+              parentRequired: labels.fileParentRequired,
               fileTooLarge: fileLabel(
                 labels,
                 "fileTooLarge",
@@ -2377,20 +2415,34 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [labels],
   );
 
+  const noteCapacityAllows = useCallback(
+    (note: Extract<CanvasNode, { kind: "note" }>, count: number) => {
+      if ((note.attachments?.length ?? 0) + count <= MAX_NOTE_ATTACHMENTS)
+        return true;
+      setFileNotice(
+        labels.noteAttachmentLimit ??
+          `A note can contain up to ${MAX_NOTE_ATTACHMENTS} attachments.`,
+      );
+      return false;
+    },
+    [labels],
+  );
+
   const applyImportedFilesToNote = useCallback(
     (
-      files: readonly ImportedWhiteboardFile[],
+      files: readonly ImportedCanvasFile[],
       nodeId: string,
       options: {
         editing?: { revision: number; value: string };
         selection?: { start: number; end: number };
       } = {},
     ) => {
-      if (!files.length || !mountedRef.current || !editableRef.current) return;
+      if (!files.length || !mountedRef.current || !editableRef.current)
+        return false;
       const node = nodesRef.current.find(
         (candidate) => candidate.id === nodeId,
       );
-      if (!node || node.data.model.kind !== "note") return;
+      if (!node || node.data.model.kind !== "note") return false;
       const currentEditing = editingRef.current;
       if (options.editing) {
         if (
@@ -2404,10 +2456,10 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             },
           )
         ) {
-          return;
+          return false;
         }
       } else if (currentEditing?.nodeId === nodeId) {
-        return;
+        return false;
       }
 
       const images = files
@@ -2420,20 +2472,19 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           title: file.title.slice(0, 512),
           contentType: file.contentType.slice(0, 160),
           size: file.size,
-          fileData: file.fileData,
+          ...(file.fileData !== undefined
+            ? { fileData: file.fileData }
+            : "fileAsset" in file && file.fileAsset
+              ? { fileAsset: file.fileAsset }
+              : "source" in file
+                ? { source: file.source }
+                : {}),
           ...(file.preview !== undefined
             ? { preview: file.preview.slice(0, 2000) }
             : {}),
         }));
-      if (
-        (node.data.model.attachments?.length ?? 0) + attachments.length >
-        MAX_NOTE_ATTACHMENTS
-      ) {
-        setFileNotice(
-          `${fileLabel(labels, "fileImportFailed", "The file could not be imported.")} (${MAX_NOTE_ATTACHMENTS} attachments maximum)`,
-        );
-        return;
-      }
+      if (!noteCapacityAllows(node.data.model, attachments.length))
+        return false;
 
       if (options.editing) {
         const current = currentEditing!;
@@ -2512,8 +2563,16 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         );
         bump();
       }
+      return true;
     },
-    [bump, labels, nodesRef, pushHistory, setNodes, updateEditingDraft],
+    [
+      bump,
+      noteCapacityAllows,
+      nodesRef,
+      pushHistory,
+      setNodes,
+      updateEditingDraft,
+    ],
   );
 
   const addImportedFilesToNote = useCallback(
@@ -2521,71 +2580,111 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       input: Iterable<File>,
       nodeId: string,
       editingSession?: { revision: number; value: string },
+      selection?: { start: number; end: number },
     ) => {
       const generation = importGenerationRef.current;
-      const result = await importWhiteboardFiles(input);
-      if (!mountedRef.current || generation !== importGenerationRef.current)
+      const files = Array.from(input);
+      const note = nodesRef.current.find((node) => node.id === nodeId)?.data
+        .model;
+      if (
+        !editableRef.current ||
+        note?.kind !== "note" ||
+        !noteCapacityAllows(
+          note,
+          files.filter(consumesNoteAttachmentSlot).length,
+        )
+      )
         return;
-      reportFileFailures(result.failures);
-      applyImportedFilesToNote(result.files, nodeId, {
-        ...(editingSession ? { editing: editingSession } : {}),
+      await importWhiteboardFiles(files, propsRef.current.getFileStore?.(), {
+        note: true,
+        accept: (result) => {
+          if (!mountedRef.current || generation !== importGenerationRef.current)
+            return false;
+          reportFileFailures(result.failures);
+          return applyImportedFilesToNote(result.files, nodeId, {
+            editing: editingSession,
+            selection,
+          });
+        },
       });
     },
-    [applyImportedFilesToNote, reportFileFailures],
+    [
+      applyImportedFilesToNote,
+      nodesRef,
+      noteCapacityAllows,
+      reportFileFailures,
+    ],
   );
 
   const addImportedFiles = useCallback(
     async (input: Iterable<File>, origin?: { x: number; y: number }) => {
       const generation = importGenerationRef.current;
-      const result = await importWhiteboardFiles(input);
-      if (!mountedRef.current || generation !== importGenerationRef.current)
-        return;
-      reportFileFailures(result.failures);
-      if (!result.files.length) return;
-      const point =
-        origin ?? flowPoint(window.innerWidth / 2, window.innerHeight / 2);
-      const imported = result.files.map((file, index) => {
-        const model = createBasicNode(
-          "attachment",
-          {
-            x: point.x + (index % 3) * 280,
-            y: point.y + Math.floor(index / 3) * 260,
-          },
-          newId("attachment"),
-        );
-        model.data = {
-          ...model.data,
-          title: file.title,
-          subtitle: file.contentType,
-          contentType: file.contentType,
-          size: file.size,
-          fileData: file.fileData,
-          ...(file.preview !== undefined ? { preview: file.preview } : {}),
-          ...(file.image !== undefined ? { image: file.image } : {}),
-          ...(file.imageWidth !== undefined
-            ? { imageWidth: file.imageWidth }
-            : {}),
-          ...(file.imageHeight !== undefined
-            ? { imageHeight: file.imageHeight }
-            : {}),
-        } as typeof model.data;
-        if (file.image || file.contentType.startsWith("image/")) {
-          model.height = 220;
-        } else if (file.preview) {
-          model.height = 180;
-        }
-        return canvasDocumentToFlow({
-          version: 2,
-          nodes: [model],
-          connections: [],
-        }).nodes[0];
+      await importWhiteboardFiles(input, propsRef.current.getFileStore?.(), {
+        accept: (result) => {
+          if (
+            !mountedRef.current ||
+            !editableRef.current ||
+            generation !== importGenerationRef.current
+          )
+            return false;
+          reportFileFailures(result.failures);
+          if (!result.files.length) return false;
+          const point =
+            origin ?? flowPoint(window.innerWidth / 2, window.innerHeight / 2);
+          const imported = result.files.map((file, index) => {
+            const model = createBasicNode(
+              "attachment",
+              {
+                x: point.x + (index % 3) * 280,
+                y: point.y + Math.floor(index / 3) * 260,
+              },
+              newId("attachment"),
+            );
+            model.data = {
+              ...model.data,
+              title: file.title,
+              subtitle: file.contentType,
+              contentType: file.contentType,
+              size: file.size,
+              ...(file.fileData !== undefined
+                ? { fileData: file.fileData }
+                : "fileAsset" in file && file.fileAsset
+                  ? { fileAsset: file.fileAsset }
+                  : "source" in file
+                    ? { source: file.source }
+                    : {}),
+              ...(file.preview !== undefined ? { preview: file.preview } : {}),
+              ...("thumbnailAsset" in file && file.thumbnailAsset
+                ? { thumbnailAsset: file.thumbnailAsset }
+                : {}),
+              ...(file.image !== undefined ? { image: file.image } : {}),
+              ...(file.imageWidth !== undefined
+                ? { imageWidth: file.imageWidth }
+                : {}),
+              ...(file.imageHeight !== undefined
+                ? { imageHeight: file.imageHeight }
+                : {}),
+            } as typeof model.data;
+            if (file.image || file.contentType.startsWith("image/")) {
+              model.height = 220;
+            } else if (file.preview) {
+              model.height = 180;
+            }
+            return canvasDocumentToFlow({
+              version: 2,
+              nodes: [model],
+              connections: [],
+            }).nodes[0];
+          });
+          pushHistory();
+          setNodes((current) => [
+            ...current.map((node) => ({ ...node, selected: false })),
+            ...imported.map((node) => ({ ...node, selected: true })),
+          ]);
+          bump();
+          return true;
+        },
       });
-      pushHistory();
-      setNodes((current) => [
-        ...current.map((node) => ({ ...node, selected: false })),
-        ...imported.map((node) => ({ ...node, selected: true })),
-      ]);
-      bump();
     },
     [bump, flowPoint, pushHistory, reportFileFailures, setNodes],
   );
@@ -2598,7 +2697,6 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       nodeId: string,
       expected?: { revision: number; value: string },
     ) => {
-      const generation = importGenerationRef.current;
       const session = editingRef.current;
       if (!session || session.nodeId !== nodeId) return;
       if (
@@ -2625,16 +2723,14 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           editingTextareaRef.current?.value.length ??
           0,
       };
-      const result = await importWhiteboardFiles(input);
-      if (!mountedRef.current || generation !== importGenerationRef.current)
-        return;
-      reportFileFailures(result.failures);
-      applyImportedFilesToNote(result.files, nodeId, {
-        editing: expected ?? { revision, value: session.value },
+      await addImportedFilesToNote(
+        input,
+        nodeId,
+        expected ?? { revision, value: session.value },
         selection,
-      });
+      );
     },
-    [applyImportedFilesToNote, nodesRef, reportFileFailures],
+    [addImportedFilesToNote, nodesRef],
   );
 
   const openFilePicker = useCallback(
@@ -2707,7 +2803,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         handler({ nodeId: node.id });
         return;
       }
-      if (!/^data:[^,]+,/i.test(file.fileData)) {
+      if (!file.fileData || !/^data:[^,]+,/i.test(file.fileData)) {
         setFileNotice(
           fileLabel(labels, "fileUnavailable", "The file is unavailable."),
         );
@@ -2749,7 +2845,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         handler({ nodeId: node.id, attachmentId });
         return;
       }
-      const blob = dataUrlBlob(attachment.fileData);
+      const blob = attachment.fileData && dataUrlBlob(attachment.fileData);
       if (!blob) {
         setFileNotice(
           fileLabel(labels, "fileUnavailable", "The file is unavailable."),
@@ -3447,11 +3543,18 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         nodesRef.current.filter((n) => n.selected).map((n) => n.id),
       );
       if (!document.nodes.length) return;
-      event.clipboardData.setData("text/plain", serializeSelection(document));
+      const paths = canvasAssetReferences(document);
+      const assetToken = paths.length ? crypto.randomUUID() : undefined;
+      if (assetToken) propsRef.current.onCopyAssets?.(assetToken, paths);
+      event.clipboardData.setData(
+        "text/plain",
+        serializeSelection(document, assetToken),
+      );
       event.preventDefault();
     };
     const onPaste = (event: ClipboardEvent) => {
-      if (!allowed(event) || !event.clipboardData) return;
+      if (!editableRef.current || !allowed(event) || !event.clipboardData)
+        return;
       const imageItem = Array.from(event.clipboardData.items ?? []).find(
         (item) => item.type.startsWith("image/"),
       );
@@ -3461,12 +3564,39 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         void addImportedFiles([imageFile]);
         return;
       }
-      const document = parseSelection(
+      const selection = readSelection(
         event.clipboardData.getData("text/plain"),
       );
-      if (!document) return;
+      if (!selection) return;
       event.preventDefault();
-      pasteSelection(document, true);
+      const paths = canvasAssetReferences(selection.document);
+      if (!paths.length) {
+        pasteSelection(selection.document, true);
+        return;
+      }
+      const generation = importGenerationRef.current;
+      const prepare = propsRef.current.onPasteAssets;
+      const ready =
+        selection.assetToken && prepare
+          ? prepare(selection.assetToken, paths)
+          : Promise.resolve(false);
+      void ready.then((ok) => {
+        if (
+          !mountedRef.current ||
+          !editableRef.current ||
+          generation !== importGenerationRef.current
+        )
+          return;
+        if (ok) pasteSelection(selection.document, true);
+        else
+          setFileNotice(
+            fileLabel(
+              labels,
+              "fileImportFailed",
+              "The file could not be imported.",
+            ),
+          );
+      });
     };
     window.addEventListener("copy", onCopy);
     window.addEventListener("paste", onPaste);
@@ -3476,6 +3606,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     };
   }, [
     addImportedFiles,
+    labels,
     editing,
     editingEdge,
     imageViewer,
@@ -3945,6 +4076,38 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [bump, pushHistory],
   );
 
+  const readExportAsset = useContext(CanvasAssetReaderContext);
+  const withExportAssets = useCallback(
+    (document: CanvasDocument, emit: (data: CanvasDocument) => void) => {
+      if (!canvasAssetReferences(document).length) {
+        emit(document);
+        return;
+      }
+      if (!readExportAsset) {
+        setExportStatus("error");
+        return;
+      }
+      const generation = importGenerationRef.current;
+      const current = () =>
+        mountedRef.current && generation === importGenerationRef.current;
+      exportBusyRef.current = true;
+      setExportStatus("busy");
+      void embedCanvasExportAssets(document, readExportAsset)
+        .then((resolved) => {
+          if (current()) {
+            emit(resolved);
+            setExportStatus(null);
+          }
+        })
+        .catch(() => {
+          if (current()) setExportStatus("error");
+        })
+        .finally(() => {
+          exportBusyRef.current = false;
+        });
+    },
+    [readExportAsset],
+  );
   const exportAs = useCallback(
     (format: "png" | "svg" | "md", scale: PngScale = 2) => {
       if (exportBusyRef.current) return;
@@ -3956,16 +4119,19 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       const doc = snapshotWithDraft();
       const requestId = `export-${Date.now().toString(36)}`;
       if (format === "svg") {
-        const svg = buildCanvasSvg(doc, labels, {
-          theme,
-          fontFamily: APPEARANCE_FONT_FAMILY[appearance.fontFamily],
-          backgroundColor: appearance.backgroundColor || THEME_TOKENS[theme].bg,
-        });
-        propsRef.current.onExportFile({
-          requestId,
-          format,
-          mimeType: "image/svg+xml",
-          dataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+        withExportAssets(doc, (prepared) => {
+          const svg = buildCanvasSvg(prepared, labels, {
+            theme,
+            fontFamily: APPEARANCE_FONT_FAMILY[appearance.fontFamily],
+            backgroundColor:
+              appearance.backgroundColor || THEME_TOKENS[theme].bg,
+          });
+          propsRef.current.onExportFile({
+            requestId,
+            format,
+            mimeType: "image/svg+xml",
+            dataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+          });
         });
         return;
       }
@@ -3998,7 +4164,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           exportBusyRef.current = false;
         });
     },
-    [snapshotWithDraft, labels, appearance, theme],
+    [snapshotWithDraft, labels, appearance, theme, withExportAssets],
   );
 
   const onCanvasKeyDown = useCallback(
@@ -4665,6 +4831,12 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       )
     : null;
   const menuNode = menu ? nodes.find((node) => node.id === menu.nodeId) : null;
+  const menuAttachment =
+    menuNode?.data.model.kind === "note"
+      ? menuNode.data.model.attachments?.find(
+          (attachment) => attachment.id === menu?.attachmentId,
+        )
+      : undefined;
   const menuArtifact = menuNode && readCanvasArtifact(menuNode.data.model);
   const toolbarNode =
     selectedNodes.length === 1 &&
@@ -5072,18 +5244,20 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                         ? [exportFrame.id]
                         : selectedNodes.map((node) => node.id),
                     );
-              propsRef.current.onExportFile({
-                requestId: `export-${Date.now().toString(36)}`,
-                format: "md",
-                mimeType: "text/markdown",
-                text: buildCanvasMarkdown(doc, {
-                  organization,
-                  labels: {
-                    source: labels.openSource,
-                    ungrouped: labels.exportUngrouped ?? "Ungrouped",
-                  },
+              withExportAssets(doc, (prepared) =>
+                propsRef.current.onExportFile({
+                  requestId: `export-${Date.now().toString(36)}`,
+                  format: "md",
+                  mimeType: "text/markdown",
+                  text: buildCanvasMarkdown(prepared, {
+                    organization,
+                    labels: {
+                      source: labels.openSource,
+                      ungrouped: labels.exportUngrouped ?? "Ungrouped",
+                    },
+                  }),
                 }),
-              });
+              );
               setMarkdownExportOpen(false);
             }}
           />
@@ -5153,7 +5327,18 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               >
                 ×
               </button>
-              <img src={imageViewer.image} alt={imageViewer.title} />
+              {originalAssetImage === false ? (
+                <span>{labels.fileUnavailable}</span>
+              ) : (
+                <img
+                  src={
+                    typeof originalAssetImage === "string"
+                      ? originalAssetImage
+                      : imageViewer.image
+                  }
+                  alt={imageViewer.title}
+                />
+              )}
               <span>{imageViewer.title}</span>
             </div>
           </div>
@@ -5748,6 +5933,34 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               setMenu(null);
             }}
           >
+            {menuNode && menuAttachment && (
+              <button
+                type="button"
+                onClick={() => {
+                  const { id, fileAsset } = menuAttachment;
+                  if (fileAsset)
+                    propsRef.current.onDeletedCanvasAssets?.([fileAsset]);
+                  updateNode(menuNode.id, (current) =>
+                    updateFlowNodeModel(current, (model) =>
+                      model.kind === "note"
+                        ? {
+                            ...model,
+                            attachments: model.attachments?.filter(
+                              (attachment) => attachment.id !== id,
+                            ),
+                          }
+                        : model,
+                    ),
+                  );
+                  setMenu(null);
+                }}
+              >
+                <IconTrash />
+                <span>
+                  {labels.delete} · {menuAttachment.title}
+                </span>
+              </button>
+            )}
             {menuNode && supportsNodeStyleTransfer(menuNode.data.model) ? (
               <>
                 <button

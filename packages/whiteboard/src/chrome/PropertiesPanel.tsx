@@ -213,6 +213,7 @@ type FileDetails = {
   contentType?: string;
   size?: number;
   fileData?: string;
+  fileAsset?: string;
   imageWidth?: number;
   imageHeight?: number;
   pageCount?: number;
@@ -243,6 +244,9 @@ function fileDetailsForNode(node: CanvasFlowNode): FileDetails | null {
       ? { contentType: data.contentType }
       : {}),
     ...(typeof data.size === "number" ? { size: data.size } : {}),
+    ...(typeof data.fileAsset === "string"
+      ? { fileAsset: data.fileAsset }
+      : {}),
     ...(typeof data.fileData === "string" ? { fileData: data.fileData } : {}),
     ...(typeof data.imageWidth === "number"
       ? { imageWidth: data.imageWidth }
@@ -512,7 +516,9 @@ function PropertiesPanelView(
   const kindLabel = nodeKindLabel(labels, model.kind);
   const data = "data" in model ? model.data : undefined;
   const fileDetails = fileDetailsForNode(node);
-  const hasEmbeddedFile = Boolean(fileDetails?.fileData);
+  const hasEmbeddedFile = Boolean(
+    fileDetails?.fileData || fileDetails?.fileAsset,
+  );
   const canOpen = !!(
     data &&
     (hasEmbeddedFile ||

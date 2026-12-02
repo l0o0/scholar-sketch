@@ -9,6 +9,7 @@ import {
   type CanvasArtifactRef,
   type CanvasPlacementResult,
 } from "./artifact";
+import { isWhiteboardAssetPath, MAX_ATTACHMENT_BYTES } from "./file-attachment";
 import { isWhiteboardShortcuts, type WhiteboardShortcuts } from "./shortcuts";
 /**
  * postMessage protocol between the Zotero tab (parent) and the
@@ -133,6 +134,8 @@ export interface WhiteboardLabels {
   fileOpen: string;
   fileDetails: string;
   filePreview: string;
+  noteAttachmentLimit?: string;
+  fileParentRequired?: string;
   fileTooLarge: string;
   fileImportFailed: string;
   fileUnavailable: string;
@@ -357,7 +360,16 @@ export interface WhiteboardLabels {
   shortcutRedo: string;
 }
 
+export type CanvasFileLocation =
+  | { fileAsset: string; source?: never }
+  | { fileAsset?: never; source: AttachmentSource };
+export type StoredCanvasFile = CanvasFileLocation & { thumbnailAsset?: string };
+export type CanvasFileImportInput = { file: File; thumbnail?: Blob };
+export type CanvasFileImportResult =
+  StoredCanvasFile | { error: "failed" | "parent-required" };
+
 export interface WhiteboardInitPayload {
+  fileImport?: boolean;
   theme: WhiteboardTheme;
   editable?: boolean;
   artifactWritable?: boolean;
@@ -579,6 +591,9 @@ export interface CanvasArtifactUpdate {
   preview: CanvasArtifactPreview;
 }
 
+export type CanvasAssetReadMode = "image" | "file" | "exists";
+export type CanvasAssetReadResult = Uint8Array<ArrayBuffer> | true | null;
+
 export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
   (
     | { type: "init"; payload: WhiteboardInitPayload }
@@ -592,6 +607,14 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
         payload: { snapshot: CanvasDocument };
       }
     | { type: "requestSnapshot"; payload: { requestId: string } }
+    | {
+        type: "canvasAssetResult";
+        payload: { requestId: string; result: CanvasAssetReadResult };
+      }
+    | {
+        type: "canvasPasteAssetsReady";
+        payload: { requestId: string; ok: boolean };
+      }
     | { type: "artifactCanvasCommand"; payload: ArtifactCanvasRequest }
     | { type: "artifactCanvasUpdate"; payload: CanvasArtifactUpdate }
     | { type: "command"; payload: { command: WhiteboardCommand } }
@@ -685,6 +708,10 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
         };
       }
     | {
+        type: "canvasFileImported";
+        payload: { requestId: string; results: CanvasFileImportResult[] };
+      }
+    | {
         type: "saveState";
         payload: { state: "saved" | "saving" | "error" };
       }
@@ -710,6 +737,10 @@ export type WhiteboardToParentBody =
         artifactState?: ArtifactCanvasState;
       };
     }
+  | {
+      type: "readCanvasAsset";
+      payload: { requestId: string; path: string; mode: CanvasAssetReadMode };
+    }
   | { type: "artifactCanvasReply"; payload: ArtifactCanvasReply }
   | { type: "artifactCanvasAction"; payload: CanvasArtifactAction }
   | { type: "save" }
@@ -718,6 +749,14 @@ export type WhiteboardToParentBody =
   | { type: "toggleSidebarFocus" }
   | { type: "openSettings" }
   | { type: "openLink"; payload: { href: string } }
+  | {
+      type: "importCanvasFile";
+      payload: { requestId: string; files: CanvasFileImportInput[] };
+    }
+  | {
+      type: "canvasFilesAccepted";
+      payload: { requestId: string; accepted: boolean };
+    }
   | {
       type: "openFile";
       payload: { nodeId: string; attachmentId?: string };
@@ -786,6 +825,12 @@ export type WhiteboardToParentBody =
         text?: string;
       };
     }
+  | { type: "deletedCanvasAssets"; payload: { paths: string[] } }
+  | { type: "canvasCopyAssets"; payload: { token: string; paths: string[] } }
+  | {
+      type: "canvasPasteAssets";
+      payload: { requestId: string; token: string; paths: string[] };
+    }
   | { type: "saveNoteTemplate"; payload: { template: NoteTemplate } }
   | { type: "deleteNoteTemplate"; payload: { templateId: string } };
 
@@ -798,6 +843,7 @@ const activeWhiteboardToParentTypes = {
   ready: true,
   change: true,
   snapshot: true,
+  readCanvasAsset: true,
   artifactCanvasReply: true,
   artifactCanvasAction: true,
   save: true,
@@ -808,6 +854,8 @@ const activeWhiteboardToParentTypes = {
   error: true,
   pickAcademicSource: true,
   openLink: true,
+  importCanvasFile: true,
+  canvasFilesAccepted: true,
   openFile: true,
   openItem: true,
   dropAcademicSources: true,
@@ -815,6 +863,9 @@ const activeWhiteboardToParentTypes = {
   listLiteratureAnnotations: true,
   refreshZoteroNote: true,
   openAcademicSource: true,
+  deletedCanvasAssets: true,
+  canvasCopyAssets: true,
+  canvasPasteAssets: true,
   exportFile: true,
   saveNoteTemplate: true,
   deleteNoteTemplate: true,
@@ -829,6 +880,8 @@ const activeParentToWhiteboardTypes = {
   setColorScheme: true,
   loadSnapshot: true,
   requestSnapshot: true,
+  canvasAssetResult: true,
+  canvasPasteAssetsReady: true,
   artifactCanvasCommand: true,
   artifactCanvasUpdate: true,
   command: true,
@@ -845,6 +898,7 @@ const activeParentToWhiteboardTypes = {
   academicRequestFailed: true,
   sourceActionFailed: true,
   sourceActionSucceeded: true,
+  canvasFileImported: true,
   saveState: true,
   noteTemplatesChanged: true,
 } satisfies Record<ActiveParentToWhiteboardType, true>;
@@ -1045,6 +1099,8 @@ const whiteboardLabelStringKeys: Record<
   Exclude<keyof WhiteboardLabels, "annotations" | "annotationTypeLabels">,
   true
 > = {
+  noteAttachmentLimit: true,
+  fileParentRequired: true,
   artifactAdd: true,
   artifactImport: true,
   artifactOpen: true,
@@ -1333,6 +1389,8 @@ const whiteboardLabelStringKeys: Record<
 function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
   if (!isPlainRecord(value)) return false;
   const optional = [
+    "noteAttachmentLimit",
+    "fileParentRequired",
     "artifactAdd",
     "artifactImport",
     "artifactOpen",
@@ -2014,6 +2072,16 @@ function validateWhiteboardToParentMessageForChannel(
             isArtifactGeneration(payload.artifactState.generation) &&
             isArtifactNodeIds(payload.artifactState.selectedNodeIds)))
       );
+    case "readCanvasAsset":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "path", "mode"]) &&
+        isNonEmptyString(payload.requestId) &&
+        isWhiteboardAssetPath(payload.path) &&
+        (payload.mode === "image" ||
+          payload.mode === "file" ||
+          payload.mode === "exists")
+      );
     case "artifactCanvasReply":
       return (
         hasOwn(data, "payload") &&
@@ -2070,6 +2138,28 @@ function validateWhiteboardToParentMessageForChannel(
         hasExactKeys(payload, ["href"]) &&
         isString(payload.href) &&
         payload.href.length < 8192
+      );
+    case "canvasFilesAccepted":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "accepted"]) &&
+        isNonEmptyString(payload.requestId) &&
+        typeof payload.accepted === "boolean"
+      );
+    case "importCanvasFile":
+      return (
+        hasOwn(data, "payload") &&
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "files"]) &&
+        isNonEmptyString(payload.requestId) &&
+        isArrayOf(
+          payload.files,
+          (input) =>
+            isPlainRecord(input) &&
+            hasExactKeys(input, ["file"], ["thumbnail"]) &&
+            isNativeBlob(input.file, true) &&
+            (!hasOwn(input, "thumbnail") || isNativeBlob(input.thumbnail)),
+        )
       );
     case "openFile":
       return (
@@ -2138,6 +2228,31 @@ function validateWhiteboardToParentMessageForChannel(
         hasExactKeys(payload, ["requestId", "nodeId", "source"]) &&
         hasRequestAndNode(payload) &&
         isAcademicSourceDescriptor(payload.source)
+      );
+    case "deletedCanvasAssets":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["paths"]) &&
+        Array.isArray(payload.paths) &&
+        payload.paths.length > 0 &&
+        payload.paths.every(isWhiteboardAssetPath)
+      );
+    case "canvasCopyAssets":
+    case "canvasPasteAssets":
+      return (
+        hasOwn(data, "payload") &&
+        isPlainRecord(payload) &&
+        hasExactKeys(
+          payload,
+          type === "canvasPasteAssets"
+            ? ["requestId", "token", "paths"]
+            : ["token", "paths"],
+        ) &&
+        (type !== "canvasPasteAssets" || isNonEmptyString(payload.requestId)) &&
+        isNonEmptyString(payload.token) &&
+        Array.isArray(payload.paths) &&
+        payload.paths.length > 0 &&
+        payload.paths.every(isWhiteboardAssetPath)
       );
     case "exportFile":
       return (
@@ -2213,6 +2328,7 @@ function validateParentToWhiteboardMessageForChannel(
             "appearance",
             "editable",
             "artifactWritable",
+            "fileImport",
             "sidebar",
             "sidebarFocused",
           ],
@@ -2221,6 +2337,8 @@ function validateParentToWhiteboardMessageForChannel(
         (!hasOwn(payload, "editable") ||
           payload.editable === undefined ||
           typeof payload.editable === "boolean") &&
+        (!hasOwn(payload, "fileImport") ||
+          typeof payload.fileImport === "boolean") &&
         (!hasOwn(payload, "artifactWritable") ||
           typeof payload.artifactWritable === "boolean") &&
         (!hasOwn(payload, "sidebar") ||
@@ -2302,6 +2420,23 @@ function validateParentToWhiteboardMessageForChannel(
         hasExactKeys(payload, ["requestId"]) &&
         isNonEmptyString(payload.requestId)
       );
+    case "canvasAssetResult":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "result"]) &&
+        isNonEmptyString(payload.requestId) &&
+        (payload.result === true ||
+          payload.result === null ||
+          isCanvasBytes(payload.result))
+      );
+    case "canvasPasteAssetsReady":
+      return (
+        hasOwn(data, "payload") &&
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "ok"]) &&
+        isNonEmptyString(payload.requestId) &&
+        typeof payload.ok === "boolean"
+      );
     case "artifactCanvasCommand":
       return (
         hasOwn(data, "payload") &&
@@ -2327,6 +2462,30 @@ function validateParentToWhiteboardMessageForChannel(
         hasExactKeys(payload, ["command"]) &&
         (payload.command === "undo" || payload.command === "redo")
       );
+    case "canvasFileImported": {
+      if (
+        !isPlainRecord(payload) ||
+        !hasExactKeys(payload, ["requestId", "results"]) ||
+        !isNonEmptyString(payload.requestId)
+      )
+        return false;
+      return isArrayOf(payload.results, (result) => {
+        if (!isPlainRecord(result)) return false;
+        if (hasOwn(result, "error"))
+          return (
+            hasExactKeys(result, ["error"]) &&
+            (result.error === "failed" || result.error === "parent-required")
+          );
+        return (
+          ((hasExactKeys(result, ["fileAsset"], ["thumbnailAsset"]) &&
+            isWhiteboardAssetPath(result.fileAsset)) ||
+            (hasExactKeys(result, ["source"], ["thumbnailAsset"]) &&
+              isAttachmentSource(result.source))) &&
+          (!hasOwn(result, "thumbnailAsset") ||
+            isWhiteboardAssetPath(result.thumbnailAsset))
+        );
+      });
+    }
     case "saveState":
       return (
         hasOwn(data, "payload") &&
@@ -2502,6 +2661,53 @@ interface SnapshottedWhiteboardMessageEvent {
   source: MessageEventSource | null;
 }
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayBrand = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag,
+)!.get!;
+const typedArraySize = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  "byteLength",
+)!.get!;
+
+function isCanvasBytes(value: unknown): value is Uint8Array<ArrayBuffer> {
+  return (
+    ArrayBuffer.isView(value) &&
+    typedArrayBrand.call(value) === "Uint8Array" &&
+    typedArraySize.call(value) <= MAX_ATTACHMENT_BYTES
+  );
+}
+
+function blobRealm() {
+  return typeof window !== "undefined" && window.File && window.Blob
+    ? window
+    : globalThis;
+}
+
+/** Native getters check Gecko's internal brand across iframe compartments. */
+function blobField(
+  ctor: typeof Blob | typeof File,
+  field: string,
+  value: unknown,
+) {
+  return Object.getOwnPropertyDescriptor(ctor.prototype, field)!.get!.call(
+    value,
+  );
+}
+
+function isNativeBlob(value: unknown, file = false) {
+  if (!value || typeof value !== "object") return false;
+  try {
+    const realm = blobRealm();
+    return file
+      ? typeof blobField(realm.File, "name", value) === "string"
+      : typeof blobField(realm.Blob, "size", value) === "number";
+  } catch {
+    return false;
+  }
+}
+
 function snapshotWhiteboardMessageEvent(
   event: WhiteboardMessageEvent,
 ): SnapshottedWhiteboardMessageEvent | undefined {
@@ -2511,7 +2717,9 @@ function snapshotWhiteboardMessageEvent(
     if (!hasOnlyOwnCloneSafeData(liveData)) return undefined;
     const platformClone = globalThis.structuredClone;
     const data =
-      typeof platformClone === "function"
+      typeof platformClone === "function" &&
+      Object.getOwnPropertyDescriptor(liveData ?? {}, "type")?.value !==
+        "importCanvasFile"
         ? platformClone.call(globalThis, liveData)
         : cloneOwnProtocolData(liveData);
     return { data, source };
@@ -2537,7 +2745,8 @@ function hasOnlyOwnCloneSafeData(
   if (typeof value !== "object") return false;
   if (seen.has(value)) return true;
   seen.add(value);
-  if (!Array.isArray(value) && !isPlainRecord(value)) return false;
+  if (!Array.isArray(value) && !isPlainRecord(value))
+    return isCanvasBytes(value) || isNativeBlob(value);
   try {
     for (const key of Reflect.ownKeys(value)) {
       if (Array.isArray(value) && key === "length") continue;
@@ -2559,7 +2768,27 @@ function cloneOwnProtocolData(
   if (value === null || typeof value !== "object") return value;
   const prior = seen.get(value);
   if (prior !== undefined) return prior;
+  if (isCanvasBytes(value)) return new Uint8Array(value);
   const array = Array.isArray(value);
+  if (!array && !isPlainRecord(value)) {
+    const realm = blobRealm();
+    const type = blobField(realm.Blob, "type", value) as string;
+    // Gecko's native File clone retains the OS-backed BlobImpl and mozFullPath.
+    // Some non-browser runtimes downgrade File to Blob and need the portable fallback.
+    if (
+      isNativeBlob(value, true) &&
+      typeof realm.structuredClone === "function"
+    ) {
+      const native = realm.structuredClone(value);
+      if (isNativeBlob(native, true)) return native;
+    }
+    const slice = realm.Blob.prototype.slice.call(value, 0, undefined, type);
+    if (!isNativeBlob(value, true)) return slice;
+    return new realm.File([slice], blobField(realm.File, "name", value), {
+      type,
+      lastModified: blobField(realm.File, "lastModified", value),
+    });
+  }
   const clone = array
     ? new Array(
         (Object.getOwnPropertyDescriptor(value, "length")?.value as number) ??

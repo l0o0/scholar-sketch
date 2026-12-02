@@ -110,8 +110,18 @@ function setup(t: TestContext) {
 test("window close waits for the final save and coalesces repeated close requests", async (t) => {
   const { session, calls, root } = setup(t);
   let finish!: () => void;
+  let importsReleased = false;
+  session.editor!.releaseFileImports = () => {
+    assert.ok(session.closePromise || session.closing);
+    importsReleased = true;
+  };
   session.saveCoordinator!.request = () =>
     new Promise<void>((resolve) => {
+      assert.equal(
+        importsReleased,
+        true,
+        "file waiters must release the write gate before the final save",
+      );
       calls.push("save");
       finish = resolve;
     });
@@ -124,6 +134,37 @@ test("window close waits for the final save and coalesces repeated close request
   assert.equal(await first, true);
   assert.deepEqual(calls, ["save", "destroy", "close"]);
   assert.equal(whiteboardRegistry.findByItem(session.itemID), undefined);
+});
+
+test("closing a surface releases its deleted resources exactly once after pending writes settle", async (t) => {
+  const { session, calls } = setup(t);
+  let drained!: () => void;
+  session.saveCoordinator!.whenIdle = () =>
+    new Promise((resolve) => {
+      drained = resolve;
+    });
+  session.deletedAssets = {
+    record() {},
+    async restore() {
+      return false;
+    },
+    async remove() {
+      return false;
+    },
+    async release(recover) {
+      calls.push("release:" + recover);
+    },
+  };
+  assert.equal(await closeWhiteboardSession(session.tabID), true);
+  assert.ok(!calls.some((event) => event.startsWith("release")));
+  assert.equal(session.deletedAssets, undefined);
+  drained();
+  await Promise.resolve();
+  await closeWhiteboardSession(session.tabID);
+  assert.deepEqual(
+    calls.filter((event) => event.startsWith("release")),
+    ["release:false"],
+  );
 });
 
 test("failed close preserves a usable window and can be retried", async (t) => {

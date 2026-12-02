@@ -71,6 +71,7 @@ export async function writeCanvasFile(
     writeUTF8?: AtomicWriteUTF8;
     revision?: FileRevision;
     item?: HistoryItem;
+    recoveryContent?: () => string;
   } = {},
 ): Promise<string> {
   const target = ensureCanvasExtension(path);
@@ -93,6 +94,7 @@ export async function writeCanvasFile(
       options.revision,
       options.item,
       write,
+      options.recoveryContent,
     );
   } else await write(content);
   return target;

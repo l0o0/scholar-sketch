@@ -117,3 +117,34 @@ test("Zotero references round-trip and export portable library links without emb
   malformed.nodes[0].references[1].source.library.groupID = -1;
   assert.equal(parseCanvasDocument(malformed).document.nodes.length, 0);
 });
+
+test("migrated note files retain identity and enforce one local or native source", () => {
+  const { fileData: _, ...info } = textAttachment;
+  const fileAsset = "assets/f-" + "a".repeat(64) + ".txt";
+  const assets = [
+    { ...info, fileAsset },
+    {
+      ...info,
+      id: "large",
+      size: 20 * 1024 * 1024,
+      source: { library: { type: "user" }, attachmentKey: "FILE1234" },
+    },
+  ];
+  const parsed = documentWith(assets);
+  assert.deepEqual(parsed.issues, []);
+  const reloaded = canvasFileToDocument(canvasDocumentToFile(parsed.document))
+    .document.nodes[0];
+  assert.deepEqual(
+    structuredClone(reloaded.kind === "note" && reloaded.attachments),
+    assets,
+  );
+  assert.equal(
+    documentWith([{ ...textAttachment, fileAsset }]).document.nodes.length,
+    0,
+  );
+  assert.equal(
+    documentWith([{ ...info, fileAsset: "assets/../board.canvas" }]).document
+      .nodes.length,
+    0,
+  );
+});

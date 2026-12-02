@@ -31,6 +31,7 @@ const MIME_EXTENSIONS: Record<string, string> = {
   "application/json": "json",
   "application/msword": "doc",
   "application/pdf": "pdf",
+  "application/epub+zip": "epub",
   "application/rtf": "rtf",
   "application/gzip": "gz",
   "application/x-7z-compressed": "7z",
@@ -190,7 +191,7 @@ export function embeddedFileNodeRaw(
   snapshot: CanvasDocument,
   nodeId: string,
   attachmentId?: string,
-): unknown {
+) {
   const node = snapshot.nodes.find((candidate) => candidate.id === nodeId);
   if (attachmentId !== undefined) {
     return node?.kind === "note"

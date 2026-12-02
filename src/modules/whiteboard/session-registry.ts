@@ -1,3 +1,4 @@
+import type { DeletedImageAssets } from "../markdown/images/deleted-assets";
 import type { WhiteboardHandle } from "./editor";
 import type { WhiteboardSaveCoordinator } from "./save-coordinator";
 import type { ProgressiveSourceScheduler } from "./source-scheduler";
@@ -26,6 +27,7 @@ export interface WhiteboardSession {
   fileRevision?: { content: string };
   title: string;
   saveCoordinator?: WhiteboardSaveCoordinator;
+  deletedAssets?: DeletedImageAssets;
   sourceScheduler?: ProgressiveSourceScheduler;
   sourceGeneration?: number;
   editor?: WhiteboardHandle;

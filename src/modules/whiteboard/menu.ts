@@ -1,10 +1,13 @@
 import { registerFileHistoryMenu } from "../file-history-ui";
+import { creationTarget } from "../creation-toolbar";
 import { getString } from "../../utils/locale";
 import {
   getSelectedCollections,
   getSelectedLibraryIDs,
 } from "../../compat/zotero-pane";
 import { createWhiteboardFromCollection } from "./create";
+import { importCanvasPackage, exportCanvasPackage } from "./canvas-package";
+import { pickCanvasFile } from "./file-io";
 import { isWhiteboardAttachment } from "./detect";
 import { rememberWhiteboard, recentWhiteboardIDs } from "./open";
 import { createExampleWhiteboard } from "./tutorial";
@@ -120,6 +123,42 @@ export function registerWhiteboardMenus(win: _ZoteroTypes.MainWindow) {
     };
     fromCollection.addEventListener("command", onCollection);
 
+    const importItem = doc.createXULElement("menuitem") as HTMLElement;
+    importItem.id = `${addon.data.config.addonRef}-toolbar-whiteboard-import`;
+    importItem.setAttribute("label", getString("whiteboard-import-package"));
+    let importing = false;
+    const onImport = async () => {
+      if (!shouldOpenFromToolbar() || importing) return;
+      try {
+        const target = creationTarget(win);
+        if (!target.editable) return;
+        importing = true;
+        const path = await pickCanvasFile("open", win);
+        if (!path || !shouldOpenFromToolbar()) return;
+        const item = await importCanvasPackage(
+          path,
+          target,
+          shouldOpenFromToolbar,
+        );
+        if (shouldOpenFromToolbar())
+          await openCanvas(item, shouldOpenFromToolbar);
+      } catch (error) {
+        ztoolkit.log("Canvas package import failed", error);
+        if (shouldOpen())
+          new ztoolkit.ProgressWindow(addon.data.config.addonName)
+            .createLine({
+              text:
+                getString("whiteboard-file-import-failed") +
+                " · " +
+                (error instanceof Error ? error.message : String(error)),
+              type: "fail",
+            })
+            .show();
+      } finally {
+        importing = false;
+      }
+    };
+    importItem.addEventListener("command", onImport);
     const recentMenu = doc.createXULElement("menu") as HTMLElement;
     recentMenu.id = `${addon.data.config.addonRef}-toolbar-whiteboard-recent`;
     recentMenu.setAttribute("label", getString("menuitem-recent-whiteboards"));
@@ -160,7 +199,11 @@ export function registerWhiteboardMenus(win: _ZoteroTypes.MainWindow) {
     };
     recentPopup.addEventListener("popupshowing", refreshRecent);
     const onCreationShowing = (event: Event) => {
-      if (event.target === creationPopup) refreshCollection();
+      if (event.target !== creationPopup) return;
+      refreshCollection();
+      if (!importing && creationTarget(win).editable)
+        importItem.removeAttribute("disabled");
+      else importItem.setAttribute("disabled", "true");
     };
     // Hooks normally create the toolbar first. Watch its host as well so a
     // deferred toolbar or a recreated button retains these secondary commands.
@@ -182,7 +225,7 @@ export function registerWhiteboardMenus(win: _ZoteroTypes.MainWindow) {
       creationPopup?.removeEventListener("popupshowing", onCreationShowing);
       creationPopup = popup;
       if (!popup) return;
-      popup.append(separator, fromCollection, recentMenu);
+      popup.append(separator, fromCollection, importItem, recentMenu);
       popup.addEventListener("popupshowing", onCreationShowing);
       refreshCollection();
     };
@@ -194,6 +237,8 @@ export function registerWhiteboardMenus(win: _ZoteroTypes.MainWindow) {
       recentPopup.removeEventListener("popupshowing", refreshRecent);
       separator.remove();
       fromCollection.remove();
+      importItem.removeEventListener("command", onImport);
+      importItem.remove();
       recentMenu.remove();
     });
   }
@@ -228,22 +273,63 @@ export function registerWhiteboardMenus(win: _ZoteroTypes.MainWindow) {
       const canvas = selected.find(isWhiteboardAttachment);
       if (canvas) void openCanvas(canvas).catch(reportError);
     };
+    const exportItem = doc.createXULElement("menuitem") as HTMLElement;
+    exportItem.id = `${addon.data.config.addonRef}-item-export-canvas`;
+    exportItem.setAttribute("label", getString("whiteboard-export-package"));
+    const onExport = async () => {
+      const selected = win.ZoteroPane?.getSelectedItems?.() || [];
+      if (selected.length !== 1 || !isWhiteboardAttachment(selected[0])) return;
+      try {
+        const parent = await new ztoolkit.FilePicker(
+          getString("whiteboard-export-package"),
+          "folder",
+          [],
+          undefined,
+          win,
+        ).open();
+        if (!parent || !shouldOpen()) return;
+        const path = await exportCanvasPackage(selected[0], parent);
+        if (shouldOpen())
+          new ztoolkit.ProgressWindow(addon.data.config.addonName)
+            .createLine({
+              text:
+                getString("whiteboard-exported") +
+                " · " +
+                PathUtils.filename(path),
+              type: "success",
+            })
+            .show();
+      } catch (error) {
+        ztoolkit.log("Canvas package export failed", error);
+        if (shouldOpen())
+          new ztoolkit.ProgressWindow(addon.data.config.addonName)
+            .createLine({
+              text: getString("whiteboard-export-failed"),
+              type: "fail",
+            })
+            .show();
+      }
+    };
+    exportItem.addEventListener("command", onExport);
     const onShowing = () => {
       const selected = win.ZoteroPane?.getSelectedItems?.() || [];
       openItem.hidden = !(
         selected.length === 1 && isWhiteboardAttachment(selected[0])
       );
       windowItem.hidden = openItem.hidden;
+      exportItem.hidden = openItem.hidden;
     };
     openItem.addEventListener("command", onOpen);
     windowItem.addEventListener("command", onOpenWindow);
     itemPopup.addEventListener("popupshowing", onShowing);
-    itemPopup.append(openItem, windowItem);
+    itemPopup.append(openItem, windowItem, exportItem);
     cleanups.push(() => {
       itemPopup.removeEventListener("popupshowing", onShowing);
       windowItem.removeEventListener("command", onOpenWindow);
       windowItem.remove();
       openItem.remove();
+      exportItem.removeEventListener("command", onExport);
+      exportItem.remove();
     });
   }
 

@@ -3,6 +3,8 @@ import type {
   CanvasPlacementResult,
 } from "../../../packages/whiteboard/src/model/artifact";
 import type {
+  CanvasAssetReadMode,
+  CanvasAssetReadResult,
   ArtifactCanvasCommand,
   ArtifactCanvasState,
   CanvasArtifactUpdate,
@@ -38,6 +40,8 @@ import {
   type SourceResolutionResult,
   type WhiteboardLabels,
   type WhiteboardAppearance,
+  type CanvasFileImportResult,
+  type CanvasFileImportInput,
   type WhiteboardTheme,
 } from "./protocol";
 import type { CanvasDocument } from "./snapshot";
@@ -60,6 +64,7 @@ export interface WhiteboardHandle {
   ready: Promise<void>;
   focus: () => void;
   destroy: () => void;
+  releaseFileImports: () => void;
   setColorScheme: (colorScheme: ColorSchemeID) => void;
   setAppearance: (appearance: WhiteboardAppearance) => void;
   setShortcuts: (shortcuts: WhiteboardShortcuts) => void;
@@ -424,6 +429,14 @@ export function createWhiteboardEditor(
     ) => void;
     onOpenLink?: (href: string) => void;
     onArtifactAction?: (action: CanvasArtifactAction) => void;
+    onReadCanvasAsset?: (
+      path: string,
+      mode: CanvasAssetReadMode,
+    ) => Promise<CanvasAssetReadResult>;
+    importFile?: (
+      files: CanvasFileImportInput[],
+      accept: (results: CanvasFileImportResult[]) => Promise<boolean>,
+    ) => Promise<void>;
     onOpenFile?: (payload: { nodeId: string; attachmentId?: string }) => void;
     onOpenItem?: (payload: {
       itemID?: number;
@@ -471,6 +484,9 @@ export function createWhiteboardEditor(
       requestId: string,
       source: AnnotationListSource,
     ) => void;
+    onDeletedCanvasAssets?: (paths: string[]) => void;
+    onCopyAssets?: (token: string, paths: string[]) => void;
+    onPasteAssets?: (token: string, paths: string[]) => Promise<boolean>;
     onExportFile?: (payload: {
       requestId: string;
       format: "png" | "svg" | "md";
@@ -519,6 +535,12 @@ export function createWhiteboardEditor(
   let iframeReady = false;
   let pendingSnapshot = options.snapshot ?? null;
   const pending: PendingCommand[] = [];
+  const importDecisions = new Map<string, (accepted: boolean) => void>();
+  const releaseFileImports = () => {
+    // Once delivered the editor may already hold these files. A lost acknowledgement
+    // must not erase bytes its last snapshot can reference.
+    for (const resolve of importDecisions.values()) resolve(true);
+  };
   const snapshotWaiters = new Map<string, MessageWaiter<WhiteboardSnapshot>>();
   const artifactWaiters = new Map<
     string,
@@ -576,6 +598,7 @@ export function createWhiteboardEditor(
       case "ready": {
         // The ready handshake identifies the loaded whiteboard document;
         // the iframe can initially expose a complete about:blank document.
+        if (iframeReady) releaseFileImports();
         attachDropListeners();
         iframeReady = true;
         post({
@@ -585,6 +608,7 @@ export function createWhiteboardEditor(
             ...(options.editable !== undefined
               ? { editable: options.editable }
               : {}),
+            ...(options.importFile ? { fileImport: true } : {}),
             ...(options.artifactWritable !== undefined
               ? { artifactWritable: options.artifactWritable }
               : {}),
@@ -671,6 +695,68 @@ export function createWhiteboardEditor(
       case "openLink":
         options.onOpenLink?.(data.payload.href);
         break;
+      case "readCanvasAsset": {
+        const { requestId, path, mode } = data.payload;
+        const reply = (result: CanvasAssetReadResult) => {
+          if (!destroyed)
+            post({
+              source: WHITEBOARD_MESSAGE_SOURCE,
+              type: "canvasAssetResult",
+              payload: { requestId, result },
+            });
+        };
+        if (options.onReadCanvasAsset)
+          void options
+            .onReadCanvasAsset(path, mode)
+            .then(reply, () => reply(null));
+        else reply(null);
+        break;
+      }
+      case "importCanvasFile": {
+        const { requestId, files } = data.payload;
+        const receivingDocument = iframe.contentDocument;
+        let offered = false;
+        const reply = (results: CanvasFileImportResult[]) =>
+          !destroyed &&
+          iframe.contentDocument === receivingDocument &&
+          post({
+            source: WHITEBOARD_MESSAGE_SOURCE,
+            type: "canvasFileImported",
+            payload: { requestId, results },
+          });
+        const accept = (results: CanvasFileImportResult[]) =>
+          new Promise<boolean>((resolve) => {
+            const settle = (accepted: boolean) => {
+              importDecisions.delete(requestId);
+              resolve(accepted);
+            };
+            importDecisions.set(requestId, settle);
+            try {
+              offered = reply(results);
+              if (!offered) settle(false);
+            } catch (error) {
+              // postMessage did not enqueue a result; the iframe cannot reference the batch.
+              ztoolkit.log(
+                "Canvas import result could not be delivered",
+                error,
+              );
+              settle(false);
+            }
+          });
+        const failed = () => {
+          if (!offered) reply(files.map(() => ({ error: "failed" })));
+        };
+        if (options.importFile)
+          void options.importFile(files, accept).then(failed, (error) => {
+            ztoolkit.log("Canvas file import failed", error);
+            failed();
+          });
+        else failed();
+        break;
+      }
+      case "canvasFilesAccepted":
+        importDecisions.get(data.payload.requestId)?.(data.payload.accepted);
+        break;
       case "openFile":
         options.onOpenFile?.(data.payload);
         break;
@@ -712,6 +798,29 @@ export function createWhiteboardEditor(
           data.payload.source,
         );
         break;
+      case "deletedCanvasAssets":
+        options.onDeletedCanvasAssets?.(data.payload.paths);
+        break;
+      case "canvasCopyAssets":
+        options.onCopyAssets?.(data.payload.token, data.payload.paths);
+        break;
+      case "canvasPasteAssets": {
+        const { requestId, token, paths } = data.payload;
+        void Promise.resolve(options.onPasteAssets?.(token, paths))
+          .catch((error) => {
+            ztoolkit.log("Could not prepare copied canvas files", error);
+            return false;
+          })
+          .then((ok) => {
+            if (!destroyed)
+              post({
+                source: WHITEBOARD_MESSAGE_SOURCE,
+                type: "canvasPasteAssetsReady",
+                payload: { requestId, ok: Boolean(ok) },
+              });
+          });
+        break;
+      }
       case "exportFile":
         options.onExportFile?.(data.payload);
         break;
@@ -858,9 +967,11 @@ export function createWhiteboardEditor(
         // ignore
       }
     },
+    releaseFileImports,
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      releaseFileImports();
       ownerWin?.removeEventListener("message", onMessage);
       detachDropListeners();
       detachPasteListener();

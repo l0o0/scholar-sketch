@@ -1,3 +1,4 @@
+import { requiresExplicitSave } from "./embedded-file";
 import { isSafeImagePreview } from "../../../packages/whiteboard/src/model/file-attachment";
 import type {
   AnnotationCandidate,
@@ -100,10 +101,13 @@ export class SourceGatewayError extends Error {
 
 export function createZoteroSourceGateway(
   deps?: SourceGatewayDependencies,
+  saveFile?: (attachment: Zotero.Item) => Promise<void>,
 ): ZoteroSourceGateway;
 export function createZoteroSourceGateway(
-  deps: GatewayDependencies = productionDependencies(),
+  dependencies?: GatewayDependencies,
+  saveFile?: (attachment: Zotero.Item) => Promise<void>,
 ): ZoteroSourceGateway {
+  const deps = dependencies ?? productionDependencies(saveFile);
   function libraryRef(libraryID: number): LibraryRef {
     if (libraryID === deps.userLibraryID) return { type: "user" };
     const library = deps.getLibrary(libraryID);
@@ -849,7 +853,9 @@ class SourceIntegrityError extends Error {
   }
 }
 
-function productionDependencies(): GatewayDependencies {
+function productionDependencies(
+  saveFile?: (attachment: Zotero.Item) => Promise<void>,
+): GatewayDependencies {
   const zotero = (globalThis as unknown as { Zotero: any }).Zotero;
   return {
     userLibraryID: zotero.Libraries.userLibraryID,
@@ -887,6 +893,23 @@ function productionDependencies(): GatewayDependencies {
       return true;
     },
     openAttachment: async (attachment) => {
+      // Active and unknown canvas imports deliberately have an inert .bin filename.
+      const name = attachment.attachmentFilename || "";
+      if (
+        name.toLowerCase().endsWith(".bin") &&
+        requiresExplicitSave(
+          name,
+          attachment.attachmentContentType || "application/octet-stream",
+        )
+      ) {
+        if (!saveFile)
+          throw new SourceGatewayError(
+            "open-failed",
+            "This attachment requires Save As",
+          );
+        await saveFile(attachment);
+        return;
+      }
       const pane = zotero.getMainWindow?.()?.ZoteroPane;
       if (typeof pane?.viewAttachment === "function") {
         try {
