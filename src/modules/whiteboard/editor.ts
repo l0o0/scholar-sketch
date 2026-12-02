@@ -429,7 +429,7 @@ export function createWhiteboardEditor(
     onPickAcademicSource?: (
       requestId: string,
       nodeId: string,
-      kind: "literature",
+      kind: "literature" | "slides",
     ) => void;
     onOpenLink?: (href: string) => void;
     onArtifactAction?: (action: CanvasArtifactAction) => void;

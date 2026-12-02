@@ -58,6 +58,12 @@ import {
   registerArtifactFileOpenInterceptor,
   unregisterArtifactFileOpenInterceptor,
 } from "./modules/artifacts/open";
+import { slidesApi } from "./modules/slides/api";
+import {
+  registerSlidesMenus,
+  unregisterSlidesMenus,
+} from "./modules/slides/menu";
+import { slidesTabSave, closeSlidesViews } from "./modules/slides/view";
 import { artifactTabSave, closeArtifactViews } from "./modules/artifacts/view";
 import { ensureDOMGlobals } from "./utils/dom";
 import { getString, initLocale } from "./utils/locale";
@@ -143,12 +149,13 @@ async function onStartup() {
   tutorialStartup = ensureTutorialWhiteboard();
 
   addon.api = {
-    version: 6,
+    version: 7,
     openMarkdown: openMarkdownAttachment,
     createMarkdown: createMarkdownAttachment,
     markdown: markdownApi,
     canvas: canvasApi,
     artifacts: artifactApi,
+    slides: slidesApi,
     sync: syncApi,
     capabilities: { get: async () => getCapabilities() },
     getString,
@@ -179,12 +186,16 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   registerShortcuts();
 
   registerMarkdownTabHooks(win);
-  registerMarkdownTabCloseGuard(win, artifactTabSave);
+  registerMarkdownTabCloseGuard(
+    win,
+    (window, id) => artifactTabSave(window, id) ?? slidesTabSave(window, id),
+  );
   registerWhiteboardTabHooks(win);
   registerCreationToolbar(win);
   registerItemContextMenu(win);
   registerWhiteboardMenus(win);
   registerArtifactMenus(win);
+  registerSlidesMenus(win);
   injectMarkdownStyles(win);
   injectWhiteboardStyles(win);
 
@@ -213,6 +224,8 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
       ["creationToolbar", () => unregisterCreationToolbar(_win)],
       ["artifactMenus", () => unregisterArtifactMenus(_win)],
       ["artifactViews", () => closeArtifactViews(_win)],
+      ["slidesMenus", () => unregisterSlidesMenus(_win)],
+      ["slidesViews", () => closeSlidesViews(_win)],
       ["markdownTabCloseGuard", () => unregisterMarkdownTabCloseGuard(_win)],
       ["markdownSave", () => flushSessionsForWindow(_win)],
       ["itemContextMenu", () => unregisterItemContextMenu(_win)],
@@ -289,6 +302,11 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
       ],
       ["markdownRenderer", disposeMarkdownRenderer],
       ...noteIndexSteps,
+      ["slidesViews", () => closeSlidesViews()],
+      [
+        "slidesMenus",
+        () => Zotero.getMainWindows().forEach(unregisterSlidesMenus),
+      ],
       ["artifactViews", () => closeArtifactViews()],
       [
         "artifactMenus",

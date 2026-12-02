@@ -1,0 +1,322 @@
+import {
+  ArtifactError,
+  ASSET_TYPES,
+  MAX_ASSETS,
+  MAX_ASSET_BYTES,
+  MAX_FEEDBACK,
+  MAX_JSON_BYTES,
+  MAX_PACKAGE_BYTES,
+  MAX_REVISIONS,
+  MAX_STORED_ASSET_BYTES,
+  array,
+  date,
+  hashId,
+  id,
+  invalid,
+  parseAssetFilename,
+  parseSource,
+  parseStoredAsset,
+  record,
+  text,
+  unique,
+  type ArtifactSource,
+  type StoredAsset,
+} from "../artifacts/schema";
+
+export { SLIDES_MIME_TYPE } from "./detect";
+export const SLIDES_FILENAME = "deck.slides.json";
+const LAYOUTS = ["title", "content", "section", "two-column", "blank"] as const;
+
+export const SLIDES_LIMITS = {
+  jsonBytes: MAX_JSON_BYTES,
+  imageBytes: MAX_ASSET_BYTES,
+  packageBytes: MAX_PACKAGE_BYTES,
+  storedAssetBytes: MAX_STORED_ASSET_BYTES,
+  images: MAX_ASSETS,
+  revisions: MAX_REVISIONS,
+  slides: 200,
+  blocksPerSlide: 64,
+  text: 32_768,
+} as const;
+
+export type SlideLayout = (typeof LAYOUTS)[number];
+export type SlideBlock =
+  | { id: string; type: "heading" | "text"; text: string }
+  | { id: string; type: "image"; asset: string; caption?: string };
+export interface Slide {
+  id: string;
+  layout: SlideLayout;
+  blocks: SlideBlock[];
+  notes?: string;
+}
+export interface SlideDeck {
+  schemaVersion: 1;
+  title: string;
+  slides: Slide[];
+}
+export type SlidePatch =
+  | { slideId: string; blockId?: undefined; value: Slide }
+  | { slideId: string; blockId: string; value: SlideBlock };
+
+export interface SlidesRevision {
+  revision: string;
+  parentRevision?: string;
+  createdAt: string;
+  deck: SlideDeck;
+  source?: ArtifactSource;
+  feedbackIds: string[];
+  assets: StoredAsset[];
+}
+
+export function parseSlideAssetPath(value: unknown): string {
+  if (typeof value !== "string") invalid("slide image path");
+  const match = /^assets\/([^/]+)$/u.exec(value);
+  if (
+    !match ||
+    !/^[A-Za-z0-9][A-Za-z0-9 _.-]*\.(?:png|jpe?g|webp)$/iu.test(match[1]) ||
+    !parseAssetFilename(match[1])
+  )
+    invalid("slide image path");
+  return value;
+}
+
+export function slideAssetPath(asset: StoredAsset) {
+  return `assets/${asset.hash}.${ASSET_TYPES[asset.mimeType].extension}`;
+}
+
+export function parseSlideBlock(value: unknown): SlideBlock {
+  const input = record(
+    value,
+    ["id", "type", "text", "asset", "caption"],
+    "slide block",
+  );
+  const key = id(input.id, "slide block ID");
+  if (input.type === "image" && input.text === undefined) {
+    return {
+      id: key,
+      type: "image",
+      asset: parseSlideAssetPath(input.asset),
+      ...(input.caption === undefined
+        ? {}
+        : {
+            caption: text(
+              input.caption,
+              "slide caption",
+              SLIDES_LIMITS.text,
+              true,
+            ),
+          }),
+    };
+  }
+  if (
+    (input.type === "heading" || input.type === "text") &&
+    input.asset === undefined &&
+    input.caption === undefined
+  )
+    return {
+      id: key,
+      type: input.type,
+      text: text(input.text, "slide block text", SLIDES_LIMITS.text, true),
+    };
+  invalid("slide block type");
+}
+
+export function parseSlide(value: unknown): Slide {
+  const input = record(value, ["id", "layout", "blocks", "notes"], "slide");
+  const layout = LAYOUTS.find((name) => name === input.layout);
+  if (!layout) invalid("slide layout");
+  return {
+    id: id(input.id, "slide ID"),
+    layout,
+    blocks: unique(
+      array(input.blocks, "slide blocks", SLIDES_LIMITS.blocksPerSlide).map(
+        parseSlideBlock,
+      ),
+      (block) => block.id,
+      "slide block IDs",
+    ),
+    ...(input.notes === undefined
+      ? {}
+      : { notes: text(input.notes, "slide notes", SLIDES_LIMITS.text, true) }),
+  };
+}
+
+export function parseSlideDeck(value: unknown): SlideDeck {
+  const input = record(
+    value,
+    ["schemaVersion", "title", "slides"],
+    "slide deck",
+  );
+  if (input.schemaVersion !== 1) invalid("slides schema version");
+  const slides = unique(
+    array(input.slides, "slides", SLIDES_LIMITS.slides).map(parseSlide),
+    (slide) => slide.id,
+    "slide IDs",
+  );
+  if (!slides.length) invalid("empty slide deck");
+  return {
+    schemaVersion: 1,
+    title: text(input.title, "slide deck title", 300),
+    slides,
+  };
+}
+
+export function patchSlideDeck(deck: SlideDeck, value: unknown): SlideDeck {
+  const patch = record(value, ["slideId", "blockId", "value"], "slide patch");
+  const slideId = id(patch.slideId, "slide ID");
+  const selected = deck.slides.find((slide) => slide.id === slideId);
+  if (!selected) invalid("slide patch target");
+  let replacement: Slide;
+  if (patch.blockId === undefined) {
+    replacement = parseSlide(patch.value);
+    if (replacement.id !== selected.id) invalid("changed slide ID");
+  } else {
+    const blockId = id(patch.blockId, "block ID");
+    const block = parseSlideBlock(patch.value);
+    if (
+      block.id !== blockId ||
+      !selected.blocks.some((item) => item.id === blockId)
+    )
+      invalid("slide block patch target");
+    replacement = {
+      ...selected,
+      blocks: selected.blocks.map((item) =>
+        item.id === blockId ? block : item,
+      ),
+    };
+  }
+  return {
+    ...deck,
+    slides: deck.slides.map((slide) =>
+      slide.id === slideId ? replacement : slide,
+    ),
+  };
+}
+
+export function slideImagePaths(deck: SlideDeck): string[] {
+  return [
+    ...new Set(
+      deck.slides.flatMap(({ blocks }) =>
+        blocks.flatMap((block) =>
+          block.type === "image" ? [block.asset] : [],
+        ),
+      ),
+    ),
+  ];
+}
+
+export function parseSlidesAsset(value: unknown) {
+  const asset = parseStoredAsset(value);
+  if (ASSET_TYPES[asset.mimeType].preview !== "image")
+    invalid("slides MIME type");
+  return asset;
+}
+
+export function parseSlideFeedbackIds(value: unknown) {
+  return unique(
+    array(value, "slide feedback IDs", MAX_FEEDBACK).map((entry) =>
+      id(entry, "feedback ID"),
+    ),
+    (entry) => entry,
+    "slide feedback IDs",
+  );
+}
+
+export function parseSlidesRevision(value: unknown): SlidesRevision {
+  const input = record(
+    value,
+    [
+      "revision",
+      "parentRevision",
+      "createdAt",
+      "deck",
+      "source",
+      "feedbackIds",
+      "assets",
+    ],
+    "slides revision",
+  );
+  const deck = parseSlideDeck(input.deck);
+  const assets = unique(
+    array(input.assets, "slides resources", MAX_ASSETS).map(parseSlidesAsset),
+    slideAssetPath,
+    "slides resources",
+  );
+  const received = new Set(assets.map(slideAssetPath));
+  if (
+    received.size !== slideImagePaths(deck).length ||
+    slideImagePaths(deck).some((path) => !received.has(path))
+  )
+    invalid("slides revision resources");
+  if (assets.reduce((sum, asset) => sum + asset.size, 0) > MAX_PACKAGE_BYTES)
+    throw new ArtifactError(
+      "LIMIT_EXCEEDED",
+      "Slide resources exceed the size limit",
+    );
+  return {
+    revision: hashId(input.revision, "slides revision"),
+    ...(input.parentRevision === undefined
+      ? {}
+      : {
+          parentRevision: hashId(
+            input.parentRevision,
+            "previous slides revision",
+          ),
+        }),
+    createdAt: date(input.createdAt, "slides revision timestamp"),
+    deck,
+    ...(input.source === undefined
+      ? {}
+      : { source: parseSource(input.source) }),
+    feedbackIds: parseSlideFeedbackIds(input.feedbackIds),
+    assets,
+  };
+}
+
+/** Preview only. Preserve every independent valid block and flag substitutions. */
+export function parseSlideDeckPreview(value: unknown) {
+  const input = record(
+    value,
+    ["schemaVersion", "title", "slides"],
+    "slide deck",
+  );
+  let damaged = false;
+  const slides = array(input.slides, "slides", SLIDES_LIMITS.slides).map(
+    (value) => {
+      const { blocks, ...slide } = record(
+        value,
+        ["id", "layout", "blocks", "notes"],
+        "slide",
+      );
+      const candidates = array(
+        blocks,
+        "slide blocks",
+        SLIDES_LIMITS.blocksPerSlide,
+      ).map((entry) => {
+        try {
+          return parseSlideBlock(entry);
+        } catch (error) {
+          if (!(error instanceof ArtifactError)) throw error;
+          return null;
+        }
+      });
+      const reserved = new Set(
+        candidates.flatMap((block) => (block ? [block.id] : [])),
+      );
+      const seen = new Set<string>();
+      const validated = candidates.map((block, index): SlideBlock => {
+        if (block && !seen.has(block.id)) {
+          seen.add(block.id);
+          return block;
+        }
+        damaged = true;
+        let placeholder = `unavailable-${index + 1}`;
+        while (reserved.has(placeholder)) placeholder += "-";
+        reserved.add(placeholder);
+        return { id: placeholder, type: "text", text: "" };
+      });
+      return { ...slide, blocks: validated };
+    },
+  );
+  return { deck: parseSlideDeck({ ...input, slides }), damaged };
+}

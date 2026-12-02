@@ -77,6 +77,8 @@ export interface WhiteboardProtocolMessage {
 export interface WhiteboardLabels {
   artifactAdd?: string;
   artifactImport?: string;
+  slidesAdd?: string;
+  slidesFromCanvas?: string;
   artifactOpen?: string;
   artifactAsk?: string;
   artifactPin?: string;
@@ -788,7 +790,7 @@ export type WhiteboardToParentBody =
       payload: {
         requestId: string;
         nodeId: string;
-        kind: "literature";
+        kind: "literature" | "slides";
       };
     }
   | {
@@ -1118,6 +1120,8 @@ const whiteboardLabelStringKeys: Record<
   fileParentRequired: true,
   artifactAdd: true,
   artifactImport: true,
+  slidesAdd: true,
+  slidesFromCanvas: true,
   artifactOpen: true,
   artifactAsk: true,
   artifactPin: true,
@@ -2119,6 +2123,8 @@ function validateWhiteboardToParentMessageForChannel(
         !isArtifactGeneration(payload.generation)
       )
         return false;
+      if (payload.action === "create-slides")
+        return hasExactKeys(payload, ["action", "generation"]);
       if (payload.action === "open") {
         return (
           hasExactKeys(payload, ["action", "generation", "nodeId"]) &&
@@ -2151,7 +2157,7 @@ function validateWhiteboardToParentMessageForChannel(
         isPlainRecord(payload) &&
         hasExactKeys(payload, ["requestId", "nodeId", "kind"]) &&
         hasRequestAndNode(payload) &&
-        payload.kind === "literature"
+        (payload.kind === "literature" || payload.kind === "slides")
       );
     case "openLink":
       return (

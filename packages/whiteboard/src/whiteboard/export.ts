@@ -714,6 +714,7 @@ export interface CanvasMarkdownLabels {
 
 export interface CanvasMarkdownOptions {
   organization?: "type" | "group";
+  outlineOnly?: boolean;
   labels?: Partial<CanvasMarkdownLabels>;
 }
 
@@ -771,7 +772,7 @@ export function buildCanvasMarkdown(
           "",
         );
       } else if (node.kind === "quote") {
-        if (node.snapshot.image)
+        if (node.snapshot.image && !options.outlineOnly)
           lines.push(
             `![${node.snapshot.annotationType || "Annotation"}](${node.snapshot.image})`,
             "",
@@ -820,7 +821,9 @@ export function buildCanvasMarkdown(
       if (node.kind === "note" && node.attachments?.length) {
         lines.push(
           ...node.attachments.map((attachment) => {
-            const href = noteAttachmentExportHref(attachment);
+            const href = options.outlineOnly
+              ? undefined
+              : noteAttachmentExportHref(attachment);
             return href
               ? `- [${escapeMarkdownImageAlt(attachment.title)}](${href})`
               : `- ${escapeMarkdownImageAlt(attachment.title)} (${attachment.contentType})`;
@@ -835,7 +838,10 @@ export function buildCanvasMarkdown(
       `${level ? "#".repeat(level) : "-"} ${basicKindLabel(node.kind)}: ${text} [${node.id}]`,
     );
     if (level) lines.push("");
-    if (node.kind === "attachment" || node.kind === "pdf") {
+    if (
+      !options.outlineOnly &&
+      (node.kind === "attachment" || node.kind === "pdf")
+    ) {
       const preview = originalImagePreview(
         node.data.image,
         node.data.fileData,

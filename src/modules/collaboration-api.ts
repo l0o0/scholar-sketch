@@ -1,3 +1,4 @@
+import { SLIDES_LIMITS } from "./slides/schema";
 import { getArtifactCapabilities } from "./artifacts/api";
 import { positiveID, invalid } from "./artifacts/schema";
 import {
@@ -22,6 +23,17 @@ import {
 export function getCapabilities() {
   return {
     ...getArtifactCapabilities(),
+    slides: {
+      version: 1,
+      schemaVersion: 1,
+      store: true,
+      preview: true,
+      interact: true,
+      annotate: ["slide", "block"],
+      blocks: ["heading", "text", "image"],
+      export: ["pdf", "slides.json"],
+      limits: SLIDES_LIMITS,
+    },
     markdown: {
       collaboration: {
         modes: ["human", "auto"],

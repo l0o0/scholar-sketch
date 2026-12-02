@@ -1,0 +1,802 @@
+import {
+  attachmentLocation,
+  digestJSON,
+  encodeBase64,
+  itemForRef,
+  itemRef,
+  makeDirectory,
+  prepareAssets,
+  readAsset,
+  readJSON,
+  removeOwnedPaths,
+  requireEditable,
+  reserveItemKey,
+  serialized,
+  writeExclusive,
+  writeJSON,
+  type PreparedAsset,
+} from "../artifacts/repository";
+import {
+  ASSET_TYPES,
+  ArtifactError,
+  hashId,
+  invalid,
+  parseRef,
+  parseSource,
+  positiveID,
+  record,
+  type ArtifactIdentifier,
+  type ArtifactSource,
+  type AssetInput,
+  type StoredAsset,
+} from "../artifacts/schema";
+import {
+  markAttachmentForUpload,
+  titleSyncNotifierData,
+  withAttachmentWrite,
+} from "../attachment-sync";
+import { writeProtectedFile } from "../file-safety";
+import { isSlidesAttachment, SLIDES_MIME_TYPE } from "./detect";
+import {
+  readSlidePackage,
+  readPortableSlideImage,
+  writeSlidePackage,
+  type SlidePackageTarget,
+} from "./package";
+import { assertPublishedSlideFeedback } from "./review";
+import {
+  SLIDES_FILENAME,
+  SLIDES_LIMITS,
+  parseSlideAssetPath,
+  parseSlideDeck,
+  parseSlideDeckPreview,
+  parseSlideFeedbackIds,
+  parseSlidesAsset,
+  parseSlidesRevision,
+  patchSlideDeck,
+  slideAssetPath,
+  slideImagePaths,
+  type SlideDeck,
+  type SlidePatch,
+  type SlidesRevision,
+} from "./schema";
+
+export { isSlidesAttachment, SLIDES_MIME_TYPE, SLIDES_LIMITS };
+
+export interface CreateSlidesOptions extends SlidePackageTarget {
+  deck: SlideDeck;
+  assets?: AssetInput[];
+  source?: ArtifactSource;
+}
+
+export type UpdateSlidesOptions = {
+  expectedRevision: string;
+  assets?: AssetInput[];
+  source: ArtifactSource;
+  feedbackIds?: string[];
+} & ({ deck: SlideDeck; patch?: never } | { deck?: never; patch: SlidePatch });
+
+function incomplete(message: string): never {
+  throw new ArtifactError("INCOMPLETE_PACKAGE", message, true);
+}
+
+async function safe<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof ArtifactError) throw error;
+    if (
+      [
+        "WRITE_CONFLICT",
+        "ATTACHMENT_SYNC_BUSY",
+        "ATTACHMENT_SYNC_CONFLICT",
+      ].includes((error as { code?: string })?.code ?? "")
+    )
+      throw new ArtifactError(
+        "WRITE_CONFLICT",
+        "Slides changed or are syncing. Read the current revision and retry.",
+        true,
+      );
+    ztoolkit.log("Slides operation failed", error);
+    throw new ArtifactError(
+      "OPERATION_FAILED",
+      "Slides operation could not be completed",
+      true,
+    );
+  }
+}
+
+export async function readSlidesItem(
+  identifier: ArtifactIdentifier,
+): Promise<Zotero.Item> {
+  const item =
+    typeof identifier === "number"
+      ? await Zotero.Items.getAsync(positiveID(identifier, "slides item ID"))
+      : await itemForRef(parseRef(identifier));
+  if (!item || item.deleted)
+    throw new ArtifactError(
+      "ITEM_NOT_FOUND",
+      "Slides attachment is unavailable",
+    );
+  if (
+    !isSlidesAttachment(item) ||
+    item.attachmentLinkMode !== Zotero.Attachments.LINK_MODE_IMPORTED_FILE
+  )
+    throw new ArtifactError(
+      "UNSUPPORTED_ATTACHMENT",
+      "Slides require an imported attachment",
+    );
+  return item;
+}
+
+function mainContent(revision: SlidesRevision) {
+  return { ...revision.deck, revision: revision.revision };
+}
+
+function revisionFile(directory: string, revision: string) {
+  return PathUtils.join(directory, "revisions", `${revision}.json`);
+}
+
+async function assertDirectory(path: string) {
+  if (
+    Zotero.File.pathToFile(path).isSymlink() ||
+    !(await IOUtils.exists(path)) ||
+    (await IOUtils.stat(path)).type !== "directory"
+  )
+    incomplete("Slides package directory is unavailable");
+}
+
+async function readRevision(directory: string, revision: string) {
+  await assertDirectory(PathUtils.join(directory, "revisions"));
+  const file = revisionFile(directory, hashId(revision, "slides revision"));
+  let saved: SlidesRevision;
+  try {
+    saved = parseSlidesRevision((await readJSON(file)).value);
+  } catch (error) {
+    if ((error as ArtifactError)?.code === "LIMIT_EXCEEDED") throw error;
+    return incomplete("Slides revision is unavailable or invalid");
+  }
+  const { revision: id, ...body } = saved;
+  if (id !== revision || (await digestJSON(body)) !== revision)
+    incomplete("Slides revision contents do not match the revision ID");
+  return saved;
+}
+
+async function readCurrent(item: Zotero.Item) {
+  const { directory, path } = await attachmentLocation(item);
+  const file = await readJSON(path);
+  try {
+    const { revision, ...deck } = record(
+      file.value,
+      ["schemaVersion", "title", "slides", "revision"],
+      "stored slides document",
+    );
+    const current = await readRevision(
+      directory,
+      hashId(revision, "current slides revision"),
+    );
+    if (serialized(parseSlideDeck(deck)) !== serialized(current.deck))
+      incomplete("Slides document does not match its revision");
+    return { current, directory, path, source: file.source };
+  } catch (error) {
+    if (!(error instanceof ArtifactError) || error.code !== "INVALID_ARGUMENT")
+      throw error;
+    return incomplete(
+      "Import this slide deck as a package before editing, or recover its verified revision",
+    );
+  }
+}
+
+function publicSnapshot(
+  item: Zotero.Item,
+  {
+    revision,
+    deck,
+    createdAt,
+    parentRevision,
+    source,
+    feedbackIds,
+  }: SlidesRevision,
+) {
+  return {
+    itemID: item.id,
+    ref: itemRef(item),
+    revision,
+    deck,
+    createdAt,
+    parentRevision,
+    source,
+    feedbackIds,
+  };
+}
+
+export async function readSlidesSnapshot(item: Zotero.Item, revision?: string) {
+  const { current, directory } = await readCurrent(item);
+  const snapshot =
+    revision === undefined || revision === current.revision
+      ? current
+      : await readRevision(directory, revision);
+  return publicSnapshot(item, snapshot);
+}
+
+export type SlidesSnapshot = Awaited<ReturnType<typeof readSlidesSnapshot>> & {
+  issue?: "portable" | "damaged";
+};
+
+async function readViewRevision(item: Zotero.Item, requested?: string) {
+  const { directory, path } = await attachmentLocation(item);
+  if (requested !== undefined) {
+    hashId(requested, "slides revision");
+    try {
+      return {
+        directory,
+        snapshot: await readRevision(directory, requested),
+        verified: true,
+        issue: undefined,
+      };
+    } catch (error) {
+      if (
+        !(error instanceof ArtifactError) ||
+        error.code !== "INCOMPLETE_PACKAGE"
+      )
+        throw error;
+    }
+  }
+  const file = await readJSON(path);
+  const manifest = record(
+    file.value,
+    ["schemaVersion", "title", "slides", "revision"],
+    "slides document",
+  );
+  const { revision: pointer, ...deck } = manifest;
+  if (typeof pointer === "string" && /^[a-f0-9]{64}$/.test(pointer)) {
+    try {
+      const snapshot = await readRevision(directory, pointer);
+      if (requested !== undefined && requested !== snapshot.revision)
+        throw new ArtifactError(
+          "REVISION_NOT_FOUND",
+          "The requested slide revision is unavailable",
+        );
+      // The verified immutable copy also covers damage in only one block of
+      // the current document. The write path still requires a matching deck.
+      let issue: "damaged" | undefined;
+      try {
+        if (serialized(parseSlideDeck(deck)) !== serialized(snapshot.deck))
+          issue = "damaged";
+      } catch (error) {
+        if (!(error instanceof ArtifactError)) throw error;
+        issue = "damaged";
+      }
+      return { directory, snapshot, verified: true, issue };
+    } catch (error) {
+      if (
+        !(error instanceof ArtifactError) ||
+        error.code !== "INCOMPLETE_PACKAGE"
+      )
+        throw error;
+    }
+  }
+  const preview = parseSlideDeckPreview(deck);
+  const issue =
+    pointer !== undefined || preview.damaged
+      ? ("damaged" as const)
+      : ("portable" as const);
+  const snapshot: SlidesRevision = {
+    revision: await digestJSON(preview.deck),
+    deck: preview.deck,
+    createdAt: new Date(
+      (await IOUtils.stat(path)).lastModified ?? 0,
+    ).toISOString(),
+    assets: [],
+    feedbackIds: [],
+  };
+  if (requested !== undefined && requested !== snapshot.revision)
+    throw new ArtifactError(
+      "REVISION_NOT_FOUND",
+      "The requested slide revision is unavailable",
+    );
+  return { directory, snapshot, verified: false, issue };
+}
+
+async function getSnapshot(
+  identifier: ArtifactIdentifier,
+  revision?: string,
+): Promise<SlidesSnapshot> {
+  return safe(async () => {
+    const item = await readSlidesItem(identifier);
+    const { snapshot, issue } = await readViewRevision(item, revision);
+    return { ...publicSnapshot(item, snapshot), issue };
+  });
+}
+
+async function prepareResources(
+  deck: SlideDeck,
+  attachments: AssetInput[] = [],
+  prior: StoredAsset[] = [],
+) {
+  const prepared = await prepareAssets(attachments);
+  const known = new Map(prior.map((asset) => [slideAssetPath(asset), asset]));
+  const names = new Map<string, PreparedAsset>();
+  for (const asset of prepared) {
+    const descriptor = parseSlidesAsset(asset.descriptor);
+    const name = parseSlideAssetPath(
+      `assets/${descriptor.filename ?? descriptor.id + "." + ASSET_TYPES[descriptor.mimeType].extension}`,
+    );
+    if (names.has(name.toLowerCase())) invalid("duplicate slide image names");
+    if (
+      /^assets\/[a-f0-9]{64}\.[a-z]+$/i.test(name) &&
+      name !== slideAssetPath(descriptor)
+    )
+      invalid("content-addressed slide image filename");
+    names.set(name.toLowerCase(), asset);
+  }
+  const used = new Set<PreparedAsset>();
+  const assets = new Map<string, StoredAsset>();
+  const slides = deck.slides.map((slide) => ({
+    ...slide,
+    blocks: slide.blocks.map((block) => {
+      if (block.type !== "image") return block;
+      const incoming = names.get(block.asset.toLowerCase());
+      const asset = incoming?.descriptor ?? known.get(block.asset);
+      if (!asset) incomplete("Slides image is missing from the revision");
+      if (incoming) used.add(incoming);
+      const path = slideAssetPath(asset);
+      assets.set(path, {
+        id: asset.hash,
+        mimeType: asset.mimeType,
+        size: asset.size,
+        hash: asset.hash,
+      });
+      return { ...block, asset: path };
+    }),
+  }));
+  if (used.size !== prepared.length) invalid("unreferenced slide image");
+  return { deck: { ...deck, slides }, assets: [...assets.values()], prepared };
+}
+
+async function buildRevision(
+  deck: SlideDeck,
+  assets: StoredAsset[],
+  source?: ArtifactSource,
+  parentRevision?: string,
+  feedbackIds: string[] = [],
+) {
+  const body = {
+    ...(parentRevision ? { parentRevision } : {}),
+    createdAt: new Date().toISOString(),
+    deck,
+    ...(source ? { source } : {}),
+    feedbackIds,
+    assets,
+  };
+  const revision = await digestJSON(body);
+  return parseSlidesRevision({ revision, ...body });
+}
+
+async function writeRevision(
+  directory: string,
+  revision: SlidesRevision,
+  prepared: PreparedAsset[],
+  created: string[],
+) {
+  const revisions = PathUtils.join(directory, "revisions");
+  await makeDirectory(revisions);
+  const path = revisionFile(directory, revision.revision);
+  const files = await IOUtils.getChildren(revisions);
+  const exists = files.includes(path);
+  if (
+    !exists &&
+    files.filter((path) =>
+      /\/[a-f0-9]{64}\.json$/.test(path.replace(/\\/g, "/")),
+    ).length >= SLIDES_LIMITS.revisions
+  )
+    throw new ArtifactError("LIMIT_EXCEEDED", "Slides revision limit reached");
+  if (revision.assets.length) {
+    const folder = PathUtils.join(directory, "assets");
+    await makeDirectory(folder);
+    const inputs = new Map(
+      prepared.map((asset) => [slideAssetPath(asset.descriptor), asset.bytes]),
+    );
+    let usedBytes = 0;
+    for (const assetPath of await IOUtils.getChildren(folder)) {
+      const meta = await IOUtils.stat(assetPath);
+      if (meta.type === "regular") usedBytes += meta.size ?? 0;
+    }
+    for (const descriptor of revision.assets) {
+      const relative = slideAssetPath(descriptor);
+      const path = PathUtils.join(folder, relative.slice("assets/".length));
+      if (!(await IOUtils.exists(path))) {
+        const bytes = inputs.get(relative);
+        if (!bytes) incomplete("Slides revision references a missing image");
+        usedBytes += bytes.length;
+        if (usedBytes > SLIDES_LIMITS.storedAssetBytes)
+          throw new ArtifactError(
+            "LIMIT_EXCEEDED",
+            "Slides stored images exceed the attachment limit",
+          );
+        await writeExclusive(path, bytes);
+        created.push(path);
+      }
+      await readAsset(directory, descriptor);
+    }
+  }
+  if (exists) {
+    await readRevision(directory, revision.revision);
+  } else {
+    await writeExclusive(path, new TextEncoder().encode(serialized(revision)));
+    created.push(path);
+  }
+}
+
+async function creationTarget(options: SlidePackageTarget) {
+  const parent =
+    options.parentItemID === undefined
+      ? undefined
+      : await Zotero.Items.getAsync(
+          positiveID(options.parentItemID, "presentation parent ID"),
+        );
+  if (
+    options.parentItemID !== undefined &&
+    (!parent ||
+      parent.deleted ||
+      !parent.isRegularItem() ||
+      Zotero.ItemTypes.getName(parent.itemTypeID) !== "presentation")
+  )
+    invalid("presentation parent");
+  const libraryID =
+    options.libraryID ??
+    (parent ? parent.libraryID : Zotero.Libraries.userLibraryID);
+  positiveID(libraryID, "slides library ID");
+  if (parent && parent.libraryID !== libraryID)
+    invalid("slides parent library");
+  return { libraryID, parent: parent || undefined };
+}
+
+async function createSlides(options: CreateSlidesOptions) {
+  return safe(async () => {
+    record(
+      options,
+      ["deck", "assets", "libraryID", "parentItemID", "source"],
+      "slides create options",
+    );
+    const { libraryID, parent } = await creationTarget(options);
+    requireEditable(libraryID);
+    const resources = await prepareResources(
+      parseSlideDeck(options.deck),
+      options.assets,
+    );
+    const revision = await buildRevision(
+      resources.deck,
+      resources.assets,
+      options.source === undefined ? undefined : parseSource(options.source),
+    );
+    const key = await reserveItemKey(libraryID);
+    const destination = Zotero.Attachments.getStorageDirectoryByLibraryAndKey(
+      libraryID,
+      key,
+    ).path;
+    const storageParent = PathUtils.parent(destination)!;
+    await makeDirectory(storageParent);
+    const staging = await IOUtils.createUniqueDirectory(
+      storageParent,
+      ".slides-staging",
+    );
+    let placed = false;
+    const item = new Zotero.Item("attachment");
+    item.libraryID = libraryID;
+    item.key = key;
+    try {
+      await writeRevision(staging, revision, resources.prepared, []);
+      await writeJSON(
+        PathUtils.join(staging, SLIDES_FILENAME),
+        mainContent(revision),
+      );
+      await IOUtils.move(staging, destination, { noOverwrite: true });
+      placed = true;
+      await Zotero.DB.executeTransaction(async () => {
+        requireEditable(libraryID);
+        await item.loadPrimaryData(false);
+        if (item.id)
+          throw new ArtifactError(
+            "WRITE_CONFLICT",
+            "Slides attachment key is in use",
+          );
+        let presentation = parent;
+        if (
+          presentation &&
+          (presentation.deleted || !presentation.isEditable())
+        )
+          throw new ArtifactError(
+            "READ_ONLY",
+            "Presentation parent is unavailable or read-only",
+          );
+        if (!presentation) {
+          presentation = new Zotero.Item("presentation");
+          presentation.libraryID = libraryID;
+          presentation.setField("title", revision.deck.title);
+          await presentation.save({ skipSelect: true });
+        }
+        item.parentID = presentation.id;
+        item.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
+        item.attachmentContentType = SLIDES_MIME_TYPE;
+        item.attachmentFilename = SLIDES_FILENAME;
+        item.attachmentCharset = "utf-8";
+        item.setField("title", revision.deck.title);
+        await item.save({ skipSelect: true });
+      });
+      return publicSnapshot(item, revision);
+    } catch (error) {
+      if (placed && !Zotero.Items.getIDFromLibraryAndKey(libraryID, key))
+        await removeOwnedPaths([destination], true);
+      throw error;
+    } finally {
+      await removeOwnedPaths([staging], true);
+    }
+  });
+}
+
+function conflict(revision: string) {
+  return new ArtifactError(
+    "WRITE_CONFLICT",
+    "Slides changed. Read the latest revision and retry.",
+    true,
+    revision,
+  );
+}
+
+async function updateSlides(
+  identifier: ArtifactIdentifier,
+  options: UpdateSlidesOptions,
+) {
+  return safe(async () => {
+    record(
+      options,
+      ["expectedRevision", "deck", "patch", "assets", "source", "feedbackIds"],
+      "slides update options",
+    );
+    if ((options.deck === undefined) === (options.patch === undefined))
+      invalid("slides update body");
+    const expected = hashId(
+      options.expectedRevision,
+      "expected slides revision",
+    );
+    const item = await readSlidesItem(identifier);
+    return withAttachmentWrite(
+      item,
+      async () => {
+        function assertEditable() {
+          if (!isSlidesAttachment(item))
+            throw new ArtifactError(
+              "ITEM_NOT_FOUND",
+              "Slides attachment is unavailable",
+            );
+          requireEditable(item.libraryID);
+        }
+        assertEditable();
+        const { current, directory, path, source } = await readCurrent(item);
+        if (current.revision !== expected) throw conflict(current.revision);
+        for (const asset of current.assets) await readAsset(directory, asset);
+        const next =
+          options.deck === undefined
+            ? patchSlideDeck(current.deck, options.patch)
+            : parseSlideDeck(options.deck);
+        const requestedSource = parseSource(options.source);
+        const feedbackIds =
+          options.feedbackIds === undefined
+            ? []
+            : parseSlideFeedbackIds(options.feedbackIds);
+        await assertPublishedSlideFeedback(item, feedbackIds);
+        const resources = await prepareResources(
+          next,
+          options.assets,
+          current.assets,
+        );
+        const revision = await buildRevision(
+          resources.deck,
+          resources.assets,
+          requestedSource,
+          current.revision,
+          feedbackIds,
+        );
+        const created: string[] = [];
+        try {
+          await writeRevision(directory, revision, resources.prepared, created);
+          await markAttachmentForUpload(item, { packageChanged: true });
+          await writeProtectedFile(
+            path,
+            serialized(mainContent(revision)),
+            { content: source },
+            item,
+            () => {
+              assertEditable();
+              return writeJSON(path, mainContent(revision));
+            },
+            undefined,
+            async () => {
+              await assertPublishedSlideFeedback(item, feedbackIds);
+              for (const asset of revision.assets)
+                await readAsset(directory, asset);
+            },
+          );
+        } catch (error) {
+          // A downloaded package can now reference any prewritten file. Remove
+          // only this operation's files when the old main document still owns it.
+          try {
+            const latest = await readCurrent(item);
+            if (latest.source === source) await removeOwnedPaths(created);
+            if (
+              latest.current.revision !== expected &&
+              (error as { code?: string })?.code === "WRITE_CONFLICT"
+            )
+              throw conflict(latest.current.revision);
+          } catch (inspectionError) {
+            if (
+              inspectionError instanceof ArtifactError &&
+              inspectionError.code === "WRITE_CONFLICT"
+            )
+              throw inspectionError;
+          }
+          throw error;
+        }
+        const title = item.getField("title");
+        if (title !== revision.deck.title) {
+          item.setField("title", revision.deck.title);
+          try {
+            await item.saveTx({
+              skipSelect: true,
+              notifierData: titleSyncNotifierData(item),
+            });
+          } catch (error) {
+            item.setField("title", title);
+            ztoolkit.log(
+              "Could not update Slides attachment display title",
+              error,
+            );
+          }
+        }
+        notify(item.id);
+        return publicSnapshot(item, revision);
+      },
+      undefined,
+      { waitForSync: false },
+    );
+  });
+}
+
+const listeners = new Map<number, Set<() => void>>();
+
+function subscribe(itemID: number, listener: () => void) {
+  let subscribers = listeners.get(itemID);
+  if (!subscribers) listeners.set(itemID, (subscribers = new Set()));
+  const targets = subscribers;
+  targets.add(listener);
+  return () => {
+    targets.delete(listener);
+    if (!targets.size && listeners.get(itemID) === targets)
+      listeners.delete(itemID);
+  };
+}
+
+function notify(itemID: number) {
+  for (const callback of listeners.get(itemID) ?? []) {
+    try {
+      callback();
+    } catch (error) {
+      ztoolkit.log("Slides listener failed", error);
+    }
+  }
+}
+
+function listSlides(options: { libraryID?: number } = {}) {
+  return safe(async () => {
+    record(options, ["libraryID"], "slides list options");
+    const libraryID = positiveID(
+      options.libraryID ?? Zotero.Libraries.userLibraryID,
+      "slides library ID",
+    );
+    return (await Zotero.Items.getAll(libraryID))
+      .filter(isSlidesAttachment)
+      .map((item) => ({
+        itemID: item.id,
+        ref: itemRef(item),
+        title: String(item.getField("title")),
+        updatedAt: item.dateModified,
+      }));
+  });
+}
+
+async function getSlidesAsset(
+  identifier: ArtifactIdentifier,
+  relative: string,
+  revision?: string,
+) {
+  return safe(async () => {
+    const requested = parseSlideAssetPath(relative);
+    const item = await readSlidesItem(identifier);
+    const { snapshot, directory, verified } = await readViewRevision(
+      item,
+      revision,
+    );
+    if (!verified) {
+      if (!slideImagePaths(snapshot.deck).includes(requested))
+        throw new ArtifactError(
+          "ASSET_NOT_FOUND",
+          "The slide deck does not reference the requested image",
+        );
+      const { bytes, mimeType } = await readPortableSlideImage(
+        directory,
+        requested,
+      );
+      return {
+        path: requested,
+        mimeType,
+        size: bytes.length,
+        base64: encodeBase64(bytes),
+      };
+    }
+    const descriptor = snapshot.assets.find(
+      (asset) => slideAssetPath(asset) === requested,
+    );
+    if (!descriptor)
+      throw new ArtifactError(
+        "ASSET_NOT_FOUND",
+        "The revision does not contain the requested slide image",
+      );
+    const { bytes } = await readAsset(directory, descriptor);
+    return {
+      path: requested,
+      mimeType: descriptor.mimeType,
+      size: descriptor.size,
+      base64: encodeBase64(bytes),
+    };
+  });
+}
+
+async function exportSlidesPackage(
+  identifier: ArtifactIdentifier,
+  parentDirectory: string,
+  revision?: string,
+) {
+  return safe(async () => {
+    const item = await readSlidesItem(identifier);
+    const { current, directory } = await readCurrent(item);
+    const snapshot =
+      revision === undefined || revision === current.revision
+        ? current
+        : await readRevision(directory, revision);
+    const assets = await Promise.all(
+      snapshot.assets.map((asset) => readAsset(directory, asset)),
+    );
+    return {
+      ...(await writeSlidePackage(
+        parentDirectory,
+        item.key,
+        snapshot.deck,
+        assets,
+      )),
+      revision: snapshot.revision,
+    };
+  });
+}
+
+async function importSlidesPackage(
+  sourcePath: string,
+  options: SlidePackageTarget = {},
+) {
+  return safe(async () => {
+    record(options, ["libraryID", "parentItemID"], "slides import options");
+    const input = await readSlidePackage(sourcePath);
+    return createSlides({ ...options, ...input });
+  });
+}
+
+export const slidesService = {
+  create: createSlides,
+  read: getSnapshot,
+  update: updateSlides,
+  list: listSlides,
+  getAsset: getSlidesAsset,
+  importPackage: importSlidesPackage,
+  exportPackage: exportSlidesPackage,
+  subscribe,
+};

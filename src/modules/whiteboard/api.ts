@@ -735,6 +735,39 @@ export const canvasApi = {
       { sanitize: true },
     );
   },
+  async outline(itemID: number) {
+    return apiCall(
+      async () => {
+        const item = canvasItem(itemID);
+        const session = whiteboardRegistry.findByItem(itemID);
+        const document = session
+          ? (await liveArtifactSnapshot(session)).snapshot
+          : (await readSavedCanvas(item)).document;
+        const { buildCanvasMarkdown } =
+          await import("../../../packages/whiteboard/src/whiteboard/export");
+        let markdown = buildCanvasMarkdown(document, {
+          organization: "group",
+          outlineOnly: true,
+        });
+        const { parseMarkdownImages } =
+          await import("../markdown/images/model");
+        // Note bodies can themselves contain images. An outline only carries their captions.
+        for (const image of parseMarkdownImages(markdown).reverse()) {
+          markdown =
+            markdown.slice(0, image.from) +
+            image.alt +
+            markdown.slice(image.to);
+        }
+        return {
+          itemID,
+          libraryID: item.libraryID,
+          title: String(item.getField("title")),
+          markdown,
+        };
+      },
+      { sanitize: true },
+    );
+  },
   /** Reads saved disk contents, not an open editor's unsaved state. */
   read(itemID: number) {
     return apiCall(async () => {

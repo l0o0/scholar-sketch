@@ -7,7 +7,8 @@ import { suspendFeatureUpdates } from "./feature-updates";
 
 export interface WorkspaceDocument {
   itemID: number;
-  kind: "markdown" | "canvas" | "artifact";
+  kind: "markdown" | "canvas" | "artifact" | "slides";
+  slideId?: string;
   artifactRevision?: string;
   surface: "tab" | "window";
   open: boolean;
@@ -21,6 +22,7 @@ const workspaceTabTypes = new Map<string, WorkspaceDocument["kind"]>([
   ["markdown", "markdown"],
   ["whiteboard", "canvas"],
   ["artifact", "artifact"],
+  ["slides", "slides"],
 ]);
 
 type WorkspaceTabSelection = Pick<WorkspaceDocument, "itemID" | "kind">;
@@ -38,7 +40,7 @@ export function parseWorkspace(value: unknown): WorkspaceDocument[] {
           entry &&
           Number.isSafeInteger(entry.itemID) &&
           entry.itemID > 0 &&
-          ["markdown", "canvas", "artifact"].includes(entry.kind) &&
+          ["markdown", "canvas", "artifact", "slides"].includes(entry.kind) &&
           ["tab", "window"].includes(entry.surface) &&
           typeof entry.open === "boolean",
       )
@@ -55,6 +57,11 @@ export function parseWorkspace(value: unknown): WorkspaceDocument[] {
         typeof entry.artifactRevision === "string" &&
         /^[a-f0-9]{64}$/.test(entry.artifactRevision)
           ? { artifactRevision: entry.artifactRevision }
+          : {}),
+        ...(entry.kind === "slides" &&
+        typeof entry.slideId === "string" &&
+        /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(entry.slideId)
+          ? { slideId: entry.slideId }
           : {}),
         ...(validViewState(entry.view) ? { view: entry.view } : {}),
         ...(Number.isFinite(entry.previewScroll) && entry.previewScroll >= 0
@@ -133,7 +140,7 @@ function readSelectedWorkspaceTab(): WorkspaceTabSelection | undefined {
       tab &&
       Number.isSafeInteger(tab.itemID) &&
       tab.itemID > 0 &&
-      ["markdown", "canvas", "artifact"].includes(tab.kind)
+      ["markdown", "canvas", "artifact", "slides"].includes(tab.kind)
     )
       return { itemID: tab.itemID, kind: tab.kind };
   } catch {
@@ -278,6 +285,17 @@ async function restoreDocument(
     return;
   }
   if (!shouldOpen()) return;
+  if (entry.kind === "slides") {
+    const { isSlidesAttachment } = await import("./slides/detect");
+    if (!isSlidesAttachment(item)) return;
+    const { openSlidesView } = await import("./slides/view");
+    return openSlidesView(item.id, {
+      win,
+      slideId: entry.slideId,
+      select: false,
+      shouldOpen,
+    });
+  }
   if (entry.kind === "artifact") {
     const { isArtifactAttachment } = await import("./artifacts/repository");
     if (!isArtifactAttachment(item)) return;

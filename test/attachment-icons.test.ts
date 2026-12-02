@@ -52,7 +52,7 @@ test("attachment icons distinguish file types and cleanly restore host rendering
   for (const [key, value] of Object.entries({
     Zotero: {
       Item,
-      Attachments: { LINK_MODE_LINKED_FILE: 2, LINK_MODE_LINKED_URL: 3 },
+      Attachments: { LINK_MODE_IMPORTED_FILE: 0, LINK_MODE_LINKED_FILE: 2, LINK_MODE_LINKED_URL: 3 },
       Notifier: { trigger: async (...args: unknown[]) => redraws.push(args) },
       Plugins: {
         addObserver: (observer: unknown) => observers.add(observer),
@@ -127,6 +127,7 @@ test("attachment icons distinguish file types and cleanly restore host rendering
     attachmentIconName(item("note", 0, "text/markdown")),
     "bamboo-attachment-markdown",
   );
+  assert.equal(attachmentIconName(item("Talk.slides.json")), "presentation");
   const ordinary = [
     item("paper.pdf", 0, "application/pdf"),
     item("data.json", 0, "application/json"),

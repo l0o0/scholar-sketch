@@ -29,6 +29,47 @@ export async function pickArtifactPackage(
   return importArtifactPackage(path, options);
 }
 
+async function listResearchDocuments(libraryID: number, pending: boolean) {
+  const { slidesService } = await import("../slides/service");
+  const { slidesReview } = await import("../slides/review");
+  const [artifacts, decks] = await Promise.all([
+    artifactService.list({ libraryID }),
+    slidesService.list({ libraryID }),
+  ]);
+  const entries = artifacts
+    .filter((item) => !pending || item.unresolvedCount > 0)
+    .map((item) => ({
+      kind: "artifact" as "artifact" | "slides",
+      itemID: item.itemID,
+      title: item.title,
+      updatedAt: item.updatedAt,
+    }));
+  for (const deck of decks) {
+    if (pending) {
+      try {
+        const review = await slidesReview.list(deck.itemID);
+        if (!review.threads.some((thread) => !thread.resolved)) continue;
+      } catch (error) {
+        ztoolkit.log("Slide review unavailable in pending menu", error);
+        continue;
+      }
+    }
+    entries.push({
+      kind: "slides",
+      itemID: deck.itemID,
+      title: deck.title,
+      updatedAt: deck.updatedAt,
+    });
+  }
+  return entries
+    .sort((a, b) =>
+      b.updatedAt
+        .replace(" ", "T")
+        .localeCompare(a.updatedAt.replace(" ", "T")),
+    )
+    .slice(0, 12);
+}
+
 export function registerArtifactMenus(win: MainWindow) {
   unregisterArtifactMenus(win);
   const doc = win.document;
@@ -150,25 +191,22 @@ export function registerArtifactMenus(win: MainWindow) {
         const request = ++generation;
         popup.replaceChildren(menuItem("loading"));
         const libraryID = librarySelection();
-        void artifactService
-          .list({ libraryID })
-          .then((entries) => {
+        void listResearchDocuments(libraryID, filter === "pending")
+          .then((items) => {
             if (!alive() || generation !== request) return;
-            const items = (
-              filter === "pending"
-                ? entries.filter((entry) => entry.unresolvedCount > 0)
-                : entries
-            ).slice(0, 12);
             popup.replaceChildren();
             for (const item of items) {
               const entry = doc.createXULElement("menuitem");
               entry.setAttribute("label", item.title);
               entry.addEventListener("command", () => {
                 if (!alive()) return;
-                void openArtifactView(item.ref, {
-                  win,
-                  shouldOpen: alive,
-                }).catch((error) => {
+                const open =
+                  item.kind === "slides"
+                    ? import("../slides/view").then(({ openSlidesView }) =>
+                        openSlidesView(item.itemID, { win, shouldOpen: alive }),
+                      )
+                    : openArtifactView(item.itemID, { win, shouldOpen: alive });
+                void open.catch((error) => {
                   ztoolkit.log("Opening artifact menu entry failed", error);
                   if (alive()) notifyArtifact("open-failed");
                 });

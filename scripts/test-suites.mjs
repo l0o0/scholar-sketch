@@ -17,6 +17,7 @@ export const testSuites = {
       "test/attachment-icons.test.ts",
       "test/attachment-sync.test.ts",
       "test/attachment-zip-compat.test.ts",
+      "test/slides-*.test.ts",
       "test/synced-settings-migration.test.ts",
       "test/synced-settings-startup.test.ts",
       "test/bamboo-branding.test.ts",

@@ -1,6 +1,6 @@
 # Canvas API
 
-The in-process namespace is `Zotero.ScholarSketch.api.canvas` (Canvas API version `1`; aggregate API version `4`). Available after plugin initialization. This API requires execution inside Zotero; it does not start a network or MCP service. Available starting with Scholar Sketch v0.2.2.
+The in-process namespace is `Zotero.ScholarSketch.api.canvas` (Canvas API version `1`; aggregate API version `7`). Available after plugin initialization. This API requires execution inside Zotero; it does not start a network or MCP service. Available starting with Scholar Sketch v0.2.2.
 
 Methods are asynchronous and return JSON-friendly values. Canvas inputs accept a JSON Canvas object or its JSON string. The standard is [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/), not the internal editor snapshot format. Normalized output includes the plugin's existing `bamboo` extensions, preserving Zotero source identities.
 
@@ -146,3 +146,5 @@ Failures throw `CanvasApiError` with a stable `code`: `INVALID_ARGUMENT`, `ITEM_
 ## Research artifact placement
 
 For report references, selected-card context, frame placement, retries and revision pinning, see the [Artifacts API and example](artifacts.md).
+
+Use `api.canvas.outline(itemID)` to read the live grouped Markdown outline (or the saved canvas when closed). The response contains `itemID`, `libraryID`, `title` and `markdown`. See [Slide decks](slides-api.md) for creating a presentation from this outline.

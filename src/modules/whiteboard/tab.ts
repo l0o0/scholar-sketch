@@ -16,6 +16,7 @@ import {
 } from "./asset-files";
 import { readWhiteboardShortcuts } from "./shortcut-preferences";
 import { pdfSelectionTransferMarkdown } from "../pdf-selection";
+import { isSlidesAttachment } from "../slides/detect";
 import { pickZoteroItems as pickZoteroItem } from "../item-picker";
 import { getPref } from "../../utils/prefs";
 import { normalizeColorScheme } from "../../../packages/whiteboard/src/model/colorSchemes";
@@ -325,7 +326,7 @@ async function handlePickAcademicSource(
   session: WhiteboardSession,
   requestId: string,
   nodeId: string,
-  kind: "literature",
+  kind: "literature" | "slides",
 ) {
   const editor = session.editor;
   if (!editor) return;
@@ -335,8 +336,28 @@ async function handlePickAcademicSource(
       editor.rejectAcademicRequest(requestId, nodeId, "picker-cancelled");
       return;
     }
-    if (kind !== "literature") {
-      throw new Error("Select a regular Zotero item or Note");
+    if (kind === "slides") {
+      const items = await Promise.all(
+        itemIDs.map((id) => Zotero.Items.getAsync(id)),
+      );
+      if (session.editor !== editor || session.closing) return;
+      const canvas = Zotero.Items.get(session.itemID);
+      if (
+        !canvas ||
+        items.some(
+          (item) =>
+            !item ||
+            !isSlidesAttachment(item) ||
+            item.attachmentLinkMode !==
+              Zotero.Attachments.LINK_MODE_IMPORTED_FILE ||
+            (canvas.libraryID !== Zotero.Libraries.userLibraryID &&
+              canvas.libraryID !== item.libraryID),
+        )
+      ) {
+        toast(getString("slides-select-attachment"));
+        editor.rejectAcademicRequest(requestId, nodeId, "picker-cancelled");
+        return;
+      }
     }
     await resolveAcademicItems(session, requestId, nodeId, itemIDs);
   } catch (error) {
@@ -1170,6 +1191,8 @@ function mountWhiteboardUI(
       addFile: getString("whiteboard-add-file"),
       artifactAdd: getString("whiteboard-artifact-add"),
       artifactImport: getString("whiteboard-artifact-import"),
+      slidesAdd: getString("slides-add"),
+      slidesFromCanvas: getString("slides-from-canvas"),
       artifactOpen: getString("whiteboard-artifact-open"),
       artifactAsk: getString("whiteboard-artifact-ask"),
       artifactPin: getString("whiteboard-artifact-pin"),
