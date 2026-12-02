@@ -172,7 +172,8 @@ function fixture(context: TestContext, source: Record<string, string>) {
     }
   }
   const utilities = {
-    getItemFromRequest: (_request: unknown) => selected,
+    getItemFromRequest: (request: unknown) =>
+      (request as { document?: Zotero.Item }).document ?? selected,
     async createUploadFile(this: unknown, ...args: unknown[]) {
       assert.equal(this, utilities);
       events.push("host-create");
@@ -181,6 +182,17 @@ function fixture(context: TestContext, source: Record<string, string>) {
     },
   };
   class ZFS {
+    async uploadFile(request: {
+      document: Zotero.Item;
+      afterDecision?: () => Promise<void>;
+    }) {
+      const pack = await this._isZipUpload(request.document);
+      await request.afterDecision?.();
+      if (pack && request.afterDecision) {
+        await utilities.createUploadFile("request", "preserved-extra-argument");
+      }
+      return [pack, await this._isZipUpload(request.document)];
+    }
     async _isZipUpload(attachment: Zotero.Item) {
       assert.ok(this instanceof ZFS);
       return attachment.attachmentContentType === "text/html";
@@ -441,17 +453,53 @@ test("Zotero Storage uploads managed document packages and preserves native choi
   registerAttachmentZipCompatibility();
   registerAttachmentZipCompatibility();
   for (const doc of [artifact, item("board.canvas"), item("note.md"), html]) {
-    assert.equal(await mode._isZipUpload(doc), true);
+    assert.deepEqual(await mode.uploadFile({ document: doc }), [true, true]);
   }
   for (const doc of [
     item("paper.pdf"),
     item("ordinary.json"),
     item("board.canvas", false),
   ]) {
-    assert.equal(await mode._isZipUpload(doc), false);
+    assert.deepEqual(await mode.uploadFile({ document: doc }), [false, false]);
   }
   unregisterAttachmentZipCompatibility();
   assert.equal(mode._isZipUpload, native);
+});
+
+test("disabling between packing and sending finishes the original ZIP and leaves new uploads native", async (context) => {
+  const mock = fixture(context, {
+    "board.canvas": "{}",
+    "assets\\a.png": "picture",
+  });
+  const board = item("board.canvas");
+  mock.select(board);
+  const mode = new mock.ZFS();
+  const originalUpload = mode.uploadFile;
+  let entered!: () => void;
+  let resume!: () => void;
+  const started = new Promise<void>((resolve) => (entered = resolve));
+  const gate = new Promise<void>((resolve) => (resume = resolve));
+  registerAttachmentZipCompatibility();
+  const pending = mode.uploadFile({
+    document: board,
+    afterDecision: () => {
+      entered();
+      return gate;
+    },
+  });
+  await started;
+  unregisterAttachmentZipCompatibility();
+  assert.deepEqual(await mode.uploadFile({ document: item("new.canvas") }), [
+    false,
+    false,
+  ]);
+  resume();
+  assert.deepEqual(await pending, [true, true]);
+  assert.equal(
+    mock.archives.get(mock.zipPath)!.get("assets/a.png")?.data,
+    "picture",
+  );
+  assert.equal(mode.uploadFile, originalUpload);
 });
 
 test("a later Zotero Storage wrapper survives unload and delegates to the native decision", async (context) => {
