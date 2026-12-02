@@ -3,7 +3,7 @@ import type {
   ReadingTranslationServices,
 } from "./reading-translation";
 import type { EditorTextSelection } from "./editor-protocol";
-import { iconMore, iconReset, iconTranslate } from "./icons";
+import { iconAnnotation, iconMore, iconReset, iconTranslate } from "./icons";
 import { moveMenuFocus } from "../../utils/menu-keyboard";
 
 interface PreviewSelectionSnapshot {
@@ -33,6 +33,7 @@ export function mountReadingSelectionPopup(options: {
   ): Promise<ReadingTranslationResult>;
   getServices(): ReadingTranslationServices;
   onShow?(): void;
+  comment?: { label: string; open(target: EditorTextSelection): void };
   labels: {
     translate: string;
     loading: string;
@@ -128,7 +129,26 @@ export function mountReadingSelectionPopup(options: {
   result.style.cssText =
     "margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:344px;user-select:text";
   result.hidden = true;
-  controls.append(action, services, close);
+  controls.append(action, services);
+  const comment = options.comment;
+  const commentButton = comment
+    ? element<HTMLButtonElement>("button", "zmd-reading-selection-comment")
+    : null;
+  if (commentButton && comment) {
+    commentButton.type = "button";
+    commentButton.title = comment.label;
+    commentButton.setAttribute("aria-label", comment.label);
+    commentButton.innerHTML = iconAnnotation();
+    commentButton.hidden = true;
+    commentButton.onclick = () => {
+      if (snapshot?.source !== "editor" || !valid(snapshot)) return;
+      const target = snapshot;
+      hide();
+      comment.open(target);
+    };
+    controls.append(commentButton);
+  }
+  controls.append(close);
   panel.append(style, controls, result, serviceMenu);
   (doc.body ?? doc.documentElement).append(panel);
 
@@ -378,6 +398,7 @@ export function mountReadingSelectionPopup(options: {
     snapshot = next;
     dismissed = null;
     placement = undefined;
+    if (commentButton) commentButton.hidden = next.source !== "editor";
     action.disabled = false;
     actionIcon();
     close.hidden = true;

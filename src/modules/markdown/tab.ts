@@ -105,6 +105,11 @@ import { openImageRepairDialog } from "./images/repair-dialog";
 import { createMarkdownModalController, type DocumentModalData } from "./modal";
 import { renameMarkdownAttachment } from "./rename";
 import { markdownSettingsAbout, saveMarkdownSettings } from "./settings";
+import {
+  getAttachmentSyncStatus,
+  observeAttachmentSync,
+  requestAttachmentSync,
+} from "../attachment-sync";
 import { formatSavedStatus, formatStats } from "./status";
 import { createStatusFeedback, type StatusTask } from "./status-feedback";
 import { MARKDOWN_TAB_TYPE, resolveMarkdownTabTitle } from "./tabHooks";
@@ -152,6 +157,8 @@ import {
 } from "./shortcut";
 import { readMarkdownInsertShortcuts } from "./insert-shortcut-preferences";
 
+import { mountMarkdownReview } from "./review-sidebar";
+
 const responsiveToolbars = new WeakMap<OpenSession, ResponsiveToolbar>();
 const modeMenus = new WeakMap<OpenSession, ModeMenuController>();
 const linkPreviews = new WeakMap<OpenSession, LinkPreviewController>();
@@ -164,6 +171,10 @@ const toolbarVisibilities = new WeakMap<
   ToolbarVisibilityController
 >();
 const tablePickerAnchors = new WeakMap<OpenSession, HTMLElement>();
+const markdownReviews = new WeakMap<
+  OpenSession,
+  ReturnType<typeof mountMarkdownReview>
+>();
 const readOnlySessions = new WeakSet<OpenSession>();
 const AUTOSAVE_MS = 800;
 const TITLE_SYNC_MS = 1000;
@@ -250,6 +261,8 @@ export function mountMarkdownEditorSurface(
   } catch (error) {
     readingSelections.get(session)?.dispose();
     readingSelections.delete(session);
+    markdownReviews.get(session)?.dispose();
+    markdownReviews.delete(session);
     sessionRegistry.unregister(options.sessionID);
     void session.deletedImages?.release().catch((error) => ztoolkit.log(error));
     throw error;
@@ -1035,6 +1048,23 @@ function mountEditorUI(
                   {
                     tag: "button",
                     namespace: "html",
+                    classList: [
+                      "zotero-markdown-btn",
+                      "zotero-markdown-review-toggle",
+                    ],
+                    properties: {
+                      type: "button",
+                      textContent: getString("markdown-review-title"),
+                    },
+                    attributes: {
+                      title: getString("markdown-review-title"),
+                      "aria-label": getString("markdown-review-title"),
+                      "aria-expanded": "false",
+                    },
+                  },
+                  {
+                    tag: "button",
+                    namespace: "html",
                     classList: ["zotero-markdown-btn", "zotero-markdown-more"],
                     properties: {
                       type: "button",
@@ -1247,6 +1277,37 @@ function mountEditorUI(
     ) as HTMLElement,
   };
   session.view = view;
+  const syncButton = doc.createElementNS(
+    "http://www.w3.org/1999/xhtml",
+    "button",
+  ) as HTMLButtonElement;
+  syncButton.className = "zmd-attachment-sync";
+  syncButton.type = "button";
+  syncButton.addEventListener("click", () => requestAttachmentSync(item));
+  view.saveStatusEl.after(syncButton);
+  const refreshSync = () => {
+    const state = getAttachmentSyncStatus(item);
+    syncButton.hidden = !state;
+    if (!state) return;
+    syncButton.textContent = getString(
+      state === "pending"
+        ? "attachment-sync-pending"
+        : "attachment-sync-synced",
+    );
+    syncButton.disabled =
+      state !== "pending" ||
+      !Zotero.Prefs.get("sync.autoSync") ||
+      !Zotero.Sync?.Runner?.enabled;
+    syncButton.title = syncButton.disabled
+      ? ""
+      : getString("attachment-sync-now");
+  };
+  refreshSync();
+  const stopWatchingSync = observeAttachmentSync(item, refreshSync);
+  session.unbindAttachmentSync = () => {
+    stopWatchingSync();
+    requestAttachmentSync(item);
+  };
   session.statusFeedback = createStatusFeedback(view.saveStatusEl, {
     labels: {
       details: getString("status-details"),
@@ -1304,6 +1365,20 @@ function mountEditorUI(
   });
   linkPreviews.set(session, linkPreview);
   linkPreview.bindLinks(root);
+  const review = mountMarkdownReview({
+    item,
+    initialContent: content,
+    root,
+    toggle: root.querySelector<HTMLButtonElement>(
+      ".zotero-markdown-review-toggle",
+    )!,
+    preview: view.previewEl,
+    editor: () => session.editor,
+    reveal: (position) => revealMarkdownSessionPosition(session, position),
+    isCurrent: () => sessionRegistry.get(session.tabID) === session,
+    isClosing: () => !!session.closing,
+  });
+  markdownReviews.set(session, review);
   const readingSelection = mountReadingSelectionPopup({
     root: view.previewEl,
     isActive: (source) =>
@@ -1316,6 +1391,12 @@ function mountEditorUI(
     translate: translateReadingSelection,
     getServices: getReadingTranslationServices,
     onShow: () => linkPreview.hide(),
+    comment: review.editable
+      ? {
+          label: getString("markdown-review-add-comment"),
+          open: review.openComment,
+        }
+      : undefined,
     labels: {
       translate: getString("selection-translate-action"),
       loading: getString("selection-translate-loading"),
@@ -1489,7 +1570,9 @@ function mountEditorUI(
         if (session.save.dirty) scheduleAutosave(session);
       }
     },
-    onChange: (value, deletedImages) => {
+    onDocumentReplace: review.replaced,
+    onChange: (value, deletedImages, changes) => {
+      review.edited(value, changes);
       linkPreview.hide();
       if (deletedImages?.length) session.deletedImages?.record(deletedImages);
       const appliedTitleSync = !!session.applyingTitleSync;
@@ -1554,6 +1637,7 @@ function mountEditorUI(
   });
   // Default iframe mode is live (init.mode)
   session.editor.setMode("live");
+  void session.editor.ready.then(review.refresh);
   toolbarVisibilities.set(
     session,
     mountToolbarVisibility({
@@ -2782,6 +2866,7 @@ function setMode(session: OpenSession, mode: "live" | "source" | "preview") {
   }
   session.previewRenderGeneration = (session.previewRenderGeneration ?? 0) + 1;
   session.mode = mode;
+  markdownReviews.get(session)?.showPreview(null);
   rememberDocument(session.itemID, { mode });
   applyModeVisibility(session, mode);
   updateModeToggle(session);
@@ -2820,7 +2905,10 @@ async function showReadOnlyPreview(session: OpenSession) {
     "";
   if (!session.view?.previewEl) return;
   try {
-    const rendered = await renderMarkdownAsync({ source });
+    const rendered = await renderMarkdownAsync({
+      source,
+      reviewSourceLines: true,
+    });
     if (
       !isCurrentPreviewGeneration(
         generation,
@@ -2837,6 +2925,7 @@ async function showReadOnlyPreview(session: OpenSession) {
       rendered,
       session.outlineItems || [],
     );
+    markdownReviews.get(session)?.showPreview(source);
     applyPreviewStyle(
       session.view.previewEl,
       currentMarkdownStyle(),
@@ -3390,6 +3479,7 @@ export async function closeMarkdownSession(
       }
     }
 
+    await markdownReviews.get(session)?.flush();
     // Keep the complete editor surface alive until the final save succeeds.
     // A standalone window remains usable when a close save is rejected.
     session.closeMoreMenu?.();
@@ -3433,6 +3523,8 @@ export async function closeMarkdownSession(
     linkPreviews.delete(session);
     readingSelections.get(session)?.dispose();
     readingSelections.delete(session);
+    markdownReviews.get(session)?.dispose();
+    markdownReviews.delete(session);
     if (session.view?.previewEl) disposePreviewMermaid(session.view.previewEl);
     session.editor?.destroy();
     await session.deletedImages
@@ -3441,6 +3533,7 @@ export async function closeMarkdownSession(
         // Recovery-cache cleanup must not reopen an already destroyed editor.
         ztoolkit.log("Failed to release deleted image cache", error);
       });
+    session.unbindAttachmentSync?.();
     sessionRegistry.unregister(tabID);
     if (!sessionRegistry.all().some((other) => other.itemID === session.itemID))
       forgetOpenDocument(session.itemID);

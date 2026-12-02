@@ -1,3 +1,8 @@
+import {
+  getAttachmentSyncStatus,
+  observeAttachmentSync,
+  requestAttachmentSync,
+} from "../attachment-sync";
 import { createWhiteboardSourceGateway } from "./source-file-open";
 import { canvasAllowsArtifactWrites, liveCanvasSession } from "./api";
 import {
@@ -940,14 +945,16 @@ function scheduleAutosave(session: WhiteboardSession) {
 
 async function saveSession(
   session: WhiteboardSession,
-  opts: { silent?: boolean } = {},
+  opts: { silent?: boolean; sync?: boolean } = {},
 ): Promise<boolean> {
   const saveCoordinator = session.saveCoordinator;
   if (!saveCoordinator) return false;
   if (!isDirty(session) && opts.silent) return true;
   try {
     await saveCoordinator.request({ force: !opts.silent });
-    if (!opts.silent) toast(getString("whiteboard-saved"), "success");
+    if (opts.sync && !session.closing)
+      requestAttachmentSync(Zotero.Items.get(session.itemID));
+    else if (!opts.silent) toast(getString("whiteboard-saved"), "success");
     return true;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -1391,6 +1398,9 @@ function mountWhiteboardUI(
       saved: getString("whiteboard-save-saved"),
       saving: getString("whiteboard-save-saving"),
       saveFailed: getString("whiteboard-save-failed-short"),
+      attachmentSyncPending: getString("attachment-sync-pending"),
+      attachmentSynced: getString("attachment-sync-synced"),
+      attachmentSyncNow: getString("attachment-sync-now"),
       exportPng: getString("whiteboard-export-png"),
       exporting: getString("whiteboard-exporting"),
       exportRenderFailed: getString("whiteboard-export-render-failed"),
@@ -1544,6 +1554,10 @@ function mountWhiteboardUI(
     },
     onSave() {
       void saveSession(session);
+    },
+    onSyncAttachment() {
+      if (!session.closing && !session.closePromise)
+        void saveSession(session, { sync: true });
     },
     onSaveNoteTemplate(template) {
       void templateRepository.save(template).catch((error) => {
@@ -1925,6 +1939,7 @@ async function mountWhiteboardSurface(
           rev: loaded.rev,
           document: parseCanvasDocument(loaded.snapshot).document,
         });
+        requestAttachmentSync(item);
       }
       disposeWhiteboardSession(existing);
       existing.closeHost?.();
@@ -1934,6 +1949,17 @@ async function mountWhiteboardSurface(
       rememberDocument(item.id, { kind: "canvas", surface, open: true });
     session.transitioning = false;
     const openedSession = session;
+    const refreshSync = () =>
+      openedSession.editor?.setAttachmentSyncState({
+        status: getAttachmentSyncStatus(item) ?? null,
+        canSync:
+          !!Zotero.Sync?.Runner?.enabled && !!Zotero.Prefs.get("sync.autoSync"),
+      });
+    refreshSync();
+    openedSession.unbindAttachmentSync = observeAttachmentSync(
+      item,
+      refreshSync,
+    );
     void bindCanvasArtifactPreviews(openedSession).catch((error) => {
       if (liveCanvasSession(openedSession))
         ztoolkit.log("Canvas artifact previews unavailable", error);
@@ -1977,6 +2003,7 @@ function disposeWhiteboardSession(session: WhiteboardSession) {
     unbindVisibility?.();
     if (session.autosaveTimer) session.win.clearTimeout(session.autosaveTimer);
     session.unbindTheme?.();
+    session.unbindAttachmentSync?.();
     session.unbindFeatureUpdates?.();
     session.unsubscribeTemplates?.();
     session.unsubscribeTemplates = undefined;
@@ -2028,16 +2055,20 @@ export function closeWhiteboardSession(tabID: string): Promise<boolean> {
       }
       if (session.view) session.view.root.inert = true;
       try {
+        let flushed = true;
         if (session.surface === "window" || session.surface === "sidebar") {
           // Native close is cancelled until this final snapshot is safely on disk.
           await session.saveCoordinator?.request({ force: true });
         } else if (isDirty(session)) {
           if (promptUnsaved(session.win) === "save") {
             await session.saveCoordinator?.request({ force: true });
+          } else {
+            flushed = false;
           }
         } else {
           await session.saveCoordinator?.flush();
         }
+        if (flushed) requestAttachmentSync(Zotero.Items.get(session.itemID));
         forgetOpenDocument(session.itemID);
         disposeWhiteboardSession(session);
         if (session.surface === "window") {

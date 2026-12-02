@@ -1,3 +1,4 @@
+import type { EditorDocChange, EditorReviewRange } from "./editor-protocol";
 import { readMarkdownCommandShortcuts } from "./command-shortcut-preferences";
 import { currentMarkdownStyle } from "./style-preferences";
 import { applyPreviewStyle } from "./preview";
@@ -81,6 +82,7 @@ export interface MarkdownEditorHandle {
   wrapSelection: (before: string, after?: string) => void;
   prefixLine: (prefix: string) => void;
   revealPosition: (position: number) => void;
+  setReviewRanges: (ranges: EditorReviewRange[]) => void;
   /** Push light/dark to the iframe CM theme (also auto-synced from OS/Zotero). */
   setTheme: (theme: EditorTheme) => void;
   /** Reserve viewport space covered by the host's floating toolbar. */
@@ -130,6 +132,7 @@ type PendingCommand = Extract<
       | "wrapSelection"
       | "prefixLine"
       | "revealPosition"
+      | "setReviewRanges"
       | "focus"
       | "requestMeasure"
       | "setTopInset"
@@ -183,7 +186,12 @@ export function createMarkdownEditor(
     viewState?: DocumentViewState;
     onViewState?: (state: DocumentViewState) => void;
     readOnly?: boolean;
-    onChange?: (value: string, deletedImages?: string[]) => void;
+    onChange?: (
+      value: string,
+      deletedImages: string[] | undefined,
+      changes: readonly EditorDocChange[],
+    ) => void;
+    onDocumentReplace?: (value: string) => void;
     onCompositionChange?: (active: boolean) => void;
     onOutline?: (
       items: readonly EditorOutlineItem[],
@@ -227,6 +235,7 @@ export function createMarkdownEditor(
     doc = "",
     readOnly = false,
     onChange,
+    onDocumentReplace,
     onCompositionChange,
     onOutline,
     onOutlineActive,
@@ -625,11 +634,22 @@ export function createMarkdownEditor(
         break;
       }
       case "change": {
-        lastRevision = data.payload.rev;
+        const { rev, changes } = data.payload;
+        const current = lastValue.replace(/\r\n?/g, "\n");
+        if (
+          rev <= lastRevision ||
+          changes.some(
+            ({ from, to }, index) =>
+              to > current.length ||
+              (index > 0 && from < changes[index - 1].to),
+          )
+        )
+          break;
+        lastRevision = rev;
         onTextSelection?.(null);
-        lastValue = applyDocChanges(lastValue, data.payload.changes);
+        lastValue = applyDocChanges(current, changes);
         lastStats = undefined;
-        onChange?.(lastValue, data.payload.deletedImages);
+        onChange?.(lastValue, data.payload.deletedImages, data.payload.changes);
         break;
       }
       case "applyResult": {
@@ -966,6 +986,7 @@ export function createMarkdownEditor(
         type: "setValue",
         payload: { value },
       });
+      onDocumentReplace?.(value);
     },
     applyIfUnchanged: (expected: string, value: string) => {
       if (
@@ -1068,6 +1089,13 @@ export function createMarkdownEditor(
         source: EDITOR_MESSAGE_SOURCE,
         type: "revealPosition",
         payload: { position },
+      });
+    },
+    setReviewRanges: (ranges) => {
+      sendOrQueue({
+        source: EDITOR_MESSAGE_SOURCE,
+        type: "setReviewRanges",
+        payload: { rev: lastRevision, ranges },
       });
     },
     applyPreferences,

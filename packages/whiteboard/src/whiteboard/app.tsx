@@ -140,6 +140,7 @@ import type {
   SourceResolutionPriority,
   SourceResolutionResult,
   WhiteboardAppearance,
+  WhiteboardAttachmentSyncState,
   WhiteboardLabels,
   WhiteboardTheme,
 } from "../model/protocol";
@@ -602,6 +603,7 @@ export interface WhiteboardAppProps {
   onReady: (api: WhiteboardRuntime) => void;
   onChange: (rev: number) => void;
   onSave: () => void;
+  onSyncAttachment?: () => void;
   onSwitchWindow?: () => void;
   onOpenTab?: () => void;
   onToggleSidebarFocus?: () => void;
@@ -733,6 +735,7 @@ export interface WhiteboardRuntime {
     failure: AnnotationListFailure,
   ) => void;
   setSaveState: (state: "saved" | "saving" | "error") => void;
+  setAttachmentSyncState: (state: WhiteboardAttachmentSyncState) => void;
 }
 
 function newId(kind: string) {
@@ -1249,6 +1252,11 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">(
     "saved",
   );
+  const [attachmentSyncState, setAttachmentSyncState] =
+    useState<WhiteboardAttachmentSyncState>({
+      status: null,
+      canSync: false,
+    });
   const [editing, setEditingState] = useState<{
     nodeId: string;
     value: string;
@@ -4639,6 +4647,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       applyNoteRefresh,
       applyAnnotationCandidates,
       rejectAnnotationList,
+      setAttachmentSyncState,
       setSaveState(state) {
         setSaveState(state);
       },
@@ -5142,6 +5151,8 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           activeNoteTemplateId={activeNoteTemplateId}
           onSelectNoteTemplate={setActiveNoteTemplateId}
           saveState={saveState}
+          attachmentSyncState={attachmentSyncState}
+          onSyncAttachment={props.onSyncAttachment}
           selectedNodeCount={selectedNodes.length}
           selectedEdgeCount={selectedEdges.length}
           onUndo={undoCanvas}

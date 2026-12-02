@@ -11,6 +11,11 @@ export function responsiveToolbarSizingCSS(): string {
   --zmd-toolbar-control-size: 32px;
 }
 .zotero-markdown-toolbar-inner { flex-wrap: nowrap; }
+.zotero-markdown-btn.zotero-markdown-review-toggle {
+  flex: 0 0 auto;
+  width: auto;
+  padding-inline: 8px;
+}
 .zotero-markdown-group-trigger { display: none; }
 .zotero-markdown-toolbar[data-toolbar-layout="grouped"] [data-toolbar-group="heading"],
 .zotero-markdown-toolbar[data-toolbar-layout="grouped"] [data-toolbar-group="insert"],
@@ -404,6 +409,76 @@ ${sidebarResizeCSS()}
 .zotero-markdown-outline-item.is-active > .zmd-outline-row { background: var(--zmd-selected-bg); color: var(--zmd-text); font-weight: 600; }
 .zotero-markdown-outline-item:focus-visible > .zmd-outline-row { outline: 2px solid var(--zmd-accent); outline-offset: -2px; }
 .zotero-markdown-outline-empty { padding: 10px 8px; color: var(--zmd-text-muted); font-size: 12px; }
+
+.zmd-review-sidebar {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 300px;
+  width: min(34vw, 300px);
+  min-width: min(180px, 33%);
+  overflow: auto;
+  border-inline-start: 1px solid color-mix(in srgb, CanvasText 15%, Canvas);
+  background: var(--zmd-surface);
+  color: inherit;
+  padding: 12px;
+  gap: 12px;
+}
+.zmd-review-sidebar[hidden], .zmd-review-sidebar [hidden] { display: none; }
+.zmd-review-sidebar header, .zmd-review-sidebar footer, .zmd-review-sidebar form > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.zmd-review-sidebar header { justify-content: space-between; }
+.zmd-review-sidebar p, .zmd-review-sidebar h3 { margin: 0; font-size: inherit; }
+.zmd-review-sidebar p:empty { display: none; }
+.zmd-review-sidebar blockquote {
+  margin: 0;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid #ba7f17;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.zmd-review-sidebar .zmd-review-list > article {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-block-end: 1px solid color-mix(in srgb, CanvasText 12%, Canvas);
+}
+.zmd-review-sidebar article:first-child { padding-block-start: 0; }
+.zmd-review-sidebar button {
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, Canvas);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.zmd-review-sidebar button:hover:not(:disabled) { background: color-mix(in srgb, CanvasText 8%, transparent); }
+.zmd-review-sidebar textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  padding: 6px;
+  margin: 8px 0 4px;
+  font: inherit;
+}
+.zmd-review-secondary { display: grid; gap: 6px; }
+.zmd-review-secondary details > div > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin-block: 6px; }
+.zmd-review-message code { user-select: text; overflow-wrap: anywhere; }
+.zmd-review-message { border-inline-start: 1px solid color-mix(in srgb, CanvasText 20%, Canvas); padding-inline-start: 8px; }
+.zmd-review-message p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.zmd-review-message button { margin-block-start: 4px; }
+.zotero-markdown-preview-inner mark[data-zmd-review] {
+  color: inherit;
+  background: color-mix(in srgb, #e3aa32 28%, transparent);
+  text-decoration: underline dotted #ba7f17;
+  text-underline-offset: 3px;
+}
+
 .zotero-markdown-workspace { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-inline-size: 0; min-block-size: 0; overflow: hidden; background: var(--zmd-surface); }
 `;
 }
@@ -1739,6 +1814,11 @@ ${toolbarWidthAlignmentCSS()}
   justify-content: center;
 }
 
+.zotero-markdown-btn.zotero-markdown-review-toggle {
+  flex: 0 0 auto;
+  width: auto;
+  padding-inline: 8px;
+}
 .zotero-markdown-group-trigger { display: none; }
 
 .zotero-markdown-btn:hover,
@@ -2071,6 +2151,16 @@ ${previewDocumentCss()}
   line-height: 1;
 }
 
+.zmd-attachment-sync {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+}
+.zmd-attachment-sync:not(:disabled) { cursor: pointer; text-decoration: underline; }
+.zmd-attachment-sync:disabled { opacity: .75; }
 .zotero-markdown-save-status.is-saved {
   color: var(--zmd-text-muted);
 }

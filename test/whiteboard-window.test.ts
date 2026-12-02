@@ -39,6 +39,8 @@ function setup(t: TestContext) {
   const calls: string[] = [];
   const item = {
     id: 501,
+    attachmentSyncState: 2,
+    isStoredFileAttachment: () => true,
     isAttachment: () => true,
     attachmentFilename: "test.canvas",
     getFilePathAsync: async () => "/tmp/test.canvas",
@@ -59,6 +61,14 @@ function setup(t: TestContext) {
     ztoolkit: { log: () => {}, ProgressWindow },
     Zotero: {
       Attachments: { LINK_MODE_LINKED_URL: 3 },
+      Items: { get: () => item },
+      Prefs: { get: (name: string) => name === "sync.autoSync" },
+      Sync: {
+        Runner: {
+          enabled: true,
+          setSyncTimeout: () => calls.push("sync"),
+        },
+      },
       getMainWindow: () => ({ openDialog: () => null }),
       File: {
         getContentsAsync: async () =>
@@ -108,7 +118,8 @@ function setup(t: TestContext) {
 }
 
 test("window close waits for the final save and coalesces repeated close requests", async (t) => {
-  const { session, calls, root } = setup(t);
+  const { session, item, calls, root } = setup(t);
+  item.attachmentSyncState = "to_upload";
   let finish!: () => void;
   let importsReleased = false;
   session.editor!.releaseFileImports = () => {
@@ -132,7 +143,7 @@ test("window close waits for the final save and coalesces repeated close request
   assert.equal(whiteboardRegistry.findByItem(session.itemID), session);
   finish();
   assert.equal(await first, true);
-  assert.deepEqual(calls, ["save", "destroy", "close"]);
+  assert.deepEqual(calls, ["save", "sync", "destroy", "close"]);
   assert.equal(whiteboardRegistry.findByItem(session.itemID), undefined);
 });
 
@@ -168,7 +179,8 @@ test("closing a surface releases its deleted resources exactly once after pendin
 });
 
 test("failed close preserves a usable window and can be retried", async (t) => {
-  const { session, calls, root } = setup(t);
+  const { session, item, calls, root } = setup(t);
+  item.attachmentSyncState = "to_upload";
   session.saveCoordinator!.request = async () => {
     throw new Error("Disk full");
   };
@@ -181,7 +193,7 @@ test("failed close preserves a usable window and can be retried", async (t) => {
     calls.push("save");
   };
   assert.equal(await closeWhiteboardSession(session.tabID), true);
-  assert.deepEqual(calls, ["error", "save", "destroy", "close"]);
+  assert.deepEqual(calls, ["error", "save", "sync", "destroy", "close"]);
 });
 
 test("reopening a Canvas focuses its standalone window without requiring Zotero tabs", async (t) => {

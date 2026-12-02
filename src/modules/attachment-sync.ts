@@ -8,6 +8,9 @@ const FORCE_UPLOAD = 3;
 const FORCE_DOWNLOAD = 4;
 const IN_CONFLICT = 5;
 
+export const SYNC_DELAY_SECONDS = 60;
+const requestedUploads = new WeakSet<Zotero.Item>();
+
 const writers = new Map<string, Promise<unknown>>();
 
 function isStored(item: Zotero.Item): boolean {
@@ -30,6 +33,70 @@ function syncState(item: Zotero.Item): number | undefined {
     force_download: FORCE_DOWNLOAD,
     in_conflict: IN_CONFLICT,
   }[state];
+}
+
+export type AttachmentSyncStatus = "pending" | "synced";
+
+export function getAttachmentSyncStatus(
+  item: Zotero.Item | false | undefined,
+): AttachmentSyncStatus | undefined {
+  if (!item || !isStored(item)) return;
+  const state = syncState(item);
+  if (state === TO_UPLOAD || state === FORCE_UPLOAD) return "pending";
+  if (state === IN_SYNC && item.attachmentSyncedModificationTime)
+    return "synced";
+}
+
+function scheduleSync(seconds: number): boolean {
+  const runner = Zotero.Sync?.Runner;
+  if (!runner?.enabled || !Zotero.Prefs.get("sync.autoSync")) return false;
+  // A new native timer replaces the previous one. Leave its library scope open
+  // so an expedited upload cannot exclude work from another library.
+  runner.setSyncTimeout(seconds, false);
+  return true;
+}
+
+export function requestAttachmentSync(
+  item: Zotero.Item | false | undefined,
+): boolean {
+  return getAttachmentSyncStatus(item) === "pending" && scheduleSync(1);
+}
+
+export function observeAttachmentSync(
+  item: Zotero.Item,
+  refresh: () => void,
+): () => void {
+  const notifier = Zotero.Notifier;
+  if (!notifier?.registerObserver) return () => {};
+  const id = notifier.registerObserver(
+    {
+      notify(event: string, type: string, ids: (number | string)[]) {
+        if (
+          (type === "sync" && event === "finish") ||
+          (type === "item" && ids.includes(item.id))
+        )
+          refresh();
+      },
+    },
+    ["item", "sync"],
+    "scholar-sketch-attachment-status",
+  );
+  const pref = Zotero.Prefs?.registerObserver?.("sync.autoSync", refresh);
+  return () => {
+    notifier.unregisterObserver(id);
+    if (pref !== undefined) Zotero.Prefs.unregisterObserver(pref);
+  };
+}
+
+// A heading saved alongside an already queued file is covered by its sync.
+// Suppressing the extra auto-sync notification keeps repeated heading edits
+// from pushing an existing timer further into the future.
+export function titleSyncNotifierData(item: Zotero.Item) {
+  return {
+    autoSyncDelay: SYNC_DELAY_SECONDS,
+    skipAutoSync:
+      requestedUploads.has(item) && getAttachmentSyncStatus(item) === "pending",
+  };
 }
 
 function assertWritableSyncState(item: Zotero.Item): void {
@@ -124,11 +191,20 @@ export async function markAttachmentForUpload(
     await IOUtils.setModificationTime(path, mtime);
   }
   const state = syncState(item);
-  if (state === TO_UPLOAD || state === FORCE_UPLOAD) return;
+  if (state === TO_UPLOAD || state === FORCE_UPLOAD) {
+    if (!requestedUploads.has(item) && scheduleSync(SYNC_DELAY_SECONDS))
+      requestedUploads.add(item);
+    return;
+  }
   const previousState = item.attachmentSyncState;
   item.attachmentSyncState = "to_upload";
   try {
-    await item.saveTx({ skipSelect: true });
+    await item.saveTx({
+      skipSelect: true,
+      notifierData: { autoSyncDelay: SYNC_DELAY_SECONDS },
+    });
+    if (Zotero.Sync?.Runner?.enabled && Zotero.Prefs.get("sync.autoSync"))
+      requestedUploads.add(item);
   } catch (error) {
     // A failed persistence must not make the next attempt skip the item save.
     if (syncState(item) === TO_UPLOAD) item.attachmentSyncState = previousState;

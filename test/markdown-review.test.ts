@@ -1,0 +1,360 @@
+import assert from "node:assert/strict";
+import { lstatSync } from "node:fs";
+import * as fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import { markdownApi } from "../src/modules/markdown/api.ts";
+import {
+  createReviewAnchor,
+  locateReviewAnchor,
+  reviewRevision,
+} from "../src/modules/markdown/review-model.ts";
+import { reviewService } from "../src/modules/markdown/review.ts";
+import {
+  sessionRegistry,
+  type OpenSession,
+} from "../src/modules/markdown/session-registry.ts";
+import { SaveCoordinator } from "../src/modules/markdown/save-coordinator.ts";
+
+const doc = "# Methods\n\nThe sample included twelve mice.\n";
+const source = {
+  agent: "Test Agent",
+  sessionId: "test-session",
+  at: "2026-12-01T08:00:00Z",
+};
+
+async function setup(t: TestContext) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "markdown-review-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const storage = path.join(root, "storage");
+  const file = path.join(storage, "Manuscript.md");
+  const review = path.join(storage, "review", "markdown-review.json");
+  await fs.mkdir(storage);
+  await fs.writeFile(file, doc);
+  let currentUser = 42;
+  const library = { libraryType: "group", editable: true, filesEditable: true };
+  let linked = false;
+  let failUpload = false;
+  let onSaveItem: (() => void) | undefined;
+  let sequence = 0;
+  const item = {
+    id: 1,
+    libraryID: 5,
+    key: "TESTNOTE",
+    attachmentFilename: "Manuscript.md",
+    attachmentLinkMode: 0,
+    attachmentSyncState: 2,
+    isAttachment: () => true,
+    isStoredFileAttachment: () => !linked,
+    getFilePathAsync: async () => file,
+    saveTx: async () => {
+      onSaveItem?.();
+      if (failUpload) throw new Error("Could not mark attachment");
+    },
+  };
+  const write = async (
+    target: string,
+    bytes: string | Uint8Array,
+    options?: { tmpPath?: string },
+  ) => {
+    await fs.writeFile(options?.tmpPath ?? target, bytes);
+    if (options?.tmpPath) await fs.rename(options.tmpPath, target);
+  };
+  const globals = {
+    PathUtils: {
+      join: path.join,
+      parent: path.dirname,
+      filename: path.basename,
+    },
+    IOUtils: {
+      exists: async (target: string) =>
+        fs.access(target).then(
+          () => true,
+          () => false,
+        ),
+      stat: async (target: string) => {
+        const info = await fs.stat(target);
+        return {
+          size: info.size,
+          type: info.isDirectory() ? "directory" : "regular",
+          lastModified: info.mtimeMs,
+        };
+      },
+      read: (target: string) => fs.readFile(target),
+      readUTF8: (target: string) => fs.readFile(target, "utf8"),
+      getChildren: async (target: string) =>
+        (await fs.readdir(target)).map((entry) => path.join(target, entry)),
+      remove: (target: string) => fs.rm(target, { force: true }),
+      createUniqueFile: async (dir: string, prefix: string) => {
+        const target = path.join(dir, prefix + sequence++);
+        await fs.writeFile(target, "", { flag: "wx" });
+        return target;
+      },
+      move: async (from: string, to: string) => {
+        await fs.link(from, to);
+        await fs.unlink(from);
+      },
+      makeDirectory: (target: string) => fs.mkdir(target, { recursive: true }),
+      write,
+      writeUTF8: write,
+      setModificationTime: async (target: string, time: number) =>
+        fs.utimes(target, new Date(), new Date(time)),
+    },
+    Zotero: {
+      Prefs: { get: () => false },
+      DataDirectory: { dir: root },
+      Items: { getAsync: async (id: number) => (id === 1 ? item : false) },
+      Libraries: { userLibraryID: 1, get: () => library },
+      Groups: { getGroupIDFromLibraryID: () => 17 },
+      Users: { getCurrentUserID: () => currentUser },
+      Attachments: {
+        LINK_MODE_LINKED_URL: 3,
+        getStorageDirectory: () => ({ path: storage }),
+      },
+      File: {
+        pathToFile: (target: string) => ({
+          isSymlink: () =>
+            lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() ??
+            false,
+        }),
+        getContentsAsync: (target: string) => fs.readFile(target, "utf8"),
+      },
+    },
+    ztoolkit: { log: () => {} },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const revision = await reviewRevision(doc);
+  const from = doc.indexOf("twelve mice");
+  const to = from + "twelve mice".length;
+  const anchor = createReviewAnchor(doc, from, to)!;
+  const draft = (body: string) =>
+    reviewService.createDraft(1, { anchor, body, baseRevision: revision });
+  const question = () =>
+    markdownApi.postQuestion(1, {
+      expectedRevision: revision,
+      from,
+      to,
+      body: "How many mice?",
+      source,
+    });
+  return {
+    file,
+    review,
+    revision,
+    draft,
+    question,
+    item,
+    library,
+    setUser: (id: number) => {
+      currentUser = id;
+    },
+    setLinked: () => {
+      linked = true;
+    },
+    setFailUpload: (fail: boolean) => {
+      failUpload = fail;
+    },
+    setSaveCallback: (fn: () => void) => {
+      onSaveItem = fn;
+    },
+  };
+}
+
+test("review anchors disambiguate repeated quotes, survive offsets, and show lost locations", () => {
+  const original = "# First\n\nEarlier result.\n\n# Second\n\nFinal result.";
+  const from = original.lastIndexOf("result");
+  const anchor = createReviewAnchor(original, from, from + "result".length)!;
+  const moved = "Intro\n\n" + original;
+  assert.equal(anchor.heading, "Second");
+  assert.deepEqual(locateReviewAnchor(moved, anchor), {
+    from: from + 7,
+    to: from + 13,
+  });
+  assert.equal(locateReviewAnchor("No matching text", anchor), null);
+  assert.equal(
+    locateReviewAnchor("result result", {
+      ...anchor,
+      prefix: "",
+      suffix: "",
+      heading: "",
+    }),
+    null,
+  );
+});
+
+test("drafts remain per-user and private until each message is shared; withdrawal is reversible", async (t) => {
+  const { draft, file, item, review, revision } = await setup(t);
+  const thread = await draft("Check the sample count.");
+  assert.equal((await markdownApi.getReviewBundle(1)).threads.length, 0);
+  await assert.rejects(fs.access(review));
+  assert.equal(
+    (await reviewService.listLocal(1))[0].messages[0].state,
+    "draft",
+  );
+
+  await reviewService.submit(1, thread.id, thread.messages[0].id);
+  await reviewService.addDraft(1, thread.id, "Private follow-up");
+  const shared = await markdownApi.getReviewBundle(1);
+  assert.deepEqual(shared.target, {
+    type: "markdown",
+    library: { type: "group", groupID: 17 },
+    key: "TESTNOTE",
+  });
+  assert.equal(item.attachmentSyncState, "to_upload");
+  assert.equal(shared.revision, revision);
+  assert.deepEqual(
+    shared.threads[0].messages.map(({ body }) => body),
+    ["Check the sample count."],
+  );
+  assert.deepEqual(
+    (await reviewService.exportSubmitted(1, [thread.id])).threads,
+    shared.threads,
+  );
+  await markdownApi.replyThread(1, {
+    expectedRevision: revision,
+    threadId: thread.id,
+    body: "Cite the spreadsheet.",
+    source,
+  });
+  await reviewService.withdraw(1, thread.id, thread.messages[0].id);
+  assert.deepEqual(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages.map(
+      ({ body }) => body,
+    ),
+    ["Cite the spreadsheet."],
+  );
+  assert.deepEqual(
+    new Set(
+      (await reviewService.listLocal(1))[0].messages.map(({ body }) => body),
+    ),
+    new Set([
+      "Check the sample count.",
+      "Private follow-up",
+      "Cite the spreadsheet.",
+    ]),
+  );
+  assert.equal(await fs.readFile(file, "utf8"), doc);
+});
+
+test("AI questions, concurrent answers, local history recovery, and group permissions", async (t) => {
+  const { review, revision, question, setUser, library, setLinked } =
+    await setup(t);
+  const thread = await question();
+  assert.equal(thread.kind, "question");
+  await Promise.all([
+    reviewService.addDraft(1, thread.id, "We recruited twelve."),
+    reviewService.addDraft(1, thread.id, "Protocol has the details."),
+  ]);
+  const local = (await reviewService.listLocal(1))[0];
+  assert.equal(local.messages.length, 3);
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages.length,
+    1,
+  );
+  setUser(53);
+  assert.equal((await reviewService.listLocal(1))[0].messages.length, 1);
+  setUser(42);
+  const answer = local.messages.find(({ body }) => body.startsWith("We"))!;
+  await reviewService.submit(1, thread.id, answer.id);
+  await reviewService.setResolved(1, thread.id, true);
+  await assert.rejects(
+    markdownApi.replyThread(1, {
+      expectedRevision: revision,
+      threadId: thread.id,
+      body: "Thanks.",
+      source,
+    }),
+    { code: "INVALID_STATE" },
+  );
+
+  // A package chosen during Zotero conflict resolution may have no review file.
+  await fs.rm(review);
+  const [version] = await reviewService.listHistory(1);
+  assert.equal(
+    version.threads[0].messages.some(({ id }) => id === answer.id),
+    true,
+  );
+  await reviewService.restoreHistory(1, version.id);
+  assert.equal(
+    (await reviewService.listLocal(1))[0].messages.find(
+      ({ id }) => id === answer.id,
+    )?.state,
+    "draft",
+  );
+  assert.deepEqual((await markdownApi.getReviewBundle(1)).threads, []);
+
+  library.filesEditable = false;
+  await assert.rejects(question(), { code: "READ_ONLY", retryable: false });
+  await assert.rejects(reviewService.addDraft(1, thread.id, "blocked"), {
+    code: "READ_ONLY",
+  });
+  setLinked();
+  await assert.rejects(reviewService.listLocal(1), {
+    code: "UNSUPPORTED_ATTACHMENT",
+  });
+});
+
+test("stale or dirty Markdown surfaces reject external writes without changing the review package", async (t) => {
+  const { file, review, question, setSaveCallback } = await setup(t);
+  await fs.writeFile(file, doc + "Updated");
+  await assert.rejects(question(), { code: "WRITE_CONFLICT", retryable: true });
+  await fs.writeFile(file, doc);
+
+  for (const [index, win] of [{}, {}].entries()) {
+    const save = new SaveCoordinator({
+      getSnapshot: () => ({ rev: save.currentRev, value: doc }),
+      write: async () => {},
+    });
+    if (index === 1) setSaveCallback(() => save.markChanged());
+    const tabID = `review-${index}`;
+    sessionRegistry.register({
+      itemID: 1,
+      tabID,
+      win,
+      surface: "tab",
+      save,
+      editor: {
+        getValue: () => doc,
+        isComposing: () => false,
+        requestSnapshot: async () => doc,
+      },
+    } as unknown as OpenSession);
+    t.after(() => sessionRegistry.unregister(tabID));
+  }
+  await assert.rejects(question(), { code: "WRITE_CONFLICT", retryable: true });
+  await assert.rejects(fs.access(review));
+  assert.equal(await fs.readFile(file, "utf8"), doc);
+});
+
+test("upload-state failure preserves the local draft and makes submission retryable", async (t) => {
+  const { draft, review, setFailUpload } = await setup(t);
+  const thread = await draft("Local comment");
+  setFailUpload(true);
+  await assert.rejects(
+    reviewService.submit(1, thread.id, thread.messages[0].id),
+    { code: "OPERATION_FAILED", retryable: true },
+  );
+  await assert.rejects(fs.access(review));
+  assert.equal(
+    (await reviewService.listLocal(1))[0].messages[0].state,
+    "draft",
+  );
+  setFailUpload(false);
+  await reviewService.submit(1, thread.id, thread.messages[0].id);
+  assert.equal(
+    (await markdownApi.getReviewBundle(1)).threads[0].messages[0].state,
+    "submitted",
+  );
+});

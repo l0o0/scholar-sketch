@@ -8,6 +8,7 @@ import { updateIndexedNote } from "./note-library";
  * and `persistMarkdownContent` write path as the main-window tabs.
  */
 import { getString } from "../../utils/locale";
+import { requestAttachmentSync } from "../attachment-sync";
 import { createMarkdownEditor, type MarkdownEditorHandle } from "./editor";
 import { SaveCoordinator } from "./save-coordinator";
 import { persistMarkdownContent } from "./persist";
@@ -177,7 +178,7 @@ class SidebarController {
       this.win.clearTimeout(this.autosaveTimer);
       this.autosaveTimer = null;
     }
-    await this.save?.request({ force: true });
+    await this.flush();
     if (this.itemID === itemID) await this.destroyEditor();
     return true;
   }
@@ -367,6 +368,7 @@ class SidebarController {
   }
 
   setActive(active: boolean): void {
+    if (this.active && !active) this.flushInBackground();
     this.active = active;
     if (active) return;
     this.linkPreview?.hide();
@@ -466,6 +468,7 @@ class SidebarController {
     this.item = item;
 
     if (!item) {
+      this.flushInBackground();
       this.showEmpty(getString("sidebar-empty-no-item"));
       return;
     }
@@ -477,6 +480,7 @@ class SidebarController {
     const ids = collectMarkdownAttachmentIDs(item);
     this.attachmentIDs = ids;
     if (!ids.length) {
+      this.flushInBackground();
       this.showEmpty(getString("sidebar-empty"));
       return;
     }
@@ -511,6 +515,8 @@ class SidebarController {
     }
     const editor = this.editor;
     const save = this.save;
+    const editedItem =
+      this.itemID == null ? undefined : Zotero.Items.get(this.itemID);
     const deletedImages = this.deletedImages;
     this.deletedImages = null;
     const unbindDocumentSync = this.unbindDocumentSync;
@@ -529,6 +535,7 @@ class SidebarController {
       if (editor && save) {
         try {
           await save.request({ force: true });
+          if (editedItem) requestAttachmentSync(editedItem);
         } catch (error) {
           ztoolkit.log("Sidebar flush on destroy failed", error);
         } finally {
@@ -1073,7 +1080,17 @@ class SidebarController {
   }
 
   private async flush(): Promise<void> {
-    await this.save?.request({ force: true });
+    if (!this.save || this.itemID == null) return;
+    const item = Zotero.Items.get(this.itemID);
+    await this.save.request({ force: true });
+    if (item) requestAttachmentSync(item);
+  }
+
+  private flushInBackground(): void {
+    void this.flush().catch((error) => {
+      ztoolkit.log("Markdown sidebar save before hiding failed", error);
+      this.updateSummary();
+    });
   }
 
   private updateSummary(): void {

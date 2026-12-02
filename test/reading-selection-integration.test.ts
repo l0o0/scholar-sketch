@@ -6,6 +6,13 @@ import {
   closeMarkdownSession,
 } from "../src/modules/markdown/tab.ts";
 import { clearNoteLibraries } from "../src/modules/markdown/note-library.ts";
+import { reviewService } from "../src/modules/markdown/review.ts";
+import {
+  createReviewAnchor,
+  reviewRevision,
+  type ReviewThread,
+} from "../src/modules/markdown/review-model.ts";
+import { getString } from "../src/utils/locale.ts";
 import { sessionRegistry } from "../src/modules/markdown/session-registry.ts";
 import {
   EDITOR_MESSAGE_SOURCE,
@@ -27,7 +34,11 @@ function uiElement(doc: Document, tag: string, options: any = {}): HTMLElement {
   return node;
 }
 
-async function fixture(t: TestContext, surface: "tab" | "window") {
+async function fixture(
+  t: TestContext,
+  surface: "tab" | "window",
+  stored = false,
+) {
   const globals = globalThis as any;
   const previous = new Map(
     Reflect.ownKeys(globals).map((key) => [
@@ -51,7 +62,7 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
     isRegularItem: () => false,
     isNote: () => false,
     isEditable: () => true,
-    isStoredFileAttachment: () => false,
+    isStoredFileAttachment: () => stored,
     getField: (field: string) => (field === "title" ? "Reading" : ""),
     getFilePathAsync: async () => "/fixture/Reading.md",
   };
@@ -91,7 +102,10 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
         registerObserver: () => Symbol(),
         unregisterObserver() {},
       },
-      Libraries: { userLibraryID: 1 },
+      Libraries: {
+        userLibraryID: 1,
+        get: () => ({ editable: true, filesEditable: true }),
+      },
       Items: { get: () => item, getAll: async () => [item] },
       Attachments: { LINK_MODE_LINKED_FILE: 2, LINK_MODE_LINKED_URL: 3 },
       File: { getContentsAsync: async () => source },
@@ -163,13 +177,16 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
         source: frame.contentWindow as any,
       }),
     );
+  const outbound: Array<{ type: string; payload: any }> = [];
+  let revision = 0;
   t.mock.method(frame.contentWindow!, "postMessage", (command: any) => {
+    outbound.push(command);
     if (command.type === "requestSnapshot")
       message("snapshot", {
         requestId: command.payload.requestId,
-        rev: 0,
-        value: source,
-        stats: computeStats(source),
+        rev: revision,
+        value: session.editor!.getValue(),
+        stats: computeStats(session.editor!.getValue()),
       });
   });
   message("ready");
@@ -213,6 +230,10 @@ async function fixture(t: TestContext, surface: "tab" | "window") {
     select,
     message,
     source,
+    outbound,
+    change(from: number, to: number, insert: string) {
+      message("change", { rev: ++revision, changes: [{ from, to, insert }] });
+    },
     setActive: (value: boolean) => {
       active = value;
       for (const observer of observers.values())
@@ -400,4 +421,193 @@ test("a failed standalone close hides stale results while retaining the translat
   assert.doesNotMatch(panel.textContent, /Stale close result/);
   app.select();
   assert.equal(panel.style.display, "block");
+});
+
+test("Markdown review shares selection, draft, question and lost-anchor controls with the document surface", async (t) => {
+  let threads: ReviewThread[] = [];
+  const human = {
+    agent: "human",
+    sessionId: "local",
+    at: new Date().toISOString(),
+  };
+  let notify: (() => void) | undefined;
+  t.mock.method(reviewService, "subscribe", (_itemID, changed) => {
+    notify = changed;
+    return () => {
+      notify = undefined;
+    };
+  });
+  t.mock.method(reviewService, "listLocal", async () =>
+    structuredClone(threads),
+  );
+  const created = t.mock.method(
+    reviewService,
+    "createDraft",
+    async (_itemID, input) => {
+      const thread: ReviewThread = {
+        id: "comment",
+        kind: "comment",
+        resolved: false,
+        anchor: input.anchor,
+        baseRevision: input.baseRevision,
+        messages: [
+          { id: "draft", body: input.body, source: human, state: "draft" },
+        ],
+      };
+      threads.push(thread);
+      notify?.();
+      return thread;
+    },
+  );
+  const submitted = t.mock.method(
+    reviewService,
+    "submit",
+    async (_itemID, threadID, messageID) => {
+      const thread = threads.find(({ id }) => id === threadID)!;
+      const message = thread.messages.find(({ id }) => id === messageID)!;
+      message.state = "submitted";
+      notify?.();
+      return thread;
+    },
+  );
+  const withdrawn = t.mock.method(
+    reviewService,
+    "withdraw",
+    async (_itemID, threadID, messageID) => {
+      const thread = threads.find(({ id }) => id === threadID)!;
+      thread.messages.find(({ id }) => id === messageID)!.state = "draft";
+      notify?.();
+      return thread;
+    },
+  );
+  const replied = t.mock.method(
+    reviewService,
+    "addDraft",
+    async (_itemID, threadID, body) => {
+      const thread = threads.find(({ id }) => id === threadID)!;
+      thread.messages.push({
+        id: "answer",
+        body,
+        source: human,
+        state: "draft",
+      });
+      notify?.();
+      return thread;
+    },
+  );
+  const app = await fixture(t, "tab", true);
+  const review = app.win.document.querySelector(".zmd-review-sidebar")!;
+  const text = "Selected reading sentence.";
+  const from = app.source.indexOf(text);
+  const to = from + text.length;
+  const findButton = (
+    label: Parameters<typeof getString>[0],
+    context = review,
+  ) =>
+    [...context.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === getString(label),
+    )!;
+  const saveDraft = async (body: string) => {
+    review.querySelector<HTMLTextAreaElement>("textarea")!.value = body;
+    review
+      .querySelector("form")!
+      .dispatchEvent(
+        new app.win.Event("submit", { bubbles: true, cancelable: true }),
+      );
+    await flush();
+  };
+
+  await app.mode("source");
+  app.message("textSelection", {
+    rev: 0,
+    from,
+    to,
+    text,
+    rect: { left: 30, top: 60, right: 200, bottom: 82 },
+  });
+  app.win.document
+    .querySelector<HTMLButtonElement>(".zmd-reading-selection-comment")!
+    .click();
+  assert.equal(review.hasAttribute("hidden"), false);
+  await saveDraft("Check this statement");
+  assert.equal(created.mock.callCount(), 1);
+  assert.equal(submitted.mock.callCount(), 0);
+  assert.equal(created.mock.calls[0].arguments[1].anchor.quote, text);
+  assert.equal(
+    created.mock.calls[0].arguments[1].baseRevision,
+    await reviewRevision(app.source),
+  );
+  assert.match(review.textContent!, /Check this statement/);
+  assert.deepEqual(
+    app.outbound.findLast(({ type }) => type === "setReviewRanges")?.payload
+      .ranges,
+    [{ from, to }],
+  );
+  findButton("markdown-review-submit").click();
+  await flush();
+  assert.equal(submitted.mock.callCount(), 1);
+
+  const heading = "New paragraph.\n\n";
+  app.change(0, 0, heading);
+  findButton("markdown-review-locate").click();
+  assert.equal(
+    app.outbound.findLast(({ type }) => type === "revealPosition")?.payload
+      .position,
+    from + heading.length,
+  );
+  await app.mode("preview");
+  const mark = app.session.view!.previewEl.querySelector(
+    "mark[data-zmd-review]",
+  );
+  assert.equal(mark?.textContent, text);
+
+  const current = app.session.editor!.getValue();
+  threads.push({
+    id: "question",
+    kind: "question",
+    resolved: false,
+    anchor: createReviewAnchor(current, 0, "New paragraph.".length)!,
+    baseRevision: await reviewRevision(current),
+    messages: [
+      {
+        id: "question-message",
+        body: "How many samples?",
+        source: { ...human, agent: "Research tool", sessionId: "tool-session" },
+        state: "submitted",
+      },
+    ],
+  });
+  notify?.();
+  await flush();
+  const question = review.querySelector('[data-thread-id="question"]')!;
+  assert.match(question.textContent!, /How many samples\?/);
+  findButton("markdown-review-answer", question).click();
+  await saveDraft("Thirty samples");
+  assert.equal(replied.mock.callCount(), 1);
+  assert.equal(submitted.mock.callCount(), 1, "a draft answer stays private");
+  findButton(
+    "markdown-review-submit",
+    review.querySelector('[data-thread-id="question"]')!,
+  ).click();
+  await flush();
+  assert.equal(submitted.mock.calls[1].arguments[2], "answer");
+  findButton(
+    "markdown-review-withdraw",
+    review.querySelector('[data-thread-id="question"]')!,
+  ).click();
+  await flush();
+  assert.equal(withdrawn.mock.calls[0].arguments[2], "answer");
+
+  await app.mode("live");
+  app.change(
+    from + heading.length,
+    to + heading.length,
+    "Completely rewritten.",
+  );
+  const comment = review.querySelector('[data-thread-id="comment"]')!;
+  assert.equal(comment.querySelector("blockquote")?.textContent, text);
+  assert.ok(
+    comment.textContent?.includes(getString("markdown-review-location-lost")),
+  );
+  assert.equal(findButton("markdown-review-locate", comment), undefined);
 });

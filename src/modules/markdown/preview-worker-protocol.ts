@@ -11,6 +11,7 @@ export interface PreviewWorkerRequest {
   source: string;
   title?: string;
   fragment?: PreviewWorkerFragment;
+  reviewSourceLines?: boolean;
 }
 
 export type PreviewWorkerResponse =
@@ -46,7 +47,9 @@ export function isPreviewWorkerRequest(
     data.requestID >= 0 &&
     typeof data.source === "string" &&
     (data.title === undefined || typeof data.title === "string") &&
-    (data.fragment === undefined || isFragment(data.fragment))
+    (data.fragment === undefined || isFragment(data.fragment)) &&
+    (data.reviewSourceLines === undefined ||
+      typeof data.reviewSourceLines === "boolean")
   );
 }
 

@@ -1,0 +1,552 @@
+import { ChangeSet } from "@codemirror/state";
+import { writeExclusive } from "../artifacts/repository";
+import { getString } from "../../utils/locale";
+import type { MarkdownEditorHandle } from "./editor";
+import type {
+  EditorDocChange,
+  EditorReviewRange,
+  EditorTextSelection,
+} from "./editor-protocol";
+import {
+  createReviewAnchor,
+  locateReviewAnchor,
+  MAX_REVIEW_MESSAGE_LENGTH,
+  reviewRevision,
+  type ReviewAnchor,
+  type ReviewThread,
+} from "./review-model";
+import { paintPreviewReview } from "./review-preview";
+import { reviewService } from "./review";
+
+const normalize = (value: string) => value.replace(/\r\n?/g, "\n");
+
+export function mountMarkdownReview(options: {
+  item: Zotero.Item;
+  initialContent: string;
+  root: HTMLElement;
+  toggle: HTMLButtonElement;
+  preview: HTMLElement;
+  editor(): MarkdownEditorHandle | undefined;
+  reveal(position: number): void;
+  isCurrent(): boolean;
+  isClosing(): boolean;
+}) {
+  const { item, root, toggle, preview } = options;
+  const doc = root.ownerDocument;
+  const workspace = preview.parentElement!;
+  const itemID = item.id;
+  const supported = item.isStoredFileAttachment();
+  const library = supported ? Zotero.Libraries.get(item.libraryID) : undefined;
+  const editable = !!(
+    library &&
+    library.editable &&
+    library.filesEditable &&
+    item.isEditable()
+  );
+  let content = normalize(options.initialContent);
+  let previewContent: string | null = null;
+  let threads: ReviewThread[] = [];
+  let locations = new Map<string, EditorReviewRange>();
+  let previewLocations = new Map<string, HTMLElement>();
+  let loaded = false;
+  let disposed = false;
+  let pending: Promise<void> | undefined;
+  let loadID = 0;
+  let composerTarget:
+    { anchor: ReviewAnchor; source: string } | { threadID: string } | null =
+    null;
+  const isCurrent = () => !disposed && options.isCurrent();
+
+  function element<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    text?: string,
+  ): HTMLElementTagNameMap[K] {
+    const node = doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      tag,
+    ) as HTMLElementTagNameMap[K];
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function button(label: string, clicked: () => void): HTMLButtonElement {
+    const node = element("button", label);
+    node.type = "button";
+    node.addEventListener("click", clicked);
+    return node;
+  }
+
+  const panel = element("aside");
+  panel.className = "zmd-review-sidebar";
+  panel.setAttribute("aria-label", getString("markdown-review-title"));
+  panel.hidden = true;
+  const header = element("header");
+  header.append(
+    element("strong", getString("markdown-review-title")),
+    button(getString("markdown-review-close"), () => {
+      setOpen(false);
+      toggle.focus();
+    }),
+  );
+  const status = element("p");
+  status.setAttribute("role", "status");
+  const composer = element("form");
+  composer.hidden = true;
+  const composerQuote = element("blockquote");
+  const input = element("textarea");
+  input.rows = 3;
+  input.required = true;
+  input.maxLength = MAX_REVIEW_MESSAGE_LENGTH;
+  const controls = element("div");
+  const save = element("button", getString("markdown-review-save-draft"));
+  save.type = "submit";
+  const cancel = button(getString("markdown-review-cancel"), () => {
+    closeComposer();
+    toggle.focus();
+  });
+  controls.append(save, cancel);
+  composer.append(composerQuote, input, controls);
+  const list = element("div");
+  list.className = "zmd-review-list";
+  const secondary = element("div");
+  secondary.className = "zmd-review-secondary";
+  const history = element("details");
+  const historyList = element("div");
+  history.append(
+    element("summary", getString("markdown-review-history")),
+    historyList,
+  );
+  history.addEventListener("toggle", () => {
+    if (history.open) void loadHistory();
+  });
+  const exportButton = button(getString("markdown-review-export"), () => {
+    void exportFeedback();
+  });
+  async function exportFeedback() {
+    if (exportButton.disabled || !isCurrent() || options.isClosing()) return;
+    exportButton.disabled = true;
+    status.textContent = "";
+    try {
+      const path = await new ztoolkit.FilePicker(
+        getString("markdown-review-export"),
+        "save",
+        [],
+        `markdown-review-${item.key}.json`,
+        doc.defaultView!,
+      ).open();
+      if (!path || !isCurrent() || options.isClosing()) return;
+      const bundle = await reviewService.getReviewBundle(itemID);
+      if (!isCurrent() || options.isClosing()) return;
+      await writeExclusive(
+        path,
+        new TextEncoder().encode(JSON.stringify(bundle, null, 2)),
+      );
+      if (isCurrent())
+        status.textContent = getString("markdown-review-exported");
+    } catch (error) {
+      if (isCurrent()) showError(error, false);
+    } finally {
+      if (isCurrent()) exportButton.disabled = false;
+    }
+  }
+  exportButton.hidden = true;
+  secondary.append(exportButton, history);
+  secondary.hidden = !supported;
+  panel.append(header, status, composer, list, secondary);
+  workspace.after(panel);
+
+  function setOpen(open: boolean) {
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open && supported) void refresh();
+    if (open) render();
+    options.editor()?.view.requestMeasure();
+  }
+  const togglePanel = () => setOpen(panel.hasAttribute("hidden"));
+  toggle.addEventListener("click", togglePanel);
+
+  function closeComposer() {
+    composerTarget = null;
+    composer.hidden = true;
+    input.value = "";
+  }
+
+  function startComposer(
+    target: NonNullable<typeof composerTarget>,
+    label: string,
+    quote: string,
+  ) {
+    if (!isCurrent() || options.isClosing() || !editable || pending) return;
+    setOpen(true);
+    if (composerTarget && input.value.trim()) {
+      input.focus();
+      return;
+    }
+    composerTarget = target;
+    composerQuote.hidden = !quote;
+    composerQuote.textContent = quote;
+    input.setAttribute("aria-label", label);
+    input.placeholder = label;
+    composer.hidden = false;
+    input.focus();
+  }
+
+  function openComment(selection: EditorTextSelection) {
+    const current = normalize(options.editor()?.getValue() ?? content);
+    const anchor =
+      current.slice(selection.from, selection.to) === selection.text
+        ? createReviewAnchor(current, selection.from, selection.to)
+        : null;
+    if (!anchor) {
+      setOpen(true);
+      status.textContent = getString("markdown-review-location-lost");
+      return;
+    }
+    startComposer(
+      { anchor, source: current },
+      getString("markdown-review-add-comment"),
+      anchor.quote,
+    );
+  }
+
+  async function loadHistory() {
+    historyList.replaceChildren(
+      element("p", getString("markdown-review-loading")),
+    );
+    try {
+      const snapshots = await reviewService.listHistory(itemID);
+      if (!isCurrent() || !history.open) return;
+      historyList.replaceChildren(
+        ...(snapshots.length
+          ? snapshots.map((snapshot) => {
+              const row = element("div");
+              const time = element(
+                "time",
+                new Date(snapshot.created).toLocaleString(),
+              );
+              time.dateTime = snapshot.created;
+              row.append(time);
+              if (editable)
+                row.append(
+                  button(getString("markdown-review-restore-private"), () => {
+                    void mutate(() =>
+                      reviewService.restoreHistory(itemID, snapshot.id),
+                    );
+                  }),
+                );
+              return row;
+            })
+          : [element("p", getString("markdown-review-no-history"))]),
+      );
+    } catch (error) {
+      if (!isCurrent() || !history.open) return;
+      showError(error, true);
+      historyList.replaceChildren(
+        button(getString("markdown-review-retry"), () => void loadHistory()),
+      );
+    }
+  }
+
+  function showError(error: unknown, load: boolean) {
+    ztoolkit.log("Markdown review", error);
+    status.textContent = getString(
+      load ? "markdown-review-load-failed" : "markdown-review-save-failed",
+    );
+  }
+
+  async function mutate(write: () => Promise<unknown>, after?: () => void) {
+    if (pending || !isCurrent() || options.isClosing()) return;
+    panel.setAttribute("aria-busy", "true");
+    status.textContent = "";
+    input.readOnly = true;
+    save.disabled = cancel.disabled = true;
+    pending = (async () => {
+      try {
+        await Promise.resolve().then(write);
+        if (!isCurrent()) return;
+        after?.();
+        await refresh();
+      } catch (error) {
+        if (isCurrent()) showError(error, false);
+      } finally {
+        pending = undefined;
+        if (isCurrent()) {
+          panel.removeAttribute("aria-busy");
+          input.readOnly = false;
+          save.disabled = cancel.disabled = false;
+        }
+      }
+    })();
+    await pending;
+  }
+
+  composer.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const target = composerTarget;
+    const body = input.value.trim();
+    if (!target || !body) return;
+    void mutate(
+      async () =>
+        "threadID" in target
+          ? reviewService.addDraft(itemID, target.threadID, body)
+          : reviewService.createDraft(itemID, {
+              anchor: target.anchor,
+              body,
+              baseRevision: await reviewRevision(target.source),
+            }),
+      closeComposer,
+    );
+  });
+
+  function installThreads(next: ReviewThread[]) {
+    const previous = new Map(
+      threads.map((thread) => [thread.id, thread.anchor]),
+    );
+    const mapped = new Map<string, EditorReviewRange>();
+    for (const thread of next) {
+      const old = previous.get(thread.id);
+      const range =
+        old && JSON.stringify(old) === JSON.stringify(thread.anchor)
+          ? locations.get(thread.id)
+          : locateReviewAnchor(content, thread.anchor);
+      if (range) mapped.set(thread.id, range);
+    }
+    locations = mapped;
+    threads = next;
+    paint();
+    render();
+  }
+
+  async function refresh() {
+    if (!supported || !isCurrent()) return;
+    const request = ++loadID;
+    try {
+      const next = await reviewService.listLocal(itemID);
+      if (!isCurrent() || request !== loadID) return;
+      loaded = true;
+      if (status.textContent === getString("markdown-review-load-failed"))
+        status.textContent = "";
+      installThreads(next);
+      exportButton.hidden = !next.some((thread) =>
+        thread.messages.some((message) => message.state === "submitted"),
+      );
+    } catch (error) {
+      if (isCurrent() && request === loadID) {
+        showError(error, true);
+        render();
+      }
+    }
+  }
+
+  function paint() {
+    const unresolved = threads.filter((thread) => !thread.resolved);
+    options
+      .editor()
+      ?.setReviewRanges(
+        unresolved.flatMap((thread) => locations.get(thread.id) ?? []),
+      );
+    if (previewContent === null) return;
+    const ranges = new Map<string, EditorReviewRange>();
+    for (const thread of threads) {
+      const range =
+        previewContent === content
+          ? locations.get(thread.id)
+          : locateReviewAnchor(previewContent, thread.anchor);
+      if (range && !thread.resolved) ranges.set(thread.id, range);
+    }
+    previewLocations = paintPreviewReview(preview, previewContent, ranges);
+  }
+
+  function locate(thread: ReviewThread) {
+    const target = previewLocations.get(thread.id);
+    if (previewContent !== null && target?.isConnected) {
+      target.scrollIntoView({ block: "center" });
+      return;
+    }
+    const range = locations.get(thread.id);
+    if (range) options.reveal(range.from);
+  }
+
+  function render() {
+    if (panel.hasAttribute("hidden")) return;
+    if (!supported) {
+      list.replaceChildren(element("p", getString("markdown-review-linked")));
+      return;
+    }
+    if (!loaded && !threads.length) {
+      list.replaceChildren(
+        status.textContent
+          ? button(getString("markdown-review-retry"), () => {
+              status.textContent = "";
+              void refresh();
+              render();
+            })
+          : element("p", getString("markdown-review-loading")),
+      );
+      return;
+    }
+    if (!threads.length) {
+      list.replaceChildren(
+        element(
+          "p",
+          getString(
+            editable
+              ? "markdown-review-empty"
+              : "markdown-review-empty-read-only",
+          ),
+        ),
+      );
+      return;
+    }
+    list.replaceChildren(
+      ...threads.map((thread) => {
+        const card = element("article");
+        card.dataset.threadId = thread.id;
+        card.append(
+          element(
+            "h3",
+            getString(
+              thread.kind === "question"
+                ? "markdown-review-question"
+                : "markdown-review-comment",
+            ),
+          ),
+        );
+        if (thread.resolved)
+          card.append(element("p", getString("markdown-review-resolved")));
+        const quote = element("blockquote", thread.anchor.quote);
+        card.append(quote);
+        const located = locations.has(thread.id);
+        if (!located)
+          card.append(element("p", getString("markdown-review-location-lost")));
+        for (const message of thread.messages) {
+          const entry = element("section");
+          entry.className = "zmd-review-message";
+          const human = message.source.agent === "human";
+          const author = human
+            ? getString("markdown-review-you")
+            : message.source.agent;
+          const label = human
+            ? `${author} · ${getString(message.state === "draft" ? "markdown-review-private" : "markdown-review-shared")}`
+            : author;
+          const byline = element("small", label);
+          if (!human) byline.title = message.source.sessionId;
+          entry.append(byline, element("p", message.body));
+          if (human && editable && !thread.resolved) {
+            entry.append(
+              message.state === "draft"
+                ? button(getString("markdown-review-submit"), () => {
+                    void mutate(() =>
+                      reviewService.submit(itemID, thread.id, message.id),
+                    );
+                  })
+                : button(getString("markdown-review-withdraw"), () => {
+                    void mutate(() =>
+                      reviewService.withdraw(itemID, thread.id, message.id),
+                    );
+                  }),
+            );
+          }
+          card.append(entry);
+        }
+        const actions = element("footer");
+        if (located)
+          actions.append(
+            button(getString("markdown-review-locate"), () => locate(thread)),
+          );
+        if (editable) {
+          if (!thread.resolved) {
+            const label = getString(
+              thread.kind === "question"
+                ? "markdown-review-answer"
+                : "markdown-review-reply",
+            );
+            actions.append(
+              button(label, () =>
+                startComposer({ threadID: thread.id }, label, ""),
+              ),
+            );
+          }
+          actions.append(
+            button(
+              getString(
+                thread.resolved
+                  ? "markdown-review-reopen"
+                  : "markdown-review-resolve",
+              ),
+              () => {
+                void mutate(() =>
+                  reviewService.setResolved(
+                    itemID,
+                    thread.id,
+                    !thread.resolved,
+                  ),
+                );
+              },
+            ),
+          );
+        }
+        card.append(actions);
+        return card;
+      }),
+    );
+  }
+
+  const stop = supported
+    ? reviewService.subscribe(itemID, () => void refresh())
+    : undefined;
+  return {
+    editable,
+    openComment,
+    refresh,
+    async flush() {
+      await pending;
+    },
+    edited(value: string, changes: readonly EditorDocChange[]) {
+      const next = normalize(value);
+      // CodeMirror reports positions in the pre-transaction LF buffer.
+      const mapping = ChangeSet.of(changes, content.length);
+      let statusChanged = false;
+      for (const [id, range] of locations) {
+        const from = mapping.mapPos(range.from, 1);
+        const to = mapping.mapPos(range.to, -1);
+        const completelyRewritten = changes.some(
+          (change) =>
+            change.from <= range.from &&
+            change.to >= range.to &&
+            content.slice(range.from, range.to) !== next.slice(from, to),
+        );
+        if (to > from && !completelyRewritten) locations.set(id, { from, to });
+        else {
+          locations.delete(id);
+          statusChanged = true;
+        }
+      }
+      content = next;
+      if (statusChanged) {
+        paint();
+        render();
+      }
+    },
+    replaced(value: string) {
+      content = normalize(value);
+      locations = new Map();
+      for (const thread of threads) {
+        const range = locateReviewAnchor(content, thread.anchor);
+        if (range) locations.set(thread.id, range);
+      }
+      paint();
+      render();
+    },
+    showPreview(source: string | null) {
+      previewContent = source === null ? null : normalize(source);
+      paint();
+    },
+    dispose() {
+      disposed = true;
+      stop?.();
+      toggle.removeEventListener("click", togglePanel);
+      panel.remove();
+    },
+  };
+}

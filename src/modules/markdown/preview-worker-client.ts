@@ -80,6 +80,7 @@ export class PreviewWorkerClient {
     source: string,
     title?: string,
     fragment?: PreviewWorkerFragment,
+    reviewSourceLines = false,
   ): Promise<Extract<PreviewWorkerResponse, { ok: true }>> {
     if (this.disposed) {
       return Promise.reject(
@@ -106,6 +107,7 @@ export class PreviewWorkerClient {
       source,
       ...(title ? { title } : {}),
       ...(fragment ? { fragment } : {}),
+      ...(reviewSourceLines ? { reviewSourceLines: true } : {}),
     };
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

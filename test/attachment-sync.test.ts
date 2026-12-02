@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import {
   markAttachmentForUpload,
+  getAttachmentSyncStatus,
+  requestAttachmentSync,
+  titleSyncNotifierData,
   withAttachmentWrite,
 } from "../src/modules/attachment-sync.ts";
 
@@ -28,6 +31,7 @@ function fixture(
     state?: number;
     linked?: boolean;
     withoutRunner?: boolean;
+    autoSync?: boolean;
     mtime?: number;
     syncedMtime?: number;
   } = {},
@@ -89,7 +93,12 @@ function fixture(
     },
   } as unknown as Zotero.Item;
 
+  const timeouts: number[] = [];
   const runner = {
+    enabled: true,
+    setSyncTimeout(seconds: number) {
+      timeouts.push(seconds);
+    },
     get syncInProgress() {
       return busy;
     },
@@ -108,6 +117,7 @@ function fixture(
     },
   };
   globals.Zotero = {
+    Prefs: { get: () => options.autoSync ?? true },
     Attachments: {
       LINK_MODE_IMPORTED_FILE: 0,
       LINK_MODE_IMPORTED_URL: 1,
@@ -140,6 +150,7 @@ function fixture(
     events,
     waits,
     touched,
+    timeouts,
     saveOptions,
     io,
     syncedMtime,
@@ -536,4 +547,36 @@ test("an upload marker whose item save fails can be persisted on retry", async (
   await withAttachmentWrite(item, () => markAttachmentForUpload(item));
   assert.equal(item.attachmentSyncState, states.SYNC_STATE_TO_UPLOAD);
   assert.equal(saveOptions.length, 1);
+});
+
+test("saves queue one delayed upload and leaving expedites pending work only", async (context) => {
+  const { item, saveOptions, timeouts } = fixture(context);
+  assert.equal(getAttachmentSyncStatus(item), "synced");
+  assert.equal(requestAttachmentSync(item), false);
+  await markAttachmentForUpload(item);
+  assert.equal(getAttachmentSyncStatus(item), "pending");
+  assert.deepEqual(saveOptions[0].notifierData, { autoSyncDelay: 60 });
+  await markAttachmentForUpload(item);
+  assert.equal(saveOptions.length, 1);
+  assert.deepEqual(timeouts, []);
+  assert.deepEqual(titleSyncNotifierData(item), {
+    autoSyncDelay: 60,
+    skipAutoSync: true,
+  });
+  assert.equal(requestAttachmentSync(item), true);
+  assert.deepEqual(timeouts, [1]);
+});
+
+test("an existing upload receives one timer after restart and respects autosync preferences", async (context) => {
+  const pending = fixture(context, { state: states.SYNC_STATE_TO_UPLOAD });
+  await markAttachmentForUpload(pending.item);
+  await markAttachmentForUpload(pending.item);
+  assert.deepEqual(pending.timeouts, [60]);
+  const offline = fixture(context, {
+    state: states.SYNC_STATE_TO_UPLOAD,
+    autoSync: false,
+  });
+  await markAttachmentForUpload(offline.item);
+  assert.equal(requestAttachmentSync(offline.item), false);
+  assert.deepEqual(offline.timeouts, []);
 });

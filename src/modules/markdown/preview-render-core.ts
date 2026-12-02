@@ -377,11 +377,26 @@ export function markdownPreviewFragment(
   };
 }
 
-export function renderMarkdownCore(source: string, docId?: string): string {
+// Only the in-app reading preview needs source line metadata for review anchors.
+md.core.ruler.push("review_source_lines", (state) => {
+  if (!state.env.reviewSourceLines) return;
+  for (const token of state.tokens) {
+    if (token.nesting === 1 && token.map && !token.hidden) {
+      token.attrSet("data-zmd-source-lines", token.map.join(":"));
+    }
+  }
+});
+
+export function renderMarkdownCore(
+  source: string,
+  docId?: string,
+  reviewSourceLines = false,
+): string {
   try {
     const { body } = stripFrontmatter(source || "");
     const html = md.render(body, {
       docId: docId ? encodeURIComponent(docId) : undefined,
+      reviewSourceLines,
     });
     if (!html || !html.trim()) {
       return `<p class="zotero-markdown-preview-empty"><em>(empty)</em></p>`;

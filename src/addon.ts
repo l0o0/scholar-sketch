@@ -5,10 +5,8 @@ import { getString } from "./utils/locale";
 import type { MarkdownApi } from "./modules/markdown/api";
 
 import type { CanvasApi } from "./modules/whiteboard/api";
-import type {
-  artifactApi,
-  getArtifactCapabilities,
-} from "./modules/artifacts/api";
+import type { artifactApi } from "./modules/artifacts/api";
+import type { getCapabilities, syncApi } from "./modules/collaboration-api";
 
 class Addon {
   public data: {
@@ -30,8 +28,9 @@ class Addon {
     markdown?: MarkdownApi;
     canvas?: CanvasApi;
     artifacts?: typeof artifactApi;
+    sync?: typeof syncApi;
     capabilities?: {
-      get: () => Promise<ReturnType<typeof getArtifactCapabilities>>;
+      get: () => Promise<ReturnType<typeof getCapabilities>>;
     };
     /** Public localization helper for runtime/manual integration checks. */
     getString: typeof getString;

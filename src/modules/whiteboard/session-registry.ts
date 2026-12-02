@@ -35,6 +35,7 @@ export interface WhiteboardSession {
   closing?: boolean;
   autosaveTimer?: number;
   unbindTheme?: () => void;
+  unbindAttachmentSync?: () => void;
   unbindFeatureUpdates?: () => void;
   unbindSourceVisibility?: () => void;
   unsubscribeTemplates?: () => void;

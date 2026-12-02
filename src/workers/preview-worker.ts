@@ -18,7 +18,7 @@ declare const self: {
 
 self.addEventListener("message", (event) => {
   if (!isPreviewWorkerRequest(event.data)) return;
-  const { requestID, source, title, fragment } = event.data;
+  const { requestID, source, title, fragment, reviewSourceLines } = event.data;
   try {
     const selected = fragment
       ? markdownPreviewFragment(source, fragment)
@@ -31,7 +31,7 @@ self.addEventListener("message", (event) => {
       bodyHtml:
         selected.headingFound === false
           ? ""
-          : renderMarkdownCore(selected.source),
+          : renderMarkdownCore(selected.source, undefined, reviewSourceLines),
       ...(selected.headingFound !== undefined
         ? { headingFound: selected.headingFound }
         : {}),

@@ -49,6 +49,11 @@ import {
 import { parseNoteTemplate, type NoteTemplate } from "./note-template";
 
 export const WHITEBOARD_MESSAGE_SOURCE = "zotero-markdown-whiteboard" as const;
+export interface WhiteboardAttachmentSyncState {
+  status: "pending" | "synced" | null;
+  canSync: boolean;
+}
+
 export const WHITEBOARD_PROTOCOL_VERSION = 2;
 
 export type WhiteboardTheme = "light" | "dark";
@@ -282,6 +287,9 @@ export interface WhiteboardLabels {
   saved: string;
   saving: string;
   saveFailed: string;
+  attachmentSyncPending?: string;
+  attachmentSynced?: string;
+  attachmentSyncNow?: string;
   exportPng: string;
   exporting: string;
   exportRenderFailed: string;
@@ -716,6 +724,10 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
         payload: { state: "saved" | "saving" | "error" };
       }
     | {
+        type: "attachmentSyncState";
+        payload: WhiteboardAttachmentSyncState;
+      }
+    | {
         type: "noteTemplatesChanged";
         payload: { templates: NoteTemplate[] };
       }
@@ -744,6 +756,7 @@ export type WhiteboardToParentBody =
   | { type: "artifactCanvasReply"; payload: ArtifactCanvasReply }
   | { type: "artifactCanvasAction"; payload: CanvasArtifactAction }
   | { type: "save" }
+  | { type: "syncAttachment" }
   | { type: "switchWindow" }
   | { type: "openTab" }
   | { type: "toggleSidebarFocus" }
@@ -847,6 +860,7 @@ const activeWhiteboardToParentTypes = {
   artifactCanvasReply: true,
   artifactCanvasAction: true,
   save: true,
+  syncAttachment: true,
   switchWindow: true,
   openTab: true,
   toggleSidebarFocus: true,
@@ -900,6 +914,7 @@ const activeParentToWhiteboardTypes = {
   sourceActionSucceeded: true,
   canvasFileImported: true,
   saveState: true,
+  attachmentSyncState: true,
   noteTemplatesChanged: true,
 } satisfies Record<ActiveParentToWhiteboardType, true>;
 
@@ -1308,6 +1323,9 @@ const whiteboardLabelStringKeys: Record<
   saved: true,
   saving: true,
   saveFailed: true,
+  attachmentSyncPending: true,
+  attachmentSynced: true,
+  attachmentSyncNow: true,
   exportPng: true,
   exporting: true,
   exportRenderFailed: true,
@@ -1390,6 +1408,9 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
   if (!isPlainRecord(value)) return false;
   const optional = [
     "noteAttachmentLimit",
+    "attachmentSyncPending",
+    "attachmentSynced",
+    "attachmentSyncNow",
     "fileParentRequired",
     "artifactAdd",
     "artifactImport",
@@ -2037,6 +2058,7 @@ function validateWhiteboardToParentMessageForChannel(
   switch (type) {
     case "ready":
     case "save":
+    case "syncAttachment":
     case "switchWindow":
     case "openTab":
     case "toggleSidebarFocus":
@@ -2494,6 +2516,16 @@ function validateParentToWhiteboardMessageForChannel(
         (payload.state === "saved" ||
           payload.state === "saving" ||
           payload.state === "error")
+      );
+    case "attachmentSyncState":
+      return (
+        hasOwn(data, "payload") &&
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["status", "canSync"]) &&
+        typeof payload.canSync === "boolean" &&
+        (payload.status === null ||
+          payload.status === "pending" ||
+          payload.status === "synced")
       );
     case "noteTemplatesChanged":
       return (

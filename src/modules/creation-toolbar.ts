@@ -4,6 +4,7 @@ import {
 } from "../compat/zotero-pane";
 import { getString } from "../utils/locale";
 import { createMarkdownAttachment } from "./markdown/create";
+import { createManuscriptAttachment } from "./markdown/create-manuscript";
 import { openMarkdownTab } from "./markdown/tab";
 import { createWhiteboardAttachment } from "./whiteboard/create";
 import { rememberWhiteboard } from "./whiteboard/open";
@@ -14,7 +15,10 @@ import { importMarkdownFile } from "./markdown/transfer";
 
 const cleanups = new Map<Window, () => void>();
 
-export function creationTarget(win: _ZoteroTypes.MainWindow) {
+export function creationTarget(
+  win: _ZoteroTypes.MainWindow,
+  createsContainer = false,
+) {
   const pane = win.ZoteroPane;
   const selected = pane?.getSelectedItems?.() ?? [];
   let parent: Zotero.Item | null = selected.length === 1 ? selected[0] : null;
@@ -24,17 +28,18 @@ export function creationTarget(win: _ZoteroTypes.MainWindow) {
     getSelectedLibraryIDs(pane)[0] ??
     Zotero.Libraries.userLibraryID;
   const library = Zotero.Libraries.get(libraryID);
-  const collectionID = parent
-    ? undefined
-    : getSelectedCollections(pane, true).find((id) => {
-        if (!Number.isInteger(id) || id <= 0) return false;
-        const collection = Zotero.Collections.get(id);
-        return (
-          collection &&
-          collection.libraryID === libraryID &&
-          !collection.deleted
-        );
-      });
+  const collectionID =
+    parent && !createsContainer
+      ? undefined
+      : getSelectedCollections(pane, true).find((id) => {
+          if (!Number.isInteger(id) || id <= 0) return false;
+          const collection = Zotero.Collections.get(id);
+          return (
+            collection &&
+            collection.libraryID === libraryID &&
+            !collection.deleted
+          );
+        });
   return {
     pane,
     parent,
@@ -96,6 +101,11 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   markdown.setAttribute("label", getString("toolbar-create-markdown"));
   markdown.setAttribute("class", "menuitem-iconic");
   markdown.setAttribute("image", `${icons}attachment-markdown.svg`);
+  const manuscript = doc.createXULElement("menuitem") as XUL.MenuItem;
+  manuscript.id = `${ref}-create-manuscript`;
+  manuscript.setAttribute("label", getString("toolbar-create-manuscript"));
+  manuscript.setAttribute("class", "menuitem-iconic");
+  manuscript.setAttribute("image", `${icons}attachment-markdown.svg`);
   const whiteboard = doc.createXULElement("menuitem") as XUL.MenuItem;
   whiteboard.id = `${ref}-create-whiteboard`;
   whiteboard.setAttribute("label", getString("menuitem-new-whiteboard"));
@@ -111,6 +121,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   exportMarkdown.setAttribute("label", getString("toolbar-export-markdown"));
   popup.append(
     markdown,
+    manuscript,
     whiteboard,
     transferSeparator,
     importMarkdown,
@@ -127,7 +138,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     } catch (error) {
       ztoolkit.log("Cannot resolve document creation target", error);
     }
-    for (const item of [markdown, whiteboard, importMarkdown]) {
+    for (const item of [markdown, manuscript, whiteboard, importMarkdown]) {
       if (editable) item.removeAttribute("disabled");
       else item.setAttribute("disabled", "true");
     }
@@ -142,37 +153,47 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     else exportMarkdown.setAttribute("disabled", "true");
   };
 
-  const create = async (kind: "markdown" | "whiteboard") => {
+  const create = async (kind: "markdown" | "manuscript" | "whiteboard") => {
     if (disposed || busy || win.closed) return;
     let created = false;
     try {
       // Capture the owning window's target before any asynchronous file work.
-      const target = creationTarget(win);
+      const target = creationTarget(win, kind === "manuscript");
       if (!target.editable) {
         refresh();
         return;
       }
       busy = true;
       refresh();
-      const item =
-        kind === "markdown"
-          ? await createMarkdownAttachment(target.parent, {
-              open: false,
-              silent: true,
-              libraryID: target.libraryID,
-              collectionID: target.collectionID,
-              win,
-            })
-          : await createWhiteboardAttachment(target.parent, {
-              select: false,
-              reportError: false,
-              libraryID: target.libraryID,
-              collections: target.parent
-                ? undefined
-                : target.collectionID === null
-                  ? []
-                  : [target.collectionID],
-            });
+      let item: Zotero.Item | null;
+      if (kind === "manuscript") {
+        const title = getString("markdown-manuscript-untitled");
+        item = await createManuscriptAttachment({
+          title,
+          content: `# ${title}\n\n`,
+          libraryID: target.libraryID,
+          collectionID: target.collectionID ?? undefined,
+        });
+      } else if (kind === "markdown") {
+        item = await createMarkdownAttachment(target.parent, {
+          open: false,
+          silent: true,
+          libraryID: target.libraryID,
+          collectionID: target.collectionID,
+          win,
+        });
+      } else {
+        item = await createWhiteboardAttachment(target.parent, {
+          select: false,
+          reportError: false,
+          libraryID: target.libraryID,
+          collections: target.parent
+            ? undefined
+            : target.collectionID === null
+              ? []
+              : [target.collectionID],
+        });
+      }
       if (!item) throw new Error("No attachment was created");
       created = true;
       if (disposed || win.closed) return;
@@ -184,9 +205,9 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
       if (disposed || win.closed) return;
       const options = { win, shouldOpen: () => !disposed && !win.closed };
       const tab =
-        kind === "markdown"
-          ? await openMarkdownTab(item, options)
-          : await openWhiteboardTab(item, options);
+        kind === "whiteboard"
+          ? await openWhiteboardTab(item, options)
+          : await openMarkdownTab(item, options);
       if (disposed || win.closed) return;
       if (!tab) throw new Error("The document editor did not open");
       if (kind === "whiteboard") rememberWhiteboard(item.id);
@@ -208,6 +229,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     }
   };
   const onMarkdown = () => void create("markdown");
+  const onManuscript = () => void create("manuscript");
   const onWhiteboard = () => void create("whiteboard");
   const transfer = async (kind: "import" | "export") => {
     if (disposed || busy || win.closed) return;
@@ -302,6 +324,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   };
 
   markdown.addEventListener("command", onMarkdown);
+  manuscript.addEventListener("command", onManuscript);
   whiteboard.addEventListener("command", onWhiteboard);
   importMarkdown.addEventListener("command", onImport);
   exportMarkdown.addEventListener("command", onExport);
@@ -314,6 +337,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   cleanups.set(win, () => {
     disposed = true;
     markdown.removeEventListener("command", onMarkdown);
+    manuscript.removeEventListener("command", onManuscript);
     whiteboard.removeEventListener("command", onWhiteboard);
     importMarkdown.removeEventListener("command", onImport);
     exportMarkdown.removeEventListener("command", onExport);

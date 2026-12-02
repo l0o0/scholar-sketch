@@ -5,6 +5,7 @@ import {
 } from "../file-safety";
 import {
   markAttachmentForUpload,
+  titleSyncNotifierData,
   withAttachmentWrite,
 } from "../attachment-sync";
 import { extractFirstHeadingTitle } from "./frontmatter";
@@ -142,7 +143,10 @@ async function persistMarkdownContentNow(
     if (title && item.getField("title") !== title) {
       titleChanged = true;
       item.setField("title", title);
-      await item.saveTx({ skipSelect: true });
+      await item.saveTx({
+        skipSelect: true,
+        notifierData: titleSyncNotifierData(item),
+      });
     }
   }
 

@@ -2005,3 +2005,42 @@ test("native file imports and cross-realm preview bytes survive validated event 
     undefined,
   );
 });
+
+test("attachment sync reports only supported states and accepts only a parameterless trigger", () => {
+  for (const status of ["pending", "synced", null]) {
+    const message = {
+      ...protocolBase,
+      type: "attachmentSyncState",
+      payload: { status, canSync: true },
+    };
+    assert.equal(
+      isParentToWhiteboardMessageForChannel(message, protocolBase.channel),
+      true,
+    );
+    assert.equal(
+      isParentToWhiteboardMessageForChannel(
+        {
+          ...message,
+          payload: { ...message.payload, path: "/other" },
+        },
+        protocolBase.channel,
+      ),
+      false,
+    );
+  }
+  const request = { ...protocolBase, type: "syncAttachment" };
+  assert.equal(
+    isWhiteboardToParentMessageForChannel(request, protocolBase.channel),
+    true,
+  );
+  assert.equal(
+    isWhiteboardToParentMessageForChannel(
+      {
+        ...request,
+        payload: { itemID: 1 },
+      },
+      protocolBase.channel,
+    ),
+    false,
+  );
+});

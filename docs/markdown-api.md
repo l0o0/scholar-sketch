@@ -2,8 +2,7 @@
 
 Scholar Sketch exposes its in-process API at `Zotero.ScholarSketch.api.markdown`
 for other plugins / MCP bridges to create and edit `.md` documents inside Zotero.
-All methods are async, JSON-friendly, and reject with `MarkdownApiError`
-(`error.code` is stable).
+Methods are async and JSON-friendly. Inspect the stable `error.code` on rejection.
 
 ```js
 const md = Zotero.ScholarSketch.api.markdown;
@@ -54,6 +53,40 @@ Notes:
   editor and draft available for retry.
 - `rename` renames the underlying file; for linked attachments this renames
   the file on disk.
-- API version: `Zotero.ScholarSketch.api.version` (currently `4`).
+- API version: `Zotero.ScholarSketch.api.version` (currently `5`).
 
 See also the [Canvas API](canvas-api.md).
+
+## Document review
+
+In Source or Live Preview, select a passage and choose **Add comment**. The Review panel also opens from the toolbar. Save a draft to keep a comment on this computer, then submit it to share that message with the library and the in-process API. Each follow-up needs its own submission. Readers can locate the quoted passage in Preview. If the text can no longer be identified, the thread retains its quotation and shows that the location was lost. Only the researcher can resolve a thread.
+
+Review requires a Zotero imported Markdown attachment. A submitted thread lives in `review/markdown-review.json` beside the document. Private drafts, including recovered review history, live in the plugin data directory. Shared-library file-editing permissions apply when changing published feedback. Use Review to export submitted feedback as JSON.
+
+```js
+const api = Zotero.ScholarSketch.api;
+const md = api.markdown;
+const { revision, threads } = await md.getReviewBundle(itemID);
+const message = threads.find((thread) => !thread.resolved);
+if (message) {
+  await md.replyThread(itemID, {
+    threadId: message.id,
+    expectedRevision: revision,
+    body: "Which sampling period should appear in the methods?",
+    source: {
+      agent: "Methods editor",
+      sessionId: "methods-1",
+      at: new Date().toISOString(),
+    },
+  });
+}
+await api.sync.finishBatch([itemID]);
+```
+
+`postQuestion(itemID, { expectedRevision, from, to, body, source })` starts a question at a nonempty text range. Offsets are UTF-16 positions in Markdown with LF line endings. Read the review bundle afresh when the document changes. Dirty open editors or a stale body revision cause the external write to fail; use the current text and its new revision to reconsider the question. `capabilities.get()` describes review anchors and limits.
+
+### File sync timing
+
+Local editor saves continue on their existing schedule. Saving marks the attachment for upload. With Zotero automatic sync enabled, edits request a native 60-second delay. Further edits to the queued attachment can use the same request. Other Zotero activity can start sync earlier. Closing an editor, changing sidebar documents, choosing **Sync now**, or calling `api.sync.finishBatch(itemIDs)` requests the earliest native timer (one second). The API returns `{ requested }`; completed transfer is reflected by the attachment's native sync status.
+
+On macOS, isolated Zotero 9.0.6, 10.0.9, and 11.0-beta.6 clients were run with both Zotero Storage and WebDAV selected. With no competing edits, native timers reached the sync entry point after 60.005–60.115 seconds and expedited requests after 1.004–1.083 seconds. Automatic sync off suppressed the requests. These observations intercepted the sync entry point before network access. Complete file transfers are documented in the [attachment sync acceptance record](artifacts.md#附件跨资料验收).
