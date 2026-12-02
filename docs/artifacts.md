@@ -1,6 +1,6 @@
 # Agent 研究产物
 
-从外部程序创建报告、订阅反馈及提交修订，见[本机 MCP 连接](research-mcp.md)。
+从外部程序创建报告、订阅反馈及提交修订，见[本机 MCP 连接](research-mcp.md)。 各阶段的实测结果、适用版本和同步环境见[Artifacts v0.2 功能验收](research-acceptance.md)。
 
 ## 在 Zotero 中试用
 
