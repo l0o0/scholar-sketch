@@ -10,6 +10,16 @@ import {
 } from "../attachment-sync";
 import * as storage from "./repository";
 import {
+  beginArtifactSave,
+  guardArtifactEditLifetime,
+  changedExcerpt,
+  discardOldArtifactEdits,
+  discardArtifactEditsAtRevision,
+  MAX_EDIT_TEXT,
+  updateArtifactEdit,
+  type ArtifactSaveActivity,
+} from "./edit-activity";
+import {
   readArtifactPins,
   withArtifactPinGuard,
 } from "../whiteboard/artifact-revision-pins";
@@ -90,6 +100,14 @@ export interface AddRevisionOptions {
   assetIds?: string[];
 }
 
+export interface PreviewRevisionOptions {
+  expectedRevision: string;
+  source: ArtifactSource;
+  sequence: number;
+  text: string | null;
+  blockId?: string;
+}
+
 export interface SaveDraftOptions {
   feedbackId?: string;
   baseRevision: string;
@@ -116,6 +134,8 @@ type Snapshot = Awaited<ReturnType<typeof load>>;
 type SummaryListener = (summary: ArtifactSummary) => void;
 
 const listeners = new Set<SummaryListener>();
+type PreviewRead = { ref: ArtifactRef; observed?: string };
+const pendingPreviewReads = new Set<PreviewRead>();
 const localWriters = new Map<string, Promise<unknown>>();
 const now = () => new Date().toISOString();
 
@@ -217,7 +237,15 @@ function summary(
   };
 }
 
+function observePreviewRevision(ref: ArtifactRef, revision: string) {
+  for (const read of pendingPreviewReads) {
+    if (sameRef(read.ref, ref)) read.observed = revision;
+  }
+}
+
 function publish(value: ArtifactSummary) {
+  observePreviewRevision(value.ref, value.currentRevision);
+  discardOldArtifactEdits(value.ref, value.currentRevision);
   for (const listener of [...listeners]) {
     try {
       listener(value);
@@ -701,18 +729,116 @@ async function markPublishedPackage(item: Zotero.Item) {
   }
 }
 
+async function previewRevision(
+  ref: ArtifactIdentifier,
+  options: PreviewRevisionOptions,
+  assertAtCommit?: () => void,
+  owner?: string,
+) {
+  const input = record(
+    options,
+    ["expectedRevision", "source", "sequence", "text", "blockId"],
+    "edit preview",
+  );
+  const base = hashId(input.expectedRevision, "expected revision");
+  const source = parseSource(input.source);
+  const sequence = positiveID(input.sequence, "edit sequence");
+  const excerpt =
+    input.text === null
+      ? null
+      : text(input.text, "edit excerpt", MAX_EDIT_TEXT, true);
+  const blockId =
+    input.blockId === undefined ? undefined : id(input.blockId, "block ID");
+  const assertLifetime = guardArtifactEditLifetime();
+  const item = await storage.readArtifactItem(ref);
+  const target = storage.itemRef(item);
+  // Other preview requests can observe a synced manifest without a local
+  // publication. An old, delayed file read must not withdraw their new base.
+  const read: PreviewRead = { ref: target };
+  pendingPreviewReads.add(read);
+  try {
+    const snapshot = await loadItem(item);
+    let current = snapshot.manifest.currentRevision;
+    if (read.observed && read.observed !== current) {
+      read.observed = undefined;
+      current = (await storage.readManifest(snapshot.path)).manifest
+        .currentRevision;
+      if (read.observed && read.observed !== current)
+        throw new ArtifactError(
+          "WRITE_CONFLICT",
+          "Artifact changed during edit preview",
+          true,
+        );
+    }
+    assertAtCommit?.();
+    assertLifetime();
+    observePreviewRevision(target, current);
+    if (current !== base) {
+      discardArtifactEditsAtRevision(target, base);
+      throw new ArtifactError(
+        "WRITE_CONFLICT",
+        "Artifact has a newer revision",
+        true,
+        current,
+      );
+    }
+    if (excerpt !== null) storage.requireEditable(item.libraryID);
+    return updateArtifactEdit(
+      target,
+      owner,
+      source,
+      base,
+      sequence,
+      excerpt,
+      blockId,
+    );
+  } finally {
+    pendingPreviewReads.delete(read);
+  }
+}
+
 async function addRevision(
   ref: ArtifactIdentifier,
   options: AddRevisionOptions,
   assertAtCommit?: () => void,
+  activeSave?: ArtifactSaveActivity,
 ) {
   const input = record(
     options,
     ["expectedRevision", "content", "source", "assets", "assetIds"],
     "revision options",
   );
-  hashId(input.expectedRevision, "expected revision");
+  const base = hashId(input.expectedRevision, "expected revision");
   const source = parseSource(input.source);
+  const assertLifetime = guardArtifactEditLifetime();
+  const item = await storage.readArtifactItem(ref);
+  assertLifetime();
+  const activity =
+    activeSave ?? beginArtifactSave(storage.itemRef(item), base, source);
+  try {
+    assertAtCommit?.();
+    storage.requireEditable(item.libraryID);
+    return await writeRevision(
+      item,
+      input,
+      base,
+      source,
+      activity,
+      assertAtCommit,
+    );
+  } finally {
+    if (!activeSave) activity.finish();
+  }
+}
+
+async function writeRevision(
+  item: Zotero.Item,
+  input: Record<string, unknown>,
+  base: string,
+  source: ArtifactSource,
+  activity: ArtifactSaveActivity,
+  assertAtCommit?: () => void,
+) {
   const supplied = await storage.prepareAssets(input.assets ?? []);
   const assetIds =
     input.assetIds === undefined
@@ -724,11 +850,9 @@ async function addRevision(
           (value) => value,
           "duplicate asset ID",
         );
-  const item = await storage.readArtifactItem(ref);
-  storage.requireEditable(item.libraryID);
   return await withAttachmentWrite(item, async () => {
     const snapshot = await loadItem(item);
-    expected(snapshot, input.expectedRevision);
+    expected(snapshot, base);
     const { revision: previous, issues } = await storage.readRevision(
       snapshot.directory,
       snapshot.manifest,
@@ -784,6 +908,7 @@ async function addRevision(
       descriptors,
       now(),
     );
+    activity.update(() => changedExcerpt(previous, revision));
     // Validate the package used as the caller's base before publishing a replacement.
     for (const descriptor of previous.assets)
       await storage.readAsset(snapshot.directory, descriptor);
@@ -1596,11 +1721,24 @@ export const artifactService = {
     artifactOperation(async () => listArtifactBackups(await load(ref))),
   restoreReclaimed: (ref: ArtifactIdentifier, revisionId: string) =>
     artifactOperation(() => restoreReclaimed(ref, revisionId)),
+  previewRevision: (
+    ref: ArtifactIdentifier,
+    options: PreviewRevisionOptions,
+    assertAtCommit?: () => void,
+    owner?: string,
+  ) =>
+    artifactOperation(() =>
+      previewRevision(ref, options, assertAtCommit, owner),
+    ),
   addRevision: (
     ref: ArtifactIdentifier,
     options: AddRevisionOptions,
     assertAtCommit?: () => void,
-  ) => artifactOperation(() => addRevision(ref, options, assertAtCommit)),
+    activeSave?: ArtifactSaveActivity,
+  ) =>
+    artifactOperation(() =>
+      addRevision(ref, options, assertAtCommit, activeSave),
+    ),
   restoreRevision: (
     ref: ArtifactIdentifier,
     options: RestoreArtifactRevisionOptions,

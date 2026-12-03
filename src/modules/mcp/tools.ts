@@ -154,6 +154,19 @@ export const mcpTools = {
     { expectedRevision: rev, source, body: str },
     ["expectedRevision", "source", "body"],
   ),
+  artifact_preview: tool(
+    "write",
+    ["artifact"],
+    "Show the passage currently being edited in the open artifact reader. Send successive text snapshots as you work. Use null to withdraw the preview and artifact_revise to publish.",
+    {
+      expectedRevision: rev,
+      source,
+      sequence: { type: "integer", minimum: 1 },
+      text: { type: ["string", "null"], maxLength: 16384 },
+      blockId: str,
+    },
+    ["expectedRevision", "source", "sequence", "text"],
+  ),
   artifact_revise: tool(
     "write",
     ["artifact"],

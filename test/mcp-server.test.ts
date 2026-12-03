@@ -3,8 +3,12 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { artifactService } from "../src/modules/artifacts/service.ts";
+import {
+  clearArtifactEdits,
+  watchArtifactEdits,
+} from "../src/modules/artifacts/edit-activity.ts";
 import { workspaceHost } from "./helpers/mcp-workspace.ts";
 import { sampleSource } from "./helpers/slides-fixture.ts";
 import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
@@ -469,35 +473,102 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
   assert.ok((await grantLocalMcp({ ...input, scopes: ["read"] })).grant.id);
 });
 
+async function artifactHttpHost(t: TestContext) {
+  const fixture = await workspaceHost(t);
+  const { host } = fixture;
+  const port = 49227;
+  const endpoints: Record<string, Endpoint> = {};
+  Object.assign(Zotero, {
+    Server: { Endpoints: endpoints, port },
+    version: "10.0.9",
+  });
+  Object.assign(PathUtils, {
+    profileDir: path.join(host.root, "profile"),
+    isAbsolute: path.isAbsolute,
+    split: (value: string) => value.split(path.sep),
+  });
+  Object.assign(Zotero.File, { pathToFile: hostFile });
+  await fs.mkdir(path.join(host.root, "scholar-sketch"), { recursive: true });
+  const report = await artifactService.create({
+    title: "Research report",
+    kind: "report",
+    source: sampleSource,
+    content: { blocks: [] },
+  });
+  const target = { kind: "artifact", ref: report.ref } as const;
+  await startLocalMcp();
+  t.after(stopLocalMcp);
+  return { ...fixture, port, endpoints, target, report };
+}
+
+test("credential rotation, revocation and HTTP shutdown withdraw only the affected live previews", async (t) => {
+  const { port, endpoints, target, report } = await artifactHttpHost(t);
+  const create = (name: string) =>
+    grantLocalMcp({ name, targets: [target], scopes: ["read", "write"] });
+  const first = await create("First");
+  const second = await create("Second");
+  const input = {
+    expectedRevision: report.currentRevision,
+    source: sampleSource,
+    sequence: 1,
+  };
+  const seen = new Set<string>();
+  t.after(
+    watchArtifactEdits(report.ref, (edits) => {
+      seen.clear();
+      for (const edit of edits) if (edit.text) seen.add(edit.text);
+    }),
+  );
+  t.after(clearArtifactEdits);
+  async function preview(token: string, text: string) {
+    const response = await httpRequest(
+      port,
+      endpoints[MCP_HTTP_PATH],
+      token,
+      "tools/call",
+      {
+        name: "artifact_preview",
+        arguments: { ...input, uri: targetURI(target), text },
+      },
+    );
+    assert.equal(response.status, 200);
+    assert.ok(!response.body.result.isError);
+  }
+  await artifactService.previewRevision(report.ref, {
+    ...input,
+    text: "Local",
+  });
+  await preview(first.clientConfig.token, "First");
+  await preview(second.clientConfig.token, "Second");
+  assert.deepEqual(seen, new Set(["Local", "First", "Second"]));
+  await rotateLocalMcpCredential(first.grant.id);
+  assert.deepEqual(seen, new Set(["Local", "Second"]));
+  const renewed = await getLocalMcpHttpConfig(first.grant.id);
+  assert.ok(renewed);
+  await preview(renewed.token, "Renewed");
+  await revokeLocalMcp(second.grant.id);
+  assert.deepEqual(seen, new Set(["Local", "Renewed"]));
+  await stopLocalMcp();
+  assert.deepEqual(seen, new Set(["Local"]));
+});
+
 test(
   "an admitted workspace import drains on directory removal and shutdown, with committed bytes and no staging left",
   {
     skip: process.platform === "win32" && "Windows uses inline MCP assets",
   },
   async (t) => {
-    const { host, workspace, staging, figure, png } = await workspaceHost(t);
-    const port = 49227;
-    const endpoints: Record<string, Endpoint> = {};
-    Object.assign(Zotero, {
-      Server: { Endpoints: endpoints, port },
-      version: "10.0.9",
-    });
-    Object.assign(PathUtils, {
-      profileDir: path.join(host.root, "profile"),
-      isAbsolute: path.isAbsolute,
-      split: (value: string) => value.split(path.sep),
-    });
-    Object.assign(Zotero.File, { pathToFile: hostFile });
-    await fs.mkdir(path.join(host.root, "scholar-sketch"), { recursive: true });
-    const report = await artifactService.create({
-      title: "Workspace import",
-      kind: "report",
-      source: sampleSource,
-      content: { blocks: [] },
-    });
-    const target = { kind: "artifact", ref: report.ref } as const;
-    await startLocalMcp();
-    t.after(stopLocalMcp);
+    const {
+      host,
+      workspace,
+      staging,
+      figure,
+      png,
+      port,
+      endpoints,
+      target,
+      report,
+    } = await artifactHttpHost(t);
     const { clientConfig, grant } = await grantLocalMcp({
       name: "Import client",
       targets: [target],

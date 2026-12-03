@@ -26,6 +26,12 @@ import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
 import { artifactApi } from "../src/modules/artifacts/api.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
 import {
+  clearArtifactEdits,
+  clearMcpArtifactEdits,
+  watchArtifactEdits,
+  type ArtifactEditActivity,
+} from "../src/modules/artifacts/edit-activity.ts";
+import {
   ArtifactError,
   type ChartBlock,
 } from "../src/modules/artifacts/schema.ts";
@@ -2278,5 +2284,306 @@ test("validated chart points keep their IDs across revisions, feedback export an
   assert.deepEqual(
     (await artifactApi.getRevision(imported.ref)).content,
     revision.content,
+  );
+});
+
+test("live edit previews replay per writer, ignore stale snapshots and leave stored revisions untouched", async (t) => {
+  const host = await setup(t);
+  const saved = await artifactApi.create(report());
+  const manifest = path.join(
+    host.directory(host.items.get(saved.itemID)!),
+    "artifact.json",
+  );
+  const original = await fs.readFile(manifest);
+  t.after(clearArtifactEdits);
+  const initial = {
+    expectedRevision: saved.currentRevision,
+    source,
+    sequence: 1,
+    blockId: "summary",
+    text: "Study",
+  };
+  await artifactApi.previewRevision(saved.ref, initial);
+  let latest: readonly ArtifactEditActivity[] = [];
+  const stop = watchArtifactEdits(saved.ref, (activities) => {
+    latest = activities;
+  });
+  t.after(stop);
+  const localID = latest[0].id;
+  assert.equal(latest[0].text, "Study");
+  await artifactApi.previewRevision(saved.ref, {
+    ...initial,
+    sequence: 3,
+    text: "Study findings",
+  });
+  await assert.rejects(
+    artifactApi.previewRevision(saved.ref, { ...initial, sequence: 2 }),
+    { code: "WRITE_CONFLICT" },
+  );
+  await artifactService.previewRevision(
+    saved.ref,
+    { ...initial, text: "Independent" },
+    undefined,
+    "other-grant",
+  );
+  assert.equal(latest.length, 2);
+  assert.notEqual(latest[1].id, localID);
+  clearMcpArtifactEdits("other-grant");
+  assert.deepEqual(
+    latest.map((a) => [a.id, a.text]),
+    [[localID, "Study findings"]],
+  );
+  await artifactApi.previewRevision(saved.ref, {
+    ...initial,
+    sequence: 4,
+    text: null,
+  });
+  await assert.rejects(
+    artifactApi.previewRevision(saved.ref, { ...initial, sequence: 3 }),
+    { code: "WRITE_CONFLICT" },
+  );
+  assert.deepEqual(latest, []);
+  assert.deepEqual(await fs.readFile(manifest), original);
+  assert.equal((await artifactApi.get(saved.ref)).revisionCount, 1);
+});
+
+test("ordinary revisions display their changed block, clear temporary edits after publish or failure, and do not affect other artifacts", async (t) => {
+  await setup(t);
+  const [saved, other] = await Promise.all([
+    artifactApi.create(report()),
+    artifactApi.create(report("Other")),
+  ]);
+  t.after(clearArtifactEdits);
+  const options = {
+    expectedRevision: saved.currentRevision,
+    source,
+    sequence: 1,
+    text: "old draft",
+  };
+  await artifactApi.previewRevision(saved.ref, options);
+  await artifactService.previewRevision(
+    saved.ref,
+    options,
+    undefined,
+    "editor-b",
+  );
+  await artifactApi.previewRevision(other.ref, {
+    ...options,
+    expectedRevision: other.currentRevision,
+    text: "other",
+  });
+  const seen: (readonly ArtifactEditActivity[])[] = [];
+  t.after(watchArtifactEdits(saved.ref, (edits) => seen.push(edits)));
+  await assert.rejects(
+    artifactApi.addRevision(saved.ref, {
+      expectedRevision: saved.currentRevision,
+      source,
+      content: { blocks: [{ type: "bad" }] },
+    }),
+    { code: "INVALID_ARGUMENT" },
+  );
+  assert.equal(seen.at(-1)?.length, 1);
+  const content = {
+    blocks: [{ type: "markdown", id: "summary", markdown: "Observed change" }],
+  };
+  const committed = await artifactApi.addRevision(saved.ref, {
+    expectedRevision: saved.currentRevision,
+    source,
+    content,
+  });
+  assert.ok(
+    seen.some((edits) =>
+      edits.some(
+        (edit) =>
+          edit.phase === "saving" &&
+          edit.text === "Observed change" &&
+          edit.blockId === "summary",
+      ),
+    ),
+  );
+  assert.deepEqual(seen.at(-1), []);
+  const reopened = await artifactApi.getRevision(
+    saved.ref,
+    committed.currentRevision,
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(reopened.content)), content);
+  let retained = "";
+  t.after(
+    watchArtifactEdits(other.ref, (edits) => {
+      retained = edits[0]?.text ?? "";
+    }),
+  );
+  assert.equal(retained, "other");
+});
+
+test("abandoned previews expire, and a preview still reading on unload cannot recreate its activity", async (t) => {
+  await setup(t);
+  const saved = await artifactApi.create(report());
+  t.after(clearArtifactEdits);
+  const preview = {
+    expectedRevision: saved.currentRevision,
+    source,
+    sequence: 1,
+    text: "partial",
+  };
+  let latest: readonly ArtifactEditActivity[] = [];
+  t.after(
+    watchArtifactEdits(saved.ref, (edits) => {
+      latest = edits;
+    }),
+  );
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await artifactApi.previewRevision(saved.ref, preview);
+  assert.equal(latest.length, 1);
+  t.mock.timers.tick(120_000);
+  assert.deepEqual(latest, []);
+  await assert.rejects(
+    artifactApi.previewRevision(saved.ref, { ...preview, sequence: 2 }),
+    { code: "WRITE_CONFLICT" },
+  );
+  const pending = artifactApi.previewRevision(saved.ref, preview);
+  clearArtifactEdits();
+  await assert.rejects(pending, { code: "INVALID_STATE" });
+  t.after(
+    watchArtifactEdits(saved.ref, (edits) => {
+      latest = edits;
+    }),
+  );
+  assert.deepEqual(latest, []);
+});
+
+test("a group becoming read-only clears a failed revision's local preview and allows another editor to withdraw theirs", async (t) => {
+  const host = await setup(t);
+  const saved = await artifactApi.create({ ...report(), libraryID: 2 });
+  t.after(clearArtifactEdits);
+  const initial = {
+    expectedRevision: saved.currentRevision,
+    source,
+    text: "work in progress",
+    sequence: 1,
+  };
+  const peer = { ...initial, source: { ...source, sessionId: "peer" } };
+  await artifactApi.previewRevision(saved.ref, initial);
+  await artifactApi.previewRevision(saved.ref, peer);
+  let latest: readonly ArtifactEditActivity[] = [];
+  t.after(
+    watchArtifactEdits(saved.ref, (edits) => {
+      latest = edits;
+    }),
+  );
+  host.setGroupEditable(false);
+  await assert.rejects(
+    artifactApi.addRevision(saved.ref, {
+      expectedRevision: saved.currentRevision,
+      source,
+      content: report().content,
+    }),
+    { code: "READ_ONLY" },
+  );
+  assert.deepEqual(
+    latest.map((a) => a.sessionId),
+    ["peer"],
+  );
+  await assert.rejects(
+    artifactApi.previewRevision(saved.ref, { ...peer, sequence: 2 }),
+    { code: "READ_ONLY" },
+  );
+  await artifactApi.previewRevision(saved.ref, {
+    ...peer,
+    sequence: 2,
+    text: null,
+  });
+  assert.deepEqual(latest, []);
+  assert.equal(
+    (await artifactApi.get(saved.ref)).currentRevision,
+    saved.currentRevision,
+  );
+});
+
+test("external manifest replacement withdraws the stale edit without dropping a concurrent preview on the new revision", async (t) => {
+  const host = await setup(t);
+  t.after(clearArtifactEdits);
+  const original = await artifactApi.create(report());
+  const pathToManifest = path.join(
+    host.directory(host.items.get(original.itemID)!),
+    "artifact.json",
+  );
+  const oldManifest = await fs.readFile(pathToManifest);
+  const remote = await artifactApi.addRevision(original.ref, {
+    expectedRevision: original.currentRevision,
+    source,
+    content: {
+      blocks: [
+        { id: "summary", type: "markdown", markdown: "Synced revision" },
+      ],
+    },
+  });
+  const newManifest = await fs.readFile(pathToManifest);
+  await fs.writeFile(pathToManifest, oldManifest);
+  const preview = {
+    source,
+    expectedRevision: original.currentRevision,
+    sequence: 1,
+    text: "Original draft",
+  };
+  await artifactApi.previewRevision(original.ref, preview);
+  const next = {
+    ...preview,
+    expectedRevision: remote.currentRevision,
+    text: "Synced draft",
+  };
+  const read = IOUtils.read.bind(IOUtils);
+  const entered = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>();
+  let intercepted = false;
+  t.mock.method(
+    IOUtils,
+    "read",
+    async (filename: string, options?: Parameters<typeof IOUtils.read>[1]) => {
+      const bytes = await read(filename, options);
+      if (filename === pathToManifest && !intercepted) {
+        intercepted = true;
+        entered.resolve();
+        await resume.promise;
+      }
+      return bytes;
+    },
+  );
+  // This request sees old bytes, but the same editor's higher sequence on
+  // the new base arrives before those bytes reach the validation boundary.
+  const late = artifactApi.previewRevision(original.ref, next);
+  await Promise.race([
+    entered.promise,
+    late.then(() => assert.fail("manifest read did not pause")),
+  ]);
+  try {
+    await fs.writeFile(pathToManifest, newManifest);
+    await artifactApi.previewRevision(original.ref, next);
+    await artifactApi.previewRevision(original.ref, {
+      ...next,
+      sequence: 2,
+      text: "Current draft",
+    });
+    await assert.rejects(
+      artifactApi.previewRevision(original.ref, {
+        ...preview,
+        sequence: 2,
+        text: null,
+      }),
+      { code: "WRITE_CONFLICT", currentRevision: remote.currentRevision },
+    );
+  } finally {
+    resume.resolve();
+  }
+  await assert.rejects(late, { code: "WRITE_CONFLICT" });
+  let edits: readonly ArtifactEditActivity[] = [];
+  t.after(
+    watchArtifactEdits(original.ref, (list) => {
+      edits = list;
+    }),
+  );
+  assert.deepEqual(
+    edits.map((edit) => [edit.expectedRevision, edit.text]),
+    [[remote.currentRevision, "Current draft"]],
   );
 });

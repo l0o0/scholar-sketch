@@ -15,7 +15,13 @@ import {
   MAX_REVISIONS,
   MAX_STORED_ASSET_BYTES,
 } from "./schema";
-import { ARTIFACT_RECOMMENDED_KEEP, artifactService } from "./service";
+import {
+  ARTIFACT_RECOMMENDED_KEEP,
+  artifactService,
+  type AddRevisionOptions,
+  type PreviewRevisionOptions,
+} from "./service";
+import type { ArtifactIdentifier } from "./schema";
 
 export function getArtifactCapabilities() {
   return {
@@ -28,6 +34,7 @@ export function getArtifactCapabilities() {
     },
     artifacts: {
       schemaVersion: ARTIFACT_SCHEMA_VERSION,
+      liveEditPreview: true,
       formats: [
         {
           kind: "report",
@@ -88,7 +95,10 @@ export const artifactApi = {
   get: artifactService.get,
   getRevision: artifactService.getRevision,
   listRevisions: artifactService.listRevisions,
-  addRevision: artifactService.addRevision,
+  previewRevision: (ref: ArtifactIdentifier, options: PreviewRevisionOptions) =>
+    artifactService.previewRevision(ref, options),
+  addRevision: (ref: ArtifactIdentifier, options: AddRevisionOptions) =>
+    artifactService.addRevision(ref, options),
   putAsset: artifactService.putAsset,
   getAsset: artifactService.getAsset,
   feedback: {

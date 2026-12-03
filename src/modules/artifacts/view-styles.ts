@@ -63,6 +63,70 @@ export const readerStyles = `
 }
 .sketch-artifact header select { max-width: min(40vw, 30rem); }
 .sketch-artifact-status:not(:empty) { margin-top: 6px; }
+.sketch-artifact-edit-status:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 6px;
+}
+.sketch-artifact-edit-status button {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-size: .92em;
+}
+.sketch-artifact-edit-status button::before {
+  content: "";
+  display: inline-block;
+  width: .5em;
+  height: .5em;
+  margin-inline-end: .55em;
+  vertical-align: .08em;
+  border-radius: 50%;
+  background: AccentColor;
+}
+.sketch-artifact-edit-status button:disabled { opacity: 1; }
+.sketch-artifact-edit-status button:enabled:hover {
+  background: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sketch-artifact-edit-unanchored { max-width: 78rem; margin: auto; }
+.sketch-artifact-edit-preview {
+  margin-block: .75em;
+  padding: .4em .8em;
+  border-inline-start: 2px solid AccentColor;
+  background: color-mix(in srgb, AccentColor 5%, Canvas);
+  overflow-anchor: none;
+}
+.sketch-artifact-edit-byline {
+  display: block;
+  font-size: .85em;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sketch-artifact-edit-preview p {
+  margin: .25em 0 0;
+  max-height: min(16em, 40vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.48;
+}
+.sketch-artifact-edit-preview[data-phase="editing"] p::after {
+  content: "";
+  display: inline-block;
+  height: 1em;
+  margin-inline-start: 2px;
+  vertical-align: -.12em;
+  border-inline-end: 2px solid AccentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-artifact-edit-preview[data-phase="editing"] p::after {
+    animation: sketch-artifact-caret 1.25s step-end 3;
+  }
+  @keyframes sketch-artifact-caret { 50% { opacity: 0; } }
+}
 .sketch-artifact-extract, .sketch-artifact-reclaim {
   width: min(34rem, 88vw);
   max-height: 82vh;

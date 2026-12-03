@@ -68,6 +68,7 @@ import {
 } from "./modules/slides/menu";
 import { slidesTabSave, closeSlidesViews } from "./modules/slides/view";
 import { artifactTabSave, closeArtifactViews } from "./modules/artifacts/view";
+import { clearArtifactEdits } from "./modules/artifacts/edit-activity";
 import { ensureDOMGlobals } from "./utils/dom";
 import { getString, initLocale } from "./utils/locale";
 import { bindMarkdownSettingsPreferencePane } from "./modules/markdown/settings";
@@ -268,7 +269,13 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
   // Keep each cleanup independent without forcing unsaved editors closed.
   const reportError = (step: string, error: unknown) =>
     ztoolkit.log(`Shutdown cleanup failed (${step})`, error);
-  await runShutdownSteps([["localMcp", stopLocalMcp]], reportError);
+  await runShutdownSteps(
+    [
+      ["localMcp", stopLocalMcp],
+      ["artifactEdits", clearArtifactEdits],
+    ],
+    reportError,
+  );
   // Startup reports migration failures. Finish its file operations before unload.
   await storageStartup?.catch(() => undefined);
   const noteIndexSteps = [

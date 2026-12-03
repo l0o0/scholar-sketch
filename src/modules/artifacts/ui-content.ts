@@ -1030,6 +1030,7 @@ export function mountArtifactContent(
   }
 
   return {
+    getBlockElement: (id: string) => blocks.get(id),
     locate(anchor: ArtifactAnchor, focus: boolean) {
       const target =
         anchor.type === "row"

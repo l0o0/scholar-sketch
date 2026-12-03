@@ -1,4 +1,5 @@
 import { MAX_ASSETS } from "../artifacts/schema";
+import { clearMcpArtifactEdits } from "../artifacts/edit-activity";
 import { grantCoversItem, type McpTarget } from "./contract";
 import { dispatchMcp } from "./dispatch";
 import { registerMcpHttpEndpoint, MCP_HTTP_PATH } from "./http-endpoint";
@@ -92,6 +93,7 @@ export function stopLocalMcp(): Promise<void> {
       httpEndpoint = undefined;
     } finally {
       await Promise.allSettled(pending.keys());
+      clearMcpArtifactEdits();
       registry = undefined;
       setFeedbackConsumerLookup(() => []);
     }
@@ -225,6 +227,7 @@ export function rotateLocalMcpCredential(id: string) {
       assertManagementReady();
       managedGrant(state, id);
       registry = await persistGrantChange(state, old, grant);
+      clearMcpArtifactEdits(id);
     } catch (error) {
       await removeMcpHttpToken(grant);
       throw error;
@@ -269,6 +272,7 @@ export function revokeLocalMcp(id: string) {
       const next = { grants };
       await writeMcpGrantRegistry(next);
       registry = next;
+      clearMcpArtifactEdits(id);
       await cleanupCredentialFiles(revoked);
       try {
         await removeGrantReceipts(revoked);

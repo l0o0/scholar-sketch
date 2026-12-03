@@ -1,5 +1,14 @@
 import { artifactService } from "../artifacts/service";
-import { digestJSON, itemRef, itemForRef } from "../artifacts/repository";
+import {
+  beginArtifactSave,
+  type ArtifactSaveActivity,
+} from "../artifacts/edit-activity";
+import {
+  digestJSON,
+  itemRef,
+  itemForRef,
+  requireEditable,
+} from "../artifacts/repository";
 import {
   ArtifactError,
   array,
@@ -55,24 +64,61 @@ export async function writeResearchTool(
   workspaceAliases: Readonly<Record<string, string>> = {},
 ) {
   const source = parseCollabSource(input.source);
-  return withWorkspaceAssets(
-    input.assets,
-    workspaceRoots,
-    name,
-    assertTarget,
-    (files) =>
-      writeWithAssets(
-        name,
-        item,
-        target,
-        input,
-        consumer,
-        assertTarget,
+  if (name === "artifact_preview") {
+    if (
+      typeof input.sequence !== "number" ||
+      (input.text !== null && typeof input.text !== "string")
+    )
+      invalid("artifact preview");
+    return artifactService.previewRevision(
+      target.ref,
+      {
+        expectedRevision: hashId(input.expectedRevision, "expected revision"),
         source,
-        files,
-      ),
-    workspaceAliases,
-  );
+        sequence: input.sequence,
+        text: input.text,
+        blockId:
+          input.blockId === undefined
+            ? undefined
+            : id(input.blockId, "block ID"),
+      },
+      assertTarget,
+      consumer,
+    );
+  }
+  const activity =
+    name === "artifact_revise"
+      ? beginArtifactSave(
+          target.ref,
+          hashId(input.expectedRevision, "expected revision"),
+          source,
+          consumer,
+        )
+      : undefined;
+  try {
+    if (activity) requireEditable(item.libraryID);
+    return await withWorkspaceAssets(
+      input.assets,
+      workspaceRoots,
+      name,
+      assertTarget,
+      (files) =>
+        writeWithAssets(
+          name,
+          item,
+          target,
+          input,
+          consumer,
+          assertTarget,
+          source,
+          files,
+          activity,
+        ),
+      workspaceAliases,
+    );
+  } finally {
+    activity?.finish();
+  }
 }
 
 async function writeWithAssets(
@@ -84,6 +130,7 @@ async function writeWithAssets(
   assertTarget: () => void,
   source: ReturnType<typeof parseCollabSource>,
   files?: AssetWriteInput[],
+  activity?: ArtifactSaveActivity,
 ) {
   switch (name) {
     case "markdown_create": {
@@ -177,6 +224,7 @@ async function writeWithAssets(
           assetIds: retained,
         },
         assertTarget,
+        activity,
       );
       return { uri: targetURI(target), revision: result.currentRevision };
     }

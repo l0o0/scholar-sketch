@@ -15,6 +15,8 @@ HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准
 3. 具备审阅权限的连接用 `feedback_ack` 确认收到已提交的人类意见，再保存新的 `feedbackRevision`。每条回执由 `threadId`、`messageId` 和 `publicationId` 标识。是否认领、修改、回复由各 Agent 决定。只读连接可以直接保存读完的版本。研究者可在已激活的审阅连接都确认收到后关闭线程。服务关闭或尚未激活的授权不会阻塞关闭。
 4. 写入时提供最近读取的修订和来源。报告创建、白板放置支持相同参数和幂等键重放。其他写入若回包丢失，先读回目标确认结果。使用 `research_finish_batch` 为已修改的附件申请原生同步，遵从 Zotero 的自动同步设置。
 
+编辑已有产物时，通过 `artifact_preview` 把正在写的片段显示在阅读页，随后用 `artifact_revise` 提交完整修订。[实时预览参数与显示方式](artifacts.md#查看-agent-正在编辑的内容)
+
 ## 工作目录与文件
 
 在连接中选择允许读取的工作目录。将工具支持的 `assets[].path` 指向目录中的绝对路径，或用 `base64` 提交字节。宿主为目标创建副本，工作目录中的原文件保留。请使用可见的输出目录（如 `~/Documents/Research/out`），隐藏目录不接受导入。使用 `research_capabilities` 返回值中的 `mcp.workspaceFileImport` 确认路径导入是否可用。macOS 和 Linux 提供本机路径读取，Windows 及无共享目录的远程客户端使用 base64。

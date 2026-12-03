@@ -5,6 +5,7 @@ import {
 } from "../source-history";
 import { getString } from "../../utils/locale";
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
+import { mountArtifactEditPreview } from "./edit-preview";
 import { chooseExcerptTarget, type ExtractAnchor } from "./extract-dialog";
 import { mountReclaimDialog } from "./reclaim-dialog";
 import {
@@ -589,6 +590,14 @@ export function mountArtifactReader(
   let revisionEntries: Awaited<ReturnType<ReaderService["listRevisions"]>> = [];
   let feedbackEntries: ArtifactFeedback[] = [];
   let busy = false;
+  const editPreview = mountArtifactEditPreview(
+    header,
+    article,
+    ref,
+    () => revision.revisionId,
+    () => latestRevision,
+    (id) => content?.getBlockElement(id),
+  );
 
   const back = button(doc, label("return"), () => {
     const callback = goBack;
@@ -784,6 +793,7 @@ export function mountArtifactReader(
       addFeedback: startComposer,
       mountDiagram: ports.mountDiagram,
     });
+    editPreview.refresh();
     if (view.reading.location) content.locate(view.reading.location, false);
     scroller.scrollTop = view.reading.scrollTop;
   }
@@ -1171,7 +1181,10 @@ export function mountArtifactReader(
     const revisionChanged = latestRevision !== next.currentRevision;
     latestRevision = next.currentRevision;
     refreshControls();
-    if (revisionChanged) void refreshRevisions();
+    if (revisionChanged) {
+      editPreview.refresh();
+      void refreshRevisions();
+    }
     void refreshFeedback();
   }
 
@@ -1269,6 +1282,7 @@ export function mountArtifactReader(
       if (disposal) return disposal;
       disposed = true;
       unsubscribe();
+      editPreview.dispose();
       if (observer !== undefined) Zotero.Notifier.unregisterObserver(observer);
       unbindSync?.();
       closeFileHistory?.();

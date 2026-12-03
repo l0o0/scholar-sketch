@@ -42,6 +42,7 @@ const noteIndexCleanup = [
 ] as const;
 
 const applicationCleanup = [
+  "clearArtifactEdits",
   "retainWorkspaceOnShutdown",
   "cancelDocumentPrints",
   "closeArtifactViews",
@@ -50,6 +51,7 @@ const applicationCleanup = [
 
 const operations = [
   "stopLocalMcp",
+  "clearArtifactEdits",
   "retainWorkspaceOnShutdown",
   "disposeFeatureUpdates",
   "unregisterAttachmentZipCompatibility",
@@ -199,7 +201,7 @@ for (const [label, reason] of [
       await setImmediate();
       assert.equal(fixture.context.settingsPhase, "stopped");
       assert.equal(completed, false);
-      assert.deepEqual(fixture.calls, ["stopLocalMcp"]);
+      assert.deepEqual(fixture.calls, ["stopLocalMcp", "clearArtifactEdits"]);
       assert.equal(fixture.context.chromeHandle, chromeHandle);
       assert.equal(fixture.Zotero.ScholarSketch, fixture.addon);
     } finally {
