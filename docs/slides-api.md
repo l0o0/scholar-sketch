@@ -40,6 +40,18 @@ A portable deck uses UTF-8 JSON. Its image files travel beside it under `assets/
 
 The reader supports `title`, `section`, `content`, `two-column` and `blank` layouts. Text uses controlled Markdown and portable Zotero citations. Import validates the deck and the referenced raster files. Files in a managed deck use content hashes, so a later revision can change a figure while an older revision still displays the original.
 
+An optional top-level `style` binds the presentation to a theme. It contains a validated, normalized `css` snapshot of up to 16 KiB and optional `presetId` and `name` metadata. The name can contain up to 80 characters. The snapshot travels with each revision and its exported package. The reader shows a warning and uses Scholarly if an external theme is damaged, so the slide content and referenced images remain readable. Package import and revision writes require valid styles.
+
+## Reader themes
+
+Open **Scholar Sketch settings → Slides** to choose a default or make a local preset. Duplicate a built-in theme to edit its CSS. The cover and results previews update together. Invalid values show their line numbers and the preview keeps its last valid appearance. **Copy AI prompt** includes the supported variables and decoration rules.
+
+In the reader, open **Theme** and select a preset to preview it in the current tab. Full-screen playback and PDF export use the visible theme. For example, select a light preset to export a handout from a dark presentation. A preview lasts until you change it, switch revisions or close the tab.
+
+- **Apply to this deck** saves a copy of the selected theme in a new revision. Collaborators will see that copy even if they have different local presets.
+- **Use the local default** removes the binding in a new revision. The deck then follows the viewing profile’s default. Changing the default in Settings updates open tabs that follow it. Bound decks and active previews keep their appearance.
+- **Save deck theme as a local preset…** copies the bound theme into your profile for use in other talks. This also works in a read-only library, where you can preview themes and export a PDF.
+
 ## In-process API
 
 Get the API at `Zotero.ScholarSketch.api.slides`. A target can be an attachment item ID for this Zotero instance or a portable `{library,key}` attachment reference. Call `api.capabilities.get()` for the current limits.
@@ -66,11 +78,13 @@ incomplete, let Zotero finish downloading its files before retrying.
 
 A source includes `agent`, `sessionId`, `at` and an optional `model`. Use submitted message IDs in `feedbackIds` to link a new revision to the feedback it addresses. See the [slide review example](../examples/slides/review-workflow.js).
 
+When updating a complete deck, omitting `style` preserves the current binding. A slide or block patch also retains it. Binding or removing a theme in the reader uses the displayed revision as the write baseline and publishes a human revision with no agent `source`. Restoring a historical revision restores its theme, including an originally unbound state. For MCP clients, `research_read` returns the editable `deck` separately from a bound theme’s `styleSummary` (`presetId` and `name` when supplied). Clients can change that deck and return it directly to `slides_update` with the read revision.
+
 ## Review and export
 
-Select a page or block and enter a comment. A draft belongs to its author on this device. Submitting it makes it available to external tools and native file sync. Later replies have their own draft and submission. Threads retain their original text when an update removes their target.
+Open **Overview** with `O` or `G` to browse the deck. Select a page to jump there or press Escape to return to the current page. Page badges show unresolved review threads. Open the review panel to comment on a page or a block. A draft belongs to its author on this device. Submitting it makes it available to external tools and native file sync. Later replies have their own draft and submission. Threads retain their original text when an update removes their target.
 
-PDF export uses the Zotero print engine and renders one landscape page per slide with its embedded figures. The print job times out after 60 seconds and supports PDFs up to 128 MiB, including an existing PDF being replaced. Speaker notes are available in the reader. The portable JSON export retains the authored slide content and the images required to reopen it.
+In **Export**, choose **Export PDF…** to save a file or **Save PDF to presentation** to attach it in Zotero. Both use the visible theme and produce one 16:9 landscape page per slide with its figures. If a page overflows, the reader identifies it so you can split or shorten its content before exporting. The print job times out after 60 seconds and supports PDFs up to 128 MiB, including an existing PDF being replaced. **Export slide package…** includes the saved deck, its bound theme and the referenced images.
 
 Choose **Present** for full-screen playback. The arrow keys and Page Up/Page Down change slides. Home and End jump to the first and last slide. Speaker notes start collapsed. Escape returns to the reader on the current slide and restores the reader’s notes setting.
 

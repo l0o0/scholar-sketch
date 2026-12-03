@@ -462,6 +462,7 @@ test("maps plugin preferences to independent settings drafts", () => {
     enable: true,
     frontmatter: false,
     markdownStyles,
+    slideStyles: { version: 1 as const, selectedId: "scholarly", presets: [] },
     theme: "system" as const,
     markdownToolbarMode: "always" as const,
     markdownSlashSearchLanguage: "auto" as const,

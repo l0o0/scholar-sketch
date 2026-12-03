@@ -6,13 +6,14 @@ import {
   settingsPageLabelKey,
 } from "../src/modules/markdown/settings-pages.ts";
 
-test("defines the five settings pages in a stable order", () => {
+test("defines the settings pages in a stable order", () => {
   assert.deepEqual(
     SETTINGS_PAGES.map(({ id, icon }) => [id, icon]),
     [
       ["general", "settings"],
       ["editor", "type"],
       ["whiteboard", "canvas"],
+      ["slides", "palette"],
       ["shortcuts", "keyboard"],
       ["about", "info"],
     ],

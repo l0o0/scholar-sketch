@@ -5,6 +5,7 @@ pref("theme", "system");
 pref("markdownFontFamily", "system");
 pref("markdownBackgroundColor", "");
 pref("markdownStyles", "");
+pref("slideStyles", "");
 pref("markdownToolbarVisible", true);
 // Empty until a mode is saved, preserving the legacy visibility preference.
 pref("markdownToolbarMode", "");

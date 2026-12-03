@@ -76,8 +76,11 @@ export async function renderDocumentPdf(
   prepare: (doc: Document, signal: AbortSignal) => Promise<void>,
 ) {
   const frame = win.document.createXULElement("browser");
-  // Gecko printing needs a content browsing context.
+  // A newly attached browser has a provisional about:blank document. Gecko
+  // can replace it while fonts or assets load, even after DOM writes succeed.
   frame.setAttribute("type", "content");
+  const printURI = "about:blank?scholar-sketch-print";
+  frame.setAttribute("src", printURI);
   frame.setAttribute("tabindex", "-1");
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText =
@@ -89,7 +92,6 @@ export async function renderDocumentPdf(
   win.addEventListener("unload", cancel, { once: true });
   printJobs.set(controller, win);
   try {
-    win.document.documentElement.append(frame);
     const cancelled = new Promise<never>((_resolve, reject) => {
       signal.addEventListener(
         "abort",
@@ -100,7 +102,32 @@ export async function renderDocumentPdf(
         { once: true },
       );
     });
-    return await Promise.race([cancelled, print()]);
+    const loaded = new Promise<Document>((resolve) => {
+      const onLoad = () => {
+        const doc = frame.contentDocument;
+        if (doc?.documentURI !== printURI || doc.readyState !== "complete")
+          return;
+        frame.removeEventListener("load", onLoad, true);
+        if (doc.documentElement.clientWidth > 0) {
+          resolve(doc);
+          return;
+        }
+        // Gecko may deliver load before the initial content viewport exists.
+        // Font readiness and page overflow measurements then see a zero-width DOM.
+        const observer = new win.ResizeObserver(() => {
+          if (doc.documentElement.clientWidth === 0) return;
+          disconnect();
+          signal.removeEventListener("abort", disconnect);
+          resolve(doc);
+        });
+        const disconnect = () => observer.disconnect();
+        signal.addEventListener("abort", disconnect, { once: true });
+        observer.observe(doc.documentElement);
+      };
+      frame.addEventListener("load", onLoad, { capture: true, signal });
+    });
+    win.document.documentElement.append(frame);
+    return await Promise.race([cancelled, loaded.then(print)]);
   } finally {
     printJobs.delete(controller);
     win.clearTimeout(deadline);
@@ -108,9 +135,8 @@ export async function renderDocumentPdf(
     frame.remove();
   }
 
-  async function print() {
-    const doc = frame.contentDocument;
-    if (!doc) throw new Error(getString("error-print-window"));
+  async function print(doc: Document) {
+    signal.throwIfAborted();
     doc.title = title;
     doc.documentElement.lang = Zotero.locale || "en-US";
     await prepare(doc, signal);

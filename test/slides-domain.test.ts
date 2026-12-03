@@ -212,6 +212,131 @@ test("a corrupted block recovers from an immutable snapshot while portable direc
   );
 });
 
+const boundTheme = {
+  presetId: "local-journal",
+  name: "Journal club",
+  css: ":root { --zmd-slide-background: #fcfbf8; --zmd-slide-accent: #25549a; }",
+};
+
+test("a bound theme survives content edits and portable export; restore and unbind use the selected snapshot", async (t) => {
+  const f = await setupSlides(t);
+  const original = await slidesService.create({
+    deck: withImage(),
+    assets: [figure()],
+    libraryID: 5,
+  });
+  const bound = await slidesService.setStyle(original.ref, {
+    expectedRevision: original.revision,
+    style: boundTheme,
+  });
+  assert.equal(bound.source, undefined);
+  assert.equal(bound.deck.style?.name, "Journal club");
+  assert.match(bound.deck.style!.css, /#25549a/);
+  assert.deepEqual(bound.deck.slides, original.deck.slides);
+  const patch = await slidesApi.update(original.ref, {
+    expectedRevision: bound.revision,
+    source: sampleSource,
+    patch: {
+      slideId: "s-one",
+      blockId: "body",
+      value: { id: "body", type: "text", text: "Ready to present" },
+    },
+  });
+  assert.deepEqual(patch.deck.style, bound.deck.style);
+  const folder = await slidesService.exportPackage(original.ref, f.root);
+  const imported = await slidesService.importPackage(folder.path);
+  assert.deepEqual(imported.deck.style, bound.deck.style);
+  assert.equal(
+    (await slidesService.getAsset(imported.ref, imagePath(imported.deck)))
+      .base64,
+    png,
+  );
+
+  await assert.rejects(
+    slidesService.setStyle(original.ref, {
+      expectedRevision: bound.revision,
+      style: null,
+    }),
+    { code: "WRITE_CONFLICT" },
+  );
+  f.group.filesEditable = false;
+  await assert.rejects(
+    slidesService.setStyle(original.ref, {
+      expectedRevision: patch.revision,
+      style: null,
+    }),
+    { code: "READ_ONLY" },
+  );
+  assert.equal(
+    (await slidesService.read(original.ref)).revision,
+    patch.revision,
+  );
+  f.group.filesEditable = true;
+  const restored = await slidesService.restoreRevision(original.ref, {
+    expectedRevision: patch.revision,
+    revisionId: original.revision,
+  });
+  assert.deepEqual(restored.deck, original.deck);
+  const rebound = await slidesService.restoreRevision(original.ref, {
+    expectedRevision: restored.revision,
+    revisionId: bound.revision,
+  });
+  assert.deepEqual(rebound.deck, bound.deck);
+  const unbound = await slidesService.setStyle(original.ref, {
+    expectedRevision: rebound.revision,
+    style: null,
+  });
+  assert.deepEqual(unbound.deck, original.deck);
+  assert.deepEqual(
+    (await slidesService.read(original.ref, bound.revision)).deck,
+    bound.deck,
+  );
+});
+
+test("invalid slide CSS is refused by package writes while the reader still shows the text and image", async (t) => {
+  const f = await setupSlides(t);
+  const styled = await slidesService.create({
+    deck: withImage({ ...sampleDeck, style: boundTheme }),
+    assets: [figure()],
+  });
+  const file = await f.item(styled.itemID).getFilePathAsync();
+  const brokenStyle = { ...boundTheme, css: ":root { unknown-setting: bad; }" };
+  await assert.rejects(
+    slidesService.setStyle(styled.ref, {
+      expectedRevision: styled.revision,
+      style: brokenStyle,
+    }),
+    { code: "INVALID_ARGUMENT" },
+  );
+  assert.equal(
+    (await slidesService.read(styled.ref)).revision,
+    styled.revision,
+  );
+  const { deck } = styled;
+  const broken = { ...deck, style: brokenStyle };
+  for (const data of [{ ...broken, revision: styled.revision }, broken]) {
+    await fs.writeFile(file, JSON.stringify(data));
+    const preview = await slidesService.read(styled.ref);
+    assert.equal(preview.issue, "damaged");
+    assert.equal(preview.styleIssue, true);
+    assert.equal(preview.deck.style, undefined);
+    assert.deepEqual(preview.deck.slides, deck.slides);
+    assert.equal(
+      (
+        await slidesService.getAsset(
+          styled.ref,
+          imagePath(preview.deck),
+          preview.revision,
+        )
+      ).base64,
+      png,
+    );
+  }
+  await assert.rejects(slidesService.importPackage(file), {
+    code: "INVALID_ARGUMENT",
+  });
+});
+
 test("a replacement of the main attachment during protected history wins over the in-flight revision", async (t) => {
   const f = await setupSlides(t);
   const original = await slidesService.create({

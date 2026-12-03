@@ -135,10 +135,14 @@ async function savedResource(
           "The slide deck is incomplete",
           true,
         );
+      const { style, ...deck } = s.deck;
       return {
         revision: s.revision,
         ...(s.issue ? { issue: s.issue } : {}),
-        deck: s.deck,
+        deck,
+        ...(style && {
+          styleSummary: { presetId: style.presetId, name: style.name },
+        }),
         source: s.source,
         parentRevision: s.parentRevision,
         feedbackIds: s.feedbackIds,
