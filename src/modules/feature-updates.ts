@@ -343,7 +343,8 @@ const cardStyles = `
 .scholar-feature-updates button:focus-visible { outline: 2px solid #497ed5; outline-offset: 2px; }
 .scholar-feature-updates .ss-update-close { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; padding: 0; font-size: 22px; line-height: 1; color: #838a95; }
 .scholar-feature-updates .ss-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-top: 17px; margin-top: 17px; border-top: 1px solid rgba(90,105,130,.14); }
-.scholar-feature-updates .ss-update-actions button { white-space: normal; }
+/* Zotero caps buttons at 25px. Let wrapped labels determine the footer height. */
+.scholar-feature-updates .ss-update-actions button { box-sizing: border-box; height: auto; max-height: none; padding-block: 5px; line-height: 1.5; white-space: normal; }
 .scholar-feature-updates .ss-update-dismiss { margin-left: auto; padding-inline: 12px; background: #edf1f7; font-weight: 600; }
 .scholar-feature-updates.ss-update-dark .ss-update-dismiss { background: #3b424d; }
 @keyframes ss-update-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
