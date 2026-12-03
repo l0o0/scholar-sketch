@@ -7,6 +7,9 @@ import test from "node:test";
 import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
 import {
   getFeedbackConsumerIds,
+  getLocalMcpHttpConfig,
+  getLocalMcpHttpUrl,
+  rotateLocalMcpCredential,
   grantLocalMcp,
   listLocalMcpGrants,
   revokeLocalMcp,
@@ -14,145 +17,36 @@ import {
   stopLocalMcp,
 } from "../src/modules/mcp/server.ts";
 import {
-  MCP_MAX_REQUEST_BYTES,
+  MCP_HTTP_VERSION,
+  targetURI,
   type McpTarget,
 } from "../src/modules/mcp/contract.ts";
+import { MCP_HTTP_PATH } from "../src/modules/mcp/http-endpoint.ts";
+import type { McpHttpRequest } from "../src/modules/mcp/http-protocol.ts";
 
-interface ProbeRequest {
-  method: string;
-  httpVersion: string;
-  queryString: string;
-  bodyInputStream: Buffer;
-  getHeader(name: string): string;
-  hasHeader(name: string): boolean;
-}
-interface ProbeReply {
-  bodyOutputStream: { write(data: number[]): void };
-  setHeader(name: string, value: string): void;
-  setStatusLine(version: string, code: number): void;
-  processAsync(): void;
-  finish(): void;
-}
-
-class ProbeServer {
-  static instances: ProbeServer[] = [];
-  static occupied = -2;
-  readonly identity = { primaryPort: -1 };
-  closed = false;
-  readonly handlers = new Map<
-    string,
-    (request: ProbeRequest, reply: ProbeReply) => void
-  >();
-  fallback?: (request: ProbeRequest, reply: ProbeReply) => void;
-
-  constructor() {
-    ProbeServer.instances.push(this);
-  }
-  start(port: number) {
-    if (port === ProbeServer.occupied) throw new Error("Port is occupied");
-    this.identity.primaryPort =
-      port < 0 ? (ProbeServer.occupied === 49227 ? 49228 : 49227) : port;
-  }
-  stop(stopped: () => void) {
-    this.closed = true;
-    stopped();
-  }
-  registerPathHandler(
-    path: string,
-    handler: NonNullable<ProbeServer["fallback"]>,
-  ) {
-    this.handlers.set(path, handler);
-  }
-  registerPrefixHandler(
-    prefix: string,
-    handler: NonNullable<ProbeServer["fallback"]>,
-  ) {
-    assert.equal(prefix, "/");
-    this.fallback = handler;
-  }
-  request(
-    body: string,
-    input: {
-      token?: string;
-      method?: string;
-      query?: string;
-      path?: string;
-      headers?: Record<string, string>;
-    } = {},
-  ) {
-    const data = Buffer.from(body);
-    const headers = new Map<string, string>([
-      ["host", `127.0.0.1:${this.identity.primaryPort}`],
-      ["content-type", "application/json"],
-      ["content-length", String(data.length)],
-      ...Object.entries(input.headers ?? {}),
-    ]);
-    if (input.token) headers.set("authorization", `Bearer ${input.token}`);
-    return new Promise<{
-      status: number;
-      body: any;
-      headers: Record<string, string>;
-    }>((resolve) => {
-      let asynchronous = false;
-      let status = 0;
-      const bytes: Buffer[] = [];
-      const responseHeaders: Record<string, string> = {};
-      const finish = () =>
-        resolve({
-          status,
-          headers: responseHeaders,
-          body: JSON.parse(Buffer.concat(bytes).toString("utf8")),
-        });
-      const handler =
-        this.handlers.get(input.path ?? "/scholar-sketch/mcp") ??
-        this.fallback!;
-      handler(
-        {
-          method: input.method ?? "POST",
-          httpVersion: "1.1",
-          queryString: input.query ?? "",
-          bodyInputStream: data,
-          getHeader: (name) => headers.get(name.toLowerCase())!,
-          hasHeader: (name) => headers.has(name.toLowerCase()),
-        },
-        {
-          bodyOutputStream: {
-            write: (chunk) => bytes.push(Buffer.from(chunk)),
-          },
-          setHeader: (name, value) => {
-            responseHeaders[name] = value;
-          },
-          setStatusLine: (_version, code) => {
-            status = code;
-          },
-          processAsync: () => {
-            asynchronous = true;
-          },
-          finish,
-        },
-      );
-      if (!asynchronous) finish();
-    });
-  }
-}
-
+type Endpoint = new () => {
+  init(
+    request: McpHttpRequest,
+  ): Promise<[number, Record<string, string>, string]>;
+};
 const target: McpTarget = {
   kind: "artifact",
   ref: { library: { type: "user" }, key: "REPORT01" },
 };
 
-test("the local listener authenticates an authorized loopback request, persists a hash, and drains before revoking", async (t) => {
+test("HTTP grants activate per connection, rotate without losing scope, and drain on revocation and shutdown", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-server-"));
   await fs.mkdir(path.join(root, "scholar-sketch"));
   const bindings = globalThis as Record<string, unknown>;
   const previous = {
     ...Object.fromEntries(
-      ["Zotero", "IOUtils", "PathUtils", "ChromeUtils", "Components"].map(
-        (name) => [name, bindings[name]],
-      ),
+      ["Zotero", "IOUtils", "PathUtils"].map((name) => [name, bindings[name]]),
     ),
   };
+  const endpoints: Record<string, Endpoint> = {};
+  let port: number | undefined = 49227;
   let account: number | false = 31;
+  const logged: Error[] = [];
   let profile = path.join(root, "profile-a");
   let resolveItem = async () => item;
   let sequence = 0;
@@ -205,6 +99,15 @@ test("the local listener authenticates an authorized loopback request, persists 
     },
     IOUtils: disk,
     Zotero: {
+      logError: (error: Error) => logged.push(error),
+      version: "10.0.9",
+      Server: {
+        Endpoints: endpoints,
+        get port() {
+          if (port === undefined) throw new Error("Server stopped");
+          return port;
+        },
+      },
       isWin: false,
       DataDirectory: { dir: root },
       Users: { getCurrentUserID: () => account },
@@ -229,35 +132,6 @@ test("the local listener authenticates an authorized loopback request, persists 
         },
       },
     },
-    ChromeUtils: {
-      importESModule(uri: string) {
-        assert.equal(uri, "chrome://remote/content/server/httpd.sys.mjs");
-        return { HttpServer: ProbeServer };
-      },
-    },
-    Components: {
-      Constructor(_contract: string, name: string) {
-        if (name === "nsIBinaryInputStream")
-          return class {
-            constructor(private readonly body: Buffer) {}
-            available() {
-              return this.body.length;
-            }
-            readArrayBuffer(size: number, output: ArrayBuffer) {
-              new Uint8Array(output).set(this.body.subarray(0, size));
-              return size;
-            }
-          };
-        return class {
-          constructor(
-            private readonly stream: ProbeReply["bodyOutputStream"],
-          ) {}
-          writeByteArray(chunk: number[]) {
-            this.stream.write(chunk);
-          }
-        };
-      },
-    },
   });
   t.after(async () => {
     await stopLocalMcp();
@@ -265,11 +139,57 @@ test("the local listener authenticates an authorized loopback request, persists 
     await fs.rm(root, { force: true, recursive: true });
   });
 
-  const catalog = JSON.stringify({ operation: "catalog" });
+  let seq = 0;
+  function request(
+    ctor: Endpoint,
+    token?: string,
+    method = "resources/list",
+    params: Record<string, unknown> = {},
+  ) {
+    const name =
+      method === "tools/call"
+        ? String(params.name)
+        : method === "resources/read"
+          ? String(params.uri)
+          : undefined;
+    const data = {
+      jsonrpc: "2.0",
+      id: ++seq,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": MCP_HTTP_VERSION,
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    };
+    return new ctor()
+      .init({
+        method: "POST",
+        searchParams: new URLSearchParams(),
+        data,
+        headers: {
+          host: `127.0.0.1:${port}`,
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(JSON.stringify(data))),
+          "mcp-method": method,
+          "mcp-protocol-version": MCP_HTTP_VERSION,
+          ...(name && { "mcp-name": name }),
+          ...(token && { authorization: "Bearer " + token }),
+        },
+      })
+      .then(([status, headers, body]) => ({
+        status,
+        headers,
+        body: JSON.parse(body),
+      }));
+  }
   await startLocalMcp();
   assert.deepEqual(await listLocalMcpGrants(), []);
-  assert.equal(ProbeServer.instances.length, 0);
-
+  const opened = endpoints[MCP_HTTP_PATH];
+  assert.ok(opened);
   const input = {
     name: "Research client",
     targets: [target],
@@ -307,20 +227,18 @@ test("the local listener authenticates an authorized loopback request, persists 
     );
   }
   resolveItem = async () => item;
-  assert.equal(ProbeServer.instances.length, 0);
 
   const { grant, clientConfig } = await grantLocalMcp({
     ...input,
     scopes: [...input.scopes],
   });
-  const { token } = clientConfig;
-  const opened = ProbeServer.instances[0];
+  let { token } = clientConfig;
   assert.equal(
     clientConfig.endpoint,
     "http://127.0.0.1:49227/scholar-sketch/mcp",
   );
   assert.deepEqual(await listLocalMcpGrants(), [grant]);
-  assert.deepEqual(getFeedbackConsumerIds(target), [grant.id]);
+  assert.deepEqual(getFeedbackConsumerIds(target), []);
   assert.deepEqual(
     getFeedbackConsumerIds({
       ...target,
@@ -342,149 +260,144 @@ test("the local listener authenticates an authorized loopback request, persists 
   assert.equal(JSON.parse(persisted).grants[0].id, id);
   assert.match(JSON.parse(persisted).grants[0].digest, /^[a-f0-9]{64}$/);
 
-  assert.equal((await opened.request(catalog)).status, 401);
+  assert.equal((await request(opened)).status, 401);
+  assert.equal((await request(opened, `${id}.${"0".repeat(64)}`)).status, 401);
+  assert.equal((await request(opened, token, "unknown/method")).status, 404);
+  assert.deepEqual(getFeedbackConsumerIds(target), []);
+  const failedActivation = t.mock.method(disk, "move", async () => {
+    throw new Error("registry temporarily unavailable");
+  });
+  const domainSuccess = await request(opened, token);
+  assert.equal(domainSuccess.status, 200);
+  assert.equal(domainSuccess.body.result.resources[0].name, "证据表");
+  assert.deepEqual(getFeedbackConsumerIds(target), []);
   assert.equal(
-    (await opened.request(catalog, { token: `${id}.${"0".repeat(64)}` }))
-      .status,
-    401,
+    JSON.parse(await fs.readFile(registry, "utf8")).grants[0].httpActivated,
+    false,
   );
-  assert.equal(
-    (await opened.request(catalog, { token, method: "GET" })).status,
-    405,
-  );
-  assert.equal(
-    (await opened.request(catalog, { token, query: "anything" })).status,
-    403,
-  );
-  assert.equal(
-    (
-      await opened.request(catalog, {
-        token,
-        headers: { host: "localhost:49227" },
-      })
-    ).status,
-    403,
-  );
-  assert.equal(
-    (
-      await opened.request(catalog, {
-        token,
-        headers: { origin: "http://127.0.0.1:49227" },
-      })
-    ).status,
-    403,
-  );
-  assert.equal(
-    (
-      await opened.request(catalog, {
-        token,
-        headers: { "transfer-encoding": "chunked" },
-      })
-    ).status,
-    400,
-  );
-  assert.equal(
-    (
-      await opened.request(catalog, {
-        token,
-        headers: { "content-length": String(MCP_MAX_REQUEST_BYTES + 1) },
-      })
-    ).status,
-    413,
-  );
-  assert.equal((await opened.request("bad", { token })).status, 400);
-  for (const path of ["/", "/trace", "/not-an-api"]) {
-    const unrelated = await opened.request(catalog, { token, path });
-    assert.equal(unrelated.status, 404);
-    assert.equal(unrelated.body.error.code, "NOT_FOUND");
-  }
-  const allowed = await opened.request(catalog, { token });
+  assert.equal(logged.length, 1);
+  failedActivation.mock.restore();
+  const allowed = await request(opened, token);
   assert.equal(allowed.status, 200);
   assert.equal(allowed.body.result.resources[0].name, "证据表");
   assert.equal(allowed.headers["Cache-Control"], "no-store");
-  assert.equal(allowed.headers["Access-Control-Allow-Origin"], undefined);
-
+  assert.deepEqual(getFeedbackConsumerIds(target), [grant.id]);
+  const rotated = await rotateLocalMcpCredential(grant.id);
+  assert.equal(rotated.id, grant.id);
+  assert.equal(rotated.httpActivated, true);
+  const newConfig = await getLocalMcpHttpConfig(grant.id);
+  assert.ok(newConfig);
+  assert.notEqual(newConfig.token, token);
+  assert.equal((await request(opened, token)).status, 401);
+  token = newConfig.token;
+  assert.deepEqual(getFeedbackConsumerIds(target), [grant.id]);
+  const calls = (ctor: Endpoint, name: string, uri = targetURI(target)) =>
+    request(ctor, token, "tools/call", { name, arguments: { uri } });
+  const missingScope = await calls(opened, "artifact_revise");
+  assert.equal(missingScope.body.result.isError, true);
+  assert.equal(
+    JSON.parse(missingScope.body.result.content[0].text).reason,
+    "SCOPE_DENIED",
+  );
+  const otherTarget = await calls(
+    opened,
+    "research_read",
+    targetURI({ ...target, ref: { ...target.ref, key: "OTHER001" } }),
+  );
+  assert.equal(
+    JSON.parse(otherTarget.body.result.content[0].text).reason,
+    "TARGET_UNAVAILABLE",
+  );
   account = 99;
-  assert.equal((await opened.request(catalog, { token })).status, 401);
+  assert.equal((await request(opened, token)).status, 401);
   assert.deepEqual(getFeedbackConsumerIds(target), []);
+  await assert.rejects(getLocalMcpHttpConfig(grant.id));
   account = 31;
+  port = undefined;
+  assert.equal(getLocalMcpHttpUrl(), undefined);
+  assert.deepEqual(getFeedbackConsumerIds(target), []);
+  port = 49227;
   await stopLocalMcp();
-  assert.equal(opened.closed, true);
-
+  assert.equal(endpoints[MCP_HTTP_PATH], undefined);
   profile = path.join(root, "profile-b");
   await startLocalMcp();
   assert.deepEqual(await listLocalMcpGrants(), []);
-  assert.equal(ProbeServer.instances.length, 1);
+  assert.equal((await request(endpoints[MCP_HTTP_PATH], token)).status, 401);
   await stopLocalMcp();
-
   profile = path.join(root, "profile-a");
+  port = 49228;
   await startLocalMcp();
-  const restarted = ProbeServer.instances[1];
-  assert.equal(restarted.identity.primaryPort, 49227);
-  assert.equal((await restarted.request(catalog, { token })).status, 200);
-
-  resolveItem = async () => {
-    throw Object.assign(new Error("/test/native/path"), {
-      code: "TARGET_UNAVAILABLE",
-    });
-  };
-  const failure = await restarted.request(catalog, { token });
-  assert.equal(failure.status, 404);
-  assert.equal(failure.body.error.code, "TARGET_UNAVAILABLE");
-  assert.ok(!JSON.stringify(failure.body).includes("/test/native/path"));
-
-  for (const [code, status, retryable] of [
-    ["CANVAS_CHANGED", 409, true],
-    ["SAVE_FAILED", 409, true],
-    ["FRAME_NOT_FOUND", 404, false],
-    ["FRAME_FULL", 409, false],
-    ["SELECTION_CHANGED", 409, false],
-    ["ARTIFACT_SCOPE", 403, false],
-    ["ARTIFACT_UNAVAILABLE", 404, false],
-    ["UNSUPPORTED_ATTACHMENT", 400, false],
+  let restarted = endpoints[MCP_HTTP_PATH];
+  assert.notEqual(restarted, opened);
+  assert.equal((await request(opened, token)).status, 503);
+  assert.equal((await request(restarted, token)).status, 200);
+  assert.equal(
+    (await getLocalMcpHttpConfig(grant.id))?.url,
+    "http://127.0.0.1:49228" + MCP_HTTP_PATH,
+  );
+  for (const [reason, retryable] of [
+    ["CANVAS_CHANGED", true],
+    ["SAVE_FAILED", true],
+    ["FRAME_NOT_FOUND", false],
+    ["FRAME_FULL", false],
+    ["SELECTION_CHANGED", false],
+    ["ARTIFACT_SCOPE", false],
+    ["ARTIFACT_UNAVAILABLE", false],
+    ["UNSUPPORTED_ATTACHMENT", false],
   ] as const) {
     resolveItem = async () => {
-      throw Object.assign(new Error("Local details"), { code });
+      throw Object.assign(new Error("/test/native/path"), { code: reason });
     };
-    const response = await restarted.request(catalog, { token });
-    assert.equal(response.status, status);
-    assert.equal(response.body.error.code, code);
-    assert.equal(!!response.body.error.retryable, retryable);
+    const response = await calls(restarted, "research_read");
+    assert.equal(response.status, 200);
+    assert.equal(response.body.result.isError, true);
+    assert.deepEqual(JSON.parse(response.body.result.content[0].text), {
+      reason,
+      retryable,
+    });
+    assert.ok(!JSON.stringify(response.body).includes("/test/native/path"));
   }
-  let entered!: () => void;
-  let resume!: () => void;
-  const resolving = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const continuation = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  resolveItem = async () => {
-    entered();
-    await continuation;
-    return item;
-  };
-  const pending = restarted.request(catalog, { token });
-  await resolving;
-  let revoked = false;
-  const revoke = revokeLocalMcp(grant.id).then(() => {
-    revoked = true;
-  });
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal((await restarted.request(catalog, { token })).status, 401);
-  assert.equal(revoked, false);
-  resume();
-  assert.equal((await pending).status, 200);
-  await revoke;
-  assert.equal(restarted.closed, true);
+  // Both operations stop new admissions while a previously authenticated domain read is waiting.
+  for (const action of ["stop", "revoke"]) {
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    resolveItem = async () => {
+      entered.resolve();
+      await resume.promise;
+      return item;
+    };
+    const pending = request(restarted, token);
+    await entered.promise;
+    let done = false;
+    const draining = (
+      action === "stop" ? stopLocalMcp() : revokeLocalMcp(grant.id)
+    ).then(() => {
+      done = true;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(
+      (await request(restarted, token)).status,
+      action === "stop" ? 503 : 401,
+    );
+    assert.equal(done, false);
+    resume.resolve();
+    assert.equal((await pending).status, 200);
+    await draining;
+    if (action === "stop") {
+      await startLocalMcp();
+      restarted = endpoints[MCP_HTTP_PATH];
+      assert.deepEqual(getFeedbackConsumerIds(target), [grant.id]);
+    }
+  }
   assert.deepEqual(await listLocalMcpGrants(), []);
-  assert.equal((await restarted.request(catalog, { token })).status, 401);
+  assert.equal((await request(restarted, token)).status, 401);
   await stopLocalMcp();
-  await fs.chmod(registry, 0o644);
-  await assert.rejects(startLocalMcp(), /could not be accessed securely/);
-  assert.equal(ProbeServer.instances.length, 2);
-  await fs.chmod(registry, 0o600);
-
+  if (process.platform !== "win32") {
+    await fs.chmod(registry, 0o644);
+    await assert.rejects(startLocalMcp(), /could not be accessed securely/);
+    assert.equal(endpoints[MCP_HTTP_PATH], undefined);
+    await fs.chmod(registry, 0o600);
+  }
   await startLocalMcp();
   resolveItem = async () => item;
   const failedSave = t.mock.method(disk, "move", async () => {
@@ -494,28 +407,7 @@ test("the local listener authenticates an authorized loopback request, persists 
     grantLocalMcp({ ...input, scopes: [...input.scopes] }),
     /^Error: The local MCP grant registry could not be accessed securely$/,
   );
-  const rolledBack = ProbeServer.instances[2];
-  assert.equal(rolledBack.identity.primaryPort, 49227);
-  assert.equal(rolledBack.closed, true);
   assert.deepEqual(await listLocalMcpGrants(), []);
   failedSave.mock.restore();
-  const first = await grantLocalMcp({ ...input, scopes: [...input.scopes] });
-  await stopLocalMcp();
-  ProbeServer.occupied = 49227;
-  t.after(() => {
-    ProbeServer.occupied = -2;
-  });
-  await assert.rejects(startLocalMcp(), /listener could not start/);
-  assert.deepEqual(getFeedbackConsumerIds(target), []);
-  assert.deepEqual(await listLocalMcpGrants(), [first.grant]);
-  await revokeLocalMcp(first.grant.id);
-  const replacement = await grantLocalMcp({
-    ...input,
-    scopes: [...input.scopes],
-  });
-  assert.equal(
-    replacement.clientConfig.endpoint,
-    "http://127.0.0.1:49228/scholar-sketch/mcp",
-  );
-  assert.deepEqual(getFeedbackConsumerIds(target), [replacement.grant.id]);
+  assert.ok((await grantLocalMcp({ ...input, scopes: ["read"] })).grant.id);
 });

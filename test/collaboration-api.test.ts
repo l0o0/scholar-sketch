@@ -28,7 +28,9 @@ test("capabilities advertise the current artifact, Canvas, review, slides and lo
     "auto",
   ]);
   assert.deepEqual(capabilities.markdown.review.anchors, ["text-range"]);
-  assert.equal(capabilities.mcp.transport, "stdio");
+  assert.equal(capabilities.mcp.transport, "http");
+  assert.deepEqual(capabilities.mcp.protocolVersions, ["2026-07-28"]);
+  assert.equal(capabilities.mcp.reviewNotifications, false);
   assert.equal(capabilities.mcp.limits.requestBytes, MCP_MAX_REQUEST_BYTES);
 });
 

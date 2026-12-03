@@ -214,7 +214,7 @@ async function call(
       return true;
     },
   );
-  assertTarget();
+  if (spec.scope === "read") assertTarget();
   return result;
 }
 function publicCanvasCard(
@@ -411,11 +411,13 @@ async function invokeTool(
         input,
         grant.id,
         assertTarget,
+        grant.workspaceRoots,
+        grant.workspaceAliases,
       );
   }
 }
 
-/** The stdio adapter uses only this private authenticated transport. */
+/** Each domain operation is scoped to the grant that authenticated the HTTP request. */
 export async function dispatchMcp(
   grant: McpGrant,
   request: unknown,
@@ -423,7 +425,7 @@ export async function dispatchMcp(
 ) {
   const op = record(
     request,
-    ["operation", "uri", "name", "arguments", "uris"],
+    ["operation", "uri", "name", "arguments"],
     "local request",
   );
   assertActive();
@@ -431,10 +433,13 @@ export async function dispatchMcp(
     if (!grant.scopes.includes("read")) refused("SCOPE_DENIED");
   };
   switch (op.operation) {
-    case "catalog":
+    case "catalog": {
       record(request, ["operation"], "catalog request");
       read();
-      return catalog(grant);
+      const result = await catalog(grant);
+      assertActive();
+      return result;
+    }
     case "resource": {
       record(request, ["operation", "uri"], "resource request");
       read();
@@ -447,29 +452,6 @@ export async function dispatchMcp(
       assertActive();
       if (!grantCoversItem(grant, target, item)) refused("TARGET_UNAVAILABLE");
       return value;
-    }
-    case "changes": {
-      record(request, ["operation", "uris"], "subscriptions request");
-      read();
-      const bound = await Promise.all(
-        array(op.uris, "subscription URIs", 32).map(async (uri) => {
-          const target = targetFromURI(uri);
-          if (target.kind === "canvas" || target.kind === "container")
-            invalid("feedback subscription");
-          const item = await authorizedItem(grant, target);
-          return {
-            target,
-            item,
-            stamp: await mcpFeedback.stamp(grant.id, target),
-          };
-        }),
-      );
-      assertActive();
-      return bound.map(({ target, item, stamp }) => {
-        if (!grantCoversItem(grant, target, item))
-          refused("TARGET_UNAVAILABLE");
-        return { uri: targetURI(target), stamp };
-      });
     }
     case "tool": {
       record(request, ["operation", "name", "arguments"], "tool request");

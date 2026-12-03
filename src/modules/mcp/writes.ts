@@ -3,16 +3,13 @@ import { digestJSON, itemRef, itemForRef } from "../artifacts/repository";
 import {
   ArtifactError,
   array,
-  assetMimeType,
   hashId,
   id,
   invalid,
   MAX_ASSETS,
-  parseAssetFilename,
   parseKind,
   record,
   text,
-  type AssetInput,
 } from "../artifacts/schema";
 import { createManuscriptAttachment } from "../markdown/create-manuscript";
 import { reviewRevision } from "../markdown/review-model";
@@ -33,20 +30,9 @@ import {
 import { slidesService } from "../slides/service";
 import { targetURI, type McpTarget } from "./contract";
 import type { McpToolName } from "./tools";
+import { withWorkspaceAssets } from "./workspace-assets";
+import type { AssetWriteInput } from "../artifacts/repository";
 
-function assets(value: unknown): AssetInput[] | undefined {
-  if (value === undefined) return;
-  return array(value, "assets", MAX_ASSETS).map((entry) => {
-    const a = record(entry, ["id", "filename", "mimeType", "base64"], "asset");
-    if (typeof a.base64 !== "string") invalid("asset bytes");
-    return {
-      id: id(a.id, "asset ID"),
-      mimeType: assetMimeType(a.mimeType),
-      filename: parseAssetFilename(a.filename),
-      base64: a.base64,
-    };
-  });
-}
 function patch(value: unknown): SlidePatch {
   const p = record(value, ["slideId", "blockId", "value"], "slide patch");
   const slideId = id(p.slideId, "slide");
@@ -65,9 +51,40 @@ export async function writeResearchTool(
   input: Record<string, unknown>,
   consumer: string,
   assertTarget: () => void,
+  workspaceRoots: readonly string[] = [],
+  workspaceAliases: Readonly<Record<string, string>> = {},
 ) {
   const source = parseCollabSource(input.source);
-  const files = assets(input.assets);
+  return withWorkspaceAssets(
+    input.assets,
+    workspaceRoots,
+    name,
+    assertTarget,
+    (files) =>
+      writeWithAssets(
+        name,
+        item,
+        target,
+        input,
+        consumer,
+        assertTarget,
+        source,
+        files,
+      ),
+    workspaceAliases,
+  );
+}
+
+async function writeWithAssets(
+  name: McpToolName,
+  item: Zotero.Item,
+  target: McpTarget,
+  input: Record<string, unknown>,
+  consumer: string,
+  assertTarget: () => void,
+  source: ReturnType<typeof parseCollabSource>,
+  files?: AssetWriteInput[],
+) {
   switch (name) {
     case "markdown_create": {
       if (item.itemType !== "manuscript") invalid("manuscript parent");

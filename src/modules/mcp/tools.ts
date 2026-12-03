@@ -28,13 +28,23 @@ const source = fields(
   },
   ["agent", "sessionId", "at"],
 );
-const assets = list(
-  fields({ id: str, mimeType: str, base64: str, filename: str }, [
-    "id",
-    "mimeType",
-    "base64",
-  ]),
-);
+const assets = list({
+  ...fields(
+    {
+      id: str,
+      mimeType: str,
+      base64: str,
+      filename: str,
+      path: {
+        type: "string",
+        description:
+          "Absolute local file in a workspace approved for this grant.",
+      },
+    },
+    ["id", "mimeType"],
+  ),
+  oneOf: [{ required: ["base64"] }, { required: ["path"] }],
+});
 const receipt = { threadId: str, messageId: str, publicationId: str };
 interface Spec {
   scope: McpScope;

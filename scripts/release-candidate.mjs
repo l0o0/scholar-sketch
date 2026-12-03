@@ -117,10 +117,12 @@ export async function verifyCandidate(directory, expected = {}) {
     encoding: "utf8",
     maxBuffer: 4 * 1024 * 1024,
   }).split(/\r?\n/);
-  assert.ok(
-    packagedPaths.includes("content/mcp/scholar-sketch-mcp.mjs"),
-    "XPI is missing the local MCP stdio adapter",
-  );
+  for (const asset of [
+    "content/mcp/scholar-sketch/SKILL.md",
+    "content/mcp/workspace-file-worker.js",
+  ]) {
+    assert.ok(packagedPaths.includes(asset), `XPI is missing ${asset}`);
+  }
   const manifest = readXpiManifest(xpiPath);
   const zotero = manifest.applications?.zotero;
   assert.equal(manifest.version, candidate.version, "XPI version mismatch");

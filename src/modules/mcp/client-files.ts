@@ -1,8 +1,13 @@
 import { pluginDataDirectory } from "../data-directory";
-import { validMcpGrantId } from "./grants";
-
-const adapterName = "scholar-sketch-mcp.mjs";
-const sourceURI = `chrome://bamboo/content/mcp/${adapterName}`;
+import {
+  digestMatches,
+  grantDigest,
+  mcpProfileDirectory,
+  parseMcpBearer,
+  storageError,
+  validMcpGrantId,
+  type McpGrantRecord,
+} from "./grants";
 
 function clientDirectory() {
   return PathUtils.join(pluginDataDirectory(), "mcp-client");
@@ -23,13 +28,8 @@ function privatePath(path: string, permissions: number) {
     throw new Error("MCP client path is not private");
 }
 
-async function openDirectory(create: boolean) {
+async function openLegacyDirectory() {
   const directory = clientDirectory();
-  if (create)
-    await IOUtils.makeDirectory(directory, {
-      permissions: 0o700,
-      ignoreExisting: true,
-    });
   if (!(await IOUtils.exists(directory))) return undefined;
   privatePath(directory, 0o700);
   if ((await IOUtils.stat(directory)).type !== "directory")
@@ -38,19 +38,19 @@ async function openDirectory(create: boolean) {
 }
 
 async function publishPrivateFile(
+  directory: string,
   path: string,
   content: string,
   replace = false,
 ) {
   const temporary = await IOUtils.createUniqueFile(
-    PathUtils.parent(path)!,
+    directory,
     ".mcp-client",
     0o600,
   );
   try {
     privatePath(temporary, 0o600);
-    await IOUtils.writeUTF8(temporary, content, {
-      mode: "overwrite",
+    await IOUtils.write(temporary, new TextEncoder().encode(content), {
       flush: true,
     });
     await IOUtils.move(temporary, path, { noOverwrite: !replace });
@@ -59,48 +59,101 @@ async function publishPrivateFile(
   }
 }
 
-export async function installMcpClientAdapter() {
-  const directory = (await openDirectory(true))!;
-  const adapter = PathUtils.join(directory, adapterName);
-  const source = await Zotero.File.getContentsFromURLAsync(sourceURI);
-  if (typeof source !== "string" || !source.trim())
-    throw new Error("Packaged MCP client adapter is unavailable");
-  if (await IOUtils.exists(adapter)) {
-    privatePath(adapter, 0o600);
-    if ((await IOUtils.readUTF8(adapter)) === source) return;
-  }
-  await publishPrivateFile(adapter, source, true);
+function tokenPath(directory: string, grant: McpGrantRecord) {
+  return PathUtils.join(directory, `http-${grant.id}-${grant.digest}.token`);
 }
 
-export async function publishMcpClientConfig(
-  id: string,
-  config: { endpoint: string; token: string },
-) {
-  const directory = (await openDirectory(true))!;
-  await publishPrivateFile(
-    configPath(directory, id),
-    JSON.stringify(config) + "\n",
+async function matchesGrant(
+  token: unknown,
+  grant: McpGrantRecord,
+): Promise<boolean> {
+  if (typeof token !== "string") return false;
+  const bearer = parseMcpBearer(`Bearer ${token}`);
+  return (
+    !!bearer &&
+    bearer.id === grant.id &&
+    digestMatches(await grantDigest(bearer.secret), grant.digest)
   );
 }
 
-export async function removeMcpClientConfig(id: string) {
-  const directory = await openDirectory(false);
-  if (!directory) return;
-  await IOUtils.remove(configPath(directory, id), { ignoreAbsent: true });
+async function readPrivateText(path: string) {
+  if (!(await IOUtils.exists(path))) return undefined;
+  privatePath(path, 0o600);
+  if (!Zotero.File.pathToFile(path).isFile())
+    throw new Error("Invalid MCP credential file");
+  const bytes = await IOUtils.read(path, { maxBytes: 4097 });
+  if (bytes.length > 4096) throw new Error("Invalid MCP credential file");
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-export async function mcpClientFiles(id: string) {
-  const directory = await openDirectory(false);
+async function oldCredential(grant: McpGrantRecord) {
+  const directory = await openLegacyDirectory();
   if (!directory) return undefined;
-  const adapter = PathUtils.join(directory, adapterName);
-  const configuration = configPath(directory, id);
-  for (const path of [adapter, configuration]) {
-    if (
-      !(await IOUtils.exists(path)) ||
-      (await IOUtils.stat(path)).type !== "regular"
-    )
-      return undefined;
-    privatePath(path, 0o600);
+  const path = configPath(directory, grant.id);
+  const content = await readPrivateText(path);
+  if (!content) return undefined;
+  let config: unknown;
+  try {
+    config = JSON.parse(content);
+  } catch {
+    return undefined;
   }
-  return { adapter, configuration };
+  if (
+    !config ||
+    typeof config !== "object" ||
+    !("token" in config) ||
+    typeof config.token !== "string" ||
+    !(await matchesGrant(config.token, grant))
+  )
+    return undefined;
+  return { path, token: config.token };
+}
+
+export async function readMcpHttpToken(
+  grant: McpGrantRecord,
+): Promise<string | undefined> {
+  const directory = await mcpProfileDirectory(false);
+  if (directory) {
+    const token = await readPrivateText(tokenPath(directory, grant));
+    if (token && (await matchesGrant(token, grant))) return token;
+  }
+  return (await oldCredential(grant))?.token;
+}
+
+/** Stage the new private copy before committing a new grant digest. */
+export async function persistMcpHttpToken(
+  grant: McpGrantRecord,
+  token: string,
+) {
+  if (!(await matchesGrant(token, grant)))
+    throw new Error("Credential does not match the MCP grant");
+  try {
+    const directory = (await mcpProfileDirectory(true))!;
+    const path = tokenPath(directory, grant);
+    const cached = await readPrivateText(path);
+    if (cached !== token)
+      await publishPrivateFile(directory, path, token, cached !== undefined);
+  } catch {
+    throw storageError();
+  }
+}
+
+export async function removeMcpHttpToken(grant: McpGrantRecord) {
+  const directory = await mcpProfileDirectory(false);
+  if (directory)
+    await IOUtils.remove(tokenPath(directory, grant), { ignoreAbsent: true });
+}
+
+/** Only the configuration authenticated by this profile's grant belongs to it. */
+export async function cleanupMigratedMcpConfig(grant: McpGrantRecord) {
+  if (!grant.httpActivated) return;
+  const old = await oldCredential(grant);
+  if (!old) return;
+  await persistMcpHttpToken(grant, old.token);
+  await IOUtils.remove(old.path, { ignoreAbsent: true });
+}
+
+export async function removeOwnedMcpClientConfig(grant: McpGrantRecord) {
+  const old = await oldCredential(grant);
+  if (old) await IOUtils.remove(old.path, { ignoreAbsent: true });
 }

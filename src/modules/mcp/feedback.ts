@@ -527,8 +527,4 @@ export const mcpFeedback = {
       inReplyTo: expected.messageId,
     };
   },
-
-  async stamp(_consumerId: string, target: McpTarget): Promise<string> {
-    return feedbackRevision(await publicMessages(target));
-  },
 };

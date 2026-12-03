@@ -40,7 +40,7 @@ function channel(entry = update("0.2.14")) {
 async function fixture(
   t: { after: (fn: () => Promise<void>) => void },
   version = "0.2.15",
-  includeMcp = true,
+  missingAsset = "",
 ) {
   const root = await mkdtemp(join(tmpdir(), "sketch-candidate-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -63,10 +63,10 @@ async function fixture(
   // Produce a real ZIP so verification exercises the packaged manifest.
   execFileSync("python3", [
     "-c",
-    "import sys,zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z:\n z.writestr('manifest.json', sys.argv[2])\n z.writestr('bootstrap.js', '// candidate fixture')\n if sys.argv[3] == 'true': z.writestr('content/mcp/scholar-sketch-mcp.mjs', '// fixture')",
+    "import sys,zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z:\n z.writestr('manifest.json', sys.argv[2])\n z.writestr('bootstrap.js', '// candidate fixture')\n for name in ('content/mcp/scholar-sketch/SKILL.md','content/mcp/workspace-file-worker.js'):\n  if name != sys.argv[3]: z.writestr(name, 'fixture')",
     join(build, xpi),
     JSON.stringify(manifest),
-    String(includeMcp),
+    missingAsset,
   ]);
   const bytes = await readFile(join(build, xpi));
   for (const name of channelNames(version))
@@ -103,11 +103,15 @@ async function fixture(
   return { root, directory, packageInfo, options, bytes, xpi };
 }
 
-test("candidate verification rejects an XPI without the local MCP adapter", async (t) => {
-  await assert.rejects(
-    fixture(t, "0.2.33", false),
-    /missing the local MCP stdio adapter/,
-  );
+test("candidate verification requires the bundled MCP skill and workspace reader", async (t) => {
+  for (const asset of [
+    "content/mcp/scholar-sketch/SKILL.md",
+    "content/mcp/workspace-file-worker.js",
+  ]) {
+    await assert.rejects(fixture(t, "0.2.33", asset), {
+      message: `XPI is missing ${asset}`,
+    });
+  }
 });
 
 function fakeGitHub(f: Awaited<ReturnType<typeof fixture>>) {

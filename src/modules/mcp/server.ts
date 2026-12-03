@@ -1,9 +1,18 @@
-import {
-  grantCoversItem,
-  MCP_MAX_REQUEST_BYTES,
-  type McpTarget,
-} from "./contract";
+import { grantCoversItem, type McpTarget } from "./contract";
 import { dispatchMcp } from "./dispatch";
+import { registerMcpHttpEndpoint, MCP_HTTP_PATH } from "./http-endpoint";
+import {
+  McpHttpAccessError,
+  McpHttpDomainError,
+  type McpHttpAuthorize,
+} from "./http-protocol";
+import {
+  removeOwnedMcpClientConfig,
+  readMcpHttpToken,
+  persistMcpHttpToken,
+  cleanupMigratedMcpConfig,
+  removeMcpHttpToken,
+} from "./client-files";
 import {
   FeedbackAwaitingAcknowledgment,
   removeGrantReceipts,
@@ -19,52 +28,22 @@ import {
   readMcpGrantRegistry,
   validMcpGrantId,
   writeMcpGrantRegistry,
+  rotateMcpGrantCredential,
+  validateMcpWorkspaceRoots,
+  McpWorkspaceRootsChanged,
   type McpGrantInput,
   type McpGrantRecord,
   type McpGrantRegistry,
 } from "./grants";
 
 const LOOPBACK = "127.0.0.1";
-const ROUTE = "/scholar-sketch/mcp";
 const MAX_REQUESTS = 8;
-
-interface HttpRequest {
-  method: string;
-  httpVersion: string;
-  queryString: string;
-  bodyInputStream: nsIInputStream;
-  getHeader(name: string): string;
-  hasHeader(name: string): boolean;
-}
-
-interface HttpResponse {
-  bodyOutputStream: nsIOutputStream;
-  setHeader(name: string, value: string, merge: boolean): void;
-  setStatusLine(httpVersion: string, code: number, description: string): void;
-  processAsync(): void;
-  finish(): void;
-}
-
-interface NativeHttpServer {
-  identity: { primaryPort: number };
-  start(port: number): void;
-  stop(callback: () => void): void;
-  registerPathHandler(
-    path: string,
-    handler: (request: HttpRequest, response: HttpResponse) => void,
-  ): void;
-  registerPrefixHandler(
-    prefix: string,
-    handler: (request: HttpRequest, response: HttpResponse) => void,
-  ): void;
-}
 
 let registry: McpGrantRegistry | undefined;
 let ready = false;
-let server: NativeHttpServer | undefined;
+let httpEndpoint: ReturnType<typeof registerMcpHttpEndpoint> | undefined;
 let management: Promise<unknown> = Promise.resolve();
-let count = 0;
-const pending = new Map<Promise<void>, string>();
+const pending = new Map<Promise<unknown>, string>();
 const revoking = new Set<string>();
 
 function serializeManagement<T>(operation: () => Promise<T>): Promise<T> {
@@ -81,47 +60,6 @@ async function loadRegistry() {
   return registry;
 }
 
-function endpoint(port: number) {
-  return `http://${LOOPBACK}:${port}${ROUTE}`;
-}
-
-function listener(port = -1): number {
-  if (server) return server.identity.primaryPort;
-  let native: NativeHttpServer | undefined;
-  try {
-    const { HttpServer } = ChromeUtils.importESModule(
-      "chrome://remote/content/server/httpd.sys.mjs",
-    ) as { HttpServer: new () => NativeHttpServer };
-    native = new HttpServer();
-    const current = native;
-    const notFound = (request: HttpRequest, response: HttpResponse) =>
-      send(request, response, undefined, {
-        status: 404,
-        code: "NOT_FOUND",
-        message: "Local MCP route not found",
-      });
-    native.registerPathHandler("/", notFound);
-    native.registerPathHandler("/trace", notFound);
-    native.registerPrefixHandler("/", notFound);
-    native.registerPathHandler(ROUTE, (request, response) =>
-      handleRequest(current, request, response),
-    );
-    native.start(port);
-    server = native;
-    return native.identity.primaryPort;
-  } catch {
-    throw new Error("The local MCP listener could not start");
-  }
-}
-
-function closeListener() {
-  const active = server;
-  server = undefined;
-  // Gecko stops accepting connections synchronously. Its completion callback
-  // also waits for native clients that have only sent part of an HTTP request.
-  active?.stop(() => {});
-}
-
 function assertManagementReady() {
   if (!ready) throw new Error("The local MCP service is unavailable");
 }
@@ -132,8 +70,13 @@ export function startLocalMcp(): Promise<void> {
     if (!ready) return;
     const state = await loadRegistry();
     if (!ready) return;
-    if (state.grants.length) listener(state.port);
+    if (Number.parseInt(Zotero.version) >= 10 && !httpEndpoint)
+      httpEndpoint = registerMcpHttpEndpoint(authorizeHttp);
     setFeedbackConsumerLookup(getFeedbackConsumerIds);
+    for (const grant of state.grants) {
+      if (grant.httpActivated)
+        await cleanupMigratedMcpConfig(grant).catch(logCleanupError);
+    }
   });
 }
 
@@ -141,7 +84,8 @@ export function stopLocalMcp(): Promise<void> {
   ready = false;
   return serializeManagement(async () => {
     try {
-      closeListener();
+      httpEndpoint?.unregister();
+      httpEndpoint = undefined;
     } finally {
       await Promise.allSettled(pending.keys());
       registry = undefined;
@@ -163,22 +107,124 @@ export function grantLocalMcp(input: McpGrantInput) {
     const state = await loadRegistry();
     const { grant, token } = await createMcpGrant(input);
     assertManagementReady();
-    const alreadyListening = !!server;
-    const port = listener(state.grants.length ? state.port : undefined);
+    const url = getLocalMcpHttpUrl();
+    if (!url) throw new Error("Local MCP HTTP service is unavailable");
     try {
-      const next = { port, grants: [...state.grants, grant] };
+      await persistMcpHttpToken(grant, token);
+      const next = { grants: [...state.grants, grant] };
       await writeMcpGrantRegistry(next);
       registry = next;
       setFeedbackConsumerLookup(getFeedbackConsumerIds);
     } catch (error) {
-      if (!alreadyListening) closeListener();
+      await removeMcpHttpToken(grant);
       throw error;
     }
     return {
       grant: publicGrant(grant),
-      clientConfig: { endpoint: endpoint(port), token },
+      clientConfig: { endpoint: url, token },
     };
   });
+}
+
+export function getLocalMcpHttpUrl() {
+  const port = ready && httpEndpoint?.getPort();
+  return port ? `http://${LOOPBACK}:${port}${MCP_HTTP_PATH}` : undefined;
+}
+
+function managedGrant(state: McpGrantRegistry, id: string) {
+  const grant = state.grants.find(
+    (entry) => entry.id === id && entry.accountID === currentMcpAccount(),
+  );
+  if (!grant)
+    throw new Error("Local MCP grant is unavailable for this account");
+  return grant;
+}
+
+export function getLocalMcpHttpConfig(id: string) {
+  return serializeManagement(async () => {
+    assertManagementReady();
+    const state = await loadRegistry();
+    const token = await readMcpHttpToken(managedGrant(state, id));
+    managedGrant(state, id);
+    const url = getLocalMcpHttpUrl();
+    if (!url) throw new Error("Local MCP HTTP service is unavailable");
+    return token ? { url, token } : undefined;
+  });
+}
+
+async function replaceGrant(
+  state: McpGrantRegistry,
+  old: McpGrantRecord,
+  updated: McpGrantRecord,
+) {
+  const next = {
+    ...state,
+    grants: state.grants.map((g) => (g === old ? updated : g)),
+  };
+  await writeMcpGrantRegistry(next);
+  registry = next;
+}
+
+export function setLocalMcpWorkspaceRoots(
+  id: string,
+  roots: string[],
+  expectedRoots: readonly string[],
+  expectedAliases: Readonly<Record<string, string>> = {},
+) {
+  return serializeManagement(async () => {
+    assertManagementReady();
+    const state = await loadRegistry();
+    const old = managedGrant(state, id);
+    const retained = old.workspaceRoots ?? [];
+    const aliases = old.workspaceAliases ?? {};
+    if (
+      retained.length !== expectedRoots.length ||
+      retained.some((root) => !expectedRoots.includes(root)) ||
+      Object.keys(aliases).length !== Object.keys(expectedAliases).length ||
+      Object.entries(aliases).some(([from, to]) => expectedAliases[from] !== to)
+    )
+      throw new McpWorkspaceRootsChanged();
+    const workspaces = await validateMcpWorkspaceRoots(roots, old);
+    assertManagementReady();
+    managedGrant(state, id);
+    const updated = { ...old, ...workspaces };
+    await replaceGrant(state, old, updated);
+    return publicGrant(updated);
+  });
+}
+
+export function rotateLocalMcpCredential(id: string) {
+  return serializeManagement(async () => {
+    assertManagementReady();
+    const state = await loadRegistry();
+    const old = managedGrant(state, id);
+    const { grant, token } = await rotateMcpGrantCredential(old);
+    await persistMcpHttpToken(grant, token);
+    try {
+      assertManagementReady();
+      managedGrant(state, id);
+      await replaceGrant(state, old, grant);
+    } catch (error) {
+      await removeMcpHttpToken(grant);
+      throw error;
+    }
+    await cleanupCredentialFiles(old);
+    return publicGrant(grant);
+  });
+}
+
+function logCleanupError(error: unknown) {
+  Zotero.logError(error instanceof Error ? error : new Error(String(error)));
+}
+
+async function cleanupCredentialFiles(grant: McpGrantRecord) {
+  // The registry already rejects this credential. Finish both independent cleanup steps.
+  const results = await Promise.allSettled([
+    removeMcpHttpToken(grant),
+    removeOwnedMcpClientConfig(grant),
+  ]);
+  for (const result of results)
+    if (result.status === "rejected") logCleanupError(result.reason);
 }
 
 export function revokeLocalMcp(id: string) {
@@ -199,10 +245,10 @@ export function revokeLocalMcp(id: string) {
           .map(([operation]) => operation),
       );
       const revoked = state.grants.find((grant) => grant.id === id)!;
-      const next = { port: state.port, grants };
+      const next = { grants };
       await writeMcpGrantRegistry(next);
       registry = next;
-      if (!grants.length) closeListener();
+      await cleanupCredentialFiles(revoked);
       try {
         await removeGrantReceipts(revoked);
         return { receiptsRemoved: true };
@@ -219,7 +265,7 @@ export function revokeLocalMcp(id: string) {
 }
 
 export function getFeedbackConsumerIds(target: McpTarget): string[] {
-  if (!ready || !server || !registry?.grants.length) return [];
+  if (!getLocalMcpHttpUrl() || !registry?.grants.length) return [];
   const { library, key } = target.ref;
   const libraryID =
     library.type === "user"
@@ -234,6 +280,7 @@ export function getFeedbackConsumerIds(target: McpTarget): string[] {
     .filter(
       (grant) =>
         grant.accountID === account &&
+        grant.httpActivated &&
         grant.scopes.includes("review") &&
         grantCoversItem(grant, target, item),
     )
@@ -244,329 +291,135 @@ export const localMcpManagement = {
   listLocalMcpGrants,
   grantLocalMcp,
   revokeLocalMcp,
+  getLocalMcpHttpUrl,
+  getLocalMcpHttpConfig,
+  rotateLocalMcpCredential,
+  setLocalMcpWorkspaceRoots,
 };
 
-interface Failure {
-  status: number;
-  code: string;
-  message: string;
-  retryable?: boolean;
-}
-
-const AUTH: Failure = {
-  status: 401,
-  code: "UNAUTHORIZED",
-  message: "Local MCP authorization failed",
-};
-const INVALID: Failure = {
-  status: 400,
-  code: "INVALID_ARGUMENT",
-  message: "Invalid local MCP request",
-};
-const FAILED: Failure = {
-  status: 500,
-  code: "OPERATION_FAILED",
-  message: "The research operation failed",
-};
-const FORBIDDEN: Failure = {
-  status: 403,
-  code: "FORBIDDEN",
-  message: "The request is outside the authorized grant",
-};
-const BUSY: Failure = {
-  status: 429,
-  code: "BUSY",
-  message: "The local MCP server is busy",
-  retryable: true,
-};
-const scopedErrors = new Map<string, Omit<Failure, "code">>([
-  [
-    "INVALID_ARGUMENT",
-    { status: 400, message: "Invalid research operation arguments" },
-  ],
-  ["FORBIDDEN", FORBIDDEN],
-  ["NOT_CANVAS", { status: 400, message: "Expected a canvas attachment" }],
-  [
-    "UNSUPPORTED_ATTACHMENT",
-    { status: 400, message: "The attachment type is unsupported" },
-  ],
-  ["CANVAS_OPEN", { status: 409, message: "The canvas is open in an editor" }],
-  [
-    "CANVAS_CHANGED",
-    { status: 409, message: "The target canvas changed", retryable: true },
-  ],
-  [
-    "SAVE_FAILED",
-    { status: 409, message: "The canvas could not be saved", retryable: true },
-  ],
-  [
-    "FRAME_NOT_FOUND",
-    { status: 404, message: "The target frame is unavailable" },
-  ],
-  ["FRAME_FULL", { status: 409, message: "The target frame has no space" }],
-  ["SELECTION_CHANGED", { status: 409, message: "The selected cards changed" }],
-  [
-    "ARTIFACT_SCOPE",
-    { status: 403, message: "The source belongs to another library" },
-  ],
-  [
-    "ARTIFACT_UNAVAILABLE",
-    { status: 404, message: "The source is unavailable" },
-  ],
-  ["SCOPE_DENIED", FORBIDDEN],
-  [
-    "TARGET_UNAVAILABLE",
-    { status: 404, message: "The authorized target is unavailable" },
-  ],
-  [
-    "ITEM_NOT_FOUND",
-    { status: 404, message: "The authorized target is unavailable" },
-  ],
-  [
-    "REVISION_NOT_FOUND",
-    { status: 404, message: "The requested revision is unavailable" },
-  ],
-  [
-    "ASSET_NOT_FOUND",
-    { status: 404, message: "The requested resource is unavailable" },
-  ],
-  [
-    "FEEDBACK_NOT_FOUND",
-    { status: 404, message: "The requested feedback is unavailable" },
-  ],
-  [
-    "READ_ONLY",
-    { status: 403, message: "The authorized library is read-only" },
-  ],
-  [
-    "WRITE_CONFLICT",
-    {
-      status: 409,
-      message: "The research document has changed",
-      retryable: true,
-    },
-  ],
-  [
-    "REVISION_CONFLICT",
-    {
-      status: 409,
-      message: "The requested research revision has changed",
-      retryable: true,
-    },
-  ],
-  [
-    "IDEMPOTENCY_CONFLICT",
-    { status: 409, message: "The operation conflicts with an earlier request" },
-  ],
-  [
-    "DESTINATION_EXISTS",
-    { status: 409, message: "The destination already exists" },
-  ],
-  [
-    "INVALID_STATE",
-    {
-      status: 409,
-      message: "The research document is not in the required state",
-    },
-  ],
-  [
-    "INCOMPLETE_PACKAGE",
-    {
-      status: 409,
-      message: "The research package is incomplete",
-      retryable: true,
-    },
-  ],
-  [
-    "LIMIT_EXCEEDED",
-    { status: 413, message: "The research operation exceeds a size limit" },
-  ],
+const publicErrorCodes = new Set([
+  "FILE_NOT_FOUND",
+  "FILE_OUTSIDE_WORKSPACE",
+  "FILE_TYPE_NOT_ALLOWED",
+  "FILE_NOT_READABLE",
+  "INVALID_ARGUMENT",
+  "FORBIDDEN",
+  "NOT_CANVAS",
+  "UNSUPPORTED_ATTACHMENT",
+  "CANVAS_OPEN",
+  "CANVAS_CHANGED",
+  "SAVE_FAILED",
+  "FRAME_NOT_FOUND",
+  "FRAME_FULL",
+  "SELECTION_CHANGED",
+  "ARTIFACT_SCOPE",
+  "ARTIFACT_UNAVAILABLE",
+  "SCOPE_DENIED",
+  "TARGET_UNAVAILABLE",
+  "ITEM_NOT_FOUND",
+  "REVISION_NOT_FOUND",
+  "ASSET_NOT_FOUND",
+  "FEEDBACK_NOT_FOUND",
+  "READ_ONLY",
+  "WRITE_CONFLICT",
+  "REVISION_CONFLICT",
+  "IDEMPOTENCY_CONFLICT",
+  "DESTINATION_EXISTS",
+  "INVALID_STATE",
+  "INCOMPLETE_PACKAGE",
+  "LIMIT_EXCEEDED",
 ]);
-
-function scopedError(error: unknown): Failure {
-  if (error === AUTH) return AUTH;
-  if (error instanceof FeedbackAwaitingAcknowledgment)
-    return {
-      status: 409,
-      code: "INVALID_STATE",
-      message:
-        "Authorized review clients still need to acknowledge this feedback",
-      retryable: true,
-    };
-  if (
+const retryableErrors = new Set([
+  "CANVAS_CHANGED",
+  "SAVE_FAILED",
+  "WRITE_CONFLICT",
+  "REVISION_CONFLICT",
+  "INCOMPLETE_PACKAGE",
+]);
+function publicDomainError(error: unknown) {
+  const code =
     typeof error === "object" &&
     error &&
     "code" in error &&
-    typeof error.code === "string"
-  ) {
-    const entry = scopedErrors.get(error.code);
-    if (entry) return { ...entry, code: error.code };
-  }
-  return FAILED;
-}
-
-function header(request: HttpRequest, name: string) {
-  return request.hasHeader(name) ? request.getHeader(name) : undefined;
-}
-
-function send(
-  request: HttpRequest,
-  response: HttpResponse,
-  result: unknown,
-  failure?: Failure,
-) {
-  const payload = failure
-    ? {
-        error: {
-          code: failure.code,
-          message: failure.message,
-          ...(failure.retryable ? { retryable: true } : {}),
-        },
-      }
-    : { result: result ?? null };
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  response.setStatusLine(
-    request.httpVersion,
-    failure?.status ?? 200,
-    failure ? "Request rejected" : "OK",
+    typeof error.code === "string" &&
+    publicErrorCodes.has(error.code)
+      ? error.code
+      : "OPERATION_FAILED";
+  return new McpHttpDomainError(
+    code,
+    retryableErrors.has(code) ||
+      error instanceof FeedbackAwaitingAcknowledgment,
   );
-  response.setHeader("Content-Type", "application/json; charset=utf-8", false);
-  response.setHeader("Cache-Control", "no-store", false);
-  response.setHeader("X-Content-Type-Options", "nosniff", false);
-  const BinaryOutputStream = Components.Constructor(
-    "@mozilla.org/binaryoutputstream;1",
-    "nsIBinaryOutputStream",
-    "setOutputStream",
-  );
-  const output = new BinaryOutputStream(response.bodyOutputStream);
-  for (let start = 0; start < bytes.length; start += 32_768) {
-    output.writeByteArray(Array.from(bytes.subarray(start, start + 32_768)));
-  }
 }
 
-function readBody(request: HttpRequest, size: number) {
-  const BinaryInputStream = Components.Constructor(
-    "@mozilla.org/binaryinputstream;1",
-    "nsIBinaryInputStream",
-    "setInputStream",
-  );
-  const input = new BinaryInputStream(request.bodyInputStream);
-  if (input.available() !== size) throw INVALID;
-  const bytes = new Uint8Array(size);
-  if (input.readArrayBuffer(size, bytes.buffer) !== size) throw INVALID;
-  return JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-  ) as unknown;
-}
-
-async function authorizedOperation(
-  native: NativeHttpServer,
-  request: HttpRequest,
-  response: HttpResponse,
-  bearer: NonNullable<ReturnType<typeof parseMcpBearer>>,
-  size: number,
-) {
-  const active = (grant: McpGrantRecord | undefined): grant is McpGrantRecord =>
-    !!grant &&
-    ready &&
-    server === native &&
-    grant.accountID === currentMcpAccount() &&
-    !!registry?.grants.includes(grant);
-  const grant = registry?.grants.find((record) => record.id === bearer.id);
-  if (
-    !active(grant) ||
-    revoking.has(grant.id) ||
-    !digestMatches(await grantDigest(bearer.secret), grant.digest) ||
-    !active(grant) ||
-    revoking.has(grant.id)
-  ) {
-    send(request, response, undefined, AUTH);
-    return;
-  }
-  let input: unknown;
-  try {
-    input = readBody(request, size);
-  } catch {
-    send(request, response, undefined, INVALID);
-    return;
-  }
+const authorizeHttp: McpHttpAuthorize = async (headerValue, run) => {
+  const bearer = parseMcpBearer(headerValue),
+    endpointOwner = httpEndpoint;
+  const unauthorized = () => new McpHttpAccessError(401, "UNAUTHORIZED");
+  if (!bearer || !ready || !endpointOwner?.getPort()) throw unauthorized();
+  if (pending.size >= MAX_REQUESTS)
+    throw new McpHttpAccessError(429, "BUSY", true);
+  const grant = registry?.grants.find((item) => item.id === bearer.id);
+  if (!grant) throw unauthorized();
+  const assertActive = () => {
+    if (
+      grant.accountID !== currentMcpAccount() ||
+      !registry?.grants.includes(grant)
+    )
+      throw unauthorized();
+  };
   const operation = (async () => {
-    let result: unknown;
-    try {
-      result = await dispatchMcp(publicGrant(grant), input, () => {
-        if (!active(grant)) throw AUTH;
-      });
-      if (!active(grant)) throw AUTH;
-    } catch (error) {
-      send(request, response, undefined, scopedError(error));
-      return;
-    }
-    send(request, response, result);
+    assertActive();
+    if (!digestMatches(await grantDigest(bearer.secret), grant.digest))
+      throw unauthorized();
+    assertActive();
+    if (
+      !ready ||
+      endpointOwner !== httpEndpoint ||
+      !endpointOwner.getPort() ||
+      revoking.has(grant.id)
+    )
+      throw unauthorized();
+    return run(async (request) => {
+      try {
+        return await dispatchMcp(publicGrant(grant), request, assertActive);
+      } catch (error) {
+        if (error instanceof McpHttpAccessError) throw error;
+        throw publicDomainError(error);
+      }
+    });
   })();
   pending.set(operation, grant.id);
+  let reply;
   try {
-    await operation;
+    reply = await operation;
   } finally {
     pending.delete(operation);
   }
-}
-
-function handleRequest(
-  native: NativeHttpServer,
-  request: HttpRequest,
-  response: HttpResponse,
-) {
-  const deny = (failure: Failure) =>
-    send(request, response, undefined, failure);
-  if (
-    header(request, "Host") !== `${LOOPBACK}:${native.identity.primaryPort}` ||
-    request.hasHeader("Origin") ||
-    request.queryString
-  )
-    return deny(FORBIDDEN);
-  if (request.method !== "POST")
-    return deny({
-      status: 405,
-      code: "METHOD_NOT_ALLOWED",
-      message: "POST is required",
-    });
-  if (!ready || native !== server) return deny(AUTH);
-  if (
-    !/^application\/json(?:;\s*charset=utf-8)?$/i.test(
-      header(request, "Content-Type") ?? "",
-    ) ||
-    request.hasHeader("Transfer-Encoding") ||
-    request.hasHeader("Content-Encoding")
-  )
-    return deny(INVALID);
-  const length = header(request, "Content-Length") ?? "";
-  if (!/^[1-9][0-9]{0,8}$/.test(length)) return deny(INVALID);
-  const size = Number(length);
-  if (size > MCP_MAX_REQUEST_BYTES)
-    return deny({
-      status: 413,
-      code: "LIMIT_EXCEEDED",
-      message: "The request exceeds the local MCP size limit",
-    });
-  const bearer = parseMcpBearer(header(request, "Authorization"));
-  if (!bearer) return deny(AUTH);
-  if (count >= MAX_REQUESTS) return deny(BUSY);
-  response.processAsync();
-  count++;
-  void authorizedOperation(native, request, response, bearer, size)
-    .catch(() => {
-      try {
-        deny(FAILED);
-      } catch {
-        /* The connection may already be closed. */
-      }
-    })
-    .finally(() => {
-      count--;
-      try {
-        response.finish();
-      } catch {
-        /* The connection may already be closed. */
-      }
-    });
-}
+  // Serialize activation after domain work drains, so revoke never waits on
+  // a request which is itself waiting for the grant-management queue.
+  if (reply.status === 200 && "result" in reply.body && !grant.httpActivated) {
+    await serializeManagement(async () => {
+      if (
+        !ready ||
+        endpointOwner !== httpEndpoint ||
+        !registry?.grants.includes(grant) ||
+        grant.accountID !== currentMcpAccount() ||
+        grant.httpActivated
+      )
+        return;
+      const updated = { ...grant, httpActivated: true };
+      const next = {
+        ...registry,
+        grants: registry.grants.map((g) => (g === grant ? updated : g)),
+      };
+      await writeMcpGrantRegistry(next);
+      // Keep the same authorization object for concurrent, already admitted requests.
+      grant.httpActivated = true;
+      await cleanupMigratedMcpConfig(grant);
+    }).catch(logCleanupError);
+    // The domain result may already be committed. An activation write can be
+    // retried by the next request, and legacy-file cleanup by the next startup.
+  }
+  return reply;
+};

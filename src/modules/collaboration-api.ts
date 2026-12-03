@@ -1,4 +1,5 @@
-import { MCP_MAX_REQUEST_BYTES } from "./mcp/contract";
+import { MCP_HTTP_VERSION, MCP_MAX_REQUEST_BYTES } from "./mcp/contract";
+import { supportsWorkspaceFileImport } from "./mcp/workspace-assets";
 import { SLIDES_LIMITS } from "./slides/schema";
 import { getArtifactCapabilities } from "./artifacts/api";
 import { positiveID, invalid } from "./artifacts/schema";
@@ -21,15 +22,15 @@ export function getCapabilities() {
   return {
     ...getArtifactCapabilities(),
     mcp: {
-      transport: "stdio",
-      protocolVersions: ["2026-07-28", "2025-11-25"],
+      transport: "http",
+      protocolVersions: [MCP_HTTP_VERSION],
       scopes: ["read", "review", "write"],
       feedbackReceipts: "per-consumer",
-      reviewNotifications: true,
+      reviewNotifications: false,
+      workspaceFileImport:
+        typeof Zotero !== "undefined" && supportsWorkspaceFileImport(),
       limits: {
         requestBytes: MCP_MAX_REQUEST_BYTES,
-        subscriptionsPerClient: 8,
-        resourcesPerSubscription: 32,
       },
     },
     slides: {

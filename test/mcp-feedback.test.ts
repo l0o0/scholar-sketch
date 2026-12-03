@@ -49,7 +49,7 @@ test("slide feedback is pulled and acknowledged per client and per publication",
   let consumers = ["reader-one", "reader-two"];
   setFeedbackConsumerLookup(() => consumers);
   t.after(() => setFeedbackConsumerLookup(() => []));
-  const empty = await mcpFeedback.stamp("reader-one", target);
+  const empty = (await mcpFeedback.list("reader-one", target)).feedbackRevision;
   const draft = await slidesReview.saveDraft(deck.ref, {
     expectedRevision: deck.revision,
     anchor: { slideId: "s-one", blockId: "body" },
@@ -57,7 +57,10 @@ test("slide feedback is pulled and acknowledged per client and per publication",
   });
   const messageId = draft.messages[0].id;
   assert.deepEqual((await mcpFeedback.list("reader-one", target)).messages, []);
-  assert.equal(await mcpFeedback.stamp("reader-one", target), empty);
+  assert.equal(
+    (await mcpFeedback.list("reader-one", target)).feedbackRevision,
+    empty,
+  );
 
   await slidesReview.submit(deck.ref, draft.id, messageId);
   const first = await mcpFeedback.list("reader-one", target);
@@ -97,7 +100,7 @@ test("slide feedback is pulled and acknowledged per client and per publication",
     acknowledged,
   );
   assert.equal(
-    await mcpFeedback.stamp("reader-one", target),
+    (await mcpFeedback.list("reader-one", target)).feedbackRevision,
     first.feedbackRevision,
   );
   assert.equal(
@@ -249,7 +252,8 @@ test("Markdown agent replies target the acknowledged human message and recheck a
   assert.deepEqual(receipt(replied), receipt(answer));
   assert.equal(answer.inReplyTo, message.messageId);
   assert.equal(answer.body, reply.body);
-  const stamp = await mcpFeedback.stamp("markdown-agent", target);
+  const stamp = (await mcpFeedback.list("markdown-agent", target))
+    .feedbackRevision;
   const revised = document.replace("processed", "sequenced");
   await writeProtectedFile(
     filename,
@@ -271,7 +275,10 @@ test("Markdown agent replies target the acknowledged human message and recheck a
       document,
     );
   assert.equal(reconstructed, revised);
-  assert.equal(await mcpFeedback.stamp("markdown-agent", target), stamp);
+  assert.equal(
+    (await mcpFeedback.list("markdown-agent", target)).feedbackRevision,
+    stamp,
+  );
 });
 
 test("a guarded Markdown no-op cannot become a committed contribution through recovery", async (t) => {

@@ -16,6 +16,7 @@ import {
   writeExclusive,
   writeJSON,
   type PreparedAsset,
+  type AssetWriteInput,
 } from "../artifacts/repository";
 import {
   ASSET_TYPES,
@@ -66,7 +67,7 @@ export { isSlidesAttachment, SLIDES_MIME_TYPE, SLIDES_LIMITS };
 
 export interface CreateSlidesOptions extends SlidePackageTarget {
   deck: SlideDeck;
-  assets?: AssetInput[];
+  assets?: AssetWriteInput[];
   source?: ArtifactSource;
 }
 
@@ -77,7 +78,7 @@ export interface RestoreSlidesRevisionOptions {
 
 export type UpdateSlidesOptions = {
   expectedRevision: string;
-  assets?: AssetInput[];
+  assets?: AssetWriteInput[];
   source: ArtifactSource;
   feedbackIds?: string[];
 } & ({ deck: SlideDeck; patch?: never } | { deck?: never; patch: SlidePatch });
@@ -317,7 +318,7 @@ async function getSnapshot(
 
 async function prepareResources(
   deck: SlideDeck,
-  attachments: AssetInput[] = [],
+  attachments: AssetWriteInput[] = [],
   prior: StoredAsset[] = [],
 ) {
   const prepared = await prepareAssets(attachments);

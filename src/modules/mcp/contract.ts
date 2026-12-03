@@ -10,6 +10,7 @@ import { isSlidesAttachment } from "../slides/detect";
 import { isWhiteboardAttachment } from "../whiteboard/detect";
 
 export const MCP_MAX_REQUEST_BYTES = 24 * 1024 * 1024;
+export const MCP_HTTP_VERSION = "2026-07-28";
 
 export type McpScope = "read" | "review" | "write";
 export type McpTargetKind =
@@ -24,6 +25,9 @@ export interface McpGrant {
   name: string;
   scopes: McpScope[];
   targets: McpTarget[];
+  workspaceRoots?: string[];
+  workspaceAliases?: Record<string, string>;
+  httpActivated?: boolean;
 }
 
 export function parseMcpTarget(value: unknown): McpTarget {

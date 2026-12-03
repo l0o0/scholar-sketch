@@ -25,14 +25,14 @@ Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connec
 - **Agent research artifacts** can be imported, reviewed by table row or image region, and referenced from several boards. [Artifact guide and example](docs/artifacts.md)
 - **Manuscript review and collaboration** supports comments on passages, private drafts, candidate edits, and Human-authored and Auto-draft modes. [Markdown review](docs/markdown-api.md#document-review)
 - **Slide decks** can start from a whiteboard outline and support review, full-screen presentation, and PDF export. [Slide decks](docs/slides-api.md)
-- **Local MCP** connects a local client to selected research files for reading, feedback, or editing. [Local MCP setup](docs/research-mcp.md)
+- **Local MCP** connects compatible clients directly to Zotero over HTTP for reading, review, editing, and workspace file import. Includes a Scholar Sketch Agent Skill. [Local MCP setup](docs/research-mcp.md)
 - **Zotero integration**: drag papers onto a board, browse PDF annotations, or turn text annotations into Markdown notes.
 - **Portable files**: native `.md` and JSON Canvas `.canvas` files; export notes with images for Obsidian and other tools, or boards as PNG, SVG, and Markdown.
 - **Saving and recovery**: autosave, local history, and file conflict checks, with tabs and standalone windows.
 
 ## Install
 
-Requires **Zotero 9 / 10 / 11 for desktop**.
+Markdown and whiteboard features support **Zotero 9 / 10 / 11 for desktop**. The HTTP MCP integration targets the latest stable Zotero release.
 
 The interface follows Zotero’s language and supports English, Simplified Chinese, and Russian.
 

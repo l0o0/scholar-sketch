@@ -70,7 +70,7 @@ export interface CreateArtifactOptions {
   kind: ArtifactKind;
   content: unknown;
   source: ArtifactSource;
-  assets?: AssetInput[];
+  assets?: storage.AssetWriteInput[];
   idempotencyKey?: string;
   libraryID?: number;
   parentItemID?: number;
@@ -85,7 +85,7 @@ export interface AddRevisionOptions {
   expectedRevision: string;
   content: unknown;
   source: ArtifactSource;
-  assets?: AssetInput[];
+  assets?: storage.AssetWriteInput[];
   /** Retain these current resources or promote resources created by putAsset. */
   assetIds?: string[];
 }

@@ -7,7 +7,6 @@ import {
   mkdtemp,
   open,
   readFile,
-  readdir,
   rename,
   rm,
   writeFile,
@@ -16,32 +15,47 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
-  installMcpClientAdapter,
-  mcpClientFiles,
-  publishMcpClientConfig,
-  removeMcpClientConfig,
+  cleanupMigratedMcpConfig,
+  persistMcpHttpToken,
+  readMcpHttpToken,
+  removeMcpHttpToken,
 } from "../src/modules/mcp/client-files";
+import {
+  grantDigest,
+  mcpProfileDirectory,
+  readMcpGrantRegistry,
+  rotateMcpGrantCredential,
+  writeMcpGrantRegistry,
+} from "../src/modules/mcp/grants";
 
-test("MCP client files are private, isolated per grant and safely replaced or removed", async (t) => {
+test("v1 credentials migrate per profile and v2 preserves grant identity across rotation", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "scholar-sketch-mcp-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const mode = (path: string) => lstat(path).then(({ mode }) => mode & 0o777);
   const paths = new Map<string, PropertyDescriptor | undefined>();
+  let profileDir = join(root, "profile-a");
   const globals = {
     Zotero: {
       isWin: process.platform === "win32",
       DataDirectory: { dir: root },
       File: {
         pathToFile: (path: string) => ({
+          isFile: () => lstatSync(path).isFile(),
+          isDirectory: () => lstatSync(path).isDirectory(),
           permissions: lstatSync(path, { throwIfNoEntry: false })?.mode ?? 0,
           isSymlink: () =>
             lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ??
             false,
         }),
-        getContentsFromURLAsync: async () => source,
       },
     },
-    PathUtils: { join, parent: dirname },
+    PathUtils: {
+      join,
+      parent: dirname,
+      get profileDir() {
+        return profileDir;
+      },
+    },
     IOUtils: {
       exists: async (path: string) =>
         !!(await lstat(path).catch(() => undefined)),
@@ -59,8 +73,9 @@ test("MCP client files are private, isolated per grant and safely replaced or re
         await (await open(path, "wx", permissions)).close();
         return path;
       },
-      readUTF8: (path: string) => readFile(path, "utf8"),
-      writeUTF8: (path: string, content: string) => writeFile(path, content),
+      read: async (path: string, { maxBytes }: { maxBytes: number }) =>
+        (await readFile(path)).subarray(0, maxBytes),
+      write: (path: string, content: Uint8Array) => writeFile(path, content),
       remove: (path: string) => rm(path, { force: true }),
       move: async (
         from: string,
@@ -74,7 +89,6 @@ test("MCP client files are private, isolated per grant and safely replaced or re
       },
     },
   };
-  let source = "export const build = 1;";
   let sequence = 0;
   for (const [key, value] of Object.entries(globals)) {
     paths.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -89,39 +103,118 @@ test("MCP client files are private, isolated per grant and safely replaced or re
 
   const first = "13333333-4444-4555-8666-777777777777";
   const second = "23333333-4444-4555-8666-777777777777";
-  const authorized = {
-    endpoint: "http://127.0.0.1:4455/mcp",
-    token: "test-only",
+  // Both profiles share the v1 directory and its adapter.
+  const shared = join(root, "scholar-sketch", "mcp-client");
+  await mkdir(shared, { recursive: true, mode: 0o700 });
+  const firstConfig = join(shared, `connection-${first}.json`);
+  const secondConfig = join(shared, `connection-${second}.json`);
+  const adapter = join(shared, "scholar-sketch-mcp.mjs");
+  await writeFile(adapter, "// shared v1 adapter", { mode: 0o600 });
+  const secondSecret = "b".repeat(64);
+  const secondToken = `${second}.${secondSecret}`;
+  const secondContent = JSON.stringify({
+    endpoint: "http://127.0.0.1:44001/mcp",
+    token: secondToken,
+  });
+  await writeFile(secondConfig, secondContent, { mode: 0o600 });
+  const secret = "a".repeat(64);
+  const token = `${first}.${secret}`;
+  const target = {
+    kind: "markdown",
+    ref: { library: { type: "user" }, key: "MANUS001" },
+  } as const;
+  const old = {
+    id: first,
+    name: "Reviewer",
+    scopes: ["read", "review"],
+    targets: [target],
+    accountID: 31,
+    digest: await grantDigest(secret),
   };
-  assert.equal(await mcpClientFiles(first), undefined);
-  await installMcpClientAdapter();
-  await publishMcpClientConfig(first, authorized);
-  await publishMcpClientConfig(second, { ...authorized, token: "test-second" });
-  const firstFiles = (await mcpClientFiles(first))!;
-  const secondFiles = (await mcpClientFiles(second))!;
-  assert.equal(firstFiles.adapter, secondFiles.adapter);
-  assert.notEqual(firstFiles.configuration, secondFiles.configuration);
-  assert.deepEqual(
-    JSON.parse(await readFile(firstFiles.configuration, "utf8")),
-    authorized,
+  profileDir = join(root, "profile-b");
+  await writeFile(
+    join((await mcpProfileDirectory(true))!, "grants.json"),
+    JSON.stringify({
+      version: 1,
+      port: 44001,
+      grants: [{ ...old, id: second, digest: await grantDigest(secondSecret) }],
+    }),
+    { mode: 0o600 },
   );
-  if (process.platform !== "win32") {
-    assert.equal(await mode(dirname(firstFiles.configuration)), 0o700);
-    assert.equal(await mode(firstFiles.configuration), 0o600);
-  }
-
-  await assert.rejects(
-    publishMcpClientConfig(first, { ...authorized, token: "replacement" }),
+  profileDir = join(root, "profile-a");
+  const directory = (await mcpProfileDirectory(true))!;
+  await writeFile(
+    join(directory, "grants.json"),
+    JSON.stringify({ version: 1, port: 42312, grants: [old] }),
+    { mode: 0o600 },
   );
-  assert.deepEqual(
-    JSON.parse(await readFile(firstFiles.configuration, "utf8")),
-    authorized,
+  await writeFile(
+    firstConfig,
+    JSON.stringify({ endpoint: "http://127.0.0.1:42312/mcp", token }),
+    { mode: 0o600 },
   );
-  source = "export const build = 2;";
-  await installMcpClientAdapter();
-  assert.equal(await readFile(firstFiles.adapter, "utf8"), source);
-  await removeMcpClientConfig(first);
-  assert.equal(await mcpClientFiles(first), undefined);
-  assert.deepEqual(await mcpClientFiles(second), secondFiles);
-  assert.equal((await readdir(dirname(firstFiles.configuration))).length, 2);
+  const registry = await readMcpGrantRegistry();
+  const [legacy] = registry.grants;
+  assert.deepEqual(legacy.workspaceRoots, []);
+  assert.equal(legacy.httpActivated, false);
+  assert.equal(await readMcpHttpToken(legacy), token);
+  const active = { ...legacy, httpActivated: true };
+  await writeMcpGrantRegistry({ ...registry, grants: [active] });
+  assert.equal(
+    JSON.parse(await readFile(join(directory, "grants.json"), "utf8")).version,
+    2,
+  );
+  await cleanupMigratedMcpConfig(active);
+  await assert.rejects(lstat(firstConfig), { code: "ENOENT" });
+  assert.equal(await readFile(secondConfig, "utf8"), secondContent);
+  assert.equal(await readFile(adapter, "utf8"), "// shared v1 adapter");
+  assert.equal(
+    await readMcpHttpToken((await readMcpGrantRegistry()).grants[0]),
+    token,
+  );
+  const rotated = await rotateMcpGrantCredential(active);
+  assert.notEqual(rotated.token, token);
+  assert.deepEqual(rotated.grant, { ...active, digest: rotated.grant.digest });
+  await persistMcpHttpToken(rotated.grant, rotated.token);
+  // Preparing a rotation leaves the committed credential exportable until the registry switches.
+  assert.equal(await readMcpHttpToken(active), token);
+  await writeMcpGrantRegistry({ ...registry, grants: [rotated.grant] });
+  await removeMcpHttpToken(active);
+  assert.equal(
+    await readMcpHttpToken((await readMcpGrantRegistry()).grants[0]),
+    rotated.token,
+  );
+  if (process.platform !== "win32")
+    assert.equal(
+      await mode(
+        join(directory, `http-${first}-${rotated.grant.digest}.token`),
+      ),
+      0o600,
+    );
+  profileDir = join(root, "profile-b");
+  const [legacyB] = (await readMcpGrantRegistry()).grants;
+  assert.equal(legacyB.id, second);
+  assert.equal(legacyB.httpActivated, false);
+  assert.equal(await readMcpHttpToken(legacyB), secondToken);
+  assert.equal(await readMcpHttpToken(rotated.grant), undefined);
+  // Recover a missing plaintext credential without deleting the grant.
+  await rm(secondConfig);
+  assert.equal(await readMcpHttpToken(legacyB), undefined);
+  const replacementB = await rotateMcpGrantCredential(legacyB);
+  await persistMcpHttpToken(replacementB.grant, replacementB.token);
+  await writeMcpGrantRegistry({ grants: [replacementB.grant] });
+  const [reloadedB] = (await readMcpGrantRegistry()).grants;
+  assert.deepEqual(reloadedB, {
+    ...legacyB,
+    digest: replacementB.grant.digest,
+  });
+  assert.equal(await readMcpHttpToken(reloadedB), replacementB.token);
+  const foreign = JSON.stringify({ token: `${first}.${"b".repeat(64)}` });
+  await writeFile(firstConfig, foreign, { mode: 0o600 });
+  await cleanupMigratedMcpConfig(active);
+  assert.equal(
+    await readFile(firstConfig, "utf8"),
+    foreign,
+    "Unknown ownership preserves the old configuration",
+  );
 });

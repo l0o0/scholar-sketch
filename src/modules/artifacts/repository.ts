@@ -32,6 +32,7 @@ import {
   type ArtifactRef,
   type ArtifactRevision,
   type AssetMimeType,
+  type AssetInput,
   type StoredAsset,
   type StoredRevision,
 } from "./schema";
@@ -168,7 +169,30 @@ export interface PreparedAsset {
   bytes: Uint8Array<ArrayBuffer>;
 }
 
+/** Created inside the host after workspace authorization, never from JSON. */
+export class StagedAssetInput {
+  constructor(
+    readonly descriptor: StoredAsset,
+    private readonly path: string,
+  ) {}
+
+  async load(): Promise<PreparedAsset> {
+    const bytes = new Uint8Array(
+      await readBounded(this.path, this.descriptor.size),
+    );
+    if (
+      bytes.length !== this.descriptor.size ||
+      (await digest(bytes)) !== this.descriptor.hash
+    )
+      incomplete("Workspace import changed before commit");
+    return { descriptor: this.descriptor, bytes };
+  }
+}
+
+export type AssetWriteInput = AssetInput | StagedAssetInput;
+
 export async function prepareAsset(value: unknown): Promise<PreparedAsset> {
+  if (value instanceof StagedAssetInput) return value.load();
   const input = record(
     value,
     ["id", "mimeType", "base64", "filename"],
@@ -199,18 +223,26 @@ export async function prepareAsset(value: unknown): Promise<PreparedAsset> {
   };
 }
 
+export function base64AssetSize(base64: string): number {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  return Math.max(0, (base64.length / 4) * 3 - padding);
+}
+
 export async function prepareAssets(value: unknown): Promise<PreparedAsset[]> {
   const assets = array(value, "assets", MAX_ASSETS);
   let total = 0;
   for (const entry of assets) {
+    if (entry instanceof StagedAssetInput) {
+      total += entry.descriptor.size;
+      continue;
+    }
     const { base64 } = record(
       entry,
       ["id", "mimeType", "base64", "filename"],
       "asset",
     );
     if (typeof base64 !== "string") invalid("asset bytes");
-    const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-    total += (base64.length / 4) * 3 - padding;
+    total += base64AssetSize(base64);
   }
   if (total > MAX_PACKAGE_BYTES)
     throw new ArtifactError(

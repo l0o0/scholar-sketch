@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstatSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,13 +10,25 @@ import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository";
 import { bindMcpPreferencePane } from "../src/modules/mcp/prefs";
 import {
   listLocalMcpGrants,
+  setLocalMcpWorkspaceRoots,
   startLocalMcp,
   stopLocalMcp,
 } from "../src/modules/mcp/server";
 import { getString } from "../src/utils/locale";
 
-test("local MCP settings grant scoped access, copy only the config path, and revoke the connection", async (t) => {
+test("local MCP settings manage scoped workspaces, HTTP configuration, rotation and revocation", async (t) => {
   const root = await fs.mkdtemp(path.join(tmpdir(), "sketch-mcp-prefs-"));
+  const data = path.join(root, "data");
+  const workspace = path.join(root, "agent-files");
+  const selectedAlias = path.join(root, "visible-workspace");
+  let pickedWorkspace = selectedAlias;
+  await fs.mkdir(data);
+  await fs.mkdir(workspace);
+  await fs.symlink(
+    workspace,
+    selectedAlias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
   const window = new Window({
     settings: { disableJavaScriptEvaluation: true },
   });
@@ -41,32 +53,50 @@ test("local MCP settings grant scoped access, copy only the config path, and rev
     isRegularItem: () => true,
     itemType: "journalArticle",
   };
+  const otherReport = { ...report, id: 3, key: "REPORT02" };
+  let selection = [report, article];
   let serial = 0;
   let clipboard = "";
-  let listening = false;
   let confirm = false;
   Object.defineProperty(window, "confirm", { value: () => confirm });
   const globalBindings = {
     PathUtils: {
       join: path.join,
       parent: path.dirname,
+      isAbsolute: path.isAbsolute,
+      split: (p: string) => p.split(path.sep),
       profileDir: path.join(root, "profile"),
     },
     Zotero: {
-      isWin: process.platform === "win32",
-      DataDirectory: { dir: root },
+      version: "10.0.9",
+      isMac: true,
+      isWin: false,
+      DataDirectory: { dir: data },
+      Server: { Endpoints: {}, port: 23155 },
       Libraries: { userLibraryID: 1 },
       Users: { getCurrentUserID: () => 7 },
       Attachments: { LINK_MODE_IMPORTED_FILE: 0 },
       Items: {
-        getAsync: async () => [report, article],
+        getAsync: async () => selection,
         getByLibraryAndKeyAsync: async (_library: number, key: string) =>
-          key === report.key ? report : undefined,
+          [report, otherReport].find((item) => item.key === key),
       },
       File: {
-        getContentsFromURLAsync: async () => "// packaged adapter fixture",
+        getContentsFromURLAsync: async (url: string) =>
+          url.endsWith("/SKILL.md")
+            ? "# Scholar Sketch skill"
+            : "// packaged adapter fixture",
         pathToFile(target: string) {
           return {
+            get path() {
+              return target;
+            },
+            normalize: () => {
+              target = realpathSync(target);
+            },
+            equals: (other: { path: string }) => target === other.path,
+            contains: (other: { path: string }) =>
+              other.path.startsWith(target + path.sep),
             isSymlink: () => lstatSync(target).isSymbolicLink(),
             isDirectory: () => lstatSync(target).isDirectory(),
             isFile: () => lstatSync(target).isFile(),
@@ -78,6 +108,7 @@ test("local MCP settings grant scoped access, copy only the config path, and rev
       },
     },
     IOUtils: {
+      getChildren: fs.readdir,
       exists: (target: string) =>
         fs.access(target).then(
           () => true,
@@ -105,23 +136,13 @@ test("local MCP settings grant scoped access, copy only the config path, and rev
       move: fs.rename,
       remove: (target: string) => fs.rm(target, { force: true }),
     },
-    ChromeUtils: {
-      importESModule: () => ({
-        HttpServer: class {
-          identity = { primaryPort: 49168 };
-          registerPathHandler() {}
-          registerPrefixHandler() {}
-          start() {
-            listening = true;
-          }
-          stop(done: () => void) {
-            listening = false;
-            done();
-          }
-        },
-      }),
-    },
+    ChromeWorker: class {},
     ztoolkit: {
+      FilePicker: class {
+        async open() {
+          return pickedWorkspace;
+        }
+      },
       getGlobal: () => ({
         ww: {
           openWindow: (...args: unknown[]) =>
@@ -183,6 +204,10 @@ test("local MCP settings grant scoped access, copy only the config path, and rev
   assert.equal(read.disabled && read.checked, true);
   assert.equal(write.checked, false);
   await until(() => form.getAttribute("aria-busy") === "false");
+  button("mcp-prefs-copy-skill").click();
+  await until(() => clipboard === "# Scholar Sketch skill");
+  button("mcp-prefs-add-workspace").click();
+  await until(() => form.textContent?.includes(selectedAlias) === true);
   name.value = "Methods client";
   review.checked = true;
   button("mcp-prefs-pick").click();
@@ -195,21 +220,111 @@ test("local MCP settings grant scoped access, copy only the config path, and rev
   assert.deepEqual(registered.scopes, ["read", "review"]);
   assert.equal(registered.targets.length, 1);
   assert.equal(registered.targets[0].ref.key, report.key);
-  assert.equal(listening, true);
-  button("mcp-prefs-copy-config").click();
-  const client = Object.values(JSON.parse(clipboard).mcpServers)[0] as {
-    args: string[];
-  };
-  assert.equal(client.args[1], "--config");
-  const configPath = client.args[2];
-  const stored = JSON.parse(await fs.readFile(configPath, "utf8"));
-  assert.ok(stored.token);
-  assert.equal(clipboard.includes(stored.token), false);
-  if (process.platform !== "win32")
-    assert.equal((await fs.stat(configPath)).mode & 0o777, 0o600);
+  assert.deepEqual(registered.workspaceRoots, [realpathSync(workspace)]);
+  assert.deepEqual(registered.workspaceAliases, {
+    [selectedAlias]: realpathSync(workspace),
+  });
+  await stopLocalMcp();
+  await startLocalMcp();
+  assert.deepEqual(
+    (await listLocalMcpGrants())[0].workspaceAliases,
+    registered.workspaceAliases,
+  );
+  button("mcp-prefs-copy-http").click();
+  await until(() => clipboard.includes("23155/scholar-sketch/mcp"));
+  const getHTTP = () =>
+    JSON.parse(clipboard).mcpServers[`scholar-sketch-${registered.id}`];
+  const oldCredential = getHTTP().headers.Authorization;
+  assert.ok(oldCredential.startsWith("Bearer " + registered.id + "."));
+  assert.equal(panel.textContent?.includes(oldCredential), false);
+  const client = { ...JSON.parse(clipboard).mcpServers };
+  button("mcp-prefs-copy-codex").click();
+  await until(() => clipboard.startsWith("[mcp_servers."));
+  assert.equal(
+    clipboard,
+    [
+      `[mcp_servers.scholar-sketch-${registered.id}]`,
+      'url = "http://127.0.0.1:23155/scholar-sketch/mcp"',
+      `http_headers = { Authorization = "${oldCredential}" }`,
+    ].join("\n"),
+  );
+  selection = [otherReport];
+  name.value = "Second connection";
+  review.checked = false;
+  button("mcp-prefs-pick").click();
+  await until(() => !grant.disabled);
+  form.dispatchEvent(
+    new window.Event("submit", { cancelable: true }) as unknown as Event,
+  );
+  await until(() => panel.querySelectorAll(".zmd-mcp-connection").length === 2);
+  const [, second] = await listLocalMcpGrants();
+  assert.deepEqual(second.scopes, ["read"]);
+  assert.equal(second.targets[0].ref.key, otherReport.key);
+  const secondRow = panel.querySelector(`[data-connection-id="${second.id}"]`)!;
+  const secondCopy = [...secondRow.querySelectorAll("button")].find(
+    (b) => b.textContent === getString("mcp-prefs-copy-http"),
+  )!;
+  secondCopy.click();
+  await until(() => clipboard.includes(second.id));
+  Object.assign(client, JSON.parse(clipboard).mcpServers);
+  assert.deepEqual(
+    Object.keys(client).sort(),
+    [registered.id, second.id].map((id) => "scholar-sketch-" + id).sort(),
+  );
+  const otherCredential =
+    client["scholar-sketch-" + second.id].headers.Authorization;
+  confirm = true;
+  button("mcp-prefs-rotate").click();
+  await until(
+    () =>
+      panel.querySelector("[role=status]")?.textContent ===
+      getString("mcp-prefs-rotated"),
+  );
+  button("mcp-prefs-copy-http").click();
+  await until(
+    () =>
+      clipboard.includes(registered.id) && !clipboard.includes(oldCredential),
+  );
+  assert.ok(
+    getHTTP().headers.Authorization.startsWith("Bearer " + registered.id + "."),
+  );
+  assert.equal((await listLocalMcpGrants()).length, 2);
+  // Another manager removed the folder while this settings window was open.
+  await setLocalMcpWorkspaceRoots(
+    registered.id,
+    [],
+    registered.workspaceRoots!,
+    registered.workspaceAliases,
+  );
+  pickedWorkspace = path.join(root, "new-files");
+  await fs.mkdir(pickedWorkspace);
+  function addToFirstGrant() {
+    const row = panel.querySelector(`[data-connection-id="${registered.id}"]`)!;
+    const add = [...row.querySelectorAll("button")].find(
+      (control) => control.textContent === getString("mcp-prefs-add-workspace"),
+    )!;
+    add.click();
+  }
+  addToFirstGrant();
+  await until(
+    () =>
+      panel.querySelector("[role=status]")?.textContent ===
+      getString("mcp-prefs-workspace-changed"),
+  );
+  assert.deepEqual((await listLocalMcpGrants())[0].workspaceRoots, []);
+  assert.ok(!panel.textContent?.includes(selectedAlias));
+  addToFirstGrant();
+  await until(() => panel.textContent?.includes(pickedWorkspace) === true);
+  assert.deepEqual((await listLocalMcpGrants())[0].workspaceRoots, [
+    realpathSync(pickedWorkspace),
+  ]);
+  button("mcp-prefs-remove-workspace").click();
+  await until(() => !panel.textContent?.includes(pickedWorkspace));
+  assert.deepEqual((await listLocalMcpGrants())[0].workspaceRoots, []);
+  confirm = false;
   const revoke = button("mcp-prefs-revoke");
   revoke.click();
-  assert.equal((await listLocalMcpGrants()).length, 1);
+  assert.equal((await listLocalMcpGrants()).length, 2);
   confirm = true;
   revoke.click();
   await until(
@@ -217,9 +332,23 @@ test("local MCP settings grant scoped access, copy only the config path, and rev
       panel.querySelector("[role=status]")?.textContent ===
       getString("mcp-prefs-revoked"),
   );
+  assert.deepEqual(
+    (await listLocalMcpGrants()).map((g) => g.id),
+    [second.id],
+  );
+  button("mcp-prefs-copy-http").click();
+  await until(() => clipboard.includes(otherCredential));
+  button("mcp-prefs-revoke").click();
+  await until(() => !panel.querySelector(".zmd-mcp-connection"));
   assert.deepEqual(await listLocalMcpGrants(), []);
-  assert.equal(listening, false);
-  await assert.rejects(fs.stat(configPath), { code: "ENOENT" });
   dispose();
   assert.equal(panel.childElementCount, 0);
+  globalBindings.Zotero.isMac = false;
+  const disposeWithoutImport = bindMcpPreferencePane(document);
+  assert.ok(
+    ![...panel.querySelectorAll("button")].some(
+      (control) => control.textContent === getString("mcp-prefs-add-workspace"),
+    ),
+  );
+  disposeWithoutImport();
 });
