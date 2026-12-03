@@ -6,7 +6,7 @@
 
 HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准，本轮在 macOS 上使用 Zotero 10.0.9。更改 Zotero 的监听端口并重启本机 HTTP 服务后，在插件设置页重新复制客户端配置。设置页还可以复制随插件提供的 Agent Skill，内含批注修订、报告图片、演示稿和白板提问的用法。[Agent Skill](../addon/content/mcp/scholar-sketch/SKILL.md)
 
-**客户端兼容性。** 已实测官方 Go SDK 1.9.0 和 Python SDK 2.3.0。Codex CLI 0.142.2 能解析设置页生成的 TOML，但其 MCP 库最高支持 `2025-11-25`。使用 Codex 时需选择支持 `2026-07-28` 的客户端版本。[Codex 0.142.2 依赖](https://github.com/openai/codex/blob/rust-v0.142.2/codex-rs/Cargo.lock#L10824) · [该依赖支持的协议版本](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v1.7.0/crates/rmcp/src/model.rs#L146)
+**客户端兼容性。** 已实测官方 Go SDK 1.9.0、Python SDK 2.3.0，以及启用 `features.mcp_2026_07_28` 的 Codex 0.173.0 app-server。Codex CLI 0.142.2 能解析设置页生成的 TOML，但其 MCP 库最高支持 `2025-11-25`。[Codex 客户端验收记录](research-acceptance.md#codex-客户端2026-12-04) · [Codex 0.142.2 依赖](https://github.com/openai/codex/blob/rust-v0.142.2/codex-rs/Cargo.lock#L10824) · [该依赖支持的协议版本](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v1.7.0/crates/rmcp/src/model.rs#L146)
 
 ## 批注与写入
 

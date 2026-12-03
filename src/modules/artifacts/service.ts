@@ -813,11 +813,11 @@ async function addRevision(
   const assertLifetime = guardArtifactEditLifetime();
   const item = await storage.readArtifactItem(ref);
   assertLifetime();
+  assertAtCommit?.();
+  storage.requireEditable(item.libraryID);
   const activity =
     activeSave ?? beginArtifactSave(storage.itemRef(item), base, source);
   try {
-    assertAtCommit?.();
-    storage.requireEditable(item.libraryID);
     return await writeRevision(
       item,
       input,

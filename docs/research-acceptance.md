@@ -40,11 +40,19 @@ A18 记录了最初的 stdio 交付。新版通过 Zotero 自带的 HTTP 服务�
 - **目录访问权限。** 添加不可读目录时，宿主返回 `NS_ERROR_FILE_ACCESS_DENIED`，原授权目录列表保持完整。只给父目录穿越权限时，已授权的可读子目录仍能导入文件。该测试使用 POSIX 权限，macOS 对「文稿」和外接磁盘的系统隐私授权弹窗未经实测。
 - **路径拼写与空文件。** 在本机不区分大小写的卷上，修复前将授权目录名称改用大写或 NFD 拼写，两次请求均返回 `FILE_OUTSIDE_WORKSPACE`。修复后，用授权目录及其已登记别名的大小写、NFC/NFD 变体导入 CSV，均从报告读回了与源文件一致的字节。其中包括以 `MASSE` 读取 `Maße`、以 `ς` 读取 `Σ`，以及登记时带尾斜杠的目录别名。子目录和文件名的拼写变体也可读取。空 CSV 返回 `INVALID_ARGUMENT`，未注册的 MIME 类型 `text/css` 返回 `FILE_TYPE_NOT_ALLOWED`。
 
+### Codex 客户端（2026-12-04）
+
+在 macOS 的 Zotero 10.0.9 隔离实例中，给测试工作树启用 `features.mcp_2026_07_28`。Codex 桌面版随附的 app-server 0.173.0-alpha.4.1 和 Codex CLI 0.173.0 的 `app-server` 均通过原生 HTTP 连接发现工具，调用 `research_capabilities` 并收到 Scholar Sketch 返回的能力清单。用同版 `codex exec` 运行非交互任务时，客户端找到了该工具，但本次会话的审批策略阻止了调用。
+
+在同一实例中，GPT-6.2 Sol 通过 MCP 的 `asset_read` 取得论文 PDF，解析后写入四张白板证据卡和六页演示稿。在 Zotero 中打开结果卡的表 2 引用，阅读器定位到原文第 8 页。这个流程预先将 PDF 放入文件产物，并创建了空白板。
+
 ### Agent 实时编辑
 
 在 `pnpm run start` 启动的 macOS Zotero 10.0.9 隔离实例中，打开报告后由同一 MCP 连接连续发送两次 `artifact_preview`。阅读页显示 Agent 名称和追加的正文；两次预览及取消后都只有原来的一个修订。随后提交完整报告，阅读页显示保存状态，切换新修订后可以读到新正文。无效修订返回 `INVALID_ARGUMENT`，预览撤下，已保存的第二版保留。
 
 同一实例直接调用 `artifacts.addRevision` 时，阅读页也显示了调用方名称、写入状态及变更摘录。关闭后重新打开，报告有三个修订，第三版正文和提交一致。[使用方式](artifacts.md#查看-agent-正在编辑的内容)
+
+2026-12-04 在 Zotero 10.0.9 的临时群组内创建两份预览，再将群组设为只读。`artifact_revise` 和 `artifacts.addRevision` 均返回 `READ_ONLY`，阅读器状态没有变化，两份草稿仍可见。切换至历史修订后，状态按钮提示切回最新版查看草稿。另在可写状态下用序号 2 撤回预览，重发 1 得到 `WRITE_CONFLICT`，发送 3 后草稿重新出现。并发保存另由回归测试控制文件写入时机，确认迟到的预览不会覆盖正在保存的片段。
 
 ## 旧版恢复
 

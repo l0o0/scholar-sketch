@@ -11,6 +11,7 @@ import {
 } from "../src/modules/artifacts/menu";
 import { artifactApi } from "../src/modules/artifacts/api";
 import { clearArtifactEdits } from "../src/modules/artifacts/edit-activity";
+import { mountArtifactEditPreview } from "../src/modules/artifacts/edit-preview";
 import {
   ARTIFACT_MIME_TYPE,
   digestJSON,
@@ -554,8 +555,10 @@ test("live Agent passages update in place while feedback and historical revision
       .length,
     2,
   );
+  assert.equal(indicator.title, getString("artifact-edit-preview-latest"));
   assert.match(reader.querySelector("tbody")?.textContent ?? "", /2\.9/);
   await openArtifactView(ref, { win: host.win, revisionId: currentRevision });
+  assert.equal(indicator.title, "");
   assert.equal(
     reader.querySelectorAll(".sketch-artifact-edit-preview").length,
     2,
@@ -584,6 +587,56 @@ test("live Agent passages update in place while feedback and historical revision
       published.currentRevision,
   );
   assert.match(reader.querySelector("tbody")?.textContent ?? "", /4\.5/);
+});
+
+test("disposing live previews releases their DOM and preserves the shared reader containers", async (t) => {
+  t.after(clearArtifactEdits);
+  const host = await openFixture(t);
+  const revision = await host.seed("report", report(), [picture]);
+  const { ref } = await artifactApi.get(host.item.id);
+  const doc = host.win.document;
+  const header = doc.createElement("header");
+  const title = doc.createElement("h1");
+  const article = doc.createElement("article");
+  const block = doc.createElement("section");
+  header.append(title);
+  article.append(block);
+  doc.body.append(header, article);
+  const mount = () =>
+    mountArtifactEditPreview(
+      header,
+      article,
+      ref,
+      () => revision,
+      () => revision,
+      () => block,
+    );
+  const publish = (sequence: number) =>
+    artifactApi.previewRevision(ref, {
+      expectedRevision: revision,
+      source,
+      sequence,
+      text: "Live draft",
+      blockId: "overview",
+    });
+  const first = mount();
+  await publish(1);
+  assert.match(block.textContent!, /Live draft/);
+  first.dispose();
+  first.dispose();
+  first.refresh();
+  await publish(2);
+  assert.equal(header.childElementCount, 1);
+  assert.equal(header.firstElementChild, title);
+  assert.equal(article.childElementCount, 1);
+  assert.equal(article.firstElementChild, block);
+  assert.equal(block.childElementCount, 0);
+  assert.equal(article.previousElementSibling, header);
+
+  const next = mount();
+  assert.match(block.textContent!, /Live draft/);
+  assert.equal(header.querySelectorAll("button").length, 1);
+  next.dispose();
 });
 
 test("refocusing after an external revision replaces outdated Agent status with activity for the latest revision", async (t) => {

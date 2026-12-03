@@ -1214,6 +1214,7 @@ artifact-new-revision = Открыть новую редакцию
 artifact-edit-writing = { $agent } редактирует
 artifact-edit-saving = { $agent } сохраняет редакцию
 artifact-edit-draft = Черновик · { $agent }
+artifact-edit-preview-latest = Откройте последнюю редакцию, чтобы увидеть текущий черновик.
 artifact-revision-failed = Не удалось загрузить эту редакцию. Повторите попытку.
 artifact-view-changed = В новой редакции отсутствует часть данных, использованных для фильтрации или перехода.
 artifact-filter = Фильтровать строки

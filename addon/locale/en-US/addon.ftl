@@ -1302,6 +1302,7 @@ artifact-new-revision = View new revision
 artifact-edit-writing = { $agent } is editing
 artifact-edit-saving = { $agent } is saving a revision
 artifact-edit-draft = Draft by { $agent }
+artifact-edit-preview-latest = Open the latest revision to see the live draft.
 artifact-revision-failed = Could not load that revision. Try again.
 artifact-view-changed = The new revision no longer contains part of the previous filter or location.
 artifact-filter = Filter rows

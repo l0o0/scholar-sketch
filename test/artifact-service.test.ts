@@ -23,6 +23,8 @@ import {
   importArtifactPackage,
 } from "../src/modules/artifacts/package.ts";
 import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
+import { targetURI } from "../src/modules/mcp/contract.ts";
+import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
 import { artifactApi } from "../src/modules/artifacts/api.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
 import {
@@ -2383,6 +2385,14 @@ test("ordinary revisions display their changed block, clear temporary edits afte
     { code: "INVALID_ARGUMENT" },
   );
   assert.equal(seen.at(-1)?.length, 1);
+  await assert.rejects(artifactApi.previewRevision(saved.ref, options), {
+    code: "WRITE_CONFLICT",
+  });
+  await artifactApi.previewRevision(saved.ref, {
+    ...options,
+    sequence: 2,
+    text: "Corrected draft",
+  });
   const content = {
     blocks: [{ type: "markdown", id: "summary", markdown: "Observed change" }],
   };
@@ -2414,6 +2424,62 @@ test("ordinary revisions display their changed block, clear temporary edits afte
     }),
   );
   assert.equal(retained, "other");
+});
+
+test("a delayed preview cannot replace the saving passage while an artifact revision is being written", async (t) => {
+  await setup(t);
+  const saved = await artifactApi.create(report());
+  const base = { expectedRevision: saved.currentRevision, source };
+  const content = {
+    blocks: [{ type: "markdown", id: "summary", markdown: "Final passage" }],
+  };
+  let visible: readonly ArtifactEditActivity[] = [];
+  t.after(clearArtifactEdits);
+  t.after(
+    watchArtifactEdits(saved.ref, (edits) => {
+      visible = edits;
+    }),
+  );
+  await artifactApi.previewRevision(saved.ref, {
+    ...base,
+    sequence: 1,
+    text: "Draft",
+  });
+
+  const writing = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const write = IOUtils.write;
+  t.mock.method(IOUtils, "write", async (...args: Parameters<typeof write>) => {
+    writing.resolve();
+    await resume.promise;
+    return write(...args);
+  });
+  const saving = artifactApi.addRevision(saved.ref, { ...base, content });
+  try {
+    await Promise.race([
+      writing.promise,
+      saving.then(() => assert.fail("write did not pause")),
+    ]);
+    await artifactApi.previewRevision(saved.ref, {
+      ...base,
+      sequence: 2,
+      text: "Delayed draft",
+    });
+    assert.deepEqual(
+      visible.map((edit) => [edit.phase, edit.text]),
+      [["saving", "Final passage"]],
+    );
+  } finally {
+    resume.resolve();
+    await saving;
+  }
+  assert.deepEqual(visible, []);
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify((await artifactApi.getRevision(saved.ref)).content),
+    ),
+    content,
+  );
 });
 
 test("abandoned previews expire, and a preview still reading on unload cannot recreate its activity", async (t) => {
@@ -2452,7 +2518,7 @@ test("abandoned previews expire, and a preview still reading on unload cannot re
   assert.deepEqual(latest, []);
 });
 
-test("a group becoming read-only clears a failed revision's local preview and allows another editor to withdraw theirs", async (t) => {
+test("a group becoming read-only preserves direct and MCP previews on revision refusal and allows withdrawal", async (t) => {
   const host = await setup(t);
   const saved = await artifactApi.create({ ...report(), libraryID: 2 });
   t.after(clearArtifactEdits);
@@ -2463,37 +2529,49 @@ test("a group becoming read-only clears a failed revision's local preview and al
     sequence: 1,
   };
   const peer = { ...initial, source: { ...source, sessionId: "peer" } };
+  const target = { kind: "artifact", ref: saved.ref } as const;
+  const call = (name: string, args: Record<string, unknown>) =>
+    dispatchMcp(
+      { id: "peer-grant", name: "Peer", targets: [target], scopes: ["write"] },
+      {
+        operation: "tool",
+        name,
+        arguments: { uri: targetURI(target), ...args },
+      },
+      () => {},
+    );
   await artifactApi.previewRevision(saved.ref, initial);
-  await artifactApi.previewRevision(saved.ref, peer);
-  let latest: readonly ArtifactEditActivity[] = [];
-  t.after(
-    watchArtifactEdits(saved.ref, (edits) => {
-      latest = edits;
-    }),
+  await call("artifact_preview", peer);
+  const seen: (readonly ArtifactEditActivity[])[] = [];
+  t.after(watchArtifactEdits(saved.ref, (edits) => seen.push(edits)));
+  const previews = seen[0];
+  assert.deepEqual(
+    previews.map((edit) => edit.sessionId),
+    [source.sessionId, "peer"],
   );
   host.setGroupEditable(false);
+  const revision = {
+    expectedRevision: saved.currentRevision,
+    source,
+    content: report().content,
+  };
+  await assert.rejects(artifactApi.addRevision(saved.ref, revision), {
+    code: "READ_ONLY",
+  });
   await assert.rejects(
-    artifactApi.addRevision(saved.ref, {
-      expectedRevision: saved.currentRevision,
-      source,
-      content: report().content,
-    }),
+    call("artifact_revise", { ...revision, source: peer.source }),
     { code: "READ_ONLY" },
   );
-  assert.deepEqual(
-    latest.map((a) => a.sessionId),
-    ["peer"],
-  );
-  await assert.rejects(
-    artifactApi.previewRevision(saved.ref, { ...peer, sequence: 2 }),
-    { code: "READ_ONLY" },
-  );
-  await artifactApi.previewRevision(saved.ref, {
+  for (const edits of seen) assert.deepEqual(edits, previews);
+  await assert.rejects(call("artifact_preview", { ...peer, sequence: 2 }), {
+    code: "READ_ONLY",
+  });
+  await call("artifact_preview", {
     ...peer,
     sequence: 2,
     text: null,
   });
-  assert.deepEqual(latest, []);
+  assert.deepEqual(seen.at(-1), [previews[0]]);
   assert.equal(
     (await artifactApi.get(saved.ref)).currentRevision,
     saved.currentRevision,

@@ -1302,6 +1302,7 @@ artifact-new-revision = 查看新修订
 artifact-edit-writing = { $agent } 正在编辑
 artifact-edit-saving = { $agent } 正在保存修订
 artifact-edit-draft = { $agent } 的草稿
+artifact-edit-preview-latest = 切换到最新修订可查看实时草稿。
 artifact-revision-failed = 无法加载该修订，请重试。
 artifact-view-changed = 新修订不再包含此前筛选或定位所用的部分内容。
 artifact-filter = 筛选行

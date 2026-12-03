@@ -12,6 +12,7 @@ export function mountArtifactEditPreview(
   blockElement: (id: string) => HTMLElement | undefined,
 ) {
   const doc = header.ownerDocument;
+  const historyHint = label("edit-preview-latest");
   const status = element(doc, "div");
   status.className = "sketch-artifact-edit-status";
   status.setAttribute("role", "status");
@@ -41,6 +42,7 @@ export function mountArtifactEditPreview(
 
   function refresh() {
     const latest = latestRevision();
+    const viewingLatest = viewedRevision() === latest;
     const currentEdits = edits.filter(
       (edit) => edit.expectedRevision === latest,
     );
@@ -62,8 +64,9 @@ export function mountArtifactEditPreview(
       );
       // The status announces a writer or phase change, never each text update.
       if (indicator.textContent !== phase) indicator.textContent = phase;
-      const visible = !!edit.text && viewedRevision() === latest;
+      const visible = !!edit.text && viewingLatest;
       indicator.disabled = !visible;
+      indicator.title = edit.text && !viewingLatest ? historyHint : "";
       if (!visible) {
         preview.remove();
         continue;
@@ -90,5 +93,14 @@ export function mountArtifactEditPreview(
     edits = snapshot;
     refresh();
   });
-  return { refresh, dispose: unsubscribe };
+  return {
+    refresh,
+    dispose() {
+      unsubscribe();
+      edits = [];
+      refresh();
+      status.remove();
+      unanchored.remove();
+    },
+  };
 }

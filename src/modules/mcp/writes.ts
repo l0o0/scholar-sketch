@@ -86,17 +86,13 @@ export async function writeResearchTool(
       consumer,
     );
   }
-  const activity =
-    name === "artifact_revise"
-      ? beginArtifactSave(
-          target.ref,
-          hashId(input.expectedRevision, "expected revision"),
-          source,
-          consumer,
-        )
-      : undefined;
+  let activity: ArtifactSaveActivity | undefined;
+  if (name === "artifact_revise") {
+    const base = hashId(input.expectedRevision, "expected revision");
+    requireEditable(item.libraryID);
+    activity = beginArtifactSave(target.ref, base, source, consumer);
+  }
   try {
-    if (activity) requireEditable(item.libraryID);
     return await withWorkspaceAssets(
       input.assets,
       workspaceRoots,

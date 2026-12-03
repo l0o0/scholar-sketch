@@ -26,6 +26,7 @@ export type FluentMessageId =
   | 'artifact-diagram-failed'
   | 'artifact-diagram-loading'
   | 'artifact-edit-draft'
+  | 'artifact-edit-preview-latest'
   | 'artifact-edit-saving'
   | 'artifact-edit-writing'
   | 'artifact-empty'

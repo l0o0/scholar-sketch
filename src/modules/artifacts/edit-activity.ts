@@ -86,11 +86,8 @@ function snapshot(target: string) {
   const edits: ArtifactEditActivity[] = [];
   for (const session of sessions.values()) {
     if (session.target !== target) continue;
-    if (session.preview) {
-      edits.push({ ...session.preview });
-    } else {
-      const save = [...session.saves].at(-1);
-      if (!save) continue;
+    const save = [...session.saves].at(-1);
+    if (save) {
       if (save.excerpt) {
         const excerpt = save.excerpt();
         save.state.text = excerpt?.text;
@@ -98,6 +95,8 @@ function snapshot(target: string) {
         save.excerpt = undefined;
       }
       edits.push({ ...save.state });
+    } else if (session.preview) {
+      edits.push({ ...session.preview });
     }
   }
   return edits;
