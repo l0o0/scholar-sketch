@@ -60,9 +60,9 @@ function readOpenedFile(nspr, file, limit) {
   const size = Number(info.size.toString());
   const modified = info.modified.toString();
   if (size > limit) throw "LIMIT_EXCEEDED";
-  if (!size || size < 0) throw "FILE_TYPE_NOT_ALLOWED";
+  if (size < 0) throw "FILE_NOT_READABLE";
   const bytes = new Uint8Array(size);
-  const chunk = new ArrayBuffer(Math.min(size, 128 * 1024));
+  const chunk = new ArrayBuffer(Math.min(size + 1, 128 * 1024));
   let offset = 0;
   for (;;) {
     const count = read(

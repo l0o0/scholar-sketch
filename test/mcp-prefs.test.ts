@@ -60,6 +60,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   let confirm = false;
   Object.defineProperty(window, "confirm", { value: () => confirm });
   const globalBindings = {
+    addon: { data: { config: { addonRef: "sketch-test" } } },
     PathUtils: {
       join: path.join,
       parent: path.dirname,
@@ -82,10 +83,13 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
           [report, otherReport].find((item) => item.key === key),
       },
       File: {
-        getContentsFromURLAsync: async (url: string) =>
-          url.endsWith("/SKILL.md")
-            ? "# Scholar Sketch skill"
-            : "// packaged adapter fixture",
+        getContentsFromURLAsync: async (url: string) => {
+          assert.equal(
+            url,
+            "chrome://sketch-test/content/mcp/scholar-sketch/SKILL.md",
+          );
+          return "# Scholar Sketch skill";
+        },
         pathToFile(target: string) {
           return {
             get path() {
@@ -313,6 +317,17 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   );
   assert.deepEqual((await listLocalMcpGrants())[0].workspaceRoots, []);
   assert.ok(!panel.textContent?.includes(selectedAlias));
+  const denied = t.mock.method(IOUtils, "getChildren", async () => {
+    throw new DOMException("Folder access denied", "NotAllowedError");
+  });
+  addToFirstGrant();
+  await until(
+    () =>
+      panel.querySelector("[role=status]")?.textContent ===
+      getString("mcp-prefs-workspace-failed"),
+  );
+  assert.deepEqual((await listLocalMcpGrants())[0].workspaceRoots, []);
+  denied.mock.restore();
   addToFirstGrant();
   await until(() => panel.textContent?.includes(pickedWorkspace) === true);
   assert.deepEqual((await listLocalMcpGrants())[0].workspaceRoots, [

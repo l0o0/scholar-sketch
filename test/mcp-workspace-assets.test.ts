@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { existsSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
+import { prepareAsset } from "../src/modules/artifacts/repository.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
 import { collabService } from "../src/modules/markdown/collab-service.ts";
 import { reviewRevision } from "../src/modules/markdown/review-model.ts";
@@ -18,67 +18,7 @@ import {
   setupSlides,
 } from "./helpers/slides-fixture.ts";
 
-function setHostValue(t: TestContext, key: string, value: unknown) {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, key);
-  Object.defineProperty(globalThis, key, { configurable: true, value });
-  t.after(() => {
-    if (previous) Object.defineProperty(globalThis, key, previous);
-    else Reflect.deleteProperty(globalThis, key);
-  });
-}
-
-async function workspaceHost(t: TestContext) {
-  const host = await setupSlides(t);
-  await fs.mkdir(host.storage);
-  const workspace = await fs.realpath(
-    await fs.mkdtemp(path.join(os.tmpdir(), "sketch-mcp-source-")),
-  );
-  t.after(() => fs.rm(workspace, { recursive: true, force: true }));
-  const staging = path.join(host.root, "private-temp");
-  await fs.mkdir(staging);
-  Object.assign(PathUtils, { tempDir: staging });
-  Object.assign(Zotero, { isMac: true });
-  const pathToFile = Zotero.File.pathToFile;
-  Object.assign(Zotero.File, {
-    pathToFile: (filename: string) =>
-      Object.assign(pathToFile(filename), {
-        path: filename,
-        exists: () => existsSync(filename),
-        normalize() {
-          this.path = realpathSync(filename);
-        },
-      }),
-  });
-  setHostValue(t, "addon", { data: { config: { addonRef: "scholarsketch" } } });
-  setHostValue(t, "Services", {
-    dirsvc: { get: () => ({ parent: { path: "/runtime" } }) },
-  });
-  setHostValue(t, "Ci", { nsIFile: {} });
-  // Replace the platform file-descriptor API only. The actual dispatch, file
-  // admission, staging and the complete domain commit use production code.
-  setHostValue(
-    t,
-    "ChromeWorker",
-    class {
-      declare onmessage: (event: { data: { bytes: ArrayBuffer } }) => void;
-      async postMessage(request: { path: string }) {
-        this.onmessage({
-          data: {
-            bytes: Uint8Array.from(await fs.readFile(request.path)).buffer,
-          },
-        });
-      }
-      terminate() {}
-    },
-  );
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=",
-    "base64",
-  );
-  const figure = path.join(workspace, "figure.png");
-  await fs.writeFile(figure, png);
-  return { host, staging, workspace, figure, png };
-}
+import { workspaceHost } from "./helpers/mcp-workspace.ts";
 
 const posixWorkspace = {
   skip: process.platform === "win32" && "Windows uses inline MCP assets",
@@ -183,6 +123,71 @@ test(
       { code: "FILE_TYPE_NOT_ALLOWED" },
     );
     assert.deepEqual(await fs.readdir(staging), []);
+  },
+);
+
+test(
+  "workspace imports report an unsupported file type and reject empty files before committing",
+  posixWorkspace,
+  async (t) => {
+    const { workspace, staging } = await workspaceHost(t);
+    const file = path.join(workspace, "empty.csv");
+    await fs.writeFile(file, "");
+    const write = (mimeType: string) =>
+      withWorkspaceAssets(
+        [{ id: "table", mimeType, path: file }],
+        [workspace],
+        "artifact_create",
+        () => {},
+        async () => assert.fail("invalid input committed"),
+      );
+    await assert.rejects(write("text/css"), { code: "FILE_TYPE_NOT_ALLOWED" });
+    await assert.rejects(write("text/csv"), { code: "INVALID_ARGUMENT" });
+    assert.deepEqual(await fs.readdir(staging), []);
+  },
+);
+
+test(
+  "macOS imports the same file with alternative spellings of its authorized root",
+  { skip: process.platform !== "darwin" },
+  async (t) => {
+    const { workspace } = await workspaceHost(t);
+    const name = "Références-中文-Maße-Σ-µm";
+    const root = path.join(workspace, name);
+    await fs.mkdir(root);
+    const file = "Résumé.csv";
+    const csv = Buffer.from("n,value\n1,42\n");
+    await fs.writeFile(path.join(root, file), csv);
+    const alias = path.join(workspace, "MonRépertoire");
+    await fs.symlink(root, alias, "dir");
+    for (const [approved, spelling] of [
+      [root, name.toUpperCase()],
+      [root, name.replace("ß", "ẞ").replace("Σ", "ς")],
+      [root, name.normalize("NFD")],
+      [alias + "/", path.basename(alias).normalize("NFD")],
+    ]) {
+      const submitted = path.join(workspace, spelling, file.normalize("NFD"));
+      const write = () =>
+        withWorkspaceAssets(
+          [{ id: "table", mimeType: "text/csv", path: submitted }],
+          [root],
+          "artifact_create",
+          () => {},
+          async (files) => {
+            const prepared = await prepareAsset(files?.[0]);
+            assert.deepEqual(Buffer.from(prepared.bytes), csv);
+          },
+          approved === root ? {} : { [approved]: root },
+        );
+      if (
+        await fs.stat(submitted).then(
+          () => true,
+          () => false,
+        )
+      )
+        await write();
+      else await assert.rejects(write(), { code: "FILE_OUTSIDE_WORKSPACE" });
+    }
   },
 );
 

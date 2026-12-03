@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { artifactService } from "../src/modules/artifacts/service.ts";
+import { workspaceHost } from "./helpers/mcp-workspace.ts";
+import { sampleSource } from "./helpers/slides-fixture.ts";
 import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
 import {
   getFeedbackConsumerIds,
@@ -12,6 +15,7 @@ import {
   rotateLocalMcpCredential,
   grantLocalMcp,
   listLocalMcpGrants,
+  setLocalMcpWorkspaceRoots,
   revokeLocalMcp,
   startLocalMcp,
   stopLocalMcp,
@@ -33,6 +37,77 @@ const target: McpTarget = {
   kind: "artifact",
   ref: { library: { type: "user" }, key: "REPORT01" },
 };
+
+function hostFile(target: string) {
+  return {
+    path: target,
+    exists: () => existsSync(target),
+    normalize() {
+      this.path = realpathSync(target);
+    },
+    equals(other: { path: string }) {
+      return this.path === other.path;
+    },
+    contains(other: { path: string }) {
+      return other.path.startsWith(this.path + path.sep);
+    },
+    isSymlink: () =>
+      lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() ?? false,
+    isFile: () => lstatSync(target).isFile(),
+    isDirectory: () => lstatSync(target).isDirectory(),
+    get permissions() {
+      return lstatSync(target).mode & 0o777;
+    },
+  };
+}
+
+function httpRequest(
+  port: number | undefined,
+  ctor: Endpoint,
+  token?: string,
+  method = "resources/list",
+  params: Record<string, unknown> = {},
+) {
+  const name =
+    method === "tools/call"
+      ? String(params.name)
+      : method === "resources/read"
+        ? String(params.uri)
+        : undefined;
+  const data = {
+    jsonrpc: "2.0",
+    id: 1,
+    method,
+    params: {
+      ...params,
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": MCP_HTTP_VERSION,
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    },
+  };
+  return new ctor()
+    .init({
+      method: "POST",
+      searchParams: new URLSearchParams(),
+      data,
+      headers: {
+        host: `127.0.0.1:${port}`,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(JSON.stringify(data))),
+        "mcp-method": method,
+        "mcp-protocol-version": MCP_HTTP_VERSION,
+        ...(name && { "mcp-name": name }),
+        ...(token && { authorization: "Bearer " + token }),
+      },
+    })
+    .then(([status, headers, body]) => ({
+      status,
+      headers,
+      body: JSON.parse(body),
+    }));
+}
 
 test("HTTP grants activate per connection, rotate without losing scope, and drain on revocation and shutdown", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-server-"));
@@ -72,6 +147,7 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
     write: (target: string, bytes: Uint8Array) => fs.writeFile(target, bytes),
     move: (source: string, destination: string) =>
       fs.rename(source, destination),
+    getChildren: (target: string) => fs.readdir(target),
     makeDirectory: async (
       target: string,
       { permissions }: { permissions: number },
@@ -93,6 +169,8 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
   Object.assign(bindings, {
     PathUtils: {
       join: path.join,
+      isAbsolute: path.isAbsolute,
+      split: (value: string) => value.split(path.sep),
       get profileDir() {
         return profile;
       },
@@ -120,16 +198,7 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
       },
       Attachments: { LINK_MODE_IMPORTED_FILE: 0 },
       File: {
-        pathToFile(target: string) {
-          return {
-            isSymlink: () => lstatSync(target).isSymbolicLink(),
-            isFile: () => lstatSync(target).isFile(),
-            isDirectory: () => lstatSync(target).isDirectory(),
-            get permissions() {
-              return lstatSync(target).mode & 0o777;
-            },
-          };
-        },
+        pathToFile: hostFile,
       },
     },
   });
@@ -139,53 +208,12 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
     await fs.rm(root, { force: true, recursive: true });
   });
 
-  let seq = 0;
-  function request(
+  const request = (
     ctor: Endpoint,
     token?: string,
-    method = "resources/list",
-    params: Record<string, unknown> = {},
-  ) {
-    const name =
-      method === "tools/call"
-        ? String(params.name)
-        : method === "resources/read"
-          ? String(params.uri)
-          : undefined;
-    const data = {
-      jsonrpc: "2.0",
-      id: ++seq,
-      method,
-      params: {
-        ...params,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": MCP_HTTP_VERSION,
-          "io.modelcontextprotocol/clientCapabilities": {},
-        },
-      },
-    };
-    return new ctor()
-      .init({
-        method: "POST",
-        searchParams: new URLSearchParams(),
-        data,
-        headers: {
-          host: `127.0.0.1:${port}`,
-          accept: "application/json, text/event-stream",
-          "content-type": "application/json",
-          "content-length": String(Buffer.byteLength(JSON.stringify(data))),
-          "mcp-method": method,
-          "mcp-protocol-version": MCP_HTTP_VERSION,
-          ...(name && { "mcp-name": name }),
-          ...(token && { authorization: "Bearer " + token }),
-        },
-      })
-      .then(([status, headers, body]) => ({
-        status,
-        headers,
-        body: JSON.parse(body),
-      }));
-  }
+    method?: string,
+    params?: Record<string, unknown>,
+  ) => httpRequest(port, ctor, token, method, params);
   await startLocalMcp();
   assert.deepEqual(await listLocalMcpGrants(), []);
   const opened = endpoints[MCP_HTTP_PATH];
@@ -282,6 +310,35 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
   assert.equal(allowed.body.result.resources[0].name, "证据表");
   assert.equal(allowed.headers["Cache-Control"], "no-store");
   assert.deepEqual(getFeedbackConsumerIds(target), [grant.id]);
+  // Folder edits must preserve an already authenticated catalog request.
+  const workspace = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "mcp-catalog-workspace-")),
+  );
+  t.after(() => fs.rm(workspace, { force: true, recursive: true }));
+  for (const [before, after] of [
+    [[], [workspace]],
+    [[workspace], []],
+  ]) {
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    resolveItem = async () => {
+      entered.resolve();
+      await resume.promise;
+      return item;
+    };
+    const inFlight = request(opened, token);
+    await entered.promise;
+    try {
+      const updated = await setLocalMcpWorkspaceRoots(grant.id, after, before);
+      assert.deepEqual(updated.workspaceRoots, after);
+    } finally {
+      resume.resolve();
+    }
+    const response = await inFlight;
+    assert.equal(response.status, 200);
+    assert.equal(response.body.result.resources[0].name, "证据表");
+  }
+  resolveItem = async () => item;
   const rotated = await rotateLocalMcpCredential(grant.id);
   assert.equal(rotated.id, grant.id);
   assert.equal(rotated.httpActivated, true);
@@ -411,3 +468,116 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
   failedSave.mock.restore();
   assert.ok((await grantLocalMcp({ ...input, scopes: ["read"] })).grant.id);
 });
+
+test(
+  "an admitted workspace import drains on directory removal and shutdown, with committed bytes and no staging left",
+  {
+    skip: process.platform === "win32" && "Windows uses inline MCP assets",
+  },
+  async (t) => {
+    const { host, workspace, staging, figure, png } = await workspaceHost(t);
+    const port = 49227;
+    const endpoints: Record<string, Endpoint> = {};
+    Object.assign(Zotero, {
+      Server: { Endpoints: endpoints, port },
+      version: "10.0.9",
+    });
+    Object.assign(PathUtils, {
+      profileDir: path.join(host.root, "profile"),
+      isAbsolute: path.isAbsolute,
+      split: (value: string) => value.split(path.sep),
+    });
+    Object.assign(Zotero.File, { pathToFile: hostFile });
+    await fs.mkdir(path.join(host.root, "scholar-sketch"), { recursive: true });
+    const report = await artifactService.create({
+      title: "Workspace import",
+      kind: "report",
+      source: sampleSource,
+      content: { blocks: [] },
+    });
+    const target = { kind: "artifact", ref: report.ref } as const;
+    await startLocalMcp();
+    t.after(stopLocalMcp);
+    const { clientConfig, grant } = await grantLocalMcp({
+      name: "Import client",
+      targets: [target],
+      scopes: ["read", "write"],
+      workspaceRoots: [workspace],
+    });
+    const opened = endpoints[MCP_HTTP_PATH];
+    const call = (name: string, args: Record<string, unknown>) =>
+      httpRequest(port, opened, clientConfig.token, "tools/call", {
+        name,
+        arguments: { uri: targetURI(target), ...args },
+      });
+    let revision = report.currentRevision;
+    for (const action of ["remove", "stop"]) {
+      const entered = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      host.beforeWrite(async (filename) => {
+        if (path.dirname(path.dirname(filename)) === staging) {
+          host.beforeWrite();
+          entered.resolve();
+          await resume.promise;
+        }
+      });
+      const args = {
+        expectedRevision: revision,
+        source: sampleSource,
+        content: { blocks: [{ id: action, type: "image", assetId: "figure" }] },
+        assets: [{ id: "figure", path: figure, mimeType: "image/png" }],
+      };
+      const imported = call("artifact_revise", args);
+      await Promise.race([
+        entered.promise,
+        imported.then((response) => assert.fail(JSON.stringify(response.body))),
+      ]);
+      let finished = false;
+      const drain = (
+        action === "remove"
+          ? setLocalMcpWorkspaceRoots(grant.id, [], [workspace])
+          : stopLocalMcp()
+      ).then(() => {
+        finished = true;
+      });
+      try {
+        assert.equal((await fs.readdir(staging)).length, 1);
+        if (action === "remove") {
+          const [updated] = await listLocalMcpGrants();
+          assert.deepEqual(updated.workspaceRoots, []);
+          const newRequest = await call("artifact_revise", args);
+          assert.equal(
+            JSON.parse(newRequest.body.result.content[0].text).reason,
+            "FILE_OUTSIDE_WORKSPACE",
+          );
+        } else {
+          assert.equal((await call("artifact_revise", args)).status, 503);
+        }
+        assert.equal(finished, false);
+      } finally {
+        resume.resolve();
+        host.beforeWrite();
+      }
+      const response = await imported;
+      assert.equal(response.status, 200);
+      assert.ok(
+        !response.body.result.isError,
+        JSON.stringify(response.body.result),
+      );
+      revision = JSON.parse(response.body.result.content[0].text).revision;
+      await drain;
+      assert.deepEqual(await fs.readdir(staging), []);
+      const saved = await artifactService.getRevision(report.ref, revision);
+      assert.equal(saved.content.blocks[0].id, action);
+      const asset = await artifactService.getAsset(
+        report.ref,
+        "figure",
+        revision,
+      );
+      assert.deepEqual(Buffer.from(asset.base64, "base64"), png);
+      if (action === "remove") {
+        await setLocalMcpWorkspaceRoots(grant.id, [workspace], []);
+      }
+    }
+  },
+);

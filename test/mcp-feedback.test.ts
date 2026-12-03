@@ -179,6 +179,71 @@ test("slide feedback is pulled and acknowledged per client and per publication",
   assert.ok(final.messages.every(({ resolved }) => resolved));
 });
 
+test("two reviewers page through 21 published comments and can resolve separately handled threads after both acknowledge", async (t) => {
+  await setupSlides(t);
+  const deck = await slidesApi.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  const target = { kind: "slides", ref: deck.ref } as const;
+  const reviewers = ["methods-reviewer", "results-reviewer"];
+  setFeedbackConsumerLookup(() => reviewers);
+  t.after(() => setFeedbackConsumerLookup(() => []));
+  const published = new Set<string>();
+  for (let i = 0; i < 21; i++) {
+    const thread = await slidesReview.saveDraft(deck.ref, {
+      expectedRevision: deck.revision,
+      anchor: { slideId: "s-one", blockId: "body" },
+      body: `Review observation ${i + 1}.`,
+    });
+    const messageId = thread.messages[0].id;
+    await slidesReview.submit(deck.ref, thread.id, messageId);
+    published.add(messageId);
+  }
+  async function readBothPages(reviewer: string) {
+    const first = await mcpFeedback.list(reviewer, target);
+    assert.equal(first.messages.length, 20);
+    assert.ok(first.nextCursor);
+    const last = await mcpFeedback.list(reviewer, target, {
+      cursor: first.nextCursor,
+    });
+    assert.equal(last.feedbackRevision, first.feedbackRevision);
+    assert.equal(last.messages.length, 1);
+    assert.equal(last.nextCursor, undefined);
+    const all = [...first.messages, ...last.messages].map(receipt);
+    assert.deepEqual(new Set(all.map(({ messageId }) => messageId)), published);
+    return all;
+  }
+  const [methods, results] = await Promise.all(reviewers.map(readBothPages));
+  await mcpFeedback.ack(reviewers[0], target, { receipts: methods });
+  await mcpFeedback.ack(reviewers[1], target, {
+    receipts: results.slice(0, -1),
+  });
+  const outstanding = results.at(-1)!;
+  await assert.rejects(
+    slidesReview.resolve(deck.ref, outstanding.threadId, true),
+    {
+      code: "INVALID_STATE",
+    },
+  );
+  await mcpFeedback.ack(reviewers[1], target, { receipts: [outstanding] });
+  for (const [reviewer, comment] of [
+    [reviewers[0], methods[0]],
+    [reviewers[1], outstanding],
+  ] as const) {
+    const response = await mcpFeedback.reply(reviewer, target, {
+      ...comment,
+      source: { ...sampleSource, agent: reviewer },
+      expectedRevision: deck.revision,
+      body: "Addressed this observation.",
+    });
+    assert.equal(response.threadId, comment.threadId);
+    const closed = await slidesReview.resolve(deck.ref, comment.threadId, true);
+    assert.equal(closed.resolved, true);
+    assert.equal(closed.messages.at(-1)?.inReplyTo, comment.messageId);
+  }
+});
+
 async function setupMarkdown(t: TestContext) {
   const host = await setupSlides(t);
   const item = new Zotero.Item("attachment");

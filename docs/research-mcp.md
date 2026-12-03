@@ -4,7 +4,7 @@
 
 复制该连接的 HTTP 配置到客户端的**用户级配置**。设置页提供通用 JSON 和 Codex TOML 两种格式，后者可粘贴到 `~/.codex/config.toml`。客户端需要支持 MCP `2026-07-28` Streamable HTTP。URL 使用 Zotero 当前实际监听的端口，通常为 `http://127.0.0.1:23119/scholar-sketch/mcp`。Zotero 须开启本机 HTTP 服务。每个配置名包含授权 ID，可在同一客户端使用多份授权。
 
-新版 MCP 的宿主验收以最新稳定版 Zotero 为准，本轮为 macOS 上的 10.0.9。设置页可以复制[随插件提供的 Agent Skill](../addon/content/mcp/scholar-sketch/SKILL.md)，其中有从批注到修订、报告图片、演示稿和白板提问的完整用法。
+HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准，本轮在 macOS 上使用 Zotero 10.0.9。更改 Zotero 的监听端口并重启本机 HTTP 服务后，在插件设置页重新复制客户端配置。设置页还可以复制随插件提供的 Agent Skill，内含批注修订、报告图片、演示稿和白板提问的用法。[Agent Skill](../addon/content/mcp/scholar-sketch/SKILL.md)
 
 **客户端兼容性。** 已实测官方 Go SDK 1.9.0 和 Python SDK 2.3.0。Codex CLI 0.142.2 能解析设置页生成的 TOML，但其 MCP 库最高支持 `2025-11-25`。使用 Codex 时需选择支持 `2026-07-28` 的客户端版本。[Codex 0.142.2 依赖](https://github.com/openai/codex/blob/rust-v0.142.2/codex-rs/Cargo.lock#L10824) · [该依赖支持的协议版本](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v1.7.0/crates/rmcp/src/model.rs#L146)
 
@@ -19,10 +19,12 @@
 
 在连接中选择允许读取的工作目录。将工具支持的 `assets[].path` 指向目录中的绝对路径，或用 `base64` 提交字节。宿主为目标创建副本，工作目录中的原文件保留。请使用可见的输出目录（如 `~/Documents/Research/out`），隐藏目录不接受导入。使用 `research_capabilities` 返回值中的 `mcp.workspaceFileImport` 确认路径导入是否可用。macOS 和 Linux 提供本机路径读取，Windows 及无共享目录的远程客户端使用 base64。
 
+添加工作目录时，插件会先尝试列出其内容。若 macOS 拒绝读取「文稿」或外接磁盘，请到「系统设置 → 隐私与安全性 → 文件与文件夹」检查 Zotero 的访问权限，再重新选择目录。
+
 例如给同一张 PNG 指定 `id: "fig-1"`，报告图片块使用 `assetId: "fig-1"`，演示稿图片块可使用默认路径 `assets/fig-1.png`，文稿候选正文使用 `![图](review/fig-1)`。待审图片在接受建议后才进入文稿的正式资源目录。位图导入会校验文件头。文件类型、数量及总量受目标格式限制。报告单文件上限为 15 MiB，单个修订内的总上限为 60 MiB。HTTP 请求的整体预算是 24 MiB，base64 编码后的正文也计入预算。
 
 ## 从旧版连接迁移
 
 将旧的 Node 命令配置替换为设置页复制出的 HTTP 配置。首次成功请求后，该连接激活。迁移保留原授权 ID、范围和审阅回执，只清理可确认属于这份授权的旧配置文件。旧明文凭据缺失时，可在设置里轮换该连接的凭据，再更新客户端的用户级配置。轮换会使旧凭据失效，已激活状态和其他连接保持可用。
 
-各连接使用 Bearer 凭据，用户级客户端配置含有密钥，请保存在本机。插件在 profile 对应的私有目录保存授权与回执。Zotero 宿主先接收并解析请求，再交给插件校验授权和处理大小限制。较高的宿主调试日志级别可能记录请求头，分享日志前应检查其中是否含凭据。
+各连接使用 Bearer 凭据，用户级客户端配置含有密钥，请保存在本机。插件在 profile 对应的私有目录保存授权与回执。Zotero 宿主先接收并解析请求，再交给插件校验授权和处理大小限制。Zotero 10.0.9 的 5 级调试日志会记录请求头和部分正文，分享日志前请移除 Bearer 凭据及私密内容。

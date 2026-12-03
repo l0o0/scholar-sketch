@@ -123,6 +123,11 @@ export async function verifyCandidate(directory, expected = {}) {
   ]) {
     assert.ok(packagedPaths.includes(asset), `XPI is missing ${asset}`);
   }
+  const retiredAdapter = "content/mcp/scholar-sketch-mcp.mjs";
+  assert.ok(
+    !packagedPaths.includes(retiredAdapter),
+    `XPI contains retired MCP adapter: ${retiredAdapter}`,
+  );
   const manifest = readXpiManifest(xpiPath);
   const zotero = manifest.applications?.zotero;
   assert.equal(manifest.version, candidate.version, "XPI version mismatch");

@@ -1,3 +1,4 @@
+import { MAX_ASSETS } from "../artifacts/schema";
 import { grantCoversItem, type McpTarget } from "./contract";
 import { dispatchMcp } from "./dispatch";
 import { registerMcpHttpEndpoint, MCP_HTTP_PATH } from "./http-endpoint";
@@ -43,7 +44,10 @@ let registry: McpGrantRegistry | undefined;
 let ready = false;
 let httpEndpoint: ReturnType<typeof registerMcpHttpEndpoint> | undefined;
 let management: Promise<unknown> = Promise.resolve();
-const pending = new Map<Promise<unknown>, string>();
+const pending = new Map<
+  Promise<unknown>,
+  { grantID: string; importsWorkspaceFile: boolean }
+>();
 const revoking = new Set<string>();
 
 function serializeManagement<T>(operation: () => Promise<T>): Promise<T> {
@@ -152,7 +156,7 @@ export function getLocalMcpHttpConfig(id: string) {
   });
 }
 
-async function replaceGrant(
+async function persistGrantChange(
   state: McpGrantRegistry,
   old: McpGrantRecord,
   updated: McpGrantRecord,
@@ -162,7 +166,7 @@ async function replaceGrant(
     grants: state.grants.map((g) => (g === old ? updated : g)),
   };
   await writeMcpGrantRegistry(next);
-  registry = next;
+  return next;
 }
 
 export function setLocalMcpWorkspaceRoots(
@@ -187,9 +191,26 @@ export function setLocalMcpWorkspaceRoots(
     const workspaces = await validateMcpWorkspaceRoots(roots, old);
     assertManagementReady();
     managedGrant(state, id);
-    const updated = { ...old, ...workspaces };
-    await replaceGrant(state, old, updated);
-    return publicGrant(updated);
+    await persistGrantChange(state, old, { ...old, ...workspaces });
+    // Directory edits keep the credential live. New dispatches snapshot the new
+    // roots immediately; the settings operation drains imports admitted before a removal.
+    Object.assign(old, workspaces);
+    const removed =
+      retained.some((root) => !workspaces.workspaceRoots.includes(root)) ||
+      Object.entries(aliases).some(
+        ([from, to]) => workspaces.workspaceAliases[from] !== to,
+      );
+    const imports = removed
+      ? [...pending]
+          .filter(
+            ([, entry]) => entry.grantID === id && entry.importsWorkspaceFile,
+          )
+          .map(([operation]) => operation)
+      : [];
+    return { grant: publicGrant(old), imports };
+  }).then(async ({ grant, imports }) => {
+    await Promise.allSettled(imports);
+    return grant;
   });
 }
 
@@ -203,7 +224,7 @@ export function rotateLocalMcpCredential(id: string) {
     try {
       assertManagementReady();
       managedGrant(state, id);
-      await replaceGrant(state, old, grant);
+      registry = await persistGrantChange(state, old, grant);
     } catch (error) {
       await removeMcpHttpToken(grant);
       throw error;
@@ -241,7 +262,7 @@ export function revokeLocalMcp(id: string) {
       // credential must pass the admission check again and cannot start.
       await Promise.allSettled(
         [...pending]
-          .filter(([, grantID]) => id === grantID)
+          .filter(([, entry]) => id === entry.grantID)
           .map(([operation]) => operation),
       );
       const revoked = state.grants.find((grant) => grant.id === id)!;
@@ -368,6 +389,7 @@ const authorizeHttp: McpHttpAuthorize = async (headerValue, run) => {
     )
       throw unauthorized();
   };
+  const admission = { grantID: grant.id, importsWorkspaceFile: false };
   const operation = (async () => {
     assertActive();
     if (!digestMatches(await grantDigest(bearer.secret), grant.digest))
@@ -381,6 +403,11 @@ const authorizeHttp: McpHttpAuthorize = async (headerValue, run) => {
     )
       throw unauthorized();
     return run(async (request) => {
+      const assets = request.operation === "tool" && request.arguments.assets;
+      admission.importsWorkspaceFile =
+        Array.isArray(assets) &&
+        assets.length <= MAX_ASSETS &&
+        assets.some((asset) => asset && typeof asset.path === "string");
       try {
         return await dispatchMcp(publicGrant(grant), request, assertActive);
       } catch (error) {
@@ -389,7 +416,7 @@ const authorizeHttp: McpHttpAuthorize = async (headerValue, run) => {
       }
     });
   })();
-  pending.set(operation, grant.id);
+  pending.set(operation, admission);
   let reply;
   try {
     reply = await operation;
@@ -408,12 +435,10 @@ const authorizeHttp: McpHttpAuthorize = async (headerValue, run) => {
         grant.httpActivated
       )
         return;
-      const updated = { ...grant, httpActivated: true };
-      const next = {
-        ...registry,
-        grants: registry.grants.map((g) => (g === grant ? updated : g)),
-      };
-      await writeMcpGrantRegistry(next);
+      await persistGrantChange(registry, grant, {
+        ...grant,
+        httpActivated: true,
+      });
       // Keep the same authorization object for concurrent, already admitted requests.
       grant.httpActivated = true;
       await cleanupMigratedMcpConfig(grant);

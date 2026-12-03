@@ -111,7 +111,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
   const copySkill = button(doc, getString("mcp-prefs-copy-skill"), () => {
     void action(async () => {
       const content = await Zotero.File.getContentsFromURLAsync(
-        "chrome://bamboo/content/mcp/scholar-sketch/SKILL.md",
+        `chrome://${addon.data.config.addonRef}/content/mcp/scholar-sketch/SKILL.md`,
       );
       if (typeof content !== "string" || !content.trim())
         throw new Error("Agent skill unavailable");

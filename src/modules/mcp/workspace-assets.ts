@@ -66,31 +66,52 @@ function actualPath(path: string) {
   return file.path;
 }
 
+function foldSpelling(path: string) {
+  // Include multi-character case mappings such as ß / ẞ / SS.
+  return path.normalize("NFD").toLowerCase().toUpperCase().normalize("NFC");
+}
+
 function approvedPath(
   path: string,
   roots: readonly string[],
   aliases: Readonly<Record<string, string>>,
 ) {
   if (roots.some((root) => contains(root, path))) return path;
-  // Only look up a directory the user actually approved. A caller cannot use
-  // an arbitrary parent outside the grant to probe whether its target exists.
-  const alias = Object.keys(aliases)
-    .filter((name) => contains(name, path))
-    .sort((left, right) => right.length - left.length)[0];
-  if (!alias) throw failure("FILE_OUTSIDE_WORKSPACE");
-  const root = aliases[alias];
-  let current: string;
-  try {
-    current = actualPath(alias);
-  } catch {
-    throw failure("FILE_OUTSIDE_WORKSPACE");
+  const parts = path.split("/");
+  const folded = Zotero.isMac ? foldSpelling(path) : undefined;
+  // Spelling only selects candidates; the filesystem identifies the directory.
+  const candidates = [...Object.keys(aliases), ...roots]
+    .filter(
+      (name) =>
+        contains(name, path) ||
+        (folded !== undefined && contains(foldSpelling(name), folded)),
+    )
+    .map((name) => ({
+      name,
+      depth: name.replace(/\/+$/, "").split("/").length,
+    }))
+    .sort((left, right) => right.depth - left.depth);
+  for (const { name, depth } of candidates) {
+    const prefix = parts.slice(0, depth).join("/");
+    const root = aliases[name] ?? name;
+    try {
+      if (
+        actualPath(prefix) !== root ||
+        (prefix !== name && actualPath(name) !== root)
+      )
+        continue;
+    } catch {
+      // The selected folder may be offline, or this spelling may not exist.
+      continue;
+    }
+    // Keep using the original bound root if the visible alias changes now.
+    return (
+      root.replace(/\/$/, "") +
+      "/" +
+      path.slice(prefix.length).replace(/^\/+/, "")
+    );
   }
-  if (current !== root) throw failure("FILE_OUTSIDE_WORKSPACE");
-  // Open the original canonical root after rechecking the visible alias. A
-  // subsequent replacement of the alias cannot redirect this import.
-  return (
-    root.replace(/\/$/, "") + "/" + path.slice(alias.length).replace(/^\/+/, "")
-  );
+  throw failure("FILE_OUTSIDE_WORKSPACE");
 }
 
 function verifyExtension(path: string, type: AssetMimeType) {
@@ -217,13 +238,19 @@ export async function withWorkspaceAssets<T>(
         ["id", "filename", "mimeType", "base64", "path"],
         "asset",
       );
+      if ((asset.base64 === undefined) === (asset.path === undefined))
+        invalid("asset source");
+      if (
+        asset.path !== undefined &&
+        typeof asset.mimeType === "string" &&
+        !Object.hasOwn(ASSET_TYPES, asset.mimeType)
+      )
+        throw failure("FILE_TYPE_NOT_ALLOWED");
       const meta = {
         id: id(asset.id, "asset ID"),
         mimeType: assetMimeType(asset.mimeType),
         filename: parseAssetFilename(asset.filename),
       };
-      if ((asset.base64 === undefined) === (asset.path === undefined))
-        invalid("asset source");
       if (asset.path === undefined) {
         if (typeof asset.base64 !== "string") invalid("asset bytes");
         const size = base64AssetSize(asset.base64);
@@ -252,8 +279,8 @@ export async function withWorkspaceAssets<T>(
           aliases,
         ),
       );
-      if (!bytes.length || bytes.length > limit)
-        throw failure("LIMIT_EXCEEDED");
+      if (!bytes.length) invalid("asset bytes");
+      if (bytes.length > limit) throw failure("LIMIT_EXCEEDED");
       verifyContent(bytes, meta.mimeType);
       remaining -= bytes.length;
       const descriptor = {
