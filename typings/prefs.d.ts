@@ -14,6 +14,7 @@ declare namespace _ZoteroTypes {
       "markdownFontFamily": string;
       "markdownBackgroundColor": string;
       "markdownStyles": string;
+      "slideStyles": string;
       "markdownToolbarVisible": boolean;
       "markdownToolbarMode": string;
       "markdownSlashSearchLanguage": string;

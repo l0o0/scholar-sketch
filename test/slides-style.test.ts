@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Window } from "happy-dom";
+import {
+  applySlideStyle,
+  canonicalSlideStyleCss,
+  compileSlideStyleCss,
+  slideTextContrast,
+} from "../src/modules/slides/style-css.ts";
+import {
+  BUILTIN_SLIDE_PRESETS,
+  defaultSlideStyleSettings,
+  isSlideStyleSettings,
+} from "../src/modules/slides/style-settings.ts";
+import { createSlideStyleSettingsUI } from "../src/modules/slides/style-settings-ui.ts";
+
+test("the four built-in slide themes are complete portable snapshots with legible body text", () => {
+  assert.deepEqual(
+    BUILTIN_SLIDE_PRESETS.map((p) => p.id),
+    ["scholarly", "keynote", "editorial", "slate"],
+  );
+  for (const preset of BUILTIN_SLIDE_PRESETS) {
+    const result = compileSlideStyleCss(preset.css);
+    assert.ok(result.ok);
+    assert.equal(Object.keys(result.style.tokens).length, 18);
+    assert.ok(slideTextContrast(result.style) >= 7, preset.name);
+    assert.equal(canonicalSlideStyleCss(preset.css), preset.css);
+  }
+  const partial = canonicalSlideStyleCss(":root { --zmd-slide-text:#ABC; }");
+  assert.match(partial, /--zmd-slide-section-text: #aabbcc;/);
+  assert.equal(
+    compileSlideStyleCss(":root { --zmd-slide-size: 31px; }").ok,
+    false,
+  );
+});
+
+test("slide CSS reports invalid lines, enforces byte and rule limits and rejects unknown properties and selectors", () => {
+  const result = compileSlideStyleCss(
+    "h2 { color:#fff; }\nfooter { position:fixed; }",
+  );
+  assert.ok(!result.ok);
+  assert.deepEqual(
+    [result.issues[0].line, result.issues[0].code],
+    [2, "property"],
+  );
+  for (const css of [
+    "@import 'file.css';",
+    "h2 { color: url(test); }",
+    ":root { --zmd-style-text:#fff; }",
+    "h2, body { color:#fff; }",
+    "h2 { color:var(--zmd-slide-footer); }",
+    "h2 {letter-spacing:-0.051em;}",
+    "h2 {border-radius:25px;}",
+    "/*" + "图".repeat(5600) + "*/",
+    "h2 { color:#000; }".repeat(33),
+  ])
+    assert.throws(() => canonicalSlideStyleCss(css));
+  assert.doesNotThrow(() =>
+    canonicalSlideStyleCss("h2 { color:#000; }".repeat(32)),
+  );
+});
+
+test("updating one slide replaces its decorations without changing another slide in the same document", (t) => {
+  const win = new Window();
+  t.after(() => win.close());
+  const doc = win.document as unknown as Document;
+  const addPage = () => {
+    const p = doc.createElement("section");
+    p.className = "zmd-slides-page";
+    p.append(doc.createElement("h2"));
+    doc.body.append(p);
+    return p;
+  };
+  const a = addPage(),
+    b = addPage();
+  applySlideStyle(a, "h2 {color:#abc;}");
+  applySlideStyle(b, "h2 {color:#123;}");
+  const heading = (p: HTMLElement) =>
+    win.getComputedStyle(p.firstElementChild as never).color;
+  assert.notEqual(heading(a), heading(b));
+  const bColor = heading(b);
+  applySlideStyle(a, BUILTIN_SLIDE_PRESETS[0].css);
+  assert.equal(a.querySelector("style"), null);
+  assert.equal(heading(b), bColor);
+});
+
+test("slide settings edit a copy, preview both slide layouts and preserve the last valid decoration when CSS is invalid", async (t) => {
+  const win = new Window();
+  t.after(() => win.close());
+  const doc = win.document as unknown as Document;
+  const settings = defaultSlideStyleSettings();
+  const panel = createSlideStyleSettingsUI(doc, settings);
+  doc.body.append(panel);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(panel.querySelectorAll(".zmd-slides-page").length, 2);
+  assert.ok(panel.querySelector("figure img"));
+  assert.ok(panel.querySelector("table"));
+  assert.ok(panel.querySelector(".zmd-slides-citation"));
+  const label = (key: string) =>
+    [...panel.querySelectorAll("button")].find((b) =>
+      b.textContent?.endsWith(key),
+    )!;
+  const css = panel.querySelector("textarea")!;
+  assert.equal(css.readOnly, true);
+  label("settings-style-save-as").click();
+  assert.equal(settings.presets.length, 1);
+  const name = panel.querySelector<HTMLInputElement>(
+    "input[name=slideStyleName]",
+  )!;
+  name.value = "Lab";
+  name.dispatchEvent(new win.Event("input") as unknown as Event);
+  assert.equal(settings.presets[0].name, "Lab");
+  css.value = ":root { --zmd-slide-background: #fef; }";
+  css.dispatchEvent(new win.Event("input") as unknown as Event);
+  const pages = [...panel.querySelectorAll<HTMLElement>(".zmd-slides-page")];
+  assert.ok(
+    pages.every(
+      (p) => p.style.getPropertyValue("--zmd-slide-background") === "#ffeeff",
+    ),
+  );
+  css.value = "h2 { position:fixed; }";
+  css.dispatchEvent(new win.Event("input") as unknown as Event);
+  assert.equal(css.getAttribute("aria-invalid"), "true");
+  assert.ok(
+    pages.every(
+      (p) => p.style.getPropertyValue("--zmd-slide-background") === "#ffeeff",
+    ),
+  );
+  assert.equal(isSlideStyleSettings(settings), false);
+  label("settings-style-delete").click();
+  assert.deepEqual(settings, defaultSlideStyleSettings());
+});
+
+test("a reader can save a portable theme locally while a settings draft is open", async (t) => {
+  const { applySettings, createMarkdownModalController } =
+    await import("../src/modules/markdown/modal.ts");
+  const {
+    readSlideStyleSettings,
+    saveLocalSlidePreset,
+    watchSlideStyleSettings,
+  } = await import("../src/modules/slides/style-preferences.ts");
+  const win = new Window();
+  const doc = win.document as unknown as Document;
+  const values = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "Zotero");
+  Object.defineProperty(globalThis, "Zotero", {
+    configurable: true,
+    value: {
+      Prefs: {
+        get: (key: string) => values.get(key),
+        set: (key: string, value: unknown) => values.set(key, value),
+      },
+    },
+  });
+  const updates: string[] = [];
+  const unwatch = watchSlideStyleSettings((settings) =>
+    updates.push(settings.selectedId),
+  );
+  const modal = createMarkdownModalController(doc, {
+    onSettings: applySettings,
+  });
+  t.after(() => {
+    modal.destroy();
+    unwatch();
+    win.close();
+    if (previous) Object.defineProperty(globalThis, "Zotero", previous);
+    else Reflect.deleteProperty(globalThis, "Zotero");
+  });
+  const open = () => modal.open("settings", undefined, "slides");
+  const done = async () => {
+    doc
+      .querySelector<HTMLButtonElement>('[data-modal-action="save-settings"]')!
+      .click();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  open();
+  assert.throws(() => saveLocalSlidePreset("x".repeat(81), ""), /name-limit/);
+  const portable = saveLocalSlidePreset(
+    "Imported",
+    ":root { --zmd-slide-background:#abc; }",
+  );
+  await done();
+  assert.equal(
+    readSlideStyleSettings().presets[0].css,
+    canonicalSlideStyleCss(portable.css),
+  );
+  assert.equal(readSlideStyleSettings().selectedId, "scholarly");
+  assert.deepEqual(updates, ["scholarly"]);
+  open();
+  const choose = (id: string) => {
+    const select = doc.querySelector<HTMLSelectElement>(
+      "select[name=slideStylePreset]",
+    )!;
+    select.value = id;
+    select.dispatchEvent(new win.Event("change") as unknown as Event);
+  };
+  choose(portable.id);
+  await done();
+  assert.equal(readSlideStyleSettings().selectedId, portable.id);
+  assert.deepEqual(updates, ["scholarly", portable.id]);
+  open();
+  choose("slate");
+  saveLocalSlidePreset("Lab", BUILTIN_SLIDE_PRESETS[1].css);
+  await done();
+  assert.match(
+    doc.querySelector("[data-modal-error]")!.textContent!,
+    /slides-style-conflict/,
+  );
+  assert.equal(readSlideStyleSettings().presets.length, 2);
+  assert.equal(readSlideStyleSettings().selectedId, portable.id);
+  modal.close();
+  unwatch();
+  saveLocalSlidePreset("Archive", BUILTIN_SLIDE_PRESETS[2].css);
+  assert.equal(updates.length, 3);
+});

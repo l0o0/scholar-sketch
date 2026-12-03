@@ -10,6 +10,7 @@ import {
 import type { Slide, SlideBlock } from "./schema";
 import type { SlidesSnapshot } from "./service";
 import { slidesService } from "./service";
+import { applySlideStyle } from "./style-css";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -73,6 +74,8 @@ interface RenderEnv {
 }
 
 interface RenderOptions {
+  styleCss?: string;
+  imageUrl?(asset: string): string;
   openCitation?(href: string): void;
   openLink?(href: string): void;
   commentBlock?(block: SlideBlock): HTMLElement;
@@ -109,28 +112,33 @@ export function renderSlideText(
     "[data-slides-citation]",
   )) {
     const citation = citations.get(span.dataset.slidesCitation!);
+    span.classList.add("zmd-slides-citation");
     if (citation?.title) span.title = citation.title;
-    if (!citation?.href || !options.openCitation) continue;
-    const link = element(doc, "button", span.textContent ?? "");
-    const href = citation.href;
-    link.type = "button";
+    if (!citation?.href || !options.openCitation || span.closest("a[href]"))
+      continue;
+    const link = element(doc, "a", span.textContent ?? "");
+    link.href = citation.href;
+    link.dataset.slidesCitation = span.dataset.slidesCitation;
     link.className = "zmd-slides-citation";
     link.title = citation.title ?? "";
-    link.addEventListener("click", () => options.openCitation?.(href));
     span.replaceWith(link);
   }
   for (const span of destination.querySelectorAll<HTMLElement>(
     "[data-slides-missing-citation]",
   ))
     span.title = getString("slides-view-missing-citation");
-  if (options.openLink) {
+  if (options.openLink || options.openCitation) {
     for (const link of destination.querySelectorAll<HTMLAnchorElement>(
       "a[href]",
     )) {
+      const navigate = link.hasAttribute("data-slides-citation")
+        ? options.openCitation
+        : options.openLink;
+      if (!navigate) continue;
       const open = (event: MouseEvent) => {
         if (event.type === "auxclick" && event.button !== 1) return;
         event.preventDefault();
-        options.openLink?.(link.href);
+        navigate(link.href);
       };
       link.addEventListener("click", open);
       link.addEventListener("auxclick", open);
@@ -140,7 +148,7 @@ export function renderSlideText(
 
 export async function renderSlide(
   doc: Document,
-  snapshot: SlidesSnapshot,
+  snapshot: Pick<SlidesSnapshot, "itemID" | "revision" | "deck">,
   slide: Slide,
   citations: RenderEnv["citations"],
   options: RenderOptions = {},
@@ -164,19 +172,22 @@ export async function renderSlide(
         const figure = element(doc, "figure");
         figure.className = "zmd-slides-figure";
         try {
-          let pending = assets.get(block.asset);
-          if (!pending) {
-            pending = slidesService.getAsset(
-              snapshot.itemID,
-              block.asset,
-              snapshot.revision,
-            );
-            assets.set(block.asset, pending);
-          }
-          const image = await pending;
           const node = element(doc, "img");
           node.alt = block.caption ?? "";
-          node.src = `data:${image.mimeType};base64,${image.base64}`;
+          if (options.imageUrl) node.src = options.imageUrl(block.asset);
+          else {
+            let pending = assets.get(block.asset);
+            if (!pending) {
+              pending = slidesService.getAsset(
+                snapshot.itemID,
+                block.asset,
+                snapshot.revision,
+              );
+              assets.set(block.asset, pending);
+            }
+            const image = await pending;
+            node.src = `data:${image.mimeType};base64,${image.base64}`;
+          }
           node.addEventListener(
             "error",
             () => {
@@ -222,6 +233,111 @@ export async function renderSlide(
       return row;
     }),
   );
-  blocks.append(...rows);
+  if (slide.layout === "title") {
+    const group = element(doc, "div");
+    group.className = "zmd-slides-cover-content";
+    group.append(...rows);
+    blocks.append(group);
+    const paragraphs = blocks.querySelectorAll('[data-block-type="text"] p');
+    if (paragraphs.length > 1)
+      paragraphs[paragraphs.length - 1].classList.add(
+        "zmd-slides-cover-source",
+      );
+  } else blocks.append(...rows);
+  if (
+    slide.blocks.some((block) => block.type === "image") &&
+    (slide.layout === "content" || slide.layout === "two-column")
+  ) {
+    // The grid places headings across both columns. Give rows containing a figure the
+    // remaining page height, preserving the minimum height of the adjacent text.
+    const tracks: string[] = [];
+    for (let i = 0; i < slide.blocks.length; i++) {
+      const first = slide.blocks[i];
+      const second = slide.blocks[i + 1];
+      const pair =
+        slide.layout === "two-column" &&
+        first.type !== "heading" &&
+        second &&
+        second.type !== "heading";
+      const figure =
+        first.type === "image" || (pair && second.type === "image");
+      tracks.push(figure ? "minmax(5em,1fr)" : "auto");
+      if (pair) {
+        if (figure && first.type === "text")
+          rows[i].classList.add("zmd-slides-figure-text");
+        if (figure && second.type === "text")
+          rows[i + 1].classList.add("zmd-slides-figure-text");
+        i++;
+      }
+    }
+    page.style.setProperty("--figure-rows", tracks.join(" "));
+    page.dataset.figureLayout = "";
+  }
+  for (const table of blocks.querySelectorAll("table")) {
+    const bodyRows = [...table.querySelectorAll("tbody > tr")];
+    for (const [column, head] of [
+      ...table.querySelectorAll<HTMLElement>("thead > tr:first-child > th"),
+    ].entries()) {
+      const cells = bodyRows.map(
+        (row) => row.children[column] as HTMLElement | undefined,
+      );
+      const numeric = (value: string) =>
+        /^[+−-]?\d[\d,.]*(?:\s*%)?$/u.test(value);
+      const values = cells.map((cell) => cell?.textContent?.trim() ?? "");
+      // Missing measurements are common in research comparisons. Keep explicit Markdown alignment.
+      if (
+        !head.style.textAlign &&
+        values.some(numeric) &&
+        values.every(
+          (value) => numeric(value) || /^(?:[–—-]|N\/?A)?$/i.test(value),
+        )
+      ) {
+        head.dataset.numeric = "";
+        for (const cell of cells) if (cell) cell.dataset.numeric = "";
+      }
+    }
+  }
+  if (slide.layout !== "title" && slide.layout !== "blank") {
+    const index =
+      snapshot.deck.slides.findIndex((entry) => entry.id === slide.id) + 1;
+    const total = snapshot.deck.slides.length;
+    const footer = element(doc, "footer");
+    footer.className = "zmd-slides-page-footer";
+    footer.append(
+      element(doc, "span", snapshot.deck.title),
+      element(
+        doc,
+        "span",
+        `${String(index).padStart(2, "0")} / ${String(total).padStart(2, "0")}`,
+      ),
+    );
+    const progress = element(doc, "div");
+    progress.className = "zmd-slides-progress";
+    progress.style.width = `${(100 * index) / total}%`;
+    page.append(footer, progress);
+  }
+  if (options.styleCss !== undefined) applySlideStyle(page, options.styleCss);
   return page;
+}
+
+export function slideOverflows(page: HTMLElement, reviewOpen = false) {
+  const blocks = page.querySelector<HTMLElement>(".zmd-slides-blocks");
+  if (!blocks || !blocks.clientWidth || !blocks.clientHeight) return false;
+  if (blocks.scrollHeight > blocks.clientHeight + 1) return true;
+  const wide = blocks.scrollWidth > blocks.clientWidth + 1;
+  // Only a visible reader control adds horizontal overflow outside the grid.
+  // The print and fullscreen pages keep the native scroll-box measurement.
+  if (wide && !reviewOpen) return true;
+  if (!wide && page.dataset.layout !== "two-column") return false;
+  return [...blocks.querySelectorAll<HTMLElement>(".zmd-slides-block")].some(
+    (row) => {
+      const content = row.firstElementChild as HTMLElement;
+      const width = Math.max(content.offsetWidth, content.scrollWidth);
+      // A wide first column can overlap its neighbour while still fitting on the page.
+      return (
+        width > row.clientWidth + 1 ||
+        row.offsetLeft + content.offsetLeft + width > blocks.clientWidth + 1
+      );
+    },
+  );
 }

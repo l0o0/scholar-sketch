@@ -3,25 +3,24 @@ import { getString } from "../../utils/locale";
 import { readBounded, writeExclusive } from "../artifacts/repository";
 import { element } from "../artifacts/ui-content";
 import { publishPaper } from "../markdown/paper/export";
-import { renderSlide, slideCitations } from "./render";
+import { renderSlide, slideCitations, slideOverflows } from "./render";
 import type { SlidesSnapshot } from "./service";
-import { slideLayout } from "./styles";
+import { SLIDE_HEIGHT, SLIDE_WIDTH, slideLayout } from "./styles";
+
+export class SlidePageOverflowError extends Error {
+  constructor(readonly page: number) {
+    super(getString("slides-view-page-overflow", { args: { page } }));
+  }
+}
 
 const printStyle = `
-@page { size: 1280px 720px; margin: 0; }
+@page { size: ${SLIDE_WIDTH}px ${SLIDE_HEIGHT}px; margin: 0; }
 :root { color-scheme: light; }
 html, body { margin: 0; padding: 0; }
 .zmd-slides-page {
-  box-sizing: border-box;
-  width: 1279px; height: 719px;
-  padding: 58px 75px;
-  font-size: 26px;
-  --slide-image-height: 390px;
   break-inside: avoid; break-after: page;
-  print-color-adjust: exact;
 }
 .zmd-slides-page:last-child { break-after: auto; }
-.zmd-slides-blocks { height: 100%; }
 `;
 
 async function createPdf(
@@ -30,6 +29,7 @@ async function createPdf(
   libraryID: number,
   path: string,
   assertCurrent: () => void,
+  styleCss?: string,
 ) {
   return renderDocumentPdf(
     win,
@@ -47,6 +47,7 @@ async function createPdf(
           snapshot,
           slide,
           await slideCitations(slide, libraryID),
+          { styleCss },
         );
         signal.throwIfAborted();
         assertCurrent();
@@ -72,17 +73,9 @@ async function createPdf(
         }),
       );
       signal.throwIfAborted();
-      for (const page of doc.querySelectorAll<HTMLElement>(
-        ".zmd-slides-page",
-      )) {
-        const layout = page.firstElementChild!;
-        let fontSize = 26;
-        while (layout.scrollHeight > layout.clientHeight + 1 && fontSize > 16) {
-          page.style.fontSize = `${--fontSize}px`;
-          page.style.setProperty("--slide-image-height", `${fontSize * 15}px`);
-        }
-        if (layout.scrollHeight > layout.clientHeight + 1)
-          throw new Error(getString("slides-view-print-overflow"));
+      const pages = doc.querySelectorAll<HTMLElement>(".zmd-slides-page");
+      for (const [index, page] of pages.entries()) {
+        if (slideOverflows(page)) throw new SlidePageOverflowError(index + 1);
       }
       assertCurrent();
     },
@@ -103,6 +96,7 @@ export async function exportSlidesPdf(
   snapshot: SlidesSnapshot,
   isCurrent: () => boolean,
   attachToPresentation: boolean,
+  styleCss?: string,
 ): Promise<boolean> {
   function assertCurrent() {
     if (!isCurrent())
@@ -164,6 +158,7 @@ export async function exportSlidesPdf(
       item.libraryID,
       printPath,
       assertCurrent,
+      styleCss,
     );
     assertCurrent();
     if (target) {

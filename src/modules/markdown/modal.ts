@@ -93,6 +93,13 @@ import {
   readMarkdownStyleSettings,
   writeMarkdownStyleSettings,
 } from "./style-preferences";
+import {
+  readSlideStyleSettings,
+  writeSlideStyleSettings,
+} from "../slides/style-preferences";
+import { createSlideStyleSettingsUI } from "../slides/style-settings-ui";
+import { type SlideStyleSettings } from "../slides/style-settings";
+import { compileSlideStyleCss } from "../slides/style-css";
 import { createMarkdownStyleSettingsUI } from "./style-settings-ui";
 
 export { normalizeMarkdownFilename } from "./storage-filename";
@@ -113,6 +120,7 @@ export interface SettingsModalData {
   enable: boolean;
   frontmatter: boolean;
   markdownStyles: MarkdownStyleSettings;
+  slideStyles: SlideStyleSettings;
   theme: AppearanceTheme;
   markdownToolbarMode: MarkdownToolbarMode;
   markdownSlashSearchLanguage: SlashSearchLanguage;
@@ -257,6 +265,7 @@ export function settingsFromPrefs(
     enable: Boolean(getPref("enable")),
     frontmatter: Boolean(getPref("frontmatter")),
     markdownStyles: readMarkdownStyleSettings(),
+    slideStyles: readSlideStyleSettings(),
     theme: normalizeAppearanceTheme(getPref("theme")),
     markdownToolbarMode: resolveMarkdownToolbarMode(
       getPref("markdownToolbarMode"),
@@ -283,6 +292,10 @@ export function settingsFromPrefs(
   return {
     enable: Boolean(prefs.enable),
     frontmatter: Boolean(prefs.frontmatter),
+    slideStyles: {
+      ...prefs.slideStyles,
+      presets: prefs.slideStyles.presets.map((p) => ({ ...p })),
+    },
     markdownStyles: {
       ...prefs.markdownStyles,
       presets: prefs.markdownStyles.presets.map((preset) => ({ ...preset })),
@@ -409,6 +422,7 @@ export function createMarkdownModalController(
   let restoreFocus: HTMLElement | null = null;
   let pendingSettings: SettingsModalData | null = null;
   let settingsAtOpen = "";
+  let slideStylesAtOpen = "";
   let savingSettings = false;
   let selectSettingsPage:
     ((page: SettingsPageID, focusHeading?: boolean) => void) | null = null;
@@ -485,9 +499,15 @@ export function createMarkdownModalController(
     payload: Partial<SettingsModalData> = {},
     initialSettingsPage = options.initialSettingsPage,
   ) => {
+    let invalidSlidePreference = false;
     pendingSettings = settingsFromPrefs({
       enable: payload.enable ?? Boolean(getPref("enable")),
       frontmatter: payload.frontmatter ?? Boolean(getPref("frontmatter")),
+      slideStyles:
+        payload.slideStyles ??
+        readSlideStyleSettings(() => {
+          invalidSlidePreference = true;
+        }),
       markdownStyles: payload.markdownStyles ?? readMarkdownStyleSettings(),
       theme: payload.theme ?? normalizeAppearanceTheme(getPref("theme")),
       markdownToolbarMode:
@@ -524,6 +544,7 @@ export function createMarkdownModalController(
         normalizeColor(getPref("whiteboardBackgroundColor")),
     });
     settingsAtOpen = JSON.stringify(pendingSettings);
+    slideStylesAtOpen = JSON.stringify(pendingSettings.slideStyles);
 
     const workspace = doc.createElement("form");
     workspace.className = "zotero-markdown-settings-workspace";
@@ -550,6 +571,7 @@ export function createMarkdownModalController(
       if (page === "general") return iconSettings();
       if (page === "editor") return iconType();
       if (page === "whiteboard") return iconCanvas();
+      if (page === "slides") return iconPalette();
       if (page === "shortcuts") return iconKeyboard();
       return iconInfo();
     };
@@ -723,6 +745,23 @@ export function createMarkdownModalController(
             ? "dark"
             : "light",
         ),
+      );
+      return heading;
+    };
+
+    const renderSlides = () => {
+      const heading = renderHeading(getString("settings-page-slides"));
+      if (invalidSlidePreference)
+        pageContent.append(
+          textElement(
+            doc,
+            "p",
+            getString("slides-style-fallback"),
+            "zotero-markdown-modal-error",
+          ),
+        );
+      pageContent.append(
+        createSlideStyleSettingsUI(doc, pendingSettings!.slideStyles),
       );
       return heading;
     };
@@ -1418,9 +1457,11 @@ export function createMarkdownModalController(
             ? renderEditor()
             : page === "whiteboard"
               ? renderWhiteboard()
-              : page === "shortcuts"
-                ? renderShortcuts()
-                : renderAbout();
+              : page === "slides"
+                ? renderSlides()
+                : page === "shortcuts"
+                  ? renderShortcuts()
+                  : renderAbout();
       if (focusHeading) heading.focus();
     };
 
@@ -1621,6 +1662,30 @@ export function createMarkdownModalController(
           .focus();
         return;
       }
+      const draft = pendingSettings!.slideStyles;
+      const invalidSlide = draft.presets.find(
+        (p) => !p.name.trim() || !compileSlideStyleCss(p.css).ok,
+      );
+      if (invalidSlide) {
+        draft.selectedId = invalidSlide.id;
+        selectSettingsPage!("slides", true);
+        if (!invalidSlide.name.trim())
+          showActionError(getString("settings-style-name-required"));
+        body
+          .querySelector<HTMLElement>(
+            invalidSlide.name.trim()
+              ? 'textarea[name="slideStyleCss"]'
+              : 'input[name="slideStyleName"]',
+          )
+          ?.focus();
+        return;
+      }
+      const latest = readSlideStyleSettings();
+      if (JSON.stringify(latest) !== slideStylesAtOpen) {
+        if (JSON.stringify(draft) !== slideStylesAtOpen)
+          return showActionError(getString("slides-style-conflict"));
+        pendingSettings!.slideStyles = latest;
+      }
       const settings = prefsFromSettings(
         pendingSettings || settingsFromPrefs(),
       );
@@ -1752,6 +1817,7 @@ export function applySettings(settings: SettingsModalData, platform?: string) {
   setPref("enable", values.enable);
   setPref("frontmatter", values.frontmatter);
   writeMarkdownStyleSettings(values.markdownStyles);
+  writeSlideStyleSettings(values.slideStyles);
   setPref("theme", values.theme);
   setPref("markdownToolbarMode", values.markdownToolbarMode);
   setPref("markdownSlashSearchLanguage", values.markdownSlashSearchLanguage);

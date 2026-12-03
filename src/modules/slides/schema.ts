@@ -22,6 +22,7 @@ import {
   type ArtifactSource,
   type StoredAsset,
 } from "../artifacts/schema";
+import { canonicalSlideStyleCss } from "./style-css";
 
 export { SLIDES_MIME_TYPE } from "./detect";
 export const SLIDES_FILENAME = "deck.slides.json";
@@ -53,6 +54,12 @@ export interface SlideDeck {
   schemaVersion: 1;
   title: string;
   slides: Slide[];
+  style?: SlideDeckStyle;
+}
+export interface SlideDeckStyle {
+  presetId?: string;
+  name?: string;
+  css: string;
 }
 export type SlidePatch =
   | { slideId: string; blockId?: undefined; value: Slide }
@@ -141,10 +148,46 @@ export function parseSlide(value: unknown): Slide {
   };
 }
 
+export function parseSlideDeckStyle(value: unknown): SlideDeckStyle {
+  const input = record(value, ["presetId", "name", "css"], "slide style");
+  const css = text(input.css, "slide style CSS", 16 * 1024, true);
+  let canonical: string;
+  try {
+    canonical = canonicalSlideStyleCss(css);
+  } catch (error) {
+    invalid(
+      `slide style CSS: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return {
+    ...(input.presetId === undefined
+      ? {}
+      : { presetId: id(input.presetId, "slide style preset ID") }),
+    ...(input.name === undefined
+      ? {}
+      : { name: text(input.name, "slide style name", 80) }),
+    css: canonical,
+  };
+}
+
+/** A malformed visual binding must not hide independently readable slides. */
+export function previewSlideDeckStyle(value: unknown): {
+  style?: SlideDeckStyle;
+  styleIssue?: true;
+} {
+  if (value === undefined) return {};
+  try {
+    return { style: parseSlideDeckStyle(value) };
+  } catch (error) {
+    if (!(error instanceof ArtifactError)) throw error;
+    return { styleIssue: true };
+  }
+}
+
 export function parseSlideDeck(value: unknown): SlideDeck {
   const input = record(
     value,
-    ["schemaVersion", "title", "slides"],
+    ["schemaVersion", "title", "slides", "style"],
     "slide deck",
   );
   if (input.schemaVersion !== 1) invalid("slides schema version");
@@ -158,6 +201,9 @@ export function parseSlideDeck(value: unknown): SlideDeck {
     schemaVersion: 1,
     title: text(input.title, "slide deck title", 300),
     slides,
+    ...(input.style === undefined
+      ? {}
+      : { style: parseSlideDeckStyle(input.style) }),
   };
 }
 
@@ -275,9 +321,9 @@ export function parseSlidesRevision(value: unknown): SlidesRevision {
 
 /** Preview only. Preserve every independent valid block and flag substitutions. */
 export function parseSlideDeckPreview(value: unknown) {
-  const input = record(
+  const { style, ...input } = record(
     value,
-    ["schemaVersion", "title", "slides"],
+    ["schemaVersion", "title", "slides", "style"],
     "slide deck",
   );
   let damaged = false;
@@ -318,5 +364,12 @@ export function parseSlideDeckPreview(value: unknown) {
       return { ...slide, blocks: validated };
     },
   );
-  return { deck: parseSlideDeck({ ...input, slides }), damaged };
+  const deck = parseSlideDeck({ ...input, slides });
+  const binding = previewSlideDeckStyle(style);
+  if (binding.style) deck.style = binding.style;
+  return {
+    deck,
+    damaged: damaged || !!binding.styleIssue,
+    styleIssue: binding.styleIssue,
+  };
 }
