@@ -83,9 +83,9 @@ async function openFileHistory(
       save.disabled = true;
       try {
         const content = preview.value;
-        const extension = filename.split(".").pop() || "md";
-        const suggestion =
-          filename.replace(/\.[^.]+$/, "") + `-recovered.${extension}`;
+        const suffix = /(.+)\.([^.]+)$/.exec(filename);
+        const extension = suffix?.[2] ?? "md";
+        const suggestion = `${suffix?.[1] ?? filename}-recovered.${extension}`;
         const path = await new ztoolkit.FilePicker(
           getString("file-history-copy"),
           "save",

@@ -35,14 +35,23 @@ const bootstrapCode = readFileSync(
 const APP_SHUTDOWN = 2;
 const ADDON_DISABLE = 4;
 
-const applicationCleanup = [
+const noteIndexCleanup = [
   "unregisterWorkspaceQuitObserver",
   "clearNoteLibraries",
   "closeNoteIndex",
 ] as const;
 
+const applicationCleanup = [
+  "clearArtifactEdits",
+  "retainWorkspaceOnShutdown",
+  "cancelDocumentPrints",
+  "closeArtifactViews",
+  ...noteIndexCleanup,
+] as const;
+
 const operations = [
   "stopLocalMcp",
+  "clearArtifactEdits",
   "retainWorkspaceOnShutdown",
   "disposeFeatureUpdates",
   "unregisterAttachmentZipCompatibility",
@@ -53,8 +62,9 @@ const operations = [
   "flushAllWhiteboards",
   "unregisterItemPane",
   "closeAllWhiteboards",
+  "cancelDocumentPrints",
   "disposeMarkdownRenderer",
-  ...applicationCleanup,
+  ...noteIndexCleanup,
   "closeSlidesViews",
   "closeArtifactViews",
   "unregisterArtifactFileOpenInterceptor",
@@ -77,6 +87,12 @@ function setup(
   const calls: string[] = [];
   const menuWindows: object[] = [];
   const markdownGuardWindows: object[] = [];
+  const mermaidDocuments: object[] = [];
+  const serializerWindows: object[] = [];
+  const nativeTabClosures: boolean[] = [];
+  const workspaceSerializers = new Map(
+    (options.windows ?? []).map((win) => [win, () => {}]),
+  );
   const reports: Array<{ message: string; error: unknown }> = [];
   const addon = {
     data: { alive: true, config: { addonInstance: "ScholarSketch" } },
@@ -92,6 +108,14 @@ function setup(
     storageStartup: options.storage,
     settingsPhase: "ready",
     runShutdownSteps,
+    workspaceSerializers,
+    unregisterWorkspaceSerializer: (win: object) => {
+      serializerWindows.push(win);
+      workspaceSerializers.delete(win);
+    },
+    disposeDocumentMermaid: (doc: object) => {
+      mermaidDocuments.push(doc);
+    },
     unregisterMarkdownTabCloseGuard: (win: object) => {
       markdownGuardWindows.push(win);
     },
@@ -119,6 +143,14 @@ function setup(
       return overrides[operation]?.();
     };
   }
+  context.closeArtifactViews = (
+    _win: unknown,
+    options?: { closeTabs?: boolean },
+  ) => {
+    calls.push("closeArtifactViews");
+    nativeTabClosures.push(options?.closeTabs ?? true);
+    return overrides.closeArtifactViews?.();
+  };
   const onShutdown = runInNewContext(
     `${shutdownCode}\nonShutdown;`,
     context,
@@ -140,6 +172,9 @@ function setup(
     calls,
     menuWindows,
     markdownGuardWindows,
+    mermaidDocuments,
+    serializerWindows,
+    nativeTabClosures,
     reports,
     addon,
     Zotero,
@@ -166,7 +201,7 @@ for (const [label, reason] of [
       await setImmediate();
       assert.equal(fixture.context.settingsPhase, "stopped");
       assert.equal(completed, false);
-      assert.deepEqual(fixture.calls, ["stopLocalMcp"]);
+      assert.deepEqual(fixture.calls, ["stopLocalMcp", "clearArtifactEdits"]);
       assert.equal(fixture.context.chromeHandle, chromeHandle);
       assert.equal(fixture.Zotero.ScholarSketch, fixture.addon);
     } finally {
@@ -252,10 +287,12 @@ test("APP_SHUTDOWN calls the hook and waits for index close without destructing 
   assert.equal(completed, true);
   assert.deepEqual(fixture.calls, ["stopLocalMcp", ...applicationCleanup]);
   assert.equal(fixture.context.chromeHandle, chromeHandle);
+  assert.deepEqual(fixture.nativeTabClosures, [false]);
   assert.deepEqual(fixture.reports, []);
 });
 
 test("APP_SHUTDOWN still awaits index close when earlier cleanup fails", async () => {
+  const draftError = new Error("artifact draft could not be archived");
   const quitObserverError = new Error("quit observer cleanup failed");
   const libraryError = new Error("library observer cleanup failed");
   let finish!: () => void;
@@ -263,6 +300,9 @@ test("APP_SHUTDOWN still awaits index close when earlier cleanup fails", async (
     finish = resolve;
   });
   const fixture = setup({
+    closeArtifactViews: () => {
+      throw draftError;
+    },
     unregisterWorkspaceQuitObserver: () => {
       throw quitObserverError;
     },
@@ -280,6 +320,10 @@ test("APP_SHUTDOWN still awaits index close when earlier cleanup fails", async (
     assert.deepEqual(fixture.calls, ["stopLocalMcp", ...applicationCleanup]);
     assert.equal(completed, false);
     assert.deepEqual(fixture.reports, [
+      {
+        message: "Shutdown cleanup failed (artifactDrafts)",
+        error: draftError,
+      },
       {
         message: "Shutdown cleanup failed (workspaceQuitObserver)",
         error: quitObserverError,
@@ -404,9 +448,9 @@ test("toolkit and logging failures still permit bootstrap chrome cleanup", async
 });
 
 test("hot reload unregisters whiteboard menus in every window despite individual failures", async () => {
-  const first = { id: "main-window-1" };
-  const second = { id: "main-window-2" };
-  const third = { id: "main-window-3" };
+  const first = { id: "main-window-1", document: {} };
+  const second = { id: "main-window-2", document: {} };
+  const third = { id: "main-window-3", document: {} };
   const firstError = new Error("First window menu cleanup failed");
   const secondError = new Error("Second window menu cleanup failed");
   const fixture = setup(
@@ -423,6 +467,13 @@ test("hot reload unregisters whiteboard menus in every window despite individual
   await fixture.onShutdown();
   assert.deepEqual(fixture.menuWindows, [first, second, third]);
   assert.deepEqual(fixture.markdownGuardWindows, [first, second, third]);
+  assert.deepEqual(fixture.serializerWindows, [first, second, third]);
+  assert.deepEqual(fixture.mermaidDocuments, [
+    first.document,
+    second.document,
+    third.document,
+  ]);
+  assert.deepEqual(fixture.nativeTabClosures, [true]);
   const whiteboardFileHandler = fixture.calls.indexOf(
     "unregisterWhiteboardFileOpenInterceptor",
   );

@@ -8,9 +8,18 @@ import {
   canvasQuestionNode,
 } from "../packages/whiteboard/src/model/artifact.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
+import {
+  clearMcpArtifactEdits,
+  watchArtifactEdits,
+} from "../src/modules/artifacts/edit-activity.ts";
 import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
 import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
-import { setupSlides, sampleSource } from "./helpers/slides-fixture.ts";
+import { slidesApi } from "../src/modules/slides/api.ts";
+import {
+  setupSlides,
+  sampleDeck,
+  sampleSource,
+} from "./helpers/slides-fixture.ts";
 
 test("an artifact grant can read and retain only published revision assets", async (t) => {
   const fixture = await setupSlides(t);
@@ -48,6 +57,35 @@ test("an artifact grant can read and retain only published revision assets", asy
   await assert.rejects(call("asset_read", { asset: tmp.id }), {
     code: "ASSET_NOT_FOUND",
   });
+  const phases: string[][] = [];
+  t.after(() => clearMcpArtifactEdits(grant.id));
+  t.after(
+    watchArtifactEdits(doc.ref, (edits) => {
+      phases.push(edits.map((edit) => edit.phase));
+    }),
+  );
+  const preview = {
+    expectedRevision: doc.currentRevision,
+    source: sampleSource,
+    sequence: 1,
+    text: "Working passage",
+    blockId: "intro",
+  };
+  await assert.rejects(
+    dispatchMcp(
+      { ...grant, scopes: ["read"] },
+      {
+        operation: "tool",
+        name: "artifact_preview",
+        arguments: { ...preview, uri: targetURI(target) },
+      },
+      () => {},
+    ),
+    { code: "SCOPE_DENIED" },
+  );
+  assert.deepEqual(phases.at(-1), []);
+  await call("artifact_preview", preview);
+  assert.deepEqual(phases.at(-1), ["editing"]);
   await assert.rejects(
     call("artifact_revise", {
       source: sampleSource,
@@ -57,6 +95,8 @@ test("an artifact grant can read and retain only published revision assets", asy
     }),
     { code: "INVALID_ARGUMENT" },
   );
+  assert.ok(phases.some((phase) => phase.includes("saving")));
+  assert.deepEqual(phases.at(-1), []);
   assert.equal(
     (await artifactService.get(doc.ref)).currentRevision,
     doc.currentRevision,
@@ -144,4 +184,35 @@ test("a canvas question reveals a fixed report preview only to a separately auth
   assert.equal(authorized.cards[0].revision, report.currentRevision);
   await assert.rejects(call("canvas_selection"), { code: "CANVAS_CHANGED" });
   await assert.rejects(call("research_finish_batch"), { code: "SCOPE_DENIED" });
+});
+
+test("research_read distinguishes portable slides from a damaged preview", async (t) => {
+  const host = await setupSlides(t);
+  const saved = await slidesApi.create({ deck: sampleDeck });
+  const path = await host.item(saved.itemID).getFilePathAsync();
+  const target = { kind: "slides", ref: saved.ref } as const;
+  const grant: McpGrant = {
+    id: "reader",
+    name: "Reader",
+    targets: [target],
+    scopes: ["read"],
+  };
+  const call = () =>
+    dispatchMcp(
+      grant,
+      {
+        operation: "tool",
+        name: "research_read",
+        arguments: { uri: targetURI(target) },
+      },
+      () => {},
+    );
+  await fs.writeFile(path, JSON.stringify(sampleDeck));
+  const portable = (await call()) as { issue: string; deck: unknown };
+  assert.equal(portable.issue, "portable");
+  assert.deepEqual(portable.deck, sampleDeck);
+  const broken = structuredClone(sampleDeck);
+  Object.assign(broken.slides[0].blocks[0], { text: { corrupt: true } });
+  await fs.writeFile(path, JSON.stringify(broken));
+  await assert.rejects(call(), { code: "INCOMPLETE_PACKAGE" });
 });

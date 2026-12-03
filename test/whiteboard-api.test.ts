@@ -12,6 +12,7 @@ import {
 import { readCanvasArtifactExcerpt } from "../packages/whiteboard/src/model/artifact.ts";
 import { canvasFileToDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
 import { parseBody } from "../src/modules/artifacts/schema.ts";
+import { canvasFileToDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
 import { canvasApi } from "../src/modules/whiteboard/api.ts";
 import { whiteboardRegistry } from "../src/modules/whiteboard/session-registry.ts";
 import { openWhiteboardTab } from "../src/modules/whiteboard/tab.ts";
@@ -29,6 +30,7 @@ test("public canvas API validates, creates, reads and protects replacement write
     ["/board.canvas", JSON.stringify(file("Original"))],
   ]);
   let editable = true;
+  let itemEditable = true;
   let saves = 0;
   const board = {
     id: 1,
@@ -39,6 +41,7 @@ test("public canvas API validates, creates, reads and protects replacement write
     attachmentContentType: "application/json",
     attachmentSyncState: "",
     getField: () => "Board",
+    isEditable: () => itemEditable,
     isAttachment: () => true,
     getFilePathAsync: async () => "/board.canvas",
     saveTx: async () => {
@@ -227,6 +230,40 @@ test("public canvas API validates, creates, reads and protects replacement write
       code: "INVALID_ARGUMENT",
     });
     const original = await canvasApi.read(1);
+    itemEditable = false;
+    try {
+      await assert.rejects(
+        canvasApi.update(1, file("Protected"), {
+          expectedRevision: original.revision,
+        }),
+        { code: "READ_ONLY" },
+      );
+      await assert.rejects(
+        canvasApi.addArtifacts(
+          1,
+          [
+            {
+              target: { library: { type: "user" }, key: "REPORT01" },
+            },
+          ],
+          {
+            idempotencyKey: "read-only-item",
+            expectedRevision: original.revision,
+          },
+        ),
+        {
+          code: "READ_ONLY",
+        },
+      );
+      assert.equal((await canvasApi.read(1)).revision, original.revision);
+      assert.equal(
+        [...disk.keys()].some((path) => path.includes("/canvas-placements/")),
+        false,
+      );
+    } finally {
+      itemEditable = true;
+    }
+
     await canvasApi.update(1, file("Changed"), {
       expectedRevision: original.revision,
     });
@@ -597,6 +634,19 @@ test("public canvas API validates, creates, reads and protects replacement write
             expectedRevision: before.revision,
           };
           await assert.rejects(
+            canvasApi.addArtifacts(1, entries, {
+              ...options,
+              frameId: "missing-frame",
+            }),
+            { code: "FRAME_NOT_FOUND" },
+          );
+          assert.equal(
+            [...disk.keys()].some((path) =>
+              path.includes("/canvas-placements/"),
+            ),
+            false,
+          );
+          await assert.rejects(
             canvasApi.addArtifacts(1, entries, options),
             (error: unknown) => {
               assert.match(String(error), /local placement receipt is pending/);
@@ -628,10 +678,37 @@ test("public canvas API validates, creates, reads and protects replacement write
           assert.equal(JSON.parse(disk.get(receiptPath)!).state, "pending");
 
           failReceipt = false;
-          assert.deepEqual(await canvasApi.addArtifacts(1, entries, options), {
-            status: "reused",
-            nodeIds: [after.canvas.nodes.at(-1)!.id],
-          });
+          board.attachmentSyncState = "in_sync";
+          const snapshot = canvasFileToDocument(after.canvas).document;
+          const live = {
+            tabID: "placement-retry",
+            canvasId: "placement-retry",
+            itemID: 1,
+            win: {},
+            path: "/board.canvas",
+            title: "Board",
+            editor: {
+              requestSnapshot: async () => ({
+                snapshot,
+                rev: 0,
+                artifactState: { generation: 1, selectedNodeIds: [] },
+              }),
+            },
+            saveCoordinator: { request: async () => {} },
+          } as unknown as Parameters<typeof whiteboardRegistry.register>[0];
+          whiteboardRegistry.register(live);
+          try {
+            assert.deepEqual(
+              await canvasApi.addArtifacts(1, entries, options),
+              {
+                status: "reused",
+                nodeIds: [after.canvas.nodes.at(-1)!.id],
+              },
+            );
+            assert.equal(board.attachmentSyncState, "to_upload");
+          } finally {
+            whiteboardRegistry.unregister(live.tabID);
+          }
           assert.equal(JSON.parse(disk.get(receiptPath)!).state, "done");
           await assert.rejects(
             canvasApi.addArtifacts(1, entries, {

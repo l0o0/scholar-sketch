@@ -582,6 +582,7 @@ export interface CanvasPinnedPaste {
   requestId: string;
   generation: number;
   pins: CanvasArtifactPin[];
+  refs?: CanvasArtifactRef[];
   assets?: { token: string; paths: string[] };
 }
 
@@ -649,7 +650,7 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
     | { type: "artifactCanvasCommand"; payload: ArtifactCanvasRequest }
     | { type: "artifactCanvasUpdate"; payload: CanvasArtifactUpdate }
     | { type: "command"; payload: { command: WhiteboardCommand } }
-    | { type: "focus" }
+    | { type: "focus"; payload?: { selectedNodeIds: string[] } }
     | { type: "destroy" }
     | {
         type: "academicSourcesAcquired";
@@ -1969,10 +1970,7 @@ const artifactPlacementFailures = {
 >;
 
 function isArtifactNodeIds(value: unknown): value is string[] {
-  return isArrayOf(
-    value,
-    (id) => typeof id === "string" && id.length > 0 && id.length <= 200,
-  );
+  return isArrayOf(value, (id) => typeof id === "string" && id.length > 0);
 }
 
 function isArtifactGeneration(value: unknown): boolean {
@@ -2082,7 +2080,7 @@ function isArtifactCanvasCommand(value: unknown): boolean {
     (!hasOwn(placement, "frameId") || isNonEmptyString(placement.frameId)) &&
     (!hasOwn(placement, "nearNodeIds") ||
       (isArtifactNodeIds(placement.nearNodeIds) &&
-        placement.nearNodeIds.length <= 100)) &&
+        placement.nearNodeIds.length <= 101)) &&
     (!hasOwn(placement, "position") || isArtifactPoint(placement.position))
   );
 }
@@ -2349,12 +2347,16 @@ function validateWhiteboardToParentMessageForChannel(
         hasExactKeys(
           payload,
           ["requestId", "generation", "pins"],
-          ["assets"],
+          ["assets", "refs"],
         ) &&
         isNonEmptyString(payload.requestId) &&
         isArtifactGeneration(payload.generation) &&
         Array.isArray(payload.pins) &&
-        payload.pins.length > 0 &&
+        (payload.pins.length > 0 ||
+          (Array.isArray(payload.refs) && payload.refs.length > 0) ||
+          hasOwn(payload, "assets")) &&
+        (!hasOwn(payload, "refs") ||
+          isArrayOf(payload.refs, isCanvasArtifactRef)) &&
         isArrayOf(
           payload.pins,
           (pin) =>
@@ -2445,6 +2447,12 @@ function validateParentToWhiteboardMessageForChannel(
   if (!hasFiniteCode(activeParentToWhiteboardTypes, type)) return false;
   switch (type) {
     case "focus":
+      return (
+        !hasOwn(data, "payload") ||
+        (isPlainRecord(payload) &&
+          hasExactKeys(payload, ["selectedNodeIds"]) &&
+          isArtifactNodeIds(payload.selectedNodeIds))
+      );
     case "destroy":
       return !hasOwn(data, "payload");
     case "init":

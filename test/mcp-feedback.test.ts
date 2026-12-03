@@ -14,7 +14,10 @@ import {
 } from "../src/modules/markdown/review-model.ts";
 import { reviewService } from "../src/modules/markdown/review.ts";
 import type { McpTarget } from "../src/modules/mcp/contract.ts";
-import { setFeedbackConsumerLookup } from "../src/modules/mcp/feedback-receipts.ts";
+import {
+  removeGrantReceipts,
+  setFeedbackConsumerLookup,
+} from "../src/modules/mcp/feedback-receipts.ts";
 import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
 import { slidesReview } from "../src/modules/slides/review.ts";
@@ -46,7 +49,7 @@ test("slide feedback is pulled and acknowledged per client and per publication",
   let consumers = ["reader-one", "reader-two"];
   setFeedbackConsumerLookup(() => consumers);
   t.after(() => setFeedbackConsumerLookup(() => []));
-  const empty = await mcpFeedback.stamp("reader-one", target);
+  const empty = (await mcpFeedback.list("reader-one", target)).feedbackRevision;
   const draft = await slidesReview.saveDraft(deck.ref, {
     expectedRevision: deck.revision,
     anchor: { slideId: "s-one", blockId: "body" },
@@ -54,7 +57,10 @@ test("slide feedback is pulled and acknowledged per client and per publication",
   });
   const messageId = draft.messages[0].id;
   assert.deepEqual((await mcpFeedback.list("reader-one", target)).messages, []);
-  assert.equal(await mcpFeedback.stamp("reader-one", target), empty);
+  assert.equal(
+    (await mcpFeedback.list("reader-one", target)).feedbackRevision,
+    empty,
+  );
 
   await slidesReview.submit(deck.ref, draft.id, messageId);
   const first = await mcpFeedback.list("reader-one", target);
@@ -94,7 +100,7 @@ test("slide feedback is pulled and acknowledged per client and per publication",
     acknowledged,
   );
   assert.equal(
-    await mcpFeedback.stamp("reader-one", target),
+    (await mcpFeedback.list("reader-one", target)).feedbackRevision,
     first.feedbackRevision,
   );
   assert.equal(
@@ -173,6 +179,71 @@ test("slide feedback is pulled and acknowledged per client and per publication",
   assert.ok(final.messages.every(({ resolved }) => resolved));
 });
 
+test("two reviewers page through 21 published comments and can resolve separately handled threads after both acknowledge", async (t) => {
+  await setupSlides(t);
+  const deck = await slidesApi.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  const target = { kind: "slides", ref: deck.ref } as const;
+  const reviewers = ["methods-reviewer", "results-reviewer"];
+  setFeedbackConsumerLookup(() => reviewers);
+  t.after(() => setFeedbackConsumerLookup(() => []));
+  const published = new Set<string>();
+  for (let i = 0; i < 21; i++) {
+    const thread = await slidesReview.saveDraft(deck.ref, {
+      expectedRevision: deck.revision,
+      anchor: { slideId: "s-one", blockId: "body" },
+      body: `Review observation ${i + 1}.`,
+    });
+    const messageId = thread.messages[0].id;
+    await slidesReview.submit(deck.ref, thread.id, messageId);
+    published.add(messageId);
+  }
+  async function readBothPages(reviewer: string) {
+    const first = await mcpFeedback.list(reviewer, target);
+    assert.equal(first.messages.length, 20);
+    assert.ok(first.nextCursor);
+    const last = await mcpFeedback.list(reviewer, target, {
+      cursor: first.nextCursor,
+    });
+    assert.equal(last.feedbackRevision, first.feedbackRevision);
+    assert.equal(last.messages.length, 1);
+    assert.equal(last.nextCursor, undefined);
+    const all = [...first.messages, ...last.messages].map(receipt);
+    assert.deepEqual(new Set(all.map(({ messageId }) => messageId)), published);
+    return all;
+  }
+  const [methods, results] = await Promise.all(reviewers.map(readBothPages));
+  await mcpFeedback.ack(reviewers[0], target, { receipts: methods });
+  await mcpFeedback.ack(reviewers[1], target, {
+    receipts: results.slice(0, -1),
+  });
+  const outstanding = results.at(-1)!;
+  await assert.rejects(
+    slidesReview.resolve(deck.ref, outstanding.threadId, true),
+    {
+      code: "INVALID_STATE",
+    },
+  );
+  await mcpFeedback.ack(reviewers[1], target, { receipts: [outstanding] });
+  for (const [reviewer, comment] of [
+    [reviewers[0], methods[0]],
+    [reviewers[1], outstanding],
+  ] as const) {
+    const response = await mcpFeedback.reply(reviewer, target, {
+      ...comment,
+      source: { ...sampleSource, agent: reviewer },
+      expectedRevision: deck.revision,
+      body: "Addressed this observation.",
+    });
+    assert.equal(response.threadId, comment.threadId);
+    const closed = await slidesReview.resolve(deck.ref, comment.threadId, true);
+    assert.equal(closed.resolved, true);
+    assert.equal(closed.messages.at(-1)?.inReplyTo, comment.messageId);
+  }
+});
+
 async function setupMarkdown(t: TestContext) {
   const host = await setupSlides(t);
   const item = new Zotero.Item("attachment");
@@ -246,7 +317,8 @@ test("Markdown agent replies target the acknowledged human message and recheck a
   assert.deepEqual(receipt(replied), receipt(answer));
   assert.equal(answer.inReplyTo, message.messageId);
   assert.equal(answer.body, reply.body);
-  const stamp = await mcpFeedback.stamp("markdown-agent", target);
+  const stamp = (await mcpFeedback.list("markdown-agent", target))
+    .feedbackRevision;
   const revised = document.replace("processed", "sequenced");
   await writeProtectedFile(
     filename,
@@ -268,7 +340,10 @@ test("Markdown agent replies target the acknowledged human message and recheck a
       document,
     );
   assert.equal(reconstructed, revised);
-  assert.equal(await mcpFeedback.stamp("markdown-agent", target), stamp);
+  assert.equal(
+    (await mcpFeedback.list("markdown-agent", target)).feedbackRevision,
+    stamp,
+  );
 });
 
 test("a guarded Markdown no-op cannot become a committed contribution through recovery", async (t) => {
@@ -399,6 +474,7 @@ test("artifact append keeps a separate receipt and does not expose private entri
     ...receipt(append),
     expectedRevision: artifact.currentRevision,
     body: "The criteria are now shown.",
+    suggestedRevision: artifact.currentRevision,
     source: sampleSource,
   });
   await artifactService.resolveFeedback(artifact.ref, original.feedbackId);
@@ -410,6 +486,49 @@ test("artifact append keeps a separate receipt and does not expose private entri
   await mcpFeedback.ack("artifact-agent", target, {
     receipts: [receipt(answer)],
   });
+  assert.equal(answer.suggestedRevision, artifact.currentRevision);
+  const receiptDir = path.join(host.root, "scholar-sketch", "mcp-receipts");
+  const [receiptFile] = await fs.readdir(receiptDir);
+  assert.equal(
+    (await fs.stat(path.join(receiptDir, receiptFile))).mode & 0o777,
+    0o600,
+  );
+  // Older development builds used only the target digest as the filename.
+  const legacyFile = receiptFile.slice(receiptFile.indexOf(".") + 1);
+  await fs.rename(
+    path.join(receiptDir, receiptFile),
+    path.join(receiptDir, legacyFile),
+  );
+  const [legacyMessage] = (await mcpFeedback.list("artifact-agent", target))
+    .messages;
+  assert.ok(legacyMessage.acknowledgedAt);
+  await mcpFeedback.ack("artifact-agent", target, {
+    receipts: [receipt(answer)],
+  });
+  assert.deepEqual(await fs.readdir(receiptDir), [receiptFile]);
+  assert.equal(
+    (await fs.stat(path.join(receiptDir, receiptFile))).mode & 0o777,
+    0o600,
+  );
+  await mcpFeedback.ack("other-reader", target, {
+    receipts: [receipt(answer)],
+  });
+  await removeGrantReceipts({
+    id: "artifact-agent",
+    name: "Reviewer",
+    scopes: ["read", "review"],
+    targets: [target],
+  });
+  assert.equal((await fs.readdir(receiptDir)).length, 1);
+  assert.ok(
+    (await mcpFeedback.list("other-reader", target)).messages.at(-1)
+      ?.acknowledgedAt,
+  );
+  assert.equal(
+    (await mcpFeedback.list("artifact-agent", target)).messages.at(-1)
+      ?.acknowledgedAt,
+    null,
+  );
   assert.equal(answer.inReplyTo, append.messageId);
   assert.equal(answer.threadId, before.threadId);
 

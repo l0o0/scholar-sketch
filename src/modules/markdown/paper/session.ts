@@ -14,6 +14,7 @@ import {
   runPandoc,
   resolvePaperReference,
   paperCitationForItem,
+  paperLibraryAllows,
   rasterizePaperImage,
 } from "./host";
 
@@ -35,11 +36,20 @@ export async function insertPaperCitation(
   if (editor.isComposing()) throw new Error(getString("note-export-composing"));
   const source = await editor.requestSnapshot();
   if (!sessionCurrent(session) || session.editor !== editor) return;
-  const ids = pickZoteroItems(session.win, { onlyRegularItems: true });
+  const document = Zotero.Items.get(session.itemID);
+  if (!document || document.deleted) return;
+  const ids = pickZoteroItems(session.win, {
+    onlyRegularItems: true,
+    filterLibraryIDs:
+      document.libraryID === Zotero.Libraries.userLibraryID
+        ? undefined
+        : [document.libraryID],
+  });
   if (!ids) return;
   const keys = ids.map((id) => {
     const item = Zotero.Items.get(id);
-    if (!item) throw new PaperExportError("citation", String(id));
+    if (!item || !paperLibraryAllows(document.libraryID, item.libraryID))
+      throw new PaperExportError("citation", String(id));
     return paperCitationForItem(item);
   });
   let locator = "";
@@ -189,7 +199,7 @@ export async function exportSessionPaper(
         readBytes: (path) => IOUtils.read(path),
         run: (args, signal) =>
           runPandoc(settings.pandocPath, args, workspace!, signal),
-        reference: resolvePaperReference,
+        reference: (id) => resolvePaperReference(id, item.libraryID),
         image: async (reference, signal) => {
           const dataUrl = reference.startsWith("data:")
             ? reference
@@ -215,9 +225,10 @@ export async function exportSessionPaper(
       assertCurrent();
       // Pandoc has already written and validated this file in the private workspace.
       const tempDocx = path("paper.docx");
-      const namedDocx = path(filename);
-      if (tempDocx !== namedDocx)
-        await IOUtils.move(tempDocx, namedDocx, { noOverwrite: true });
+      const importDirectory = path("export");
+      await IOUtils.makeDirectory(importDirectory);
+      const namedDocx = PathUtils.join(importDirectory, filename);
+      await IOUtils.move(tempDocx, namedDocx, { noOverwrite: true });
       assertCurrent();
       const attachment = await importPaperExport(
         session.itemID,

@@ -112,7 +112,23 @@ export async function verifyCandidate(directory, expected = {}) {
       `Candidate checksum mismatch: ${name}`,
     );
   }
-  const manifest = readXpiManifest(join(directory, candidate.xpi));
+  const xpiPath = join(directory, candidate.xpi);
+  const packagedPaths = execFileSync("unzip", ["-Z1", xpiPath], {
+    encoding: "utf8",
+    maxBuffer: 4 * 1024 * 1024,
+  }).split(/\r?\n/);
+  for (const asset of [
+    "content/mcp/scholar-sketch/SKILL.md",
+    "content/mcp/workspace-file-worker.js",
+  ]) {
+    assert.ok(packagedPaths.includes(asset), `XPI is missing ${asset}`);
+  }
+  const retiredAdapter = "content/mcp/scholar-sketch-mcp.mjs";
+  assert.ok(
+    !packagedPaths.includes(retiredAdapter),
+    `XPI contains retired MCP adapter: ${retiredAdapter}`,
+  );
+  const manifest = readXpiManifest(xpiPath);
   const zotero = manifest.applications?.zotero;
   assert.equal(manifest.version, candidate.version, "XPI version mismatch");
   assert.equal(zotero?.id, candidate.addonId, "XPI add-on ID mismatch");

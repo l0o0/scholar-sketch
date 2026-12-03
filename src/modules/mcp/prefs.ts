@@ -2,19 +2,27 @@ import { getString } from "../../utils/locale";
 import { button, element } from "../artifacts/ui-content";
 import { pickZoteroItems } from "../item-picker";
 import {
-  installMcpClientAdapter,
-  mcpClientFiles,
-  publishMcpClientConfig,
-  removeMcpClientConfig,
-} from "./client-files";
-import {
   mcpTargetForItem,
   targetURI,
   type McpGrant,
   type McpScope,
   type McpTarget,
 } from "./contract";
-import { grantLocalMcp, listLocalMcpGrants, revokeLocalMcp } from "./server";
+import { supportsWorkspaceFileImport } from "./workspace-assets";
+import {
+  mcpWorkspaceSelections,
+  McpWorkspaceRootsChanged,
+  validateMcpWorkspaceRoots,
+} from "./grants";
+import {
+  getLocalMcpHttpConfig,
+  getLocalMcpHttpUrl,
+  grantLocalMcp,
+  listLocalMcpGrants,
+  revokeLocalMcp,
+  rotateLocalMcpCredential,
+  setLocalMcpWorkspaceRoots,
+} from "./server";
 
 const mounted = new WeakMap<Document, () => void>();
 
@@ -26,12 +34,6 @@ const scopes = [
 
 type SelectedTarget = { target: McpTarget; title: string };
 
-function commandFor(
-  files: NonNullable<Awaited<ReturnType<typeof mcpClientFiles>>>,
-) {
-  return ["node", files.adapter, "--config", files.configuration];
-}
-
 export function bindMcpPreferencePane(doc: Document): () => void {
   mounted.get(doc)?.();
   const root = doc.getElementById("zotero-scholar-sketch-mcp");
@@ -41,6 +43,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
   let disposed = false;
   let busy = false;
   let selected: SelectedTarget[] = [];
+  let workspaceRoots: string[] = [];
   let grants: McpGrant[] = [];
 
   const heading = element(doc, "h2", getString("mcp-prefs-title"));
@@ -79,12 +82,53 @@ export function bindMcpPreferencePane(doc: Document): () => void {
   );
   const create = element(doc, "button", getString("mcp-prefs-grant"));
   create.type = "submit";
-  form.append(nameLabel, select, targets, containerScope, permissions, create);
+  const newRoots = element(doc, "div");
+  const supportsFileImport = supportsWorkspaceFileImport();
+  newRoots.hidden = !supportsFileImport;
+  function renderNewRoots() {
+    if (!supportsFileImport) return;
+    newRoots.replaceChildren(
+      workspaceEditor(workspaceRoots, async (paths) => {
+        workspaceRoots = paths;
+        renderNewRoots();
+      }),
+    );
+  }
+  form.append(
+    nameLabel,
+    select,
+    targets,
+    containerScope,
+    permissions,
+    newRoots,
+    create,
+  );
   const list = element(doc, "div");
   const listHeading = element(doc, "h3", getString("mcp-prefs-connections"));
   const status = element(doc, "p");
   status.setAttribute("role", "status");
-  root.replaceChildren(heading, explanation, form, listHeading, list, status);
+  const httpStatus = element(doc, "p");
+  const copySkill = button(doc, getString("mcp-prefs-copy-skill"), () => {
+    void action(async () => {
+      const content = await Zotero.File.getContentsFromURLAsync(
+        `chrome://${addon.data.config.addonRef}/content/mcp/scholar-sketch/SKILL.md`,
+      );
+      if (typeof content !== "string" || !content.trim())
+        throw new Error("Agent skill unavailable");
+      if (!disposed) copy(content);
+    }, "mcp-prefs-copy-failed");
+  });
+  root.replaceChildren(
+    heading,
+    explanation,
+    httpStatus,
+    copySkill,
+    form,
+    listHeading,
+    list,
+    status,
+  );
+  renderNewRoots();
 
   function selectedScopes() {
     return scopes.filter((scope) => scopeBoxes.get(scope)!.checked);
@@ -93,6 +137,9 @@ export function bindMcpPreferencePane(doc: Document): () => void {
   function syncControls() {
     form.setAttribute("aria-busy", String(busy));
     select.disabled = name.disabled = permissions.disabled = busy;
+    copySkill.disabled = busy;
+    for (const action of newRoots.querySelectorAll<HTMLButtonElement>("button"))
+      action.disabled = busy;
     create.disabled = busy || !name.value.trim() || !selected.length;
     for (const action of list.querySelectorAll<HTMLButtonElement>("button"))
       action.disabled = busy;
@@ -157,113 +204,226 @@ export function bindMcpPreferencePane(doc: Document): () => void {
     }, "mcp-prefs-picker-failed");
   }
 
-  function copy(text: string) {
+  function copy(
+    text: string,
+    success: Parameters<typeof getString>[0] = "mcp-prefs-copied",
+  ) {
     try {
       new ztoolkit.Clipboard().addText(text, "text/unicode").copy();
-      announce("mcp-prefs-copied");
+      announce(success);
     } catch {
       announce("mcp-prefs-copy-failed");
     }
   }
 
-  async function renderList() {
-    const items = grants;
-    const rows = await Promise.all(
-      items.map(async (grant) => {
-        const row = element(doc, "section");
-        row.className = "zmd-mcp-connection";
-        row.dataset.connectionId = grant.id;
-        const name = element(doc, "strong", grant.name);
-        const permissions = element(
-          doc,
-          "p",
-          grant.scopes
-            .map((scope) => getString(`mcp-prefs-scope-${scope}`))
-            .join(" · "),
+  function copyHttpConfig(id: string, format: "json" | "toml") {
+    void action(async () => {
+      if (!getLocalMcpHttpUrl()) {
+        announce("mcp-prefs-http-offline");
+        return;
+      }
+      const config = await getLocalMcpHttpConfig(id);
+      if (disposed) return;
+      if (!config) {
+        announce("mcp-prefs-http-token-missing");
+        return;
+      }
+      const name = `scholar-sketch-${id}`;
+      const authorization = `Bearer ${config.token}`;
+      if (format === "toml") {
+        copy(
+          [
+            `[mcp_servers.${name}]`,
+            `url = ${JSON.stringify(config.url)}`,
+            `http_headers = { Authorization = ${JSON.stringify(authorization)} }`,
+          ].join("\n"),
+          "mcp-prefs-codex-copied",
         );
-        const authorized = element(doc, "ul");
-        authorized.append(
-          ...grant.targets.map((target) =>
-            element(
-              doc,
-              "li",
-              getString("mcp-prefs-target-item", {
-                args: {
-                  type: getString(`mcp-prefs-kind-${target.kind}`),
-                  title: targetURI(target),
-                },
-              }),
-            ),
-          ),
-        );
-        row.append(name, permissions, authorized);
-        const files = await mcpClientFiles(grant.id).catch(() => undefined);
-        if (files) {
-          const stdio = commandFor(files);
-          const command = element(
-            doc,
-            "code",
-            stdio
-              .map((part, index) =>
-                index === 0
-                  ? part
-                  : "'" +
-                    part.replace(/'/g, Zotero.isWin ? "''" : "'\\''") +
-                    "'",
-              )
-              .join(" "),
-          );
-          const config = JSON.stringify(
+      } else {
+        copy(
+          JSON.stringify(
             {
               mcpServers: {
-                [`scholar-sketch-${grant.id}`]: {
-                  command: stdio[0],
-                  args: stdio.slice(1),
+                [name]: {
+                  type: "http",
+                  url: config.url,
+                  headers: { Authorization: authorization },
                 },
               },
             },
             null,
             2,
+          ),
+          "mcp-prefs-http-copied",
+        );
+      }
+    }, "mcp-prefs-copy-failed");
+  }
+
+  function workspaceEditor(
+    roots: string[],
+    save: (next: string[]) => Promise<void>,
+  ) {
+    const field = element(doc, "fieldset");
+    field.append(element(doc, "legend", getString("mcp-prefs-workspaces")));
+    for (const path of roots) {
+      const row = element(doc, "div");
+      const remove = button(
+        doc,
+        getString("mcp-prefs-remove-workspace"),
+        () => {
+          void action(
+            () => save(roots.filter((entry) => entry !== path)),
+            "mcp-prefs-workspace-failed",
           );
-          const destination = element(doc, "code", files.configuration);
-          destination.className = "zmd-mcp-config-path";
-          row.append(
-            command,
-            destination,
-            button(doc, getString("mcp-prefs-copy-command"), () =>
-              copy(command.textContent!),
-            ),
-            button(doc, getString("mcp-prefs-copy-config"), () => copy(config)),
-          );
-        } else
-          row.append(element(doc, "p", getString("mcp-prefs-config-missing")));
-        const revoke = button(doc, getString("mcp-prefs-revoke"), () => {
-          if (
-            !win.confirm(
-              getString("mcp-prefs-confirm-revoke", {
-                args: { name: grant.name },
-              }),
-            )
-          )
-            return;
-          void action(async () => {
-            await revokeLocalMcp(grant.id);
-            grants = grants.filter(({ id }) => id !== grant.id);
-            await renderList();
-            try {
-              await removeMcpClientConfig(grant.id);
-            } catch {
-              announce("mcp-prefs-config-cleanup-failed");
-              return;
-            }
-            announce("mcp-prefs-revoked");
-          }, "mcp-prefs-revoke-failed");
-        });
-        row.append(revoke);
-        return row;
+        },
+      );
+      remove.setAttribute(
+        "aria-label",
+        getString("mcp-prefs-remove-workspace-label", { args: { path } }),
+      );
+      row.append(element(doc, "code", path), remove);
+      field.append(row);
+    }
+    field.append(
+      button(doc, getString("mcp-prefs-add-workspace"), () => {
+        void action(async () => {
+          const picked = await new ztoolkit.FilePicker(
+            getString("mcp-prefs-add-workspace"),
+            "folder",
+            [],
+            undefined,
+            win,
+          ).open();
+          if (!picked || disposed) return;
+          if (roots.includes(picked)) return;
+          await validateMcpWorkspaceRoots([picked]);
+          if (!disposed) await save([...roots, picked]);
+        }, "mcp-prefs-workspace-failed");
       }),
     );
-    if (disposed || items !== grants) return;
+    return field;
+  }
+
+  async function refreshList() {
+    grants = await listLocalMcpGrants();
+    renderList();
+  }
+
+  function renderList() {
+    if (disposed) return;
+    const url = getLocalMcpHttpUrl();
+    httpStatus.textContent = url
+      ? getString("mcp-prefs-http-url", { args: { url } })
+      : getString("mcp-prefs-http-offline");
+    const rows = grants.map((grant) => {
+      const row = element(doc, "section");
+      row.className = "zmd-mcp-connection";
+      row.dataset.connectionId = grant.id;
+      const name = element(doc, "strong", grant.name);
+      const permissions = element(
+        doc,
+        "p",
+        grant.scopes
+          .map((scope) => getString(`mcp-prefs-scope-${scope}`))
+          .join(" · "),
+      );
+      const authorized = element(doc, "ul");
+      authorized.append(
+        ...grant.targets.map((target) =>
+          element(
+            doc,
+            "li",
+            getString("mcp-prefs-target-item", {
+              args: {
+                type: getString(`mcp-prefs-kind-${target.kind}`),
+                title: targetURI(target),
+              },
+            }),
+          ),
+        ),
+      );
+      row.append(name, permissions, authorized);
+      if (supportsFileImport)
+        row.append(
+          workspaceEditor(mcpWorkspaceSelections(grant), async (roots) => {
+            try {
+              await setLocalMcpWorkspaceRoots(
+                grant.id,
+                roots,
+                grant.workspaceRoots ?? [],
+                grant.workspaceAliases ?? {},
+              );
+            } catch (error) {
+              if (!(error instanceof McpWorkspaceRootsChanged)) throw error;
+              await refreshList();
+              announce("mcp-prefs-workspace-changed");
+              return;
+            }
+            await refreshList();
+          }),
+        );
+      if (url) {
+        row.append(
+          element(
+            doc,
+            "p",
+            getString(
+              grant.httpActivated
+                ? "mcp-prefs-http-active"
+                : "mcp-prefs-http-pending",
+            ),
+          ),
+        );
+        row.append(
+          button(doc, getString("mcp-prefs-copy-http"), () =>
+            copyHttpConfig(grant.id, "json"),
+          ),
+          button(doc, getString("mcp-prefs-copy-codex"), () =>
+            copyHttpConfig(grant.id, "toml"),
+          ),
+        );
+        row.append(
+          button(doc, getString("mcp-prefs-rotate"), () => {
+            if (
+              !win.confirm(
+                getString("mcp-prefs-confirm-rotate", {
+                  args: { name: grant.name },
+                }),
+              )
+            )
+              return;
+            void action(async () => {
+              await rotateLocalMcpCredential(grant.id);
+              await refreshList();
+              announce("mcp-prefs-rotated");
+            }, "mcp-prefs-rotate-failed");
+          }),
+        );
+      }
+      const revoke = button(doc, getString("mcp-prefs-revoke"), () => {
+        if (
+          !win.confirm(
+            getString("mcp-prefs-confirm-revoke", {
+              args: { name: grant.name },
+            }),
+          )
+        )
+          return;
+        void action(async () => {
+          const { receiptsRemoved } = await revokeLocalMcp(grant.id);
+          grants = grants.filter(({ id }) => id !== grant.id);
+          renderList();
+          announce(
+            receiptsRemoved
+              ? "mcp-prefs-revoked"
+              : "mcp-prefs-config-cleanup-failed",
+          );
+        }, "mcp-prefs-revoke-failed");
+      });
+      row.append(revoke);
+      return row;
+    });
     list.replaceChildren(
       ...(rows.length
         ? rows
@@ -279,29 +439,17 @@ export function bindMcpPreferencePane(doc: Document): () => void {
       name: name.value.trim(),
       scopes: selectedScopes(),
       targets: selected.map(({ target }) => target),
+      workspaceRoots,
     };
     void action(async () => {
-      await installMcpClientAdapter();
-      if (disposed) return;
-      const { grant, clientConfig } = await grantLocalMcp(input);
-      try {
-        await publishMcpClientConfig(grant.id, clientConfig);
-      } catch (error) {
-        try {
-          await revokeLocalMcp(grant.id);
-        } catch {
-          grants = [...grants, grant];
-          await renderList();
-          announce("mcp-prefs-rollback-failed");
-          return;
-        }
-        throw error;
-      }
+      const { grant } = await grantLocalMcp(input);
       grants = [...grants, grant];
-      await renderList();
+      renderList();
       if (!disposed) {
         name.value = "";
         selected = [];
+        workspaceRoots = [];
+        renderNewRoots();
         targets.replaceChildren();
         containerScope.hidden = true;
         announce("mcp-prefs-granted");
@@ -314,25 +462,18 @@ export function bindMcpPreferencePane(doc: Document): () => void {
     disposed = true;
     root.replaceChildren();
     root.removeEventListener("unload", dispose);
+    win.removeEventListener("focus", refreshOnFocus);
     win.removeEventListener("unload", dispose);
     mounted.delete(doc);
   };
+  const refreshOnFocus = () => {
+    if (!busy && !disposed) void action(refreshList, "mcp-prefs-load-failed");
+  };
+  win.addEventListener("focus", refreshOnFocus);
   root.addEventListener("unload", dispose);
   win.addEventListener("unload", dispose);
   mounted.set(doc, dispose);
-  void action(async () => {
-    grants = await listLocalMcpGrants();
-    let adapterFailed = false;
-    if (grants.length) {
-      try {
-        await installMcpClientAdapter();
-      } catch {
-        adapterFailed = true;
-      }
-    }
-    await renderList();
-    if (adapterFailed) announce("mcp-prefs-adapter-failed");
-  }, "mcp-prefs-load-failed");
+  void action(refreshList, "mcp-prefs-load-failed");
 
   return dispose;
 }

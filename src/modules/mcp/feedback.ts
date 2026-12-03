@@ -41,6 +41,7 @@ interface ListOptions {
 }
 
 interface ReplyInput extends FeedbackReceipt {
+  suggestedRevision?: string;
   expectedRevision: string;
   body: string;
   source: ArtifactSource;
@@ -440,12 +441,21 @@ export const mcpFeedback = {
         "messageId",
         "publicationId",
         "expectedRevision",
+        "suggestedRevision",
         "body",
         "source",
       ],
       "feedback reply",
     );
-    const { body, expectedRevision, source: submittedSource, ...keys } = input;
+    const {
+      body,
+      expectedRevision,
+      suggestedRevision,
+      source: submittedSource,
+      ...keys
+    } = input;
+    if (suggestedRevision !== undefined && target.kind !== "artifact")
+      invalid("suggested report revision");
     const expected = receipt(keys);
     const source = parseSource(submittedSource);
     if (expected.messageId.startsWith("~")) unavailable();
@@ -492,7 +502,7 @@ export const mcpFeedback = {
       const entry = await artifactService.replyToAcknowledgedFeedback(
         target.ref,
         expected.messageId,
-        { expectedRevision, message: body, source },
+        { expectedRevision, message: body, source, suggestedRevision },
         {
           verify: (entry, threadId) =>
             verify(
@@ -516,9 +526,5 @@ export const mcpFeedback = {
       revision: expectedRevision,
       inReplyTo: expected.messageId,
     };
-  },
-
-  async stamp(_consumerId: string, target: McpTarget): Promise<string> {
-    return feedbackRevision(await publicMessages(target));
   },
 };

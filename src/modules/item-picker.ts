@@ -1,6 +1,6 @@
 export function pickZoteroItems(
   win: Window,
-  opts: { onlyRegularItems?: boolean } = {},
+  opts: { onlyRegularItems?: boolean; filterLibraryIDs?: number[] } = {},
 ): number[] | null {
   const Services = ztoolkit.getGlobal("Services") as {
     ww: {
@@ -17,11 +17,13 @@ export function pickZoteroItems(
     dataOut?: number[] | null;
     singleSelection: boolean;
     onlyRegularItems?: boolean;
+    filterLibraryIDs?: number[];
     multiSelect: boolean;
   } = {
     dataOut: null,
     singleSelection: false,
     onlyRegularItems: opts.onlyRegularItems ?? false,
+    filterLibraryIDs: opts.filterLibraryIDs,
     multiSelect: true,
   };
   Services.ww.openWindow(

@@ -37,6 +37,7 @@ test("changing the checked revisions discards their preview; stale confirmation 
     | "planReclaim"
     | "commitReclaim"
     | "listReclaimed"
+    | "listPendingReclaims"
     | "restoreReclaimed"
   > = {
     listRevisions: async () =>
@@ -64,6 +65,7 @@ test("changing the checked revisions discards their preview; stale confirmation 
       throw new ArtifactError("WRITE_CONFLICT", "Plan became stale", true);
     },
     listReclaimed: async () => [],
+    listPendingReclaims: async () => [],
     restoreReclaimed: async () => {
       throw new Error("not expected");
     },

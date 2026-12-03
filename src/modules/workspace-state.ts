@@ -152,6 +152,7 @@ function rememberSelectedWorkspaceTab(
   win: _ZoteroTypes.MainWindow,
   tab: _ZoteroTypes.TabInstance,
 ) {
+  if (retaining) return;
   try {
     const mainWindow = Zotero.getMainWindow?.();
     if (mainWindow && win !== mainWindow) return;
@@ -237,9 +238,8 @@ export async function restoreWorkspace(
         const shouldOpen = () => {
           if (win.closed) return false;
           if (entry.kind !== "artifact") return true;
-          const active = tabs._getTab(tabs.selectedID)?.tab;
-          // Restoring an Artifact can replace the single live reader.
-          return active?.type !== "artifact";
+          // Restoring would replace the single live reader even when its tab is in the background.
+          return !tabs.getState().some((tab) => tab.type === "artifact");
         };
         const tabID = await openDocument(win, entry, shouldOpen);
         if (
@@ -303,6 +303,7 @@ async function restoreDocument(
     return openArtifactView(item.id, {
       win,
       revisionId: entry.artifactRevision,
+      workspaceRestore: true,
       select: false,
       shouldOpen,
     });

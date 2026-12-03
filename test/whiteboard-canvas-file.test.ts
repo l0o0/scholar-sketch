@@ -1370,3 +1370,68 @@ test("rejects a note attachment with both a Zotero source and embedded bytes", (
     ["note"],
   );
 });
+
+test("an opaque card follows Frame membership without losing its payload", () => {
+  const future = {
+    id: "future",
+    type: "text",
+    x: 40,
+    y: 45,
+    width: 240,
+    height: 96,
+    text: "Portable fallback",
+    bamboo: {
+      node: { kind: "future-widget", config: { flags: [true] } },
+      frameId: "frame",
+    },
+  };
+  const { document } = canvasFileToDocument({
+    nodes: [
+      { id: "frame", type: "group", x: 0, y: 0, width: 500, height: 500 },
+      future,
+    ],
+    edges: [],
+  });
+  const card = document.nodes[1];
+  assert.equal(card.kind, "text");
+  assert.equal("frameId" in card && card.frameId, "frame");
+  assert.deepEqual(canvasDocumentToFile(document).nodes[1], future);
+  if ("frameId" in card) delete card.frameId;
+  document.nodes.shift();
+  const [saved] = canvasDocumentToFile(document).nodes;
+  assert.equal(saved.bamboo?.frameId, undefined);
+  assert.deepEqual(saved.bamboo?.node, future.bamboo.node);
+});
+
+test("native snapshots project an unknown kind through JSON Canvas without dropping its data", () => {
+  const { issues, document } = parseCanvasDocument({
+    version: 2,
+    nodes: [
+      {
+        id: "future",
+        kind: "future-widget",
+        title: "Future widget",
+        data: { flags: [true, { x: 7 }] },
+        position: { x: 10, y: 20 },
+        width: 240,
+        height: 96,
+        extensions: { bamboo: { marker: 7 } },
+      },
+    ],
+    connections: [],
+  });
+  assert.deepEqual(issues, []);
+  const [saved] = canvasDocumentToFile(document).nodes;
+  assert.deepEqual(saved.bamboo?.node, {
+    kind: "future-widget",
+    title: "Future widget",
+    data: { flags: [true, { x: 7 }] },
+  });
+  assert.deepEqual(saved.bamboo?.extensions, { bamboo: { marker: 7 } });
+  assert.deepEqual(
+    canvasDocumentToFile(
+      canvasFileToDocument({ nodes: [saved], edges: [] }).document,
+    ).nodes[0],
+    saved,
+  );
+});

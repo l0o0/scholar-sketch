@@ -2163,28 +2163,10 @@ test("internal mutations use raw snapshots without exposing placeholders to hist
     "applyNodePositions",
     "deleteCanvasElements",
     "beginNodeDrag",
-    "beginDraw",
   ]) {
     assert.match(callbackSource(callback) ?? "", /workingSnapshot\(\)/);
   }
   assert.match(appSource, /getSnapshot: snapshotNow/);
-});
-
-test("draw cancellation keeps raw state while completed draw history stays canonical", () => {
-  const begin = callbackSource("beginDraw");
-  const cancel = callbackSource("cancelDraw");
-  const finish = callbackSource("finishDraw");
-
-  assert.ok(begin);
-  assert.match(
-    begin,
-    /preDrawRef\.current = \{\s*working: workingSnapshot\(\),\s*history: snapshotNow\(\)/,
-  );
-  assert.ok(cancel);
-  assert.match(cancel, /applyDocument\(previous\.working\)/);
-  assert.ok(finish);
-  assert.match(finish, /documentHistory\.push\(previous\.history\)/);
-  assert.doesNotMatch(finish, /documentHistory\.push\(previous\.working\)/);
 });
 
 test("out-of-order Literature replies preserve intervening edits one undo at a time", () => {

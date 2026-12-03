@@ -55,13 +55,22 @@ Get the API at `Zotero.ScholarSketch.api.slides`. A target can be an attachment 
 | `postQuestion(target, {expectedRevision,anchor,body,source})`            | Asks a question about a slide or a block.                                                                                                                                                |
 | `replyThread(target, {expectedRevision,threadId,messageId,body,source})` | Replies to one submitted message. Only the researcher can resolve the thread.                                                                                                            |
 
+The API accepts imported Zotero slide attachments. Linked files and other
+attachment types return `UNSUPPORTED_ATTACHMENT`. Errors expose a stable
+`code` and `retryable` flag. Common codes are `ITEM_NOT_FOUND`,
+`INVALID_ARGUMENT`, `READ_ONLY`, `WRITE_CONFLICT`, `INVALID_STATE`,
+`REVISION_NOT_FOUND`, `ASSET_NOT_FOUND`, `FEEDBACK_NOT_FOUND`,
+`INCOMPLETE_PACKAGE`, and `LIMIT_EXCEEDED`. After `WRITE_CONFLICT`, read the
+current deck and review the changes before retrying. When a package is
+incomplete, let Zotero finish downloading its files before retrying.
+
 A source includes `agent`, `sessionId`, `at` and an optional `model`. Use submitted message IDs in `feedbackIds` to link a new revision to the feedback it addresses. See the [slide review example](../examples/slides/review-workflow.js).
 
 ## Review and export
 
 Select a page or block and enter a comment. A draft belongs to its author on this device. Submitting it makes it available to external tools and native file sync. Later replies have their own draft and submission. Threads retain their original text when an update removes their target.
 
-PDF export uses the Zotero print engine and renders one landscape page per slide with its embedded figures. Speaker notes are available in the reader. The portable JSON export retains the authored slide content and the images required to reopen it.
+PDF export uses the Zotero print engine and renders one landscape page per slide with its embedded figures. The print job times out after 60 seconds and supports PDFs up to 128 MiB, including an existing PDF being replaced. Speaker notes are available in the reader. The portable JSON export retains the authored slide content and the images required to reopen it.
 
 Choose **Present** for full-screen playback. The arrow keys and Page Up/Page Down change slides. Home and End jump to the first and last slide. Speaker notes start collapsed. Escape returns to the reader on the current slide and restores the reader’s notes setting.
 

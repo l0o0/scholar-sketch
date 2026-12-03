@@ -20,6 +20,8 @@ import {
   parseManifest,
   parseRef,
   parseRevision,
+  parseSource,
+  date,
   positiveID,
   record,
   unique,
@@ -30,6 +32,7 @@ import {
   type ArtifactRef,
   type ArtifactRevision,
   type AssetMimeType,
+  type AssetInput,
   type StoredAsset,
   type StoredRevision,
 } from "./schema";
@@ -166,7 +169,30 @@ export interface PreparedAsset {
   bytes: Uint8Array<ArrayBuffer>;
 }
 
+/** Created inside the host after workspace authorization, never from JSON. */
+export class StagedAssetInput {
+  constructor(
+    readonly descriptor: StoredAsset,
+    private readonly path: string,
+  ) {}
+
+  async load(): Promise<PreparedAsset> {
+    const bytes = new Uint8Array(
+      await readBounded(this.path, this.descriptor.size),
+    );
+    if (
+      bytes.length !== this.descriptor.size ||
+      (await digest(bytes)) !== this.descriptor.hash
+    )
+      incomplete("Workspace import changed before commit");
+    return { descriptor: this.descriptor, bytes };
+  }
+}
+
+export type AssetWriteInput = AssetInput | StagedAssetInput;
+
 export async function prepareAsset(value: unknown): Promise<PreparedAsset> {
+  if (value instanceof StagedAssetInput) return value.load();
   const input = record(
     value,
     ["id", "mimeType", "base64", "filename"],
@@ -197,18 +223,26 @@ export async function prepareAsset(value: unknown): Promise<PreparedAsset> {
   };
 }
 
+export function base64AssetSize(base64: string): number {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  return Math.max(0, (base64.length / 4) * 3 - padding);
+}
+
 export async function prepareAssets(value: unknown): Promise<PreparedAsset[]> {
   const assets = array(value, "assets", MAX_ASSETS);
   let total = 0;
   for (const entry of assets) {
+    if (entry instanceof StagedAssetInput) {
+      total += entry.descriptor.size;
+      continue;
+    }
     const { base64 } = record(
       entry,
       ["id", "mimeType", "base64", "filename"],
       "asset",
     );
     if (typeof base64 !== "string") invalid("asset bytes");
-    const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-    total += (base64.length / 4) * 3 - padding;
+    total += base64AssetSize(base64);
   }
   if (total > MAX_PACKAGE_BYTES)
     throw new ArtifactError(
@@ -250,17 +284,16 @@ function checkLink(path: string): void {
 }
 
 export async function checkDirectory(path: string): Promise<void> {
+  if (!(await IOUtils.exists(path)))
+    incomplete("Artifact directory is unavailable");
   checkLink(path);
-  if (
-    !(await IOUtils.exists(path)) ||
-    (await IOUtils.stat(path)).type !== "directory"
-  )
+  if ((await IOUtils.stat(path)).type !== "directory")
     incomplete("Artifact directory is unavailable");
 }
 
 async function regularFile(path: string, max: number): Promise<void> {
-  checkLink(path);
   if (!(await IOUtils.exists(path))) incomplete("Artifact file is unavailable");
+  checkLink(path);
   const info = await IOUtils.stat(path);
   if (info.type !== "regular")
     incomplete("Artifact resource is not a regular file");
@@ -369,6 +402,27 @@ export function revisionPath(directory: string, revisionId: string) {
   return PathUtils.join(directory, "revisions", `${revisionId}.json`);
 }
 
+export async function readRevisionInfo(
+  directory: string,
+  kind: ArtifactManifest["kind"],
+  revisionId: string,
+) {
+  await checkDirectory(PathUtils.join(directory, "revisions"));
+  const { value } = await readJSON(revisionPath(directory, revisionId));
+  const entry = record(
+    value,
+    ["revisionId", "createdAt", "kind", "source", "assets", "content"],
+    "revision metadata",
+  );
+  if (entry.revisionId !== revisionId || entry.kind !== kind)
+    incomplete("Artifact revision does not match its manifest");
+  return {
+    revisionId,
+    createdAt: date(entry.createdAt, "revision date"),
+    source: parseSource(entry.source),
+  };
+}
+
 export async function readRevision(
   directory: string,
   manifest: ArtifactManifest,
@@ -452,6 +506,7 @@ export async function writeRevisionPackage(
   prepared: readonly PreparedAsset[],
   createdPaths: string[] = [],
   revisionBytes?: Uint8Array<ArrayBuffer>,
+  assertAtMove?: () => void,
 ) {
   const byID = new Map(prepared.map((asset) => [asset.descriptor.id, asset]));
   let storedSize = await storedAssetSize(directory);
@@ -471,7 +526,7 @@ export async function writeRevisionPackage(
           "LIMIT_EXCEEDED",
           "Artifact attachments exceed the stored resource limit",
         );
-      await writeExclusive(path, bytes);
+      await writeExclusive(path, bytes, undefined, assertAtMove);
       createdPaths.push(path);
     }
   }
@@ -485,6 +540,8 @@ export async function writeRevisionPackage(
     await writeExclusive(
       path,
       revisionBytes ?? new TextEncoder().encode(serialized(revision)),
+      undefined,
+      assertAtMove,
     );
     createdPaths.push(path);
   }
@@ -587,7 +644,6 @@ export async function writeFeedback(
   item: Zotero.Item,
   feedback: ArtifactFeedback[],
   expected?: string,
-  beforeWrite?: () => Promise<void>,
   assertAtCommit?: () => void,
 ) {
   const path = feedbackPath(directory);
@@ -596,10 +652,7 @@ export async function writeFeedback(
     feedback,
   });
   const identity = { libraryID: item.libraryID, key: `${item.key}-review` };
-  // Preserve the latest review even if a later Zotero package conflict replaces it.
-  await preserveFileDraft(identity, content);
   await makeDirectory(PathUtils.join(directory, "review"));
-  await beforeWrite?.();
   if (expected === undefined) {
     await writeExclusive(
       path,
@@ -618,6 +671,11 @@ export async function writeFeedback(
         return writeText(path, value);
       },
     );
+  }
+  try {
+    await preserveFileDraft(identity, content);
+  } catch (error) {
+    ztoolkit.log("Could not archive committed artifact feedback", error);
   }
 }
 

@@ -1,8 +1,5 @@
 import { diff } from "@codemirror/merge";
-import {
-  markAttachmentForUpload,
-  withAttachmentWrite,
-} from "../attachment-sync";
+import { withAttachmentWrite } from "../attachment-sync";
 import {
   prepareAssets,
   randomID,
@@ -330,7 +327,10 @@ async function getState(
                 return { ...candidate, citations: [] };
               let citations = lookups.get(candidate.replacement);
               if (!citations) {
-                citations = getManuscriptCitations(candidate.replacement);
+                citations = getManuscriptCitations(
+                  candidate.replacement,
+                  item.libraryID,
+                );
                 lookups.set(candidate.replacement, citations);
               }
               return { ...candidate, citations: await citations };
@@ -568,7 +568,6 @@ async function applyCandidate(
       );
     return "assets/" + target;
   });
-  await getManuscriptCitations(replacement);
   const candidates = suggestion.candidates.map((entry) => ({
     ...entry,
     status:
@@ -585,7 +584,6 @@ async function applyCandidate(
   const contributionID = randomID();
   let contribution: CollabContribution | undefined;
   let journal: Parameters<typeof persistCollabJournal>[1] | undefined;
-  let denied = false;
   const result = await withDocumentRangeEdit(item, anchor, replacement, {
     expectedRevision: revision,
     undoSourceID,
@@ -626,40 +624,23 @@ async function applyCandidate(
         assets: candidate.assets,
         cleanup: suggestion.candidates.flatMap((entry) => entry.assets),
       };
-      // Reserve sync and provenance before the text may reference new bytes.
+      // Persist provenance before the text may reference new bytes.
       await persistCollabJournal(item, journal);
-      await markAttachmentForUpload(item, { packageChanged: true });
       await promoteImages(item, candidate.assets);
     },
     validateCommit: async ({ before, after }) => {
       await validateNewCollabImages(item, before, after);
       return (await readCollabDocument(item)).source === current.source;
     },
-    assertAtCommit() {
-      try {
-        assertAtCommit?.();
-      } catch (error) {
-        denied = true;
-        throw error;
-      }
+    assertAtCommit,
+    rollbackUncommitted: async () => {
+      if (journal) await rollbackCollabCommit(item, journal);
     },
     afterCommit: async () => {
       if (!journal) throw new Error("Missing prepared contribution");
       await finishCollabCommit(item, journal);
     },
-  }).catch(async (error) => {
-    if (denied && journal) {
-      // Revoke landed before the body commit. Clear the prepared transaction
-      // directly, including no-op body edits whose two revisions are equal.
-      await rollbackCollabCommit(item, journal);
-    }
-    throw error;
   });
-  if (result.kind === "conflict" && journal) {
-    if (assertAtCommit && journal.before === journal.after)
-      await rollbackCollabCommit(item, journal);
-    else await recoverCollabCommit(item);
-  }
   return { result, contribution };
 }
 
@@ -693,11 +674,6 @@ function submitEdit(
       status: "pending",
     };
     await assertFeedback(item, edit.feedbackIds);
-    await Promise.all(
-      edit.candidates.map((candidate) =>
-        getManuscriptCitations(candidate.replacement),
-      ),
-    );
     for (const candidate of edit.candidates) {
       await validateNewCollabImages(
         item,
@@ -713,9 +689,6 @@ function submitEdit(
         await reviewRevision(await readCollabContent(item)),
       );
     try {
-      // Reserve an upload before staged bytes become visible in the package.
-      if (assets.length)
-        await markAttachmentForUpload(item, { packageChanged: true });
       await stageImages(item, edit.assets);
       if (
         !alwaysSuggest &&
@@ -1036,6 +1009,9 @@ function revertContribution(
         },
         validateCommit: async () =>
           (await readCollabDocument(item)).source === current.source,
+        rollbackUncommitted: async () => {
+          if (journal) await rollbackCollabCommit(item, journal);
+        },
         afterCommit: async () => {
           if (!journal) throw new Error("Missing prepared reversion");
           await finishCollabCommit(item, journal);
@@ -1043,7 +1019,6 @@ function revertContribution(
       },
     );
     if (result.kind === "conflict") {
-      if (journal) await recoverCollabCommit(item);
       throw collabConflict(await reviewRevision(await readCollabContent(item)));
     }
     return reverted;
@@ -1111,7 +1086,9 @@ async function getReviewBundle(
             ? editAnchor(doc, range.from, range.to).heading
             : thread.anchor.heading,
           adjacent,
-          citations: publicRead ? [] : await getManuscriptCitations(adjacent),
+          citations: publicRead
+            ? []
+            : await getManuscriptCitations(adjacent, item.libraryID),
           range,
         };
       }),

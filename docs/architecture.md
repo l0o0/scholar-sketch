@@ -342,8 +342,10 @@ Preview is a read-only HTML document page, not an editor mode. The same `buildSt
 ## Experimental manuscript export
 
 The Markdown host owns citation selection, portable user/group citation identities,
-CSL data access and local Pandoc execution. `markdown/paper/export.ts` prepares the
-Pandoc document through explicit file/process/image/reference ports; it retains
+CSL data access and local Pandoc execution. Group manuscripts and slide decks
+resolve citations only in their own group library, including previews and exports.
+`markdown/paper/export.ts` prepares the Pandoc document through explicit
+file/process/image/reference ports. It retains
 native math and citations, normalizes existing image syntax and rejects unsupported
 raw content. Only display metadata is retained. The host reuses the image resolver
 and Mermaid renderer, converts vector/WebP figures when necessary, and publishes a
@@ -355,3 +357,17 @@ Markdown remains authoritative; Word citations are static. See the
 ## JSON 幻灯片
 
 演示文稿父条目下的导入附件保存当前幻灯片，历史修订通过内容摘要引用同附件的图片。幻灯片的标签页负责当前阅读位置，按页和块标识定位反馈。磁盘写入、审阅草稿与已提交消息沿用附件写入队列、文库权限和本机私有存储约定。文件格式、白板入口、PDF 导出与修订接口见[幻灯片说明](slides-api.md)。
+
+## 研究产物与白板引用
+
+报告条目下的导入附件保存产物清单。清单指向当前修订、历史修订和按内容摘要标识的资源。打开特定修订时才加载并校验其完整内容。回收服务在本机准备恢复副本，再更新清单；继续清理或恢复时重新读取当前清单，保留仍被使用的资源。详见[研究产物](artifacts.md)。
+
+白板保存来源的文库、条目键和可选的固定修订。宿主的 `whiteboard/artifact-surface.ts` 解析引用、打开阅读器、处理提问和接收修订通知；iframe 根据宿主消息显示卡片。旧白板中的内嵌文件由宿主迁移，写回受已有保存队列和冲突检查保护。见[白板接口](canvas-api.md)和[文件安全](file-safety.md)。
+
+## Markdown 审阅与协作
+
+Markdown 文件保存正文。宿主按正文修订和文本范围定位审阅，分开保存本机草稿与已提交的审阅。人工模式将 Agent 改动保存为候选；自动模式使用检查点与提交日志。文本提交、关联图片和日志的恢复共享附件写入队列。详见[Markdown 接口](markdown-api.md)。
+
+## Agent 接口与本机 MCP
+
+插件的 `api.version = 7`。客户端通过 `capabilities.get()` 查询支持的操作、格式和限制，用 `sync.finishBatch(itemIDs)` 为有待上传文件的批次请求一次 Zotero 同步。宿主在 Zotero 的本机 HTTP 服务上注册 MCP 端点，每次请求独立鉴权，按授权的文库、目标和操作范围调用领域接口。已激活连接的审阅回执分别保存在本机。详见[本机 MCP](research-mcp.md)。

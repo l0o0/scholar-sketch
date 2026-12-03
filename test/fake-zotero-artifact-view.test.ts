@@ -4,7 +4,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { createFakeZotero } from "@zotero-plugin/fake-zotero";
 import { Window } from "happy-dom";
+import { chooseExcerptTarget } from "../src/modules/artifacts/extract-dialog";
+import {
+  registerArtifactMenus,
+  unregisterArtifactMenus,
+} from "../src/modules/artifacts/menu";
 import { artifactApi } from "../src/modules/artifacts/api";
+import { clearArtifactEdits } from "../src/modules/artifacts/edit-activity";
 import {
   ARTIFACT_MIME_TYPE,
   digestJSON,
@@ -68,7 +74,7 @@ function substitute(t: TestContext, globals: Record<string, unknown>) {
   }
 }
 
-async function openFixture(t: TestContext) {
+async function openFixture(t: TestContext, withCanvas = false) {
   const window = new Window({
     settings: { disableJavaScriptEvaluation: true },
   });
@@ -87,6 +93,18 @@ async function openFixture(t: TestContext) {
         itemType: "journalArticle",
         fields: { title: "A Zotero paper" },
       },
+      ...(withCanvas
+        ? [
+            {
+              id: 22,
+              key: "BOARD001",
+              itemType: "attachment",
+              attachmentLinkMode: 0,
+              attachmentContentType: "application/json",
+              fields: { title: "Evidence board", filename: "Evidence.canvas" },
+            },
+          ]
+        : []),
     ],
   });
   const fake = fixture.Zotero;
@@ -116,6 +134,21 @@ async function openFixture(t: TestContext) {
   const write = (target: string, bytes: Uint8Array) => {
     fileMap.set(target, { bytes, lastModified: Date.now() });
   };
+  const canvasPath = "/profile/storage/BOARD001/Evidence.canvas";
+  if (withCanvas) {
+    Object.assign(fake.Items.get(22)!, {
+      attachmentFilename: "Evidence.canvas",
+      getFilePathAsync: async () => canvasPath,
+      isEditable: () => true,
+      isStoredFileAttachment: () => true,
+      attachmentSyncState: 2,
+    });
+    directories.add(path.dirname(canvasPath));
+    write(
+      canvasPath,
+      new TextEncoder().encode(JSON.stringify({ nodes: [], edges: [] })),
+    );
+  }
   const exists = (target: string) =>
     fileMap.has(target) || directories.has(target);
   let temporarySequence = 0;
@@ -184,6 +217,7 @@ async function openFixture(t: TestContext) {
   let tabID = 0;
   const tabs = {
     tabHooks: {
+      refocus: {} as Record<string, (tab: { id: string }) => Promise<void>>,
       undoClose: {} as Record<
         string,
         (tab: TabRecord, index: number) => Promise<boolean>
@@ -288,7 +322,9 @@ async function openFixture(t: TestContext) {
         }
       },
     },
-    addon: { data: { config: { addonName: "Scholar Sketch" } } },
+    addon: {
+      data: { config: { addonName: "Scholar Sketch", addonRef: "bamboo" } },
+    },
   });
 
   t.after(async () => {
@@ -301,6 +337,7 @@ async function openFixture(t: TestContext) {
     win,
     tabs,
     item,
+    canvasPath,
     messages,
     fixture,
     unregisterTabHooks,
@@ -442,6 +479,145 @@ test("revision history groups interleaved revisions by source session and select
   select.dispatchEvent(new Event("change", { bubbles: true }));
   await waitFor(() => select.value === followUp.currentRevision);
   assert.match(host.reader.querySelector("tbody")?.textContent ?? "", /3\.5/);
+});
+
+test("live Agent passages update in place while feedback and historical revisions retain their saved content", async (t) => {
+  t.after(clearArtifactEdits);
+  const host = await openFixture(t);
+  const first = await host.seed("report", report(), [picture]);
+  const { ref, currentRevision } = await artifactApi.addRevision(host.item.id, {
+    expectedRevision: first,
+    content: report(3.5),
+    source,
+  });
+  const preview = (
+    sequence: number,
+    text: string | null,
+    writer = source,
+    blockId?: string,
+  ) =>
+    artifactApi.previewRevision(ref, {
+      source: writer,
+      expectedRevision: currentRevision,
+      sequence,
+      text,
+      blockId,
+    });
+  await preview(1, "Evidence", source, "overview");
+  await openArtifactView(host.item.id, { win: host.win });
+  const reader = host.reader;
+  const excerpt = reader.querySelector(".sketch-artifact-edit-preview p")!;
+  assert.equal(excerpt.textContent, "Evidence");
+  assert.equal(
+    excerpt.closest(".sketch-artifact-block")?.querySelector("strong")
+      ?.textContent,
+    "Evidence",
+  );
+  const indicator = reader.querySelector(
+    ".sketch-artifact-edit-status button",
+  )!;
+  assert.equal(
+    indicator.textContent,
+    getString("artifact-edit-writing", { args: { agent: source.agent } }),
+  );
+  const filter = reader.querySelector('input[type="search"]')!;
+  input(filter, "Beta");
+  click(reader, "bamboo-artifact-feedback-row");
+  await waitFor(() => reader.querySelector("textarea") !== null);
+  const composer = reader.querySelector("textarea")!;
+  composer.focus();
+  input(composer, "Check this against the original");
+  const originalNode = excerpt.firstChild;
+  await preview(2, "Evidence <script>plain text</script>", source, "overview");
+  assert.equal(excerpt.textContent, "Evidence <script>plain text</script>");
+  assert.equal(excerpt.firstChild, originalNode);
+  assert.equal(excerpt.querySelector("script"), null);
+  assert.equal(reader.ownerDocument.activeElement, composer);
+  assert.equal(composer.value, "Check this against the original");
+  assert.equal(filter.value, "Beta");
+  assert.equal((await artifactApi.get(ref)).currentRevision, currentRevision);
+  const second = { ...source, agent: "Data reviewer", sessionId: "data" };
+  await preview(1, "Updated sample sizes", second);
+  assert.equal(
+    reader.querySelectorAll(".sketch-artifact-edit-status button").length,
+    2,
+  );
+  assert.equal(
+    reader.querySelector(".sketch-artifact-edit-unanchored p")?.textContent,
+    "Updated sample sizes",
+  );
+
+  await openArtifactView(ref, { win: host.win, revisionId: first });
+  assert.equal(reader.querySelector(".sketch-artifact-edit-preview"), null);
+  assert.equal(
+    reader.querySelectorAll(".sketch-artifact-edit-status button:disabled")
+      .length,
+    2,
+  );
+  assert.match(reader.querySelector("tbody")?.textContent ?? "", /2\.9/);
+  await openArtifactView(ref, { win: host.win, revisionId: currentRevision });
+  assert.equal(
+    reader.querySelectorAll(".sketch-artifact-edit-preview").length,
+    2,
+  );
+  await preview(2, null, second);
+  assert.equal(
+    reader.querySelector(".sketch-artifact-edit-unanchored p"),
+    null,
+  );
+
+  const published = await artifactApi.addRevision(ref, {
+    expectedRevision: currentRevision,
+    content: report(4.5),
+    source,
+  });
+  assert.equal(reader.querySelector(".sketch-artifact-edit-preview"), null);
+  assert.equal(
+    reader.querySelector(".sketch-artifact-edit-status button"),
+    null,
+  );
+  assert.match(reader.querySelector("tbody")?.textContent ?? "", /3\.5/);
+  click(reader, "bamboo-artifact-new-revision");
+  await waitFor(
+    () =>
+      reader.querySelector("header select")?.value ===
+      published.currentRevision,
+  );
+  assert.match(reader.querySelector("tbody")?.textContent ?? "", /4\.5/);
+});
+
+test("refocusing after an external revision replaces outdated Agent status with activity for the latest revision", async (t) => {
+  t.after(clearArtifactEdits);
+  const host = await openFixture(t);
+  const first = await host.seed("report", report(), [picture]);
+  const tab = await openArtifactView(host.item.id, { win: host.win });
+  assert.ok(tab);
+  const reader = host.reader;
+  const preview = (expectedRevision: string, text: string) =>
+    artifactApi.previewRevision(host.item.id, {
+      source,
+      expectedRevision,
+      text,
+      sequence: 1,
+    });
+  await preview(first, "Earlier work");
+  const status = ".sketch-artifact-edit-status button";
+  assert.equal(reader.querySelector(status)?.disabled, false);
+
+  // A synced package replaces the manifest without publishing through the local service.
+  const external = await host.seed("report", report(4.5), [picture]);
+  await host.tabs.tabHooks.refocus.artifact({ id: tab });
+  await waitFor(() =>
+    Array.from(reader.querySelectorAll("header select option")).some(
+      (option) => option.value === external,
+    ),
+  );
+  assert.equal(reader.querySelectorAll(status).length, 0);
+  assert.equal(reader.querySelector(".sketch-artifact-edit-preview"), null);
+  await preview(external, "Current work");
+  assert.equal(reader.querySelectorAll(status).length, 1);
+  assert.equal(reader.querySelector(status)?.disabled, true);
+  assert.equal(reader.querySelector(".sketch-artifact-edit-preview"), null);
 });
 
 test("opening an imported artifact sorts and filters the actual report and keeps feedback with the original revision", async (t) => {
@@ -704,6 +880,100 @@ test("native undo-close reopens the artifact's selected revision at its former i
   assert.equal(await undoClose(closed, closed.index), false);
 });
 
+test("workspace restoration falls back to the current report when the remembered revision is gone", async (t) => {
+  const host = await openFixture(t);
+  const head = await host.seed("report", report(), [picture]);
+  const gone = "e".repeat(64);
+  await assert.rejects(
+    openArtifactView(host.item.id, { win: host.win, revisionId: gone }),
+    { code: "REVISION_NOT_FOUND" },
+  );
+  const tab = await openArtifactView(host.item.id, {
+    win: host.win,
+    revisionId: gone,
+    workspaceRestore: true,
+  });
+  assert.ok(tab);
+  assert.equal(host.reader.querySelector("header select")?.value, head);
+});
+
+test("background workspace restoration leaves a report in another window open", async (t) => {
+  const first = await openFixture(t);
+  await first.seed("report", report(), [picture]);
+  const tab = await openArtifactView(first.item.id, { win: first.win });
+  assert.ok(tab);
+  const reader = first.reader;
+
+  const second = await openFixture(t);
+  await second.seed("report", report(5), [picture]);
+  assert.equal(
+    await openArtifactView(second.item.id, {
+      win: second.win,
+      workspaceRestore: true,
+      select: false,
+    }),
+    undefined,
+  );
+  assert.equal(first.tabs.selectedID, tab);
+  assert.equal(first.reader, reader);
+  assert.equal(reader.isConnected, true);
+  assert.deepEqual(second.tabs.order, ["library"]);
+});
+
+for (const restoreFirst of [false, true]) {
+  test(`an interactive report takes precedence when ${restoreFirst ? "restoration" : "the user open"} is still loading`, async (t) => {
+    const host = await openFixture(t);
+    await host.seed("report", report(), [picture]);
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const original = artifactService.getRevision;
+    let delayed = false;
+    t.mock.method(
+      artifactService,
+      "getRevision",
+      async (...args: Parameters<typeof original>) => {
+        if (!delayed) {
+          delayed = true;
+          started.resolve();
+          await resume.promise;
+        }
+        return original(...args);
+      },
+    );
+
+    const user = { win: host.win };
+    const workspace = { win: host.win, workspaceRestore: true, select: false };
+    const first = openArtifactView(
+      host.item.id,
+      restoreFirst ? workspace : user,
+    );
+    try {
+      await started.promise;
+      assert.deepEqual(host.tabs.order, ["library"]);
+      const next = await openArtifactView(
+        host.item.id,
+        restoreFirst ? user : workspace,
+      );
+      if (restoreFirst) {
+        assert.ok(next);
+        assert.equal(host.tabs.selectedID, next);
+      } else {
+        assert.equal(next, undefined);
+        assert.deepEqual(host.tabs.order, ["library"]);
+      }
+      resume.resolve();
+      const result = await first;
+      if (restoreFirst) assert.equal(result, undefined);
+      else assert.equal(result, host.tabs.selectedID);
+      assert.equal(host.tabs.order.length, 2);
+      assert.ok(host.reader.querySelector(".sketch-artifact"));
+    } finally {
+      resume.resolve();
+      await first;
+    }
+  });
+}
+
 test("native tab close saves a private draft and returning to the canvas reuses its existing selection callback", async (t) => {
   const host = await openFixture(t);
   const first = await host.seed("report", report(), [picture]);
@@ -712,6 +982,7 @@ test("native tab close saves a private draft and returning to the canvas reuses 
     win: host.win,
     returnToCanvas: () => {
       returned++;
+      return true;
     },
   });
   assert.ok(tab);
@@ -731,11 +1002,15 @@ test("native tab close saves a private draft and returning to the canvas reuses 
       win: host.win,
       returnToCanvas: () => {
         returned++;
+        return true;
       },
     }),
   );
   click(host.reader, "bamboo-artifact-return");
-  await waitFor(() => returned === 1);
+  await waitFor(
+    () =>
+      returned === 1 && !host.win.document.querySelector(".sketch-artifact"),
+  );
   assert.equal(host.win.document.querySelector(".sketch-artifact"), null);
   assert.equal(host.messages.length, 0, host.messages.join("\n"));
 });
@@ -748,6 +1023,7 @@ test("a failed draft write keeps the same editor available to retry closing", as
     win: host.win,
     returnToCanvas: () => {
       returned = true;
+      return true;
     },
   });
   assert.ok(tab);
@@ -776,6 +1052,39 @@ test("a failed draft write keeps the same editor available to retry closing", as
     (await artifactService.listFeedback(host.item.id))[0].message,
     "Keep my work",
   );
+});
+
+test("an unavailable return canvas keeps the reader open and cancel editing abandons only unsaved changes", async (t) => {
+  const host = await openFixture(t);
+  await host.seed("report", report(), [picture]);
+  let returnAttempt = 0;
+  const tab = await openArtifactView(host.item.id, {
+    win: host.win,
+    returnToCanvas: () => {
+      returnAttempt++;
+      return false;
+    },
+  });
+  assert.ok(tab);
+  click(host.reader, "bamboo-artifact-return");
+  await waitFor(() => returnAttempt === 1);
+  assert.ok(host.reader.querySelector(".sketch-artifact"));
+  click(host.reader, "bamboo-artifact-feedback-block");
+  await waitFor(() => !!host.reader.querySelector("textarea"));
+  input(host.reader.querySelector("textarea")!, "Unsaved change");
+  const failure = t.mock.method(artifactService, "saveDraft", async () => {
+    throw Error("disk full");
+  });
+  click(host.reader, "bamboo-artifact-feedback-save");
+  await waitFor(
+    () =>
+      !host.reader.querySelector("aside")?.inert &&
+      failure.mock.callCount() === 1,
+  );
+  click(host.reader, "bamboo-artifact-feedback-cancel-edit");
+  await waitFor(() => !host.reader.querySelector("textarea"));
+  assert.equal(artifactTabSave(host.win, tab), undefined);
+  assert.deepEqual(await artifactService.listFeedback(host.item.id), []);
 });
 
 test("the validated content delegates Mermaid to the isolated renderer and destroys its mount", async (t) => {
@@ -987,4 +1296,86 @@ test("the report revision chooser restores a selected older version as a new cur
     ),
     [current.currentRevision, latest.currentRevision, early],
   );
+});
+
+async function until(condition: () => boolean) {
+  for (let n = 0; n < 100 && !condition(); n++) await delay(10);
+  assert.ok(condition(), "The artifact operation did not complete");
+}
+
+test("artifact context menu follows the selected item and unregisters its controls", async (t) => {
+  const fixture = await openFixture(t);
+  const { win, item } = fixture;
+  fixture.unregisterTabHooks();
+  const document = win.document;
+  Object.defineProperty(document, "createXULElement", {
+    configurable: true,
+    value: (tag: string) => document.createElement(tag),
+  });
+  const popup = document.createElement("menupopup");
+  popup.id = "zotero-itemmenu";
+  document.body.append(popup);
+  const library = document.createElement("menupopup");
+  library.id = "menu_ToolsPopup";
+  document.body.append(library);
+  let selected: Zotero.Item[] = [];
+  t.mock.method(win.ZoteroPane, "getSelectedItems", () => selected);
+  registerArtifactMenus(win);
+  t.after(() => unregisterArtifactMenus(win));
+  const show = (menu: Element) =>
+    menu.dispatchEvent(new win.Event("popupshowing"));
+  const open = document.getElementById("bamboo-item-artifact-open");
+  assert.ok(open);
+  show(popup);
+  assert.equal(open.hidden, true);
+  selected = [item];
+  show(popup);
+  assert.equal(open.hidden, false);
+  show(library);
+  const importItem = document.getElementById("bamboo-import-artifact");
+  assert.equal(importItem?.hasAttribute("disabled"), false);
+  unregisterArtifactMenus(win);
+  assert.equal(open.isConnected, false);
+  assert.equal(importItem?.isConnected, false);
+});
+
+test("extract dialog writes a fixed excerpt and the chosen note role into a real saved Canvas", async (t) => {
+  const { win, canvasPath, output, seed } = await openFixture(t, true);
+  const title = "Excerpt to preserve";
+  const revisionId = await seed("report", {
+    blocks: [{ id: "finding", type: "markdown", markdown: title }],
+    sources: [],
+  });
+  let saved = false;
+  chooseExcerptTarget(
+    win.document.body,
+    {
+      target: { library: { type: "user" }, key: "ART00001" },
+      revisionId,
+      anchor: { type: "block", blockId: "finding" },
+      quote: title,
+      title: "A".repeat(600),
+      libraryID: 1,
+    },
+    () => {
+      saved = true;
+    },
+  );
+  await until(
+    () => !!win.document.querySelector("dialog select option[value='22']"),
+  );
+  const dialog = win.document.querySelector("dialog")!;
+  const [boards, roles] = dialog.querySelectorAll("select");
+  boards.value = "22";
+  roles.value = "evidence";
+  const add = [...dialog.querySelectorAll("button")].at(-1)!;
+  assert.equal(add.disabled, false);
+  add.click();
+  await until(() => saved);
+  const [node] = JSON.parse(output(canvasPath)!).nodes;
+  assert.equal(node.bamboo.node.content, title);
+  assert.equal(node.bamboo.node.noteType, "evidence");
+  assert.equal(node.bamboo.extensions.artifactExcerpt.revisionId, revisionId);
+  assert.equal(node.bamboo.node.badge.length, 512);
+  assert.equal(dialog.open, false);
 });

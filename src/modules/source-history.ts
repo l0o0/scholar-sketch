@@ -171,7 +171,7 @@ export function createSessionRecordButton(
           status.textContent = getString("source-history-attach-failed");
       })
       .finally(() => {
-        if (isCurrent()) action.disabled = false;
+        action.disabled = false;
       });
   });
   return action;

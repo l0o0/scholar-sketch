@@ -28,13 +28,23 @@ const source = fields(
   },
   ["agent", "sessionId", "at"],
 );
-const assets = list(
-  fields({ id: str, mimeType: str, base64: str, filename: str }, [
-    "id",
-    "mimeType",
-    "base64",
-  ]),
-);
+const assets = list({
+  ...fields(
+    {
+      id: str,
+      mimeType: str,
+      base64: str,
+      filename: str,
+      path: {
+        type: "string",
+        description:
+          "Absolute local file in a workspace approved for this grant.",
+      },
+    },
+    ["id", "mimeType"],
+  ),
+  oneOf: [{ required: ["base64"] }, { required: ["path"] }],
+});
 const receipt = { threadId: str, messageId: str, publicationId: str };
 interface Spec {
   scope: McpScope;
@@ -69,7 +79,11 @@ export const mcpTools = {
     "read",
     reviewKinds,
     "Read published feedback and nearby context. Listing does not acknowledge a message.",
-    { limit: integer, cursor: str, sinceRevision: str },
+    {
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      cursor: str,
+      sinceRevision: str,
+    },
   ),
   feedback_ack: tool(
     "review",
@@ -82,7 +96,16 @@ export const mcpTools = {
     "review",
     reviewKinds,
     "Reply to an acknowledged human publication. Only the researcher can resolve a thread.",
-    { ...receipt, expectedRevision: rev, body: str, source },
+    {
+      ...receipt,
+      expectedRevision: rev,
+      suggestedRevision: {
+        ...rev,
+        description: "Optional published revision of the target report.",
+      },
+      body: str,
+      source,
+    },
     [...Object.keys(receipt), "expectedRevision", "body", "source"],
   ),
   research_read: tool(
@@ -130,6 +153,19 @@ export const mcpTools = {
     "Record a short session summary linked to this Markdown document.",
     { expectedRevision: rev, source, body: str },
     ["expectedRevision", "source", "body"],
+  ),
+  artifact_preview: tool(
+    "write",
+    ["artifact"],
+    "Show the passage currently being edited in the open artifact reader. Send successive text snapshots as you work. Use null to withdraw the preview and artifact_revise to publish.",
+    {
+      expectedRevision: rev,
+      source,
+      sequence: { type: "integer", minimum: 1 },
+      text: { type: ["string", "null"], maxLength: 16384 },
+      blockId: str,
+    },
+    ["expectedRevision", "source", "sequence", "text"],
   ),
   artifact_revise: tool(
     "write",

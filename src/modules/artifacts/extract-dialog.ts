@@ -89,7 +89,7 @@ export function chooseExcerptTarget(
               noteType: role,
               anchor: input.anchor,
               quote: input.quote,
-              title: input.title,
+              title: input.title.slice(0, 512),
             },
           },
         ],
@@ -125,14 +125,21 @@ export function chooseExcerptTarget(
         canvasAllowsArtifactRef(id, input.target)
       );
     });
-    const groups = await Promise.all(
+    const groups = await Promise.allSettled(
       libraries.map(async (libraryID) => ({
         libraryID,
         entries: await canvasApi.list({ libraryID }),
       })),
     );
     if (!dialog.isConnected || !dialog.open) return;
-    for (const { libraryID, entries } of groups) {
+    let failed = false;
+    for (const result of groups) {
+      if (result.status === "rejected") {
+        failed = true;
+        ztoolkit.log("Loading excerpt destination canvases", result.reason);
+        continue;
+      }
+      const { libraryID, entries } = result.value;
       const group = element(doc, "optgroup");
       const library = Zotero.Libraries.get(libraryID);
       if (!library) continue;
@@ -148,8 +155,9 @@ export function chooseExcerptTarget(
       if (group.childElementCount) boards.append(group);
     }
     add.disabled = !boards.options.length;
-    if (add.disabled) status.textContent = label("extract-empty");
-    else boards.focus();
+    if (failed) status.textContent = label("extract-failed");
+    else if (add.disabled) status.textContent = label("extract-empty");
+    if (!add.disabled) boards.focus();
   }
   void loadBoards().catch((error) => {
     if (dialog.isConnected) status.textContent = label("extract-failed");

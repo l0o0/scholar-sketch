@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
+import {
+  cancelDocumentPrints,
+  renderDocumentPdf,
+} from "../src/modules/print-document.ts";
+import { openSlidesAttachment } from "../src/modules/slides/open.ts";
 import { mountSlidesView } from "../src/modules/slides/view.ts";
-import { renderSlideText } from "../src/modules/slides/render.ts";
+import {
+  renderSlideText,
+  slideCitations,
+} from "../src/modules/slides/render.ts";
 import { slidesReview } from "../src/modules/slides/review.ts";
 import type { SaveSlideReviewDraft } from "../src/modules/slides/review.ts";
 import {
@@ -18,10 +26,19 @@ test("slide Markdown renders citations and leaves HTML, remote images, and code 
   t.after(() => win.happyDOM.close());
   const root = win.document.createElement("div") as unknown as HTMLElement;
   const clicked: string[] = [];
+  const navigated: string[] = [];
+  // Mimic Zotero's strict XHTML fragment setter, which rejects HTML void tags.
+  Object.defineProperty(root, "innerHTML", {
+    set() {
+      throw new Error("Invalid XHTML fragment");
+    },
+  });
   renderSlideText(
     root,
     [
       "# 中文标题",
+      "---",
+      "Line one  \nLine two",
       "**Evidence** [@zotero-user-ABCD1234; @zotero-user-NONE1234]",
       "`[@zotero-user-ABCD1234]`",
       '<script src="https://example.test/test.js"></script>',
@@ -40,10 +57,15 @@ test("slide Markdown renders citations and leaves HTML, remote images, and code 
         },
       ],
     ]),
-    { openCitation: (href) => clicked.push(href) },
+    {
+      openCitation: (href) => clicked.push(href),
+      openLink: (href) => navigated.push(href),
+    },
   );
   assert.equal(root.querySelector("h1")?.textContent, "中文标题");
   assert.equal(root.querySelector("strong")?.textContent, "Evidence");
+  assert.ok(root.querySelector("hr"));
+  assert.ok(root.querySelector("br"));
   assert.equal(
     root.querySelector("code")?.textContent,
     "[@zotero-user-ABCD1234]",
@@ -57,6 +79,162 @@ test("slide Markdown renders citations and leaves HTML, remote images, and code 
   assert.equal(reference.textContent, "Lin 2025");
   reference.click();
   assert.deepEqual(clicked, ["zotero://select/library/items/ABCD1234"]);
+  renderSlideText(root, "[source](https://example.test/)", new Map(), {
+    openLink: (href) => navigated.push(href),
+  });
+  const middleClick = new win.MouseEvent("auxclick", {
+    button: 1,
+    cancelable: true,
+  });
+  root.querySelector("a")!.dispatchEvent(middleClick);
+  assert.equal(middleClick.defaultPrevented, true);
+  assert.deepEqual(navigated, ["https://example.test/"]);
+});
+
+test("group slides resolve citations from their own library across content and notes", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "Zotero");
+  const lookedUp: [number, string][] = [];
+  Object.defineProperty(globalThis, "Zotero", {
+    configurable: true,
+    value: {
+      Libraries: { userLibraryID: 1 },
+      Groups: { get: (id: number) => ({ libraryID: id + 10 }) },
+      Items: {
+        getByLibraryAndKeyAsync: async (libraryID: number, key: string) => {
+          lookedUp.push([libraryID, key]);
+          return {
+            key,
+            libraryID,
+            isRegularItem: () => true,
+            getField: () => "Reference",
+          };
+        },
+      },
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "Zotero", original);
+    else Reflect.deleteProperty(globalThis, "Zotero");
+  });
+  const refs = await slideCitations(
+    {
+      id: "content",
+      layout: "content",
+      blocks: [
+        {
+          id: "body",
+          type: "text",
+          text: "[@zotero-user-PRIVATE1; @zotero-group-3-GROUPREF]",
+        },
+      ],
+      notes: "[@zotero-group-7-OTHERLIB]",
+    },
+    13,
+  );
+  assert.deepEqual(lookedUp, [[13, "GROUPREF"]]);
+  assert.equal(refs.get("zotero-user-PRIVATE1")?.exists, false);
+  assert.equal(refs.get("zotero-group-7-OTHERLIB")?.exists, false);
+  assert.equal(refs.get("zotero-group-3-GROUPREF")?.title, "Reference");
+});
+
+test("timed out and cancelled print jobs remove their browser and cannot print later", async (t) => {
+  const win = new Window();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "Zotero");
+  Object.defineProperty(globalThis, "Zotero", {
+    configurable: true,
+    value: { locale: "en-US" },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "Zotero", original);
+    else Reflect.deleteProperty(globalThis, "Zotero");
+    return win.happyDOM.close();
+  });
+  let onTimeout: (() => void) | undefined;
+  let prints = 0;
+  const createBrowser = () => {
+    const element = win.document.createElement("div");
+    element.className = "print-browser";
+    Object.defineProperties(element, {
+      contentDocument: { value: win.document },
+      browsingContext: {
+        value: {
+          print: () => {
+            prints++;
+          },
+        },
+      },
+    });
+    return element;
+  };
+  Object.defineProperty(win.document, "createXULElement", {
+    value: createBrowser,
+  });
+  const owner = win as unknown as Window;
+  const timeout = t.mock.method(owner, "setTimeout", (callback: () => void) => {
+    onTimeout = callback;
+    return 1;
+  });
+  const timerCleanup = t.mock.method(owner, "clearTimeout", () => {});
+  for (const cancel of [
+    () => onTimeout!(),
+    () => cancelDocumentPrints(owner),
+  ]) {
+    let prepare!: () => void;
+    const job = renderDocumentPdf(
+      owner,
+      "Title",
+      "/unused.pdf",
+      "slides",
+      async () => {
+        await new Promise<void>((resolve) => {
+          prepare = resolve;
+        });
+      },
+    );
+    assert.ok(win.document.querySelector(".print-browser"));
+    cancel();
+    await assert.rejects(job);
+    assert.equal(win.document.querySelector(".print-browser"), null);
+    prepare();
+    await settle();
+    assert.equal(prints, 0);
+  }
+  assert.equal(timerCleanup.mock.callCount(), 2);
+  timeout.mock.restore();
+  timerCleanup.mock.restore();
+});
+
+test("opening a linked slides attachment claims the route and shows the unsupported notice", async (t) => {
+  const notices: string[] = [];
+  for (const [name, value] of Object.entries({
+    Zotero: {
+      Attachments: { LINK_MODE_IMPORTED_FILE: 0, LINK_MODE_LINKED_URL: 3 },
+    },
+    addon: { data: { config: { addonName: "Scholar Sketch" } } },
+    ztoolkit: {
+      ProgressWindow: class {
+        createLine(entry: { text: string }) {
+          notices.push(entry.text);
+          return this;
+        }
+        show() {}
+      },
+    },
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  const linkedSlides = {
+    isAttachment: () => true,
+    attachmentFilename: "Talk.slides.json",
+    attachmentLinkMode: 2,
+  } as unknown as Zotero.Item;
+  assert.equal(await openSlidesAttachment(linkedSlides), true);
+  assert.deepEqual(notices, [getString("slides-linked")]);
 });
 
 test("native view owns its visible revision and carries unsaved review into a revision switch", async (t) => {

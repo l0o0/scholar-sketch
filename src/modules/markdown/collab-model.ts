@@ -12,10 +12,10 @@ import {
   text,
   unique,
   type ArtifactSource,
-  type AssetInput,
   type StoredAsset,
 } from "../artifacts/schema";
 import type { ManuscriptCitation } from "./paper/citations";
+import type { AssetWriteInput } from "../artifacts/repository";
 import {
   createReviewAnchor,
   locateReviewAnchor,
@@ -38,7 +38,7 @@ export interface SubmitEdit {
   feedbackIds?: string[];
   candidates: { replacement: string; reason: string }[];
   /** Reference a supplied raster from an inline Markdown image as review/<asset id>. */
-  assets?: AssetInput[];
+  assets?: AssetWriteInput[];
   summary?: string;
 }
 

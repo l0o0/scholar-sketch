@@ -6,14 +6,15 @@ type CitationUtilities = {
     item: Zotero.Item,
   ): Record<string, unknown> | Promise<Record<string, unknown>>;
 };
-export async function findPaperItem(id: string) {
+export async function findPaperItem(id: string, documentLibraryID: number) {
   const source = parseCitationKey(id);
   if (!source) return null;
   const libraryID =
     source.library === "user"
       ? Zotero.Libraries.userLibraryID
       : Zotero.Groups.get(source.library)?.libraryID;
-  if (!libraryID) return null;
+  if (!libraryID || !paperLibraryAllows(documentLibraryID, libraryID))
+    return null;
   const item = await Zotero.Items.getByLibraryAndKeyAsync(
     libraryID,
     source.key,
@@ -22,8 +23,21 @@ export async function findPaperItem(id: string) {
   return item;
 }
 
-export async function resolvePaperReference(id: string) {
-  const item = await findPaperItem(id);
+export function paperLibraryAllows(
+  documentLibraryID: number,
+  referenceLibraryID: number,
+) {
+  return (
+    documentLibraryID === Zotero.Libraries.userLibraryID ||
+    documentLibraryID === referenceLibraryID
+  );
+}
+
+export async function resolvePaperReference(
+  id: string,
+  documentLibraryID: number,
+) {
+  const item = await findPaperItem(id, documentLibraryID);
   if (!item) return null;
   const converter = Zotero.Utilities.Item as unknown as CitationUtilities;
   return { ...(await converter.itemToCSLJSON(item)), id };

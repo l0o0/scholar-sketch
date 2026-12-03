@@ -1,18 +1,24 @@
 import { artifactService } from "../artifacts/service";
-import { digestJSON, itemRef, itemForRef } from "../artifacts/repository";
+import {
+  beginArtifactSave,
+  type ArtifactSaveActivity,
+} from "../artifacts/edit-activity";
+import {
+  digestJSON,
+  itemRef,
+  itemForRef,
+  requireEditable,
+} from "../artifacts/repository";
 import {
   ArtifactError,
   array,
-  assetMimeType,
   hashId,
   id,
   invalid,
   MAX_ASSETS,
-  parseAssetFilename,
   parseKind,
   record,
   text,
-  type AssetInput,
 } from "../artifacts/schema";
 import { createManuscriptAttachment } from "../markdown/create-manuscript";
 import { reviewRevision } from "../markdown/review-model";
@@ -33,20 +39,9 @@ import {
 import { slidesService } from "../slides/service";
 import { targetURI, type McpTarget } from "./contract";
 import type { McpToolName } from "./tools";
+import { withWorkspaceAssets } from "./workspace-assets";
+import type { AssetWriteInput } from "../artifacts/repository";
 
-function assets(value: unknown): AssetInput[] | undefined {
-  if (value === undefined) return;
-  return array(value, "assets", MAX_ASSETS).map((entry) => {
-    const a = record(entry, ["id", "filename", "mimeType", "base64"], "asset");
-    if (typeof a.base64 !== "string") invalid("asset bytes");
-    return {
-      id: id(a.id, "asset ID"),
-      mimeType: assetMimeType(a.mimeType),
-      filename: parseAssetFilename(a.filename),
-      base64: a.base64,
-    };
-  });
-}
 function patch(value: unknown): SlidePatch {
   const p = record(value, ["slideId", "blockId", "value"], "slide patch");
   const slideId = id(p.slideId, "slide");
@@ -65,11 +60,81 @@ export async function writeResearchTool(
   input: Record<string, unknown>,
   consumer: string,
   assertTarget: () => void,
+  workspaceRoots: readonly string[] = [],
+  workspaceAliases: Readonly<Record<string, string>> = {},
 ) {
   const source = parseCollabSource(input.source);
-  const files = assets(input.assets);
+  if (name === "artifact_preview") {
+    if (
+      typeof input.sequence !== "number" ||
+      (input.text !== null && typeof input.text !== "string")
+    )
+      invalid("artifact preview");
+    return artifactService.previewRevision(
+      target.ref,
+      {
+        expectedRevision: hashId(input.expectedRevision, "expected revision"),
+        source,
+        sequence: input.sequence,
+        text: input.text,
+        blockId:
+          input.blockId === undefined
+            ? undefined
+            : id(input.blockId, "block ID"),
+      },
+      assertTarget,
+      consumer,
+    );
+  }
+  const activity =
+    name === "artifact_revise"
+      ? beginArtifactSave(
+          target.ref,
+          hashId(input.expectedRevision, "expected revision"),
+          source,
+          consumer,
+        )
+      : undefined;
+  try {
+    if (activity) requireEditable(item.libraryID);
+    return await withWorkspaceAssets(
+      input.assets,
+      workspaceRoots,
+      name,
+      assertTarget,
+      (files) =>
+        writeWithAssets(
+          name,
+          item,
+          target,
+          input,
+          consumer,
+          assertTarget,
+          source,
+          files,
+          activity,
+        ),
+      workspaceAliases,
+    );
+  } finally {
+    activity?.finish();
+  }
+}
+
+async function writeWithAssets(
+  name: McpToolName,
+  item: Zotero.Item,
+  target: McpTarget,
+  input: Record<string, unknown>,
+  consumer: string,
+  assertTarget: () => void,
+  source: ReturnType<typeof parseCollabSource>,
+  files?: AssetWriteInput[],
+  activity?: ArtifactSaveActivity,
+) {
   switch (name) {
     case "markdown_create": {
+      if (item.itemType !== "manuscript") invalid("manuscript parent");
       const content = text(
         input.content,
         "manuscript content",
@@ -159,6 +224,7 @@ export async function writeResearchTool(
           assetIds: retained,
         },
         assertTarget,
+        activity,
       );
       return { uri: targetURI(target), revision: result.currentRevision };
     }

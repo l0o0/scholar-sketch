@@ -198,6 +198,7 @@ export function createMarkdownEditor(
   parent: HTMLElement,
   options: {
     doc?: string;
+    libraryID?: number;
     viewState?: DocumentViewState;
     onViewState?: (state: DocumentViewState) => void;
     readOnly?: boolean;
@@ -534,24 +535,26 @@ export function createMarkdownEditor(
 
   applyTheme(currentTheme);
 
-  const citations = ownerWin
-    ? watchPaperCitations(
-        ownerWin,
-        () => lastValue,
-        (marks, references) => {
-          sendOrQueue({
-            source: EDITOR_MESSAGE_SOURCE,
-            type: "setPaperCitations",
-            payload: {
-              rev: lastRevision,
-              marks,
-              missing: getString("markdown-citations-missing"),
-            },
-          });
-          options.onPaperCitations?.(references);
-        },
-      )
-    : undefined;
+  const citations =
+    ownerWin && options.libraryID !== undefined
+      ? watchPaperCitations(
+          ownerWin,
+          options.libraryID,
+          () => lastValue,
+          (marks, references) => {
+            sendOrQueue({
+              source: EDITOR_MESSAGE_SOURCE,
+              type: "setPaperCitations",
+              payload: {
+                rev: lastRevision,
+                marks,
+                missing: getString("markdown-citations-missing"),
+              },
+            });
+            options.onPaperCitations?.(references);
+          },
+        )
+      : undefined;
   const onMessage = (event: MessageEvent) => {
     if (destroyed) return;
     // Only accept messages from our iframe

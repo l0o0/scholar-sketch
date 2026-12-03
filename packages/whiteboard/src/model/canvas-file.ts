@@ -560,6 +560,13 @@ function hasMatchingBambooProjection(
   return raw.type === projectedType;
 }
 
+export function hasOpaqueCanvasNode(node: CanvasNode): boolean {
+  return Object.hasOwn(
+    bambooExtensions(node.extensions) ?? {},
+    OPAQUE_NODE_EXTENSION_KEY,
+  );
+}
+
 function toCanvasNode(node: CanvasNode): CanvasFileNode {
   const extensions = bambooExtensions(node.extensions);
   if (node.kind === "text" || node.kind === "frame") {
@@ -572,11 +579,20 @@ function toCanvasNode(node: CanvasNode): CanvasFileNode {
       width: node.width,
       height: node.height,
     };
-    const payload = asRecord(asRecord(original.bamboo)?.node);
+    const envelope = asRecord(original.bamboo);
+    const payload = asRecord(envelope?.node);
     if (
+      envelope &&
       isUnknownNodeKind(payload?.kind) &&
       hasValidBambooNodeEnvelope(original)
     ) {
+      if (node.kind === "text") {
+        const { frameId: _previous, ...fields } = envelope;
+        original.bamboo = {
+          ...fields,
+          ...(node.frameId ? { frameId: node.frameId } : {}),
+        };
+      }
       if (original.type === "text" && node.kind === "text")
         return { ...original, text: node.data.title };
       if (
@@ -819,6 +835,9 @@ function decodeNode(value: unknown): unknown {
       return {
         ...opaque,
         kind: "text",
+        ...(typeof bamboo.frameId === "string"
+          ? { frameId: bamboo.frameId }
+          : {}),
         data: {
           title: { text: raw.text, file: raw.file, link: raw.url }[raw.type],
         },

@@ -67,7 +67,7 @@ test("manuscript citations preserve offsets, resolve personal and group items, a
     ranges.map((r) => content.slice(r.from, r.to)),
     [user, group, missing, user].map((id) => "@" + id),
   );
-  const refs = await getManuscriptCitations(content);
+  const refs = await getManuscriptCitations(content, 1);
   assert.deepEqual(
     refs.map((ref) => [ref.id, ref.exists, ref.href]),
     [
@@ -78,6 +78,17 @@ test("manuscript citations preserve offsets, resolve personal and group items, a
   );
   assert.deepEqual(lookup, ["1/AAAA1111", "99/BBBB2222", "1/CCCC3333"]);
   assert.equal(refs[0].year, "2023");
+  lookup.length = 0;
+  const scoped = await getManuscriptCitations(content, 99);
+  assert.deepEqual(lookup, ["99/BBBB2222"]);
+  assert.deepEqual(
+    scoped.map(({ id, exists, title }) => [id, exists, title !== undefined]),
+    [
+      [user, false, false],
+      [group, true, true],
+      [missing, false, false],
+    ],
+  );
 });
 
 test("an editor can mark citations without a chrome-global AbortController and drops lookups after teardown", async (t) => {
@@ -117,6 +128,7 @@ test("an editor can mark citations without a chrome-global AbortController and d
   let text = "[@zotero-user-AAA11111]";
   const watcher = watchPaperCitations(
     win,
+    1,
     () => text,
     (m) => marks.push(m.map((x) => x.id)),
   );

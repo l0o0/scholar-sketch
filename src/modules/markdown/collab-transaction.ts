@@ -29,6 +29,7 @@ interface RangeEditOperation {
   beforeCommit?: (context: RangeEditContext) => Promise<void>;
   validateCommit?: (context: RangeEditContext) => Promise<boolean>;
   assertAtCommit?: () => void;
+  rollbackUncommitted?: () => Promise<void>;
   afterCommit?: (context: RangeEditContext) => Promise<void>;
 }
 
@@ -182,6 +183,7 @@ export async function withDocumentRangeEdit(
     reservation: EditorRangeReservation;
   }> = [];
   let committed = false;
+  let writeAttempted = false;
   try {
     checkMembership();
     for (const surface of surfaces) {
@@ -258,7 +260,11 @@ export async function withDocumentRangeEdit(
         path,
         revision: { content: disk },
         beforeReplace: disk === after ? undefined : beforeReplace,
-        validateReplacement,
+        validateReplacement: () => {
+          validateReplacement();
+          // Once replacement starts, recovery must inspect the file outcome.
+          writeAttempted = true;
+        },
         onReplaced: () => {
           committed = true;
         },
@@ -307,7 +313,12 @@ export async function withDocumentRangeEdit(
       return conflict("revision");
     throw error;
   } finally {
-    for (const { reservation } of editors) reservation.release();
-    for (const release of saveReservations) release();
+    try {
+      if (!committed && !writeAttempted)
+        await operation.rollbackUncommitted?.();
+    } finally {
+      for (const { reservation } of editors) reservation.release();
+      for (const release of saveReservations) release();
+    }
   }
 }

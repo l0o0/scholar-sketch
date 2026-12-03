@@ -9,6 +9,7 @@ type ReclaimService = Pick<
   | "planReclaim"
   | "commitReclaim"
   | "listReclaimed"
+  | "listPendingReclaims"
   | "restoreReclaimed"
 >;
 type Plan = Awaited<ReturnType<ReclaimService["planReclaim"]>>;
@@ -74,7 +75,6 @@ export function mountReclaimDialog(options: {
   let busy: Promise<void> | undefined;
   let plan: Plan | undefined;
   let selection: string[] | undefined;
-  let retry = false;
   let viewed: string | undefined;
   const current = () => active && dialog.open;
   const selected = () =>
@@ -90,14 +90,11 @@ export function mountReclaimDialog(options: {
 
   function update() {
     dialog.setAttribute("aria-busy", String(!!busy));
-    choices.disabled = !!busy || retry;
+    choices.disabled = !!busy;
     cancel.disabled = !!busy;
-    planButton.disabled = !!busy || !ready || !selected().length || retry;
-    confirm.hidden = !retry && !plan?.revisions.length;
+    planButton.disabled = !!busy || !ready || !selected().length;
+    confirm.hidden = !plan?.revisions.length;
     confirm.disabled = !!busy;
-    confirm.textContent = label(
-      retry ? "reclaim-retry-files" : "reclaim-confirm",
-    );
     for (const control of recoveryList.querySelectorAll<HTMLButtonElement>(
       "button",
     ))
@@ -107,14 +104,13 @@ export function mountReclaimDialog(options: {
   function resetPlan() {
     plan = undefined;
     selection = undefined;
-    retry = false;
     preview.replaceChildren();
   }
 
   function run(action: () => Promise<void>) {
     if (busy || !current()) return;
-    busy = Promise.resolve()
-      .then(action)
+    busy = Promise.resolve().then(action);
+    void busy
       .catch((error: unknown) => {
         if (!current()) return;
         if (typeof ztoolkit !== "undefined")
@@ -132,9 +128,10 @@ export function mountReclaimDialog(options: {
   }
 
   async function load(chooseDefaults: boolean) {
-    const [history, recoverable] = await Promise.all([
+    const [history, recoverable, pending] = await Promise.all([
       service.listRevisions(ref),
       service.listReclaimed(ref),
+      service.listPendingReclaims(ref),
     ]);
     if (!current()) return;
     const previous = new Set(selected());
@@ -172,6 +169,9 @@ export function mountReclaimDialog(options: {
     if (!selectable.length)
       list.append(element(doc, "p", label("reclaim-empty")));
     recoveryList.replaceChildren(
+      ...pending.map((confirmation) =>
+        button(doc, label("reclaim-retry-files"), () => perform(confirmation)),
+      ),
       ...recoverable.map((entry) => {
         const row = element(doc, "div");
         row.className = "sketch-artifact-controls";
@@ -193,7 +193,8 @@ export function mountReclaimDialog(options: {
         return row;
       }),
     );
-    recovered.hidden = !recoverable.length;
+    recovered.hidden = !recoverable.length && !pending.length;
+    if (pending.length) recovered.open = true;
     ready = true;
   }
 
@@ -270,22 +271,23 @@ export function mountReclaimDialog(options: {
 
   async function apply() {
     if (!plan || !selection || viewed !== options.viewedRevision()) return;
-    const planId = plan.planId;
-    const revisionIds = selection;
+    perform({ planId: plan.planId, revisionIds: selection });
+  }
+
+  function perform(confirmation: { planId: string; revisionIds: string[] }) {
     run(async () => {
-      const result = await service.commitReclaim(ref, { revisionIds, planId });
+      const result = await service.commitReclaim(ref, confirmation);
       await options.onChanged();
       if (!current()) return;
-      if (result.pendingFiles) {
-        retry = true;
+      resetPlan();
+      if (result.syncPending) report("reclaim-sync-pending");
+      else if (result.pendingFiles)
         report("reclaim-pending", { files: result.pendingFiles });
-      } else {
-        resetPlan();
+      else
         report("reclaim-complete", {
           revisions: result.reclaimedRevisionIds.length,
           size: formatBytes(result.bytes),
         });
-      }
       await load(false);
     });
   }

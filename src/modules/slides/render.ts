@@ -1,4 +1,5 @@
 import MarkdownIt from "markdown-it";
+import { mountRenderedMarkdown } from "../markdown/preview-dom";
 import { getString } from "../../utils/locale";
 import { element } from "../artifacts/ui-content";
 import {
@@ -79,6 +80,7 @@ interface RenderOptions {
 
 export async function slideCitations(
   slide: Slide,
+  libraryID: number,
 ): Promise<Map<string, ManuscriptCitation>> {
   const ids = slide.blocks.flatMap((block) => {
     const text = block.type === "image" ? (block.caption ?? "") : block.text;
@@ -86,7 +88,7 @@ export async function slideCitations(
   });
   if (slide.notes)
     ids.push(...citationOccurrences(slide.notes).map(({ id }) => id));
-  const citations = await resolveManuscriptCitations(ids);
+  const citations = await resolveManuscriptCitations(ids, libraryID);
   return new Map(citations.map((entry) => [entry.id, entry]));
 }
 
@@ -98,9 +100,10 @@ export function renderSlideText(
   inline = false,
 ) {
   const env = { citations };
-  destination.innerHTML = inline
-    ? markdown.renderInline(text, env)
-    : markdown.render(text, env);
+  mountRenderedMarkdown(
+    destination,
+    inline ? markdown.renderInline(text, env) : markdown.render(text, env),
+  );
   const doc = destination.ownerDocument;
   for (const span of destination.querySelectorAll<HTMLElement>(
     "[data-slides-citation]",
@@ -124,10 +127,13 @@ export function renderSlideText(
     for (const link of destination.querySelectorAll<HTMLAnchorElement>(
       "a[href]",
     )) {
-      link.addEventListener("click", (event) => {
+      const open = (event: MouseEvent) => {
+        if (event.type === "auxclick" && event.button !== 1) return;
         event.preventDefault();
         options.openLink?.(link.href);
-      });
+      };
+      link.addEventListener("click", open);
+      link.addEventListener("auxclick", open);
     }
   }
 }

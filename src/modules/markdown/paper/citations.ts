@@ -55,6 +55,7 @@ export function citationOccurrences(content: string): CitationOccurrence[] {
 
 export async function resolveManuscriptCitations(
   ids: Iterable<string>,
+  documentLibraryID: number,
   isCurrent = () => true,
 ) {
   const results: ManuscriptCitation[] = [];
@@ -65,7 +66,7 @@ export async function resolveManuscriptCitations(
       unique
         .slice(from, from + 24)
         .map(async (id): Promise<ManuscriptCitation> => {
-          const item = await findPaperItem(id);
+          const item = await findPaperItem(id, documentLibraryID);
           const ref = parseCitationKey(id);
           if (!item || !ref) return { id, exists: false };
           return {
@@ -90,8 +91,10 @@ export async function resolveManuscriptCitations(
 
 export function getManuscriptCitations(
   content: string,
+  documentLibraryID: number,
 ): Promise<ManuscriptCitation[]> {
   return resolveManuscriptCitations(
     citationOccurrences(content).map((x) => x.id),
+    documentLibraryID,
   );
 }

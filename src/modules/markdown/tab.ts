@@ -1555,6 +1555,7 @@ function mountEditorUI(
   applyModeVisibility(session, "live");
 
   session.editor = createMarkdownEditor(view.editorHost, {
+    libraryID: item.libraryID,
     doc: content ?? "",
     topInset:
       Number.parseFloat(

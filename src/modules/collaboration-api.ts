@@ -1,12 +1,9 @@
-import { MCP_MAX_REQUEST_BYTES } from "./mcp/contract";
+import { MCP_HTTP_VERSION, MCP_MAX_REQUEST_BYTES } from "./mcp/contract";
+import { supportsWorkspaceFileImport } from "./mcp/workspace-assets";
 import { SLIDES_LIMITS } from "./slides/schema";
 import { getArtifactCapabilities } from "./artifacts/api";
 import { positiveID, invalid } from "./artifacts/schema";
-import {
-  getAttachmentSyncStatus,
-  requestAttachmentSync,
-  SYNC_DELAY_SECONDS,
-} from "./attachment-sync";
+import { requestAttachmentSync, SYNC_DELAY_SECONDS } from "./attachment-sync";
 import { isManagedDocumentAttachment } from "./attachment-zip-compat";
 import {
   REVIEW_SCHEMA_VERSION,
@@ -25,15 +22,15 @@ export function getCapabilities() {
   return {
     ...getArtifactCapabilities(),
     mcp: {
-      transport: "stdio",
-      protocolVersions: ["2026-07-28", "2025-11-25"],
+      transport: "http",
+      protocolVersions: [MCP_HTTP_VERSION],
       scopes: ["read", "review", "write"],
       feedbackReceipts: "per-consumer",
-      reviewNotifications: true,
+      reviewNotifications: false,
+      workspaceFileImport:
+        typeof Zotero !== "undefined" && supportsWorkspaceFileImport(),
       limits: {
         requestBytes: MCP_MAX_REQUEST_BYTES,
-        subscriptionsPerClient: 8,
-        resourcesPerSubscription: 32,
       },
     },
     slides: {
@@ -80,9 +77,6 @@ export const syncApi = {
     const items = await Promise.all(ids.map((id) => Zotero.Items.getAsync(id)));
     if (items.some((item) => !item || !isManagedDocumentAttachment(item)))
       invalid("managed attachment");
-    const pending = items.find(
-      (item) => getAttachmentSyncStatus(item) === "pending",
-    );
-    return { requested: requestAttachmentSync(pending) };
+    return { requested: await requestAttachmentSync(items) };
   },
 };

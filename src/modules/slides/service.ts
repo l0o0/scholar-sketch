@@ -16,6 +16,7 @@ import {
   writeExclusive,
   writeJSON,
   type PreparedAsset,
+  type AssetWriteInput,
 } from "../artifacts/repository";
 import {
   ASSET_TYPES,
@@ -66,7 +67,7 @@ export { isSlidesAttachment, SLIDES_MIME_TYPE, SLIDES_LIMITS };
 
 export interface CreateSlidesOptions extends SlidePackageTarget {
   deck: SlideDeck;
-  assets?: AssetInput[];
+  assets?: AssetWriteInput[];
   source?: ArtifactSource;
 }
 
@@ -77,7 +78,7 @@ export interface RestoreSlidesRevisionOptions {
 
 export type UpdateSlidesOptions = {
   expectedRevision: string;
-  assets?: AssetInput[];
+  assets?: AssetWriteInput[];
   source: ArtifactSource;
   feedbackIds?: string[];
 } & ({ deck: SlideDeck; patch?: never } | { deck?: never; patch: SlidePatch });
@@ -317,7 +318,7 @@ async function getSnapshot(
 
 async function prepareResources(
   deck: SlideDeck,
-  attachments: AssetInput[] = [],
+  attachments: AssetWriteInput[] = [],
   prior: StoredAsset[] = [],
 ) {
   const prepared = await prepareAssets(attachments);
@@ -622,7 +623,6 @@ async function updateSlides(
           const content = serialized(mainContent(revision));
           await IOUtils.writeUTF8(pendingMain, content, { flush: true });
           assertAtCommit?.();
-          await markAttachmentForUpload(item, { packageChanged: true });
           await writeProtectedFile(
             path,
             content,
@@ -697,6 +697,14 @@ async function updateSlides(
           throw error;
         } finally {
           await removeOwnedPaths([staging], true);
+        }
+        try {
+          await markAttachmentForUpload(item, { packageChanged: true });
+        } catch (error) {
+          ztoolkit.log(
+            "Slide revision saved but upload registration failed",
+            error,
+          );
         }
         const title = item.getField("title");
         if (title !== revision.deck.title) {
@@ -839,7 +847,12 @@ function listSlides(options: { libraryID?: number } = {}) {
       "slides library ID",
     );
     return (await Zotero.Items.getAll(libraryID))
-      .filter(isSlidesAttachment)
+      .filter(
+        (item) =>
+          isSlidesAttachment(item) &&
+          item.attachmentLinkMode ===
+            Zotero.Attachments.LINK_MODE_IMPORTED_FILE,
+      )
       .map((item) => ({
         itemID: item.id,
         ref: itemRef(item),

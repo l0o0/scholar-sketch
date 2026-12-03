@@ -1,3 +1,4 @@
+import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 
 // Zotero accepts names in the setter but returns these numeric states.
@@ -9,7 +10,37 @@ const FORCE_DOWNLOAD = 4;
 const IN_CONFLICT = 5;
 
 export const SYNC_DELAY_SECONDS = 60;
-const requestedUploads = new WeakSet<Zotero.Item>();
+// Zotero's delayed upload can expire while the item remains queued (offline or cancelled).
+const requestedUploads = new WeakMap<Zotero.Item, number>();
+// Cache failed preference writes in the current session. The local pref
+// carries successful records across host restarts and recreated items.
+const unregisteredChanges = new WeakMap<
+  Zotero.Item,
+  { key: string | undefined; packageChanged: boolean }
+>();
+
+function uploadRetryKey(item: Zotero.Item) {
+  const users = Zotero.Users;
+  const userID = users?.getCurrentUserID?.();
+  const local = userID ? undefined : users?.getLocalUserKey?.();
+  if ((!userID && !local) || !item.key) return;
+  const account = userID ? `user-${userID}` : `local-${local}`;
+  return `${config.prefsPrefix}.attachmentUploadRetry.${account}.${item.libraryID}.${item.key}`;
+}
+
+function pendingRegistration(item: Zotero.Item, key = uploadRetryKey(item)) {
+  const pending = unregisteredChanges.get(item);
+  if (pending && pending.key === key) return pending;
+  const value = key === undefined ? undefined : Zotero.Prefs.get(key, true);
+  if (typeof value === "boolean") return { key, packageChanged: value };
+}
+
+function hasScheduledUpload(item: Zotero.Item) {
+  return (requestedUploads.get(item) ?? 0) > Date.now();
+}
+function rememberUpload(item: Zotero.Item) {
+  requestedUploads.set(item, Date.now() + SYNC_DELAY_SECONDS * 1000);
+}
 
 const writers = new Map<string, Promise<unknown>>();
 
@@ -42,7 +73,12 @@ export function getAttachmentSyncStatus(
 ): AttachmentSyncStatus | undefined {
   if (!item || !isStored(item)) return;
   const state = syncState(item);
-  if (state === TO_UPLOAD || state === FORCE_UPLOAD) return "pending";
+  if (
+    pendingRegistration(item) ||
+    state === TO_UPLOAD ||
+    state === FORCE_UPLOAD
+  )
+    return "pending";
   if (state === IN_SYNC && item.attachmentSyncedModificationTime)
     return "synced";
 }
@@ -56,10 +92,33 @@ function scheduleSync(seconds: number): boolean {
   return true;
 }
 
-export function requestAttachmentSync(
-  item: Zotero.Item | false | undefined,
-): boolean {
-  return getAttachmentSyncStatus(item) === "pending" && scheduleSync(1);
+export async function requestAttachmentSync(
+  input: Zotero.Item | false | undefined | (Zotero.Item | false)[],
+): Promise<boolean> {
+  const items = (Array.isArray(input) ? input : [input]).filter(
+    (item): item is Zotero.Item =>
+      !!item && getAttachmentSyncStatus(item) === "pending",
+  );
+  if (
+    !items.length ||
+    !Zotero.Sync?.Runner?.enabled ||
+    !Zotero.Prefs.get("sync.autoSync")
+  )
+    return false;
+  let registered = false;
+  for (const item of items) {
+    try {
+      // The write guard retries the committed change before releasing the queue.
+      if (pendingRegistration(item))
+        await withAttachmentWrite(item, async () => {});
+      registered = true;
+    } catch (error) {
+      Zotero.logError(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  }
+  return registered && scheduleSync(1);
 }
 
 export function observeAttachmentSync(
@@ -120,6 +179,7 @@ export function bindAttachmentSyncButton(
     render();
     if (getAttachmentSyncStatus(item) === "synced") options.onSynced?.();
   });
+  if (pendingRegistration(item)) void request();
   return () => {
     stop();
     button.removeEventListener("click", request);
@@ -133,7 +193,7 @@ export function titleSyncNotifierData(item: Zotero.Item) {
   return {
     autoSyncDelay: SYNC_DELAY_SECONDS,
     skipAutoSync:
-      requestedUploads.has(item) && getAttachmentSyncStatus(item) === "pending",
+      hasScheduledUpload(item) && getAttachmentSyncStatus(item) === "pending",
   };
 }
 
@@ -183,6 +243,8 @@ export async function withAttachmentWrite<T>(
       const release = runner?.delayIndefinite?.();
       try {
         assertWritableSyncState(item);
+        const retry = pendingRegistration(item);
+        if (retry) await markAttachmentForUpload(item, retry);
         return await write();
       } finally {
         release?.();
@@ -202,6 +264,33 @@ export async function markAttachmentForUpload(
   options: { packageChanged?: boolean } = {},
 ): Promise<void> {
   if (!isStored(item)) return;
+  const key = uploadRetryKey(item);
+  const previous = pendingRegistration(item, key);
+  const packageChanged = !!(previous?.packageChanged || options.packageChanged);
+  try {
+    await registerUpload(item, { packageChanged });
+  } catch (error) {
+    unregisteredChanges.set(item, { key, packageChanged });
+    if (key !== undefined) {
+      try {
+        Zotero.Prefs.set(key, packageChanged, true);
+        unregisteredChanges.delete(item);
+      } catch (prefError) {
+        Zotero.logError(
+          prefError instanceof Error ? prefError : new Error(String(prefError)),
+        );
+      }
+    }
+    throw error;
+  }
+  if (previous?.key !== undefined) Zotero.Prefs.clear(previous.key, true);
+  if (previous) unregisteredChanges.delete(item);
+}
+
+async function registerUpload(
+  item: Zotero.Item,
+  options: { packageChanged?: boolean },
+) {
   assertWritableSyncState(item);
   if (options.packageChanged) {
     const path = await item.getFilePathAsync();
@@ -230,8 +319,8 @@ export async function markAttachmentForUpload(
   }
   const state = syncState(item);
   if (state === TO_UPLOAD || state === FORCE_UPLOAD) {
-    if (!requestedUploads.has(item) && scheduleSync(SYNC_DELAY_SECONDS))
-      requestedUploads.add(item);
+    if (!hasScheduledUpload(item) && scheduleSync(SYNC_DELAY_SECONDS))
+      rememberUpload(item);
     return;
   }
   const previousState = item.attachmentSyncState;
@@ -242,7 +331,7 @@ export async function markAttachmentForUpload(
       notifierData: { autoSyncDelay: SYNC_DELAY_SECONDS },
     });
     if (Zotero.Sync?.Runner?.enabled && Zotero.Prefs.get("sync.autoSync"))
-      requestedUploads.add(item);
+      rememberUpload(item);
   } catch (error) {
     // A failed persistence must not make the next attempt skip the item save.
     if (syncState(item) === TO_UPLOAD) item.attachmentSyncState = previousState;

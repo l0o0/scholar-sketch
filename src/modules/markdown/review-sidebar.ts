@@ -420,10 +420,11 @@ export function mountMarkdownReview(options: {
     const mapped = new Map<string, EditorReviewRange>();
     for (const thread of next) {
       const old = previous.get(thread.id);
-      const range =
+      const prior =
         old && JSON.stringify(old) === JSON.stringify(thread.anchor)
           ? locations.get(thread.id)
-          : locateReviewAnchor(content, thread.anchor);
+          : undefined;
+      const range = prior ?? locateReviewAnchor(content, thread.anchor);
       if (range) mapped.set(thread.id, range);
     }
     locations = mapped;
@@ -790,6 +791,14 @@ export function mountMarkdownReview(options: {
         }
       }
       content = next;
+      for (const thread of threads) {
+        if (locations.has(thread.id)) continue;
+        const restored = locateReviewAnchor(content, thread.anchor);
+        if (restored) {
+          locations.set(thread.id, restored);
+          statusChanged = true;
+        }
+      }
       collab?.setContent(content);
       if (statusChanged) {
         paint();

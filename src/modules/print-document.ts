@@ -1,4 +1,14 @@
 import { getString } from "../utils/locale";
+import { readBounded } from "./artifacts/repository";
+
+export const MAX_PRINT_PDF_BYTES = 128 * 1024 * 1024;
+const printJobs = new Map<AbortController, Window>();
+
+export function cancelDocumentPrints(win?: Window) {
+  for (const [controller, owner] of printJobs) {
+    if (win === undefined || owner === win) controller.abort();
+  }
+}
 
 function settings(
   title: string,
@@ -63,7 +73,7 @@ export async function renderDocumentPdf(
   title: string,
   path: string,
   layout: "paper" | "slides",
-  prepare: (doc: Document) => Promise<void>,
+  prepare: (doc: Document, signal: AbortSignal) => Promise<void>,
 ) {
   const frame = win.document.createXULElement("browser");
   // Gecko printing needs a content browsing context.
@@ -72,25 +82,50 @@ export async function renderDocumentPdf(
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText =
     "position:fixed;left:-1400px;top:0;width:1280px;height:720px;pointer-events:none";
-  win.document.documentElement.append(frame);
+  const controller = new win.AbortController();
+  const { signal } = controller;
+  const cancel = () => controller.abort();
+  const deadline = win.setTimeout(cancel, 60_000);
+  win.addEventListener("unload", cancel, { once: true });
+  printJobs.set(controller, win);
   try {
+    win.document.documentElement.append(frame);
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      signal.addEventListener(
+        "abort",
+        () => {
+          frame.remove();
+          reject(new Error(getString("error-print-window")));
+        },
+        { once: true },
+      );
+    });
+    return await Promise.race([cancelled, print()]);
+  } finally {
+    printJobs.delete(controller);
+    win.clearTimeout(deadline);
+    win.removeEventListener("unload", cancel);
+    frame.remove();
+  }
+
+  async function print() {
     const doc = frame.contentDocument;
     if (!doc) throw new Error(getString("error-print-window"));
     doc.title = title;
     doc.documentElement.lang = Zotero.locale || "en-US";
-    await prepare(doc);
+    await prepare(doc, signal);
+    signal.throwIfAborted();
     const printContext =
       frame.browsingContext as CanonicalBrowsingContext | null;
     if (!printContext?.print) throw new Error(getString("error-print-window"));
     await printContext.print(settings(title, path, layout));
-    const pdf = new Uint8Array(await IOUtils.read(path));
+    signal.throwIfAborted();
+    const pdf = await readBounded(path, MAX_PRINT_PDF_BYTES);
     if (
       pdf.length < 5 ||
       new TextDecoder().decode(pdf.subarray(0, 5)) !== "%PDF-"
     )
       throw new Error(getString("error-print-window"));
     return pdf;
-  } finally {
-    frame.remove();
   }
 }

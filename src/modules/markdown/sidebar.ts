@@ -847,6 +847,7 @@ class SidebarController {
     this.linkPreview = linkPreview;
     linkPreview.bindLinks(this.root);
     const editor = createMarkdownEditor(this.editorHost, {
+      libraryID: item.libraryID,
       channel: `pane-${item.id}`,
       surface: "sidebar",
       doc: content,
