@@ -24,6 +24,7 @@ import {
 import type { SlideBlock } from "./schema";
 import { slidesService, type SlidesSnapshot } from "./service";
 import { slideLayout, viewStyle } from "./styles";
+import { launchSlidesWebEditor } from "./web-access";
 
 type MainWindow = _ZoteroTypes.MainWindow;
 const tabType = "slides";
@@ -931,6 +932,21 @@ export function mountSlidesView(
     element(doc, "summary", getString("slides-reader-export")),
     exportActions,
   );
+  const web = button(doc, getString("slides-web-open"), () => {
+    try {
+      launchSlidesWebEditor({
+        item,
+        revision: snapshot.revision,
+        slideId: snapshot.deck.slides[index].id,
+        styleCss: theme.current().css,
+        writable:
+          editable && !snapshot.issue && latest?.revision === snapshot.revision,
+      });
+    } catch (error) {
+      ztoolkit.log("Opening slide web editor failed", error);
+      banner.textContent = getString("slides-web-unavailable");
+    }
+  });
   toolbar.append(
     navigation.toggleRail,
     navigation.toggleGrid,
@@ -939,6 +955,7 @@ export function mountSlidesView(
     theme.menu,
     reviewToggle,
     exportsMenu,
+    web,
     syncButton,
     present,
   );

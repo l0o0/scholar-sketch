@@ -1,3 +1,4 @@
+import { element } from "../../ui/element";
 import MarkdownIt from "markdown-it";
 import { getString } from "../../utils/locale";
 import { mountMermaidBlock } from "../markdown/mermaid-view";
@@ -31,15 +32,7 @@ const collator = new Intl.Collator(undefined, {
   sensitivity: "base",
 });
 
-export function element<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = doc.createElementNS("http://www.w3.org/1999/xhtml", tag);
-  if (text !== undefined) node.textContent = text;
-  return node as HTMLElementTagNameMap[K];
-}
+export { element };
 
 export function button(doc: Document, text: string, action: () => void) {
   const node = element(doc, "button", text);

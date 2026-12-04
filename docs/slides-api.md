@@ -6,6 +6,14 @@ In a whiteboard's insert menu, **Create slides from outline** uses the current c
 
 Open **Revision history** in the slide viewer to read a previous version. Choose **Restore as new revision…** to publish that version’s slides and images as a new latest revision. Existing versions and review threads remain in history. If the latest revision changes before the restore finishes, review the update and try again. Restore is a reader action confirmed by the researcher. Plugins continue to publish changes through `slides.update` with their own source metadata.
 
+## Edit and present in a browser
+
+In the Zotero slide viewer, choose **Open in browser**. The local webpage opens on the selected slide with its theme, figures and citations. Keep Zotero running while you work. Use the bottom thumbnails or **Grid** to move between slides. Choose **Present** for full-screen playback, use the arrow keys to change slides and press Escape to return.
+
+Double-click a text block or choose **Edit** to open the side panel. Changes to headings, Markdown text, image captions and layouts appear immediately on the slide. The panel also lets you edit speaker notes, add or reorder slides, and add or move text blocks.
+
+Choose **Save** or press Ctrl+S (Cmd+S on macOS) to write a new revision to the original Zotero attachment. A historical revision or a deck in a read-only library opens for viewing and presenting. If another user, tab or agent saves first, the browser keeps your edits. Use **Download draft JSON** to keep a copy of the edited deck before reopening the current revision. This JSON references the figures stored in the Zotero attachment.
+
 ## Open file format
 
 A portable deck uses UTF-8 JSON. Its image files travel beside it under `assets/`. Slide IDs and block IDs within a slide identify review targets. Keep them stable when editing content or moving slides.

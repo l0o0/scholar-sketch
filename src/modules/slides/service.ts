@@ -610,6 +610,25 @@ async function updateSlides(
   );
 }
 
+/** Manual edits use the same write queue and keep the current deck theme. */
+export function saveEditedSlideDeck(
+  item: Zotero.Item,
+  expectedRevision: string,
+  value: unknown,
+  assertAtCommit: () => void,
+) {
+  const deck = parseSlideDeck(value);
+  return publishSlideChange(
+    item.id,
+    { expectedRevision },
+    (current) => {
+      const { style: _supplied, ...content } = deck;
+      return current.style ? { ...content, style: current.style } : content;
+    },
+    assertAtCommit,
+  );
+}
+
 async function setSlideStyle(
   identifier: ArtifactIdentifier,
   options: { expectedRevision: string; style: SlideDeckStyle | null },

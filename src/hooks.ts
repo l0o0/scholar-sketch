@@ -66,6 +66,7 @@ import {
   registerSlidesMenus,
   unregisterSlidesMenus,
 } from "./modules/slides/menu";
+import { closeSlidesWebAccess } from "./modules/slides/web-access";
 import { slidesTabSave, closeSlidesViews } from "./modules/slides/view";
 import { artifactTabSave, closeArtifactViews } from "./modules/artifacts/view";
 import { clearArtifactEdits } from "./modules/artifacts/edit-activity";
@@ -271,6 +272,7 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
     ztoolkit.log(`Shutdown cleanup failed (${step})`, error);
   await runShutdownSteps(
     [
+      ["slidesWeb", closeSlidesWebAccess],
       ["localMcp", stopLocalMcp],
       ["artifactEdits", clearArtifactEdits],
     ],

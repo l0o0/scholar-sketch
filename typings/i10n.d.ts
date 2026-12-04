@@ -914,6 +914,8 @@ export type FluentMessageId =
   | 'slides-view-previous'
   | 'slides-view-print-unavailable'
   | 'slides-view-reload-failed'
+  | 'slides-web-open'
+  | 'slides-web-unavailable'
   | 'source-history-attach'
   | 'source-history-attach-failed'
   | 'source-history-attached'
