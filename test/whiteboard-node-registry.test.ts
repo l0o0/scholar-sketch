@@ -1,5 +1,5 @@
+import { whiteboardCss as canvasCss } from "./helpers/whiteboard-css";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -47,11 +47,6 @@ const labels = new Proxy(
     get: (target, property) =>
       Reflect.get(target, property) ?? `localized-${String(property)}`,
   },
-);
-
-const canvasCss = readFileSync(
-  new URL("../packages/whiteboard/src/whiteboard/board.css", import.meta.url),
-  "utf8",
 );
 
 function renderNode(model: CanvasNode) {

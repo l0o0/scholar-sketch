@@ -1,8 +1,23 @@
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, {
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { Page } from "./stage";
 import { pageTitle } from "./editor-state";
 import { lm, slidesWebMessages } from "./locale";
+import {
+  IconCopy,
+  IconMore,
+  IconTrash,
+} from "../../whiteboard/src/whiteboard/icons";
+import { MenuItem, MenuPanel, type MenuAnchor } from "./menu";
+import { SlideIcon } from "./slide-icons";
+
 export type PageAction =
   "new" | "copy" | "split" | "section" | "delete" | "earlier" | "later";
 export function groupsFor(slides: Slide[]) {
@@ -90,39 +105,47 @@ export function Navigation({
   const nav = useRef<HTMLElement>(null),
     msg = slidesWebMessages(locale),
     dragging = useRef("");
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(
-    null,
+  const [menu, setMenu] = useState<(MenuAnchor & { id: string }) | null>(null);
+  const menuId = useId();
+  const menuLabel = lm(
+    locale,
+    "Slide actions",
+    "页面操作",
+    "Действия со слайдом",
   );
+  useLayoutEffect(() => {
+    if (menu && !menu.trigger.isConnected) setMenu(null);
+  }, [menu, deck.slides, editable]);
   useEffect(() => {
     nav.current
       ?.querySelector<HTMLElement>('[aria-current="page"]')
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [active, grid]);
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        close();
-      }
-    };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [menu]);
-  const ops: Record<PageAction, string> = {
-    new: msg.addSlide,
-    copy: lm(locale, "Duplicate slide", "复制此页", "Дублировать слайд"),
-    split: lm(locale, "Split slide", "拆分为两页", "Разделить слайд"),
-    section: lm(locale, "Make section", "设为章节页", "Начать раздел"),
-    delete: msg.removeSlide,
-    earlier: msg.moveEarlier,
-    later: msg.moveLater,
-  };
+  const ops = [
+    { action: "new", label: msg.addSlide, icon: <SlideIcon name="addPage" /> },
+    {
+      action: "copy",
+      label: lm(locale, "Duplicate slide", "复制此页", "Дублировать слайд"),
+      icon: <IconCopy />,
+    },
+    {
+      action: "split",
+      label: lm(locale, "Split slide", "拆分为两页", "Разделить слайд"),
+      icon: <SlideIcon name="split" />,
+    },
+    {
+      action: "section",
+      label: lm(locale, "Make section", "设为章节页", "Начать раздел"),
+      icon: <SlideIcon name="section" />,
+    },
+    {
+      action: "earlier",
+      label: msg.moveEarlier,
+      icon: <SlideIcon name="earlier" />,
+    },
+    { action: "later", label: msg.moveLater, icon: <SlideIcon name="later" /> },
+    { action: "delete", label: msg.removeSlide, icon: <IconTrash /> },
+  ] as const;
   return (
     <nav
       ref={nav}
@@ -166,7 +189,15 @@ export function Navigation({
                   onContextMenu={(e) => {
                     if (editable) {
                       e.preventDefault();
-                      setMenu({ id: slide.id, x: e.clientX, y: e.clientY });
+                      const trigger =
+                        e.currentTarget.querySelector<HTMLButtonElement>(
+                          ".ss-thumb-more",
+                        )!;
+                      setMenu({
+                        id: slide.id,
+                        trigger,
+                        point: { x: e.clientX, y: e.clientY },
+                      });
                     }
                   }}
                 >
@@ -198,25 +229,33 @@ export function Navigation({
                   )}
                   {editable && (
                     <button
-                      className="ss-thumb-more"
-                      title={lm(
-                        locale,
-                        "Slide actions",
-                        "页面操作",
-                        "Действия со слайдом",
-                      )}
-                      aria-label={lm(
-                        locale,
-                        "Slide actions",
-                        "页面操作",
-                        "Действия со слайдом",
-                      )}
-                      onClick={(e) => {
-                        const b = e.currentTarget.getBoundingClientRect();
-                        setMenu({ id: slide.id, x: b.left, y: b.top });
+                      type="button"
+                      className="ss-thumb-more zmd-editor-tool"
+                      title={menuLabel}
+                      aria-label={menuLabel}
+                      aria-haspopup="menu"
+                      aria-expanded={menu?.id === slide.id}
+                      aria-controls={menu?.id === slide.id ? menuId : undefined}
+                      onClick={(e) =>
+                        setMenu(
+                          menu?.id === slide.id
+                            ? null
+                            : { id: slide.id, trigger: e.currentTarget },
+                        )
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key !== "ArrowDown" && e.key !== "ArrowUp")
+                          return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMenu({
+                          id: slide.id,
+                          trigger: e.currentTarget,
+                          last: e.key === "ArrowUp",
+                        });
                       }}
                     >
-                      ⋯
+                      <IconMore />
                     </button>
                   )}
                 </div>
@@ -226,33 +265,30 @@ export function Navigation({
         </section>
       ))}
       {editable && menu && (
-        <div
-          role="menu"
+        <MenuPanel
+          anchor={menu}
           className="ss-page-menu"
-          style={{
-            left: Math.min(menu.x, window.innerWidth - 200),
-            top: Math.max(8, Math.min(menu.y, window.innerHeight - 260)),
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
+          id={menuId}
+          label={menuLabel}
+          onClose={() => setMenu(null)}
         >
-          {(Object.keys(ops) as PageAction[]).map((op) => (
-            <button
-              key={op}
-              role="menuitem"
-              disabled={
-                (op === "delete" && deck.slides.length === 1) ||
-                (op === "earlier" && deck.slides[0].id === menu.id) ||
-                (op === "later" && deck.slides.at(-1)?.id === menu.id)
-              }
-              onClick={() => {
-                onAction(op, menu.id);
-                setMenu(null);
-              }}
-            >
-              {ops[op]}
-            </button>
+          {ops.map(({ action, label, icon }) => (
+            <React.Fragment key={action}>
+              {(action === "earlier" || action === "delete") && <hr />}
+              <MenuItem
+                icon={icon}
+                disabled={
+                  (action === "delete" && deck.slides.length === 1) ||
+                  (action === "earlier" && deck.slides[0].id === menu.id) ||
+                  (action === "later" && deck.slides.at(-1)?.id === menu.id)
+                }
+                onClick={() => onAction(action, menu.id)}
+              >
+                {label}
+              </MenuItem>
+            </React.Fragment>
           ))}
-        </div>
+        </MenuPanel>
       )}
     </nav>
   );

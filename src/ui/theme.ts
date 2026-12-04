@@ -81,6 +81,36 @@ export const THEME_TOKENS = {
   },
 } as const;
 
+export function editorControlTokens(theme: keyof typeof THEME_TOKENS) {
+  const palette = THEME_TOKENS[theme];
+  return {
+    "--zmd-board-bg": palette.bg,
+    "--zmd-board-surface": palette.surface,
+    "--zmd-board-hover": palette.surface2,
+    "--zmd-board-border":
+      theme === "dark" ? palette.borderStrong : palette.border,
+    "--zmd-board-text": palette.text,
+    "--zmd-board-muted": palette.textMuted,
+    "--zmd-board-accent": palette.accent,
+    "--zmd-board-accent-soft": palette.accentSoft,
+    "--zmd-control-size": `${UI_METRICS.control}px`,
+    "--zmd-compact-control-size": `${UI_METRICS.compactControl}px`,
+    "--zmd-icon-size": `${UI_METRICS.icon}px`,
+    "--zmd-menu-shadow": `${UI_METRICS.menuShadow} ${palette.menuShadow}`,
+  };
+}
+
+export function editorControlThemeCss(selector: string): string {
+  const rule = (theme: keyof typeof THEME_TOKENS) => {
+    const declarations = Object.entries(editorControlTokens(theme))
+      .map(([name, value]) => `${name}:${value}`)
+      .join(";");
+    return `${selector}{${declarations}}`;
+  };
+  return `${rule("light")}
+@media (prefers-color-scheme: dark){${rule("dark")}}`;
+}
+
 export type ThemeTokenSet = Record<keyof typeof THEME_TOKENS.light, string>;
 
 export function themeTokenCss(selector: string, tokens: ThemeTokenSet): string {

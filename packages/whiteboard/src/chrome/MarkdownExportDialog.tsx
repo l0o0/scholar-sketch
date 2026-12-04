@@ -103,7 +103,7 @@ export function MarkdownExportDialog(props: {
     >
       <form
         ref={dialogRef}
-        className="zmd-board-export-dialog"
+        className="zmd-editor-dialog zmd-board-export-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={labels.title}

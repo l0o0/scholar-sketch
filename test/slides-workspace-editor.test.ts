@@ -144,7 +144,9 @@ test("splitting a free slide keeps each block's own geometry and places notes an
   assert.deepEqual(first.overlays, slide.overlays);
   assert.equal(later.overlays, undefined);
 });
-test("an overflowing single table splits its data across two pages with the same column headings", () => {
+test("an overflowing table splits into separately addressable pages and blocks in the sandboxed editor", (t) => {
+  const getRandomValues = crypto.getRandomValues.bind(crypto);
+  t.mock.getter(globalThis, "crypto", () => ({ getRandomValues }) as Crypto);
   const table =
     "| Group | N |\n| --- | ---: |\n| A | 10 |\n| B | 16 |\n| C | 30 |";
   const [first, later] = splitSlide({
@@ -152,6 +154,9 @@ test("an overflowing single table splits its data across two pages with the same
     layout: "content",
     blocks: [{ id: "cohorts", type: "text", text: table }],
   });
+  assert.notEqual(first.id, later.id);
+  assert.notEqual(first.blocks[0].id, later.blocks[0].id);
+  assert.notEqual(later.id, later.blocks[0].id);
   assert.deepEqual(first.blocks, [
     {
       id: "cohorts",

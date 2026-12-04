@@ -11,6 +11,8 @@ export function useFloatingStyleBar(props: {
   left: number;
   top: number;
   anchor?: FloatingStyleBarAnchor;
+  getAnchor?: () => FloatingStyleBarAnchor | undefined;
+  anchorResizeTarget?: Element | null;
 }) {
   const barRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({
@@ -41,14 +43,13 @@ export function useFloatingStyleBar(props: {
       );
       const rect = bar.getBoundingClientRect();
       const visibleTop = Math.max(0, originY) + 8;
-      const requestedLeft = props.anchor
-        ? props.anchor.x + (props.anchor.width - rect.width) / 2
+      const anchor = props.getAnchor?.() ?? props.anchor;
+      const requestedLeft = anchor
+        ? anchor.x + (anchor.width - rect.width) / 2
         : props.left;
-      let requestedTop = props.anchor
-        ? props.anchor.y - rect.height - 12
-        : props.top;
-      if (props.anchor && requestedTop < visibleTop) {
-        const below = props.anchor.y + props.anchor.height + 12;
+      let requestedTop = anchor ? anchor.y - rect.height - 12 : props.top;
+      if (anchor && requestedTop < visibleTop) {
+        const below = anchor.y + anchor.height + 12;
         if (below + rect.height <= bottom - 8) requestedTop = below;
       }
       const left =
@@ -69,9 +70,7 @@ export function useFloatingStyleBar(props: {
         candidateTop < islandRect.bottom &&
         candidateTop + rect.height > islandRect.top;
       if (overlapsIsland(requestedTop)) {
-        const below = props.anchor
-          ? props.anchor.y + props.anchor.height + 12
-          : undefined;
+        const below = anchor ? anchor.y + anchor.height + 12 : undefined;
         if (
           below !== undefined &&
           below >= visibleTop &&
@@ -97,6 +96,7 @@ export function useFloatingStyleBar(props: {
         : new ResizeObserver(measure);
     observer?.observe(bar);
     if (host) observer?.observe(host);
+    if (props.anchorResizeTarget) observer?.observe(props.anchorResizeTarget);
     if (topIsland) observer?.observe(topIsland);
     window.addEventListener("resize", measure);
     return () => {
@@ -106,6 +106,8 @@ export function useFloatingStyleBar(props: {
   }, [
     props.left,
     props.top,
+    props.getAnchor,
+    props.anchorResizeTarget,
     props.anchor?.x,
     props.anchor?.y,
     props.anchor?.width,

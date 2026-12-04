@@ -20,37 +20,32 @@ import { InlineInput, PageContext, Stage, type EditField } from "./stage";
 import { Navigation, type PageAction } from "./navigation";
 import { Presenter, type ShowMode } from "./presenter";
 import { FreeEditLayer } from "./free-edit";
+import {
+  IconArchive,
+  IconCheck,
+  IconExport,
+  IconFile,
+  IconImage,
+  IconLayout,
+  IconPalette,
+  IconPdf,
+  IconProperties,
+  IconRect,
+  IconRedo,
+  IconRefresh,
+  IconSave,
+  IconSelect,
+  IconText,
+  IconTextFile,
+  IconUndo,
+} from "../../whiteboard/src/whiteboard/icons";
+import { MenuItem, SlideMenu } from "./menu";
+import { SlideIcon } from "./slide-icons";
+import { editorControlThemeCss } from "../../../src/ui/theme";
 import "./editor.css";
 
-const paths = {
-  slide: "M3 5h18v14H3z",
-  grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
-  cursor: "M5 3l14 10-7 1-3 7z",
-  comment: "M4 4h16v12h-9l-6 4v-4H4z",
-  insert: "M4 7V4h16v3 M12 4v16 M8 20h8",
-  panel: "M4 5h16v14H4z M15 5v14",
-  notes: "M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5",
-  previous: "m14 6-6 6 6 6",
-  next: "m10 6 6 6-6 6",
-  theme:
-    "M4 15a8 8 0 1 1 15-2q-1 2-4 1-2-1-3 1t1 3q0 3-4 2-4-1-5-5z M7 9h.1 M11 6h.1 M15 7h.1 M17 10h.1",
-  history: "M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v6l4 2",
-  export: "M12 15V3m-4 4 4-4 4 4 M4 14v6h16v-6",
-  present: "m8 4 12 8-12 8z",
-  speaker: "M3 4h18v12H3z M12 16v4m-5 1 5-2 5 2",
-  rail: "M3 4h18v16H3z M3 15h18",
-  undo: "m8 4-5 5 5 5 M4 9h10a6 6 0 0 1 0 12",
-  redo: "m16 4 5 5-5 5 M20 9H10a6 6 0 0 0 0 12",
-  check: "m4 12 5 5L20 6",
-  more: "M5 12h.1 M12 12h.1 M19 12h.1",
-};
-function Icon({ name }: { name: keyof typeof paths }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d={paths[name]} />
-    </svg>
-  );
-}
+const slideControlTheme = editorControlThemeCss(":root");
+
 function Tool({
   icon,
   label,
@@ -60,7 +55,7 @@ function Tool({
   disabled,
   className,
 }: {
-  icon: keyof typeof paths;
+  icon: ReactNode;
   label: string;
   pressed?: boolean;
   disabled?: boolean;
@@ -75,49 +70,12 @@ function Tool({
       aria-label={label}
       aria-pressed={pressed}
       disabled={disabled}
-      className={className}
+      className={`zmd-editor-tool ${className ?? ""}`.trimEnd()}
       onClick={onClick}
     >
-      <Icon name={icon} />
+      {icon}
       {children}
     </button>
-  );
-}
-function Menu({
-  icon,
-  label,
-  children,
-}: {
-  icon: keyof typeof paths;
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <details
-      className="ss-menu"
-      onToggle={(e) => {
-        if (e.currentTarget.open)
-          for (const sibling of document.querySelectorAll<HTMLDetailsElement>(
-            ".ss-menu[open]",
-          ))
-            if (sibling !== e.currentTarget) sibling.open = false;
-      }}
-    >
-      <summary title={label} aria-label={label}>
-        <Icon name={icon} />
-        <span className="ss-tool-label">{label}</span>
-        <span className="ss-caret">⌄</span>
-      </summary>
-      <div
-        className="ss-dropdown"
-        onClick={(e) => {
-          if ((e.target as Element).closest("button"))
-            e.currentTarget.parentElement!.removeAttribute("open");
-        }}
-      >
-        {children}
-      </div>
-    </details>
   );
 }
 function Pins({
@@ -545,20 +503,12 @@ export function SlidesApp({
     };
   }, [editor, port]);
   useEffect(() => {
-    const close = (e: PointerEvent) => {
-      for (const d of document.querySelectorAll<HTMLDetailsElement>(
-        ".ss-menu[open]",
-      ))
-        if (!d.contains(e.target as Node)) d.open = false;
-    };
     const fs = () => {
       if (hadFullscreen.current && !document.fullscreenElement) exitShow();
       hadFullscreen.current = !!document.fullscreenElement;
     };
-    document.addEventListener("pointerdown", close);
     document.addEventListener("fullscreenchange", fs);
     return () => {
-      document.removeEventListener("pointerdown", close);
       document.removeEventListener("fullscreenchange", fs);
     };
   }, []);
@@ -610,10 +560,6 @@ export function SlidesApp({
       )
         return;
       if (e.key === "Escape") {
-        for (const d of document.querySelectorAll<HTMLDetailsElement>(
-          ".ss-menu[open]",
-        ))
-          d.open = false;
         if (grid) setGrid(false);
         else if (review) toggleReview(false);
         else setAdjust(false);
@@ -700,6 +646,7 @@ export function SlidesApp({
           }
         }}
       >
+        <style>{slideControlTheme}</style>
         <style>{slideLayout}</style>
         {show ? (
           <Presenter
@@ -721,13 +668,13 @@ export function SlidesApp({
               <div className="ss-tool-group ss-view-tools">
                 <Tool
                   label={msg.single}
-                  icon="slide"
+                  icon={<IconRect />}
                   pressed={!grid}
                   onClick={() => setGrid(false)}
                 />
                 <Tool
                   label={msg.grid}
-                  icon="grid"
+                  icon={<IconLayout />}
                   pressed={grid}
                   onClick={() => {
                     end();
@@ -737,7 +684,7 @@ export function SlidesApp({
               </div>
               <div className="ss-tool-group">
                 <Tool
-                  icon="cursor"
+                  icon={<IconSelect />}
                   label={t("Select", "选择", "Выбрать")}
                   pressed={!review}
                   onClick={() => {
@@ -746,43 +693,64 @@ export function SlidesApp({
                   }}
                 />
                 <Tool
-                  icon="comment"
+                  icon={<SlideIcon name="comment" />}
                   label={t("Comments", "评论", "Комментарии")}
                   pressed={review}
                   onClick={() => toggleReview(!review)}
                 />
                 {editable && (
                   <>
-                    <Menu icon="insert" label={t("Insert", "插入", "Вставить")}>
+                    <SlideMenu
+                      icon={<IconText />}
+                      label={t("Insert", "插入", "Вставить")}
+                    >
                       {(
-                        ["heading", "text", "math", "table", "image"] as const
-                      ).map((k, i) => (
-                        <button
-                          key={k}
+                        [
+                          [
+                            "heading",
+                            msg.heading,
+                            <SlideIcon name="heading" />,
+                          ],
+                          ["text", t("Text", "正文", "Текст"), <IconText />],
+                          [
+                            "math",
+                            t("Equation", "公式", "Формула"),
+                            <SlideIcon name="math" />,
+                          ],
+                          [
+                            "table",
+                            t("Table", "表格", "Таблица"),
+                            <SlideIcon name="table" />,
+                          ],
+                          [
+                            "image",
+                            t("Image", "图片", "Изображение"),
+                            <IconImage />,
+                          ],
+                        ] as const
+                      ).map(([kind, label, icon]) => (
+                        <MenuItem
+                          key={kind}
+                          icon={icon}
                           onClick={() => {
                             if (grid) setGrid(false);
-                            run(insert(k));
+                            run(insert(kind));
                           }}
                         >
-                          {
-                            [
-                              msg.heading,
-                              t("Text", "正文", "Текст"),
-                              t("Equation", "公式", "Формула"),
-                              t("Table", "表格", "Таблица"),
-                              t("Image", "图片", "Изображение"),
-                            ][i]
-                          }
-                        </button>
+                          {label}
+                        </MenuItem>
                       ))}
                       <hr />
-                      <button onClick={() => pageOp("new", slide.id)}>
+                      <MenuItem
+                        icon={<SlideIcon name="addPage" />}
+                        onClick={() => pageOp("new", slide.id)}
+                      >
                         {msg.addSlide}
-                      </button>
-                    </Menu>
+                      </MenuItem>
+                    </SlideMenu>
                     <div className="ss-free-tools" ref={setInsertHost} />
                     <Tool
-                      icon="panel"
+                      icon={<IconProperties />}
                       label={t("Adjust layout", "调整", "Настройка")}
                       pressed={adjust}
                       onClick={() => {
@@ -794,7 +762,7 @@ export function SlidesApp({
                   </>
                 )}
                 <Tool
-                  icon="notes"
+                  icon={<IconTextFile />}
                   label={msg.notes}
                   pressed={notes}
                   onClick={() => {
@@ -805,7 +773,7 @@ export function SlidesApp({
               </div>
               <div className="ss-pager">
                 <Tool
-                  icon="previous"
+                  icon={<SlideIcon name="previous" />}
                   label={msg.previous}
                   disabled={!index}
                   onClick={() => next(-1)}
@@ -815,28 +783,33 @@ export function SlidesApp({
                   {String(deck.slides.length).padStart(2, "0")}
                 </span>
                 <Tool
-                  icon="next"
+                  icon={<SlideIcon name="next" />}
                   label={msg.next}
                   disabled={index === deck.slides.length - 1}
                   onClick={() => next(1)}
                 />
               </div>
               <div className="ss-tool-group ss-actions">
-                <Menu icon="theme" label={t("Theme", "主题", "Тема")}>
+                <SlideMenu
+                  icon={<IconPalette />}
+                  label={t("Theme", "主题", "Тема")}
+                >
                   {info.themes.map((theme) => (
-                    <button
+                    <MenuItem
                       key={theme.id}
-                      aria-pressed={options.styleCss === theme.css}
+                      icon={<IconPalette />}
+                      checked={options.styleCss === theme.css}
                       onClick={() => {
                         setPreview(theme.css);
                         run(port.request("previewTheme", { css: theme.css }));
                       }}
                     >
                       {theme.name}
-                    </button>
+                    </MenuItem>
                   ))}
                   <hr />
-                  <button
+                  <MenuItem
+                    icon={<SlideIcon name="close" />}
                     disabled={preview === null}
                     onClick={() => {
                       setPreview(null);
@@ -844,10 +817,11 @@ export function SlidesApp({
                     }}
                   >
                     {t("End preview", "结束试用", "Завершить просмотр")}
-                  </button>
+                  </MenuItem>
                   {editable && (
                     <>
-                      <button
+                      <MenuItem
+                        icon={<IconCheck />}
                         disabled={editor.locked || !preview}
                         onClick={() => {
                           const preset = info.themes.find(
@@ -870,8 +844,9 @@ export function SlidesApp({
                           "应用到此演示文稿",
                           "Применить к презентации",
                         )}
-                      </button>
-                      <button
+                      </MenuItem>
+                      <MenuItem
+                        icon={<IconRefresh />}
                         disabled={editor.locked || !deck.style}
                         onClick={() => {
                           run(
@@ -887,10 +862,11 @@ export function SlidesApp({
                           "跟随本机默认",
                           "Использовать локальную тему",
                         )}
-                      </button>
+                      </MenuItem>
                     </>
                   )}
-                  <button
+                  <MenuItem
+                    icon={<IconSave />}
                     disabled={!deck.style}
                     onClick={() =>
                       run(port.request("theme", { action: "saveLocal" }))
@@ -901,10 +877,10 @@ export function SlidesApp({
                       "另存为本机预设…",
                       "Сохранить локальную тему…",
                     )}
-                  </button>
-                </Menu>
+                  </MenuItem>
+                </SlideMenu>
                 <Tool
-                  icon="history"
+                  icon={<SlideIcon name="history" />}
                   label={t("Revision history", "修订历史", "История версий")}
                   onClick={() =>
                     run(
@@ -912,50 +888,69 @@ export function SlidesApp({
                     )
                   }
                 />
-                <Menu icon="export" label={t("Export", "导出", "Экспорт")}>
-                  {(["pdf", "png", "package", "attachPdf"] as const)
-                    .filter((f) => f !== "attachPdf" || info.canAttachPdf)
-                    .map((f) => (
-                      <button
-                        key={f}
+                <SlideMenu
+                  icon={<IconExport />}
+                  label={t("Export", "导出", "Экспорт")}
+                >
+                  {(
+                    [
+                      ["pdf", "PDF…", <IconPdf />],
+                      [
+                        "png",
+                        t(
+                          "Export all slides as PNG…",
+                          "导出每页 PNG…",
+                          "Все слайды в PNG…",
+                        ),
+                        <IconImage />,
+                      ],
+                      [
+                        "package",
+                        t(
+                          "Slide package…",
+                          "演示文稿包…",
+                          "Пакет презентации…",
+                        ),
+                        <IconArchive />,
+                      ],
+                      [
+                        "attachPdf",
+                        t(
+                          "Attach PDF to item…",
+                          "将 PDF 附加到条目…",
+                          "Прикрепить PDF к записи…",
+                        ),
+                        <IconFile />,
+                      ],
+                    ] as const
+                  )
+                    .filter(
+                      ([format]) => format !== "attachPdf" || info.canAttachPdf,
+                    )
+                    .map(([format, label, icon]) => (
+                      <MenuItem
+                        key={format}
+                        icon={icon}
                         onClick={() =>
                           run(
                             editor.flush().then(() =>
                               port.request("export", {
-                                format: f,
+                                format,
                                 styleCss: options.styleCss,
                               }),
                             ),
                           )
                         }
                       >
-                        {
-                          {
-                            pdf: "PDF…",
-                            png: t(
-                              "Export all slides as PNG…",
-                              "导出每页 PNG…",
-                              "Все слайды в PNG…",
-                            ),
-                            package: t(
-                              "Slide package…",
-                              "演示文稿包…",
-                              "Пакет презентации…",
-                            ),
-                            attachPdf: t(
-                              "Attach PDF to item…",
-                              "将 PDF 附加到条目…",
-                              "Прикрепить PDF к записи…",
-                            ),
-                          }[f]
-                        }
-                      </button>
+                        {label}
+                      </MenuItem>
                     ))}
-                </Menu>
-                <Menu icon="check" label={status}>
+                </SlideMenu>
+                <SlideMenu icon={<IconCheck />} label={status}>
                   <span role="status">{status}</span>
                   {info.syncStatus && (
-                    <button
+                    <MenuItem
+                      icon={<IconRefresh />}
                       onClick={() =>
                         run(editor.flush().then(() => port.request("sync", {})))
                       }
@@ -971,14 +966,18 @@ export function SlidesApp({
                             "已同步 · 立即同步",
                             "Синхронизировано · Синхронизировать",
                           )}
-                    </button>
+                    </MenuItem>
                   )}
                   {editable && (
                     <>
-                      <button onClick={() => run(editor.flush())}>
+                      <MenuItem
+                        icon={<IconSave />}
+                        onClick={() => run(editor.flush())}
+                      >
                         {msg.save}
-                      </button>
-                      <button
+                      </MenuItem>
+                      <MenuItem
+                        icon={<IconUndo />}
                         disabled={!editor.canUndo}
                         onClick={() => {
                           end();
@@ -986,8 +985,9 @@ export function SlidesApp({
                         }}
                       >
                         {t("Undo", "撤销", "Отменить")}
-                      </button>
-                      <button
+                      </MenuItem>
+                      <MenuItem
+                        icon={<IconRedo />}
                         disabled={!editor.canRedo}
                         onClick={() => {
                           end();
@@ -995,18 +995,18 @@ export function SlidesApp({
                         }}
                       >
                         {t("Redo", "重做", "Повторить")}
-                      </button>
+                      </MenuItem>
                     </>
                   )}
-                </Menu>
+                </SlideMenu>
                 <Tool
-                  icon="speaker"
+                  icon={<SlideIcon name="speaker" />}
                   label={t("Presenter view", "演讲者模式", "Режим докладчика")}
                   onClick={() => startShow("presenter")}
                 />
                 <div ref={showButton}>
                   <Tool
-                    icon="present"
+                    icon={<SlideIcon name="present" />}
                     label={msg.present}
                     className="ss-primary"
                     onClick={() => startShow("show")}
@@ -1234,13 +1234,13 @@ export function SlidesApp({
                     title={msg.pages}
                     aria-label={msg.pages}
                     aria-expanded={railVisible}
-                    className="ss-rail-toggle"
+                    className="ss-rail-toggle zmd-editor-tool"
                     onClick={() => setRail((v) => !(v ?? !narrow))}
                   >
-                    <Icon name="rail" />
+                    <SlideIcon name="rail" />
                   </button>
                   <button
-                    className="ss-dock"
+                    className="ss-dock zmd-editor-tool"
                     onClick={setDockSide}
                     title={
                       dock === "bottom"
@@ -1269,7 +1269,7 @@ export function SlidesApp({
                           )
                     }
                   >
-                    <Icon name="panel" />
+                    <SlideIcon name="panel" />
                   </button>
                 </div>
               )}
@@ -1279,24 +1279,25 @@ export function SlidesApp({
         {confirm && (
           <dialog
             ref={confirmDialog}
-            className="ss-confirm"
+            className="ss-confirm zmd-editor-dialog"
             aria-label={confirm.label}
-            onCancel={() => setConfirm(null)}
+            onClose={() => setConfirm(null)}
           >
             <p>{confirm.prompt}</p>
-            <div>
-              <button autoFocus onClick={() => setConfirm(null)}>
+            <footer>
+              <button autoFocus onClick={() => confirmDialog.current?.close()}>
                 {t("Cancel", "取消", "Отмена")}
               </button>
               <button
+                data-primary
                 onClick={() => {
-                  setConfirm(null);
+                  confirmDialog.current?.close();
                   confirm.run();
                 }}
               >
                 {confirm.label}
               </button>
-            </div>
+            </footer>
           </dialog>
         )}
       </main>

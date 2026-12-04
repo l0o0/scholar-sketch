@@ -62,6 +62,8 @@
 
 - **原生 PDF 验收** 在 Zotero 10.0.9，打印浏览器刚挂载时的临时文档会在异步读取图片期间被替换，导出的 PDF 可以正常打开，却只有一张空白页。打印应在目标文档完成加载并可测量时排版。六页样稿需检查实际 PDF 的页数、纸张方向、图片与正文，并比较另存文件和 Zotero 附件。见[打印入口](src/modules/print-document.ts)和[宿主边界回归](test/fake-zotero-slides-view.test.ts)。
 
+- 演示文稿的 Zotero 11 沙箱允许脚本运行，缺少 `crypto.randomUUID()`。同一菜单在 localhost 可以插入文本，在 Zotero 标签中点击却会抛错。将元素编号改用 `getRandomValues()` 后，在隔离宿主中验证了插入、保存与重开。[分页回归用例](test/slides-workspace-editor.test.ts) 仅提供沙箱具备的随机数接口。
+
 ## L-005 原生 HTML 挂载可能移除 Zotero 链接
 
 - **适用场景** 在 Zotero chrome 文档或其白板 iframe 中挂载 Markdown 渲染结果。

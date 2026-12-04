@@ -1,3 +1,4 @@
+import { whiteboardCss as canvasCss } from "./helpers/whiteboard-css";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -373,10 +374,6 @@ const appSource = readFileSync(
 );
 const runtimeSource = readFileSync(
   new URL("../packages/whiteboard/src/whiteboard/runtime.ts", import.meta.url),
-  "utf8",
-);
-const canvasCss = readFileSync(
-  new URL("../packages/whiteboard/src/whiteboard/board.css", import.meta.url),
   "utf8",
 );
 

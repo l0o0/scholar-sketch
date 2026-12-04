@@ -1,3 +1,4 @@
+import { sid } from "./editor-state";
 import {
   parseSlideDeck,
   SLIDES_LIMITS,
@@ -201,7 +202,7 @@ export async function browserWorkspace(
     return navigator.locks.request(deckKey, () => {
       const previous = stored();
       if (previous.revision !== value.expectedRevision) throw conflict();
-      const revision = crypto.randomUUID();
+      const revision = sid();
       localStorage.setItem(deckKey, JSON.stringify({ deck, revision }));
       opened = { deck, revision };
       if (pending && pending.editRev > value.editRev) {
@@ -293,10 +294,7 @@ export async function browserWorkspace(
           const settings = localStyles();
           const updated = {
             ...settings,
-            presets: [
-              ...settings.presets,
-              { id: crypto.randomUUID(), name, css: bound.css },
-            ],
+            presets: [...settings.presets, { id: sid(), name, css: bound.css }],
           };
           if (!isSlideStyleSettings(updated))
             throw Error(

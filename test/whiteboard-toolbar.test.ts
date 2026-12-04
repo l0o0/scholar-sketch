@@ -1,6 +1,6 @@
+import { whiteboardCss as css } from "./helpers/whiteboard-css";
 import { defaultWhiteboardShortcuts } from "../packages/whiteboard/src/model/shortcuts.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -10,11 +10,6 @@ import type { WhiteboardLabels } from "../packages/whiteboard/src/model/protocol
 import { createBuiltinNoteTemplates } from "../packages/whiteboard/src/model/note-template.ts";
 import { ShortcutsOverlay } from "../packages/whiteboard/src/chrome/ShortcutsOverlay.tsx";
 import { keyboardShortcuts } from "../packages/whiteboard/src/chrome/shortcuts.ts";
-
-const css = readFileSync(
-  new URL("../packages/whiteboard/src/whiteboard/board.css", import.meta.url),
-  "utf8",
-);
 
 const labels = new Proxy({} as WhiteboardLabels, {
   get: (_target, property) => String(property),

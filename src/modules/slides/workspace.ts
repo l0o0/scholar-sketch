@@ -45,6 +45,9 @@ import {
 import { exportSlidesPdf } from "./pdf";
 import { exportSlidesPng } from "./png";
 import { reviewStyle } from "./styles";
+import { editorControlThemeCss } from "../../ui/theme";
+
+const historyTheme = editorControlThemeCss(".zmd-slides-history");
 
 type Handler<K extends SlidesOp> = (
   args: SlidesOperations[K]["input"],
@@ -79,7 +82,16 @@ export function mountSlidesWorkspace(
   const status = element(doc, "div");
   status.setAttribute("role", "alert");
   status.hidden = true;
-  root.append(element(doc, "style", reviewStyle), frame, aside, status);
+  const dialogs = element(doc, "link");
+  dialogs.rel = "stylesheet";
+  dialogs.href = "chrome://bamboo/content/editor-control-dialog.css";
+  root.append(
+    dialogs,
+    element(doc, "style", reviewStyle + historyTheme),
+    frame,
+    aside,
+    status,
+  );
   let snapshot = initial,
     slideId =
       initial.deck.slides.find((s) => s.id === preferred)?.id ??
@@ -346,9 +358,10 @@ export function mountSlidesWorkspace(
     if (closed) return;
     const dialog = element(doc, "dialog");
     history = dialog;
-    dialog.style.cssText =
-      "max-width:min(42rem,86vw);max-height:70vh;overflow:auto;border:1px solid var(--fill-quaternary);border-radius:10px;color:var(--fill-primary);background:var(--material-background);padding:20px";
-    dialog.append(element(doc, "h2", getString("revision-history-title")));
+    dialog.className = "zmd-editor-dialog zmd-slides-history";
+    const title = getString("revision-history-title");
+    dialog.setAttribute("aria-label", title);
+    dialog.append(element(doc, "h2", title));
     const select = element(doc, "select");
     select.setAttribute("aria-label", getString("revision-history-title"));
     for (const entry of entries) {
@@ -406,7 +419,10 @@ export function mountSlidesWorkspace(
         note.textContent = String(error);
       }
     }
-    dialog.append(select, peek, restore);
+    const actions = element(doc, "div");
+    actions.className = "zmd-slides-history-actions";
+    actions.append(peek, restore);
+    dialog.append(select, actions);
     for (const d of drafts) {
       const node = button(
         doc,
@@ -444,10 +460,9 @@ export function mountSlidesWorkspace(
       node.disabled = !editable();
       dialog.append(node);
     }
-    dialog.append(
-      note,
-      button(doc, getString("modal-close"), () => dialog.close()),
-    );
+    const footer = element(doc, "footer");
+    footer.append(button(doc, getString("modal-close"), () => dialog.close()));
+    dialog.append(note, footer);
     dialog.addEventListener(
       "close",
       () => {
