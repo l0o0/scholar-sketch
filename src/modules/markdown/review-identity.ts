@@ -1,5 +1,5 @@
 import { config } from "../../../package.json";
-import { ArtifactError } from "../artifacts/schema";
+import { ArtifactError } from "../research-package/schema";
 import { isMarkdownAttachment } from "./detect";
 import type { ReviewAuthor, ReviewMessage } from "./review-model";
 

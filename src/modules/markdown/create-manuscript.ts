@@ -1,10 +1,13 @@
-import { reserveItemKey, removeOwnedPaths } from "../artifacts/repository";
+import {
+  reserveItemKey,
+  removeOwnedPaths,
+} from "../research-package/repository";
 import {
   ArtifactError,
   invalid,
   record,
   type ArtifactSource,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import { parseCollabSource } from "./collab-model";
 import { initializeAutoDraft } from "./collab-storage";
 import { invalidateNoteLibrary } from "./note-library";

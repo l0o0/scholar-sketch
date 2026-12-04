@@ -1,5 +1,4 @@
-import { MAX_ASSETS } from "../artifacts/schema";
-import { clearMcpArtifactEdits } from "../artifacts/edit-activity";
+import { MAX_ASSETS } from "../research-package/schema";
 import { grantCoversItem, type McpTarget } from "./contract";
 import { dispatchMcp } from "./dispatch";
 import { registerMcpHttpEndpoint, MCP_HTTP_PATH } from "./http-endpoint";
@@ -93,7 +92,6 @@ export function stopLocalMcp(): Promise<void> {
       httpEndpoint = undefined;
     } finally {
       await Promise.allSettled(pending.keys());
-      clearMcpArtifactEdits();
       registry = undefined;
       setFeedbackConsumerLookup(() => []);
     }
@@ -227,7 +225,6 @@ export function rotateLocalMcpCredential(id: string) {
       assertManagementReady();
       managedGrant(state, id);
       registry = await persistGrantChange(state, old, grant);
-      clearMcpArtifactEdits(id);
     } catch (error) {
       await removeMcpHttpToken(grant);
       throw error;
@@ -272,7 +269,6 @@ export function revokeLocalMcp(id: string) {
       const next = { grants };
       await writeMcpGrantRegistry(next);
       registry = next;
-      clearMcpArtifactEdits(id);
       await cleanupCredentialFiles(revoked);
       try {
         await removeGrantReceipts(revoked);
@@ -337,8 +333,6 @@ const publicErrorCodes = new Set([
   "FRAME_NOT_FOUND",
   "FRAME_FULL",
   "SELECTION_CHANGED",
-  "ARTIFACT_SCOPE",
-  "ARTIFACT_UNAVAILABLE",
   "SCOPE_DENIED",
   "TARGET_UNAVAILABLE",
   "ITEM_NOT_FOUND",
@@ -348,7 +342,6 @@ const publicErrorCodes = new Set([
   "READ_ONLY",
   "WRITE_CONFLICT",
   "REVISION_CONFLICT",
-  "IDEMPOTENCY_CONFLICT",
   "DESTINATION_EXISTS",
   "INVALID_STATE",
   "INCOMPLETE_PACKAGE",

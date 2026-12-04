@@ -1,5 +1,5 @@
 import { diff } from "@codemirror/merge";
-import { requireEditable } from "../artifacts/repository";
+import { requireEditable } from "../research-package/repository";
 import { FileConflictError } from "../file-safety";
 import type { MarkdownEditorHandle, EditorRangeReservation } from "./editor";
 import type { EditorDocChange } from "./editor-protocol";

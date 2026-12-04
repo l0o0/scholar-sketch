@@ -2,7 +2,7 @@ import {
   acquireDeletedImageAssets,
   getDeletedImageAssetPath,
 } from "../markdown/images/deleted-assets";
-import { digest, readBounded } from "../artifacts/repository";
+import { digest, readBounded } from "../research-package/repository";
 import {
   inferAttachmentContentType,
   isSafeSvgSource,

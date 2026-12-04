@@ -1,17 +1,15 @@
 import { requestAttachmentSync } from "../attachment-sync";
 import { getCapabilities } from "../collaboration-api";
-import { artifactApi } from "../artifacts/api";
-import { itemForRef, digestJSON } from "../artifacts/repository";
+import { itemForRef, digestJSON } from "../research-package/repository";
 import {
   ArtifactError,
-  type ArtifactRef,
   array,
   hashId,
   id,
   invalid,
   record,
   text,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import { readCollabContent } from "../markdown/collab-storage";
 import { reviewRevision } from "../markdown/review-model";
 import { parseCollabSource } from "../markdown/collab-model";
@@ -19,7 +17,7 @@ import { reviewService } from "../markdown/review";
 import { assertCleanEditors } from "../markdown/live-editors";
 import { slidesReview } from "../slides/review";
 import { slidesApi } from "../slides/api";
-import { canvasApi, placeCanvasArtifacts } from "../whiteboard/api";
+import { canvasApi } from "../whiteboard/api";
 import {
   grantCoversItem,
   mcpTargetForItem,
@@ -148,8 +146,6 @@ async function savedResource(
         feedbackIds: s.feedbackIds,
       };
     }
-    case "artifact":
-      return artifactApi.getRevision(target.ref, revision);
     case "canvas": {
       const { canvas, revision: raw } = await canvasApi.read(item.id);
       const rev = await digestJSON(raw);
@@ -192,13 +188,9 @@ async function call(
   const target = targetFromURI(input.uri);
   if (!spec.kinds.includes(target.kind)) refused("SCOPE_DENIED");
   const item = await authorizedItem(grant, target);
-  const related = new Map<string, { target: McpTarget; item: Zotero.Item }>();
   const assertTarget = () => {
     active();
     if (!grantCoversItem(grant, target, item)) refused("TARGET_UNAVAILABLE");
-    for (const child of related.values())
-      if (!grantCoversItem(grant, child.target, child.item))
-        refused("TARGET_UNAVAILABLE");
   };
   assertTarget();
   const result = await invokeTool(
@@ -208,15 +200,6 @@ async function call(
     target,
     item,
     assertTarget,
-    async (ref) => {
-      const target: McpTarget = { kind: "artifact", ref },
-        uri = targetURI(target);
-      if (related.has(uri)) return true;
-      const item = await itemForRef(ref);
-      if (!item || !grantCoversItem(grant, target, item)) return false;
-      related.set(uri, { target, item });
-      return true;
-    },
   );
   if (spec.scope === "read") assertTarget();
   return result;
@@ -229,9 +212,6 @@ function publicCanvasCard(
     kind: card.kind,
     title: card.title,
     text: card.text,
-    uri: card.target && targetURI({ kind: "artifact", ref: card.target }),
-    revision: card.revisionId,
-    previewStatus: card.previewStatus,
   };
 }
 
@@ -242,7 +222,6 @@ async function invokeTool(
   target: McpTarget,
   item: Zotero.Item,
   assertTarget: () => void,
-  mayRead: (ref: ArtifactRef) => Promise<boolean>,
 ) {
   switch (name) {
     case "research_read":
@@ -278,14 +257,6 @@ async function invokeTool(
             publicationId: input.publicationId,
           }),
           expectedRevision: hashId(input.expectedRevision, "base revision"),
-          ...(input.suggestedRevision === undefined
-            ? {}
-            : {
-                suggestedRevision: hashId(
-                  input.suggestedRevision,
-                  "suggested revision",
-                ),
-              }),
           body: argText(input.body, "reply"),
           source: parseCollabSource(input.source),
         },
@@ -327,24 +298,16 @@ async function invokeTool(
       );
       return { threadId: thread.id };
     }
-    case "asset_read": {
-      const rev = optionalString(input.revision, "revision");
-      return target.kind === "slides"
-        ? slidesApi.getAsset(
-            target.ref,
-            argText(input.asset, "slide asset"),
-            rev,
-          )
-        : artifactApi.getAsset(
-            target.ref,
-            id(input.asset, "asset ID"),
-            rev ?? (await artifactApi.get(target.ref)).currentRevision,
-          );
-    }
+    case "asset_read":
+      return slidesApi.getAsset(
+        target.ref,
+        argText(input.asset, "slide asset"),
+        optionalString(input.revision, "revision"),
+      );
     case "research_finish_batch":
       return { requested: await requestAttachmentSync(item) };
     case "canvas_questions": {
-      const questions = await canvasApi.listQuestions(item.id, mayRead);
+      const questions = await canvasApi.listQuestions(item.id);
       return questions.map(({ id, question, nodeIds, cards }) => ({
         id,
         question,
@@ -353,59 +316,8 @@ async function invokeTool(
       }));
     }
     case "canvas_selection": {
-      const { cards } = await canvasApi.getCardSelection(item.id, mayRead);
+      const { cards } = await canvasApi.getCardSelection(item.id);
       return { cards: cards.map(publicCanvasCard) };
-    }
-    case "canvas_place": {
-      const items = await Promise.all(
-        array(input.items, "artifacts", 32).map(async (value) => {
-          const i = record(value, ["uri", "revision"], "placement");
-          const art = targetFromURI(i.uri);
-          if (art.kind !== "artifact" || !grant.scopes.includes("read"))
-            refused("SCOPE_DENIED");
-          const sourceItem = await authorizedItem(grant, art);
-          return {
-            sourceItem,
-            target: art.ref,
-            revisionId: optionalString(i.revision, "pinned revision"),
-          };
-        }),
-      );
-      const assertPlacement = () => {
-        assertTarget();
-        for (const each of items)
-          if (
-            !grantCoversItem(
-              grant,
-              { kind: "artifact", ref: each.target },
-              each.sourceItem,
-            )
-          )
-            refused("TARGET_UNAVAILABLE");
-      };
-      assertPlacement();
-      const options = {
-        idempotencyKey: await digestJSON([
-          grant.id,
-          text(input.idempotencyKey, "placement key", 200),
-        ]),
-        expectedRevisionHash: hashId(input.expectedRevision, "Canvas revision"),
-        frameId: optionalString(input.frameId, "frame"),
-        answerTo: optionalString(input.answerTo, "question"),
-        nearNodeIds:
-          input.nearNodeIds === undefined
-            ? undefined
-            : array(input.nearNodeIds, "selected nodes", 32).map((v) =>
-                argText(v, "node"),
-              ),
-      };
-      return placeCanvasArtifacts(
-        item.id,
-        items.map(({ target, revisionId }) => ({ target, revisionId })),
-        options,
-        undefined,
-        assertPlacement,
-      );
     }
     default:
       return writeResearchTool(
@@ -413,7 +325,6 @@ async function invokeTool(
         item,
         target,
         input,
-        grant.id,
         assertTarget,
         grant.workspaceRoots,
         grant.workspaceAliases,

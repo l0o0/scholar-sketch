@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { digest } from "../src/modules/artifacts/repository.ts";
-import { ArtifactError } from "../src/modules/artifacts/schema.ts";
-import { artifactService } from "../src/modules/artifacts/service.ts";
+import { digest } from "../src/modules/research-package/repository.ts";
+import { ArtifactError } from "../src/modules/research-package/schema.ts";
 import { writeProtectedFile } from "../src/modules/file-safety.ts";
 import { collabService } from "../src/modules/markdown/collab-service.ts";
 import { hasPendingCollabCommit } from "../src/modules/markdown/collab-storage.ts";
@@ -14,10 +13,7 @@ import {
 } from "../src/modules/markdown/review-model.ts";
 import { reviewService } from "../src/modules/markdown/review.ts";
 import type { McpTarget } from "../src/modules/mcp/contract.ts";
-import {
-  removeGrantReceipts,
-  setFeedbackConsumerLookup,
-} from "../src/modules/mcp/feedback-receipts.ts";
+import { setFeedbackConsumerLookup } from "../src/modules/mcp/feedback-receipts.ts";
 import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
 import { slidesReview } from "../src/modules/slides/review.ts";
@@ -401,148 +397,4 @@ test("a guarded Markdown no-op cannot become a committed contribution through re
   const state = await collabService.getState(item.id);
   assert.deepEqual(state.contributions, []);
   assert.deepEqual(state.summaries, []);
-});
-
-test("artifact append keeps a separate receipt and does not expose private entries", async (t) => {
-  const host = await setupSlides(t);
-  await fs.mkdir(host.storage);
-  const artifact = await artifactService.create({
-    title: "Sample sizes",
-    kind: "report",
-    content: {
-      blocks: [
-        { type: "markdown", id: "summary", markdown: "Twelve samples." },
-        {
-          type: "table",
-          id: "samples",
-          columns: [
-            { id: "name", label: "Sample" },
-            { id: "total", label: "Total" },
-          ],
-          rows: [
-            { id: "one", cells: { name: "Control", total: 12 } },
-            { id: "two", cells: { name: "Other row", total: 18 } },
-          ],
-        },
-      ],
-    },
-    source: sampleSource,
-  });
-  const target = { kind: "artifact", ref: artifact.ref } as const;
-  setFeedbackConsumerLookup(() => ["artifact-agent"]);
-  t.after(() => setFeedbackConsumerLookup(() => []));
-  const input = {
-    baseRevision: artifact.currentRevision,
-    anchor: { type: "block", blockId: "summary" } as const,
-    kind: "comment" as const,
-    message: "Clarify the number.",
-  };
-  const original = await artifactService.saveDraft(artifact.ref, input);
-  assert.equal(
-    (await mcpFeedback.list("artifact-agent", target)).messages.length,
-    0,
-  );
-  await artifactService.submitFeedback(artifact.ref, original.feedbackId);
-  const [before] = (await mcpFeedback.list("artifact-agent", target)).messages;
-  assert.deepEqual(before.context, {
-    blockType: "markdown",
-    text: "Twelve samples.",
-  });
-  await mcpFeedback.ack("artifact-agent", target, {
-    receipts: [receipt(before)],
-  });
-
-  const followUp = await artifactService.saveDraft(artifact.ref, {
-    ...input,
-    message: "Add the selection criteria.",
-    parentFeedbackId: original.feedbackId,
-  });
-  await artifactService.submitFeedback(artifact.ref, followUp.feedbackId);
-  const [, append] = (await mcpFeedback.list("artifact-agent", target))
-    .messages;
-  assert.equal(append.threadId, before.threadId);
-  assert.equal(append.inReplyTo, before.messageId);
-  assert.equal(append.acknowledgedAt, null);
-  await assert.rejects(
-    artifactService.resolveFeedback(artifact.ref, original.feedbackId),
-    { code: "INVALID_STATE" },
-  );
-  await mcpFeedback.ack("artifact-agent", target, {
-    receipts: [receipt(append)],
-  });
-  const replied = await mcpFeedback.reply("artifact-agent", target, {
-    ...receipt(append),
-    expectedRevision: artifact.currentRevision,
-    body: "The criteria are now shown.",
-    suggestedRevision: artifact.currentRevision,
-    source: sampleSource,
-  });
-  await artifactService.resolveFeedback(artifact.ref, original.feedbackId);
-  const answer = (await mcpFeedback.list("artifact-agent", target)).messages.at(
-    -1,
-  );
-  assert.ok(answer);
-  assert.deepEqual(receipt(replied), receipt(answer));
-  await mcpFeedback.ack("artifact-agent", target, {
-    receipts: [receipt(answer)],
-  });
-  assert.equal(answer.suggestedRevision, artifact.currentRevision);
-  const receiptDir = path.join(host.root, "scholar-sketch", "mcp-receipts");
-  const [receiptFile] = await fs.readdir(receiptDir);
-  assert.equal(
-    (await fs.stat(path.join(receiptDir, receiptFile))).mode & 0o777,
-    0o600,
-  );
-  // Older development builds used only the target digest as the filename.
-  const legacyFile = receiptFile.slice(receiptFile.indexOf(".") + 1);
-  await fs.rename(
-    path.join(receiptDir, receiptFile),
-    path.join(receiptDir, legacyFile),
-  );
-  const [legacyMessage] = (await mcpFeedback.list("artifact-agent", target))
-    .messages;
-  assert.ok(legacyMessage.acknowledgedAt);
-  await mcpFeedback.ack("artifact-agent", target, {
-    receipts: [receipt(answer)],
-  });
-  assert.deepEqual(await fs.readdir(receiptDir), [receiptFile]);
-  assert.equal(
-    (await fs.stat(path.join(receiptDir, receiptFile))).mode & 0o777,
-    0o600,
-  );
-  await mcpFeedback.ack("other-reader", target, {
-    receipts: [receipt(answer)],
-  });
-  await removeGrantReceipts({
-    id: "artifact-agent",
-    name: "Reviewer",
-    scopes: ["read", "review"],
-    targets: [target],
-  });
-  assert.equal((await fs.readdir(receiptDir)).length, 1);
-  assert.ok(
-    (await mcpFeedback.list("other-reader", target)).messages.at(-1)
-      ?.acknowledgedAt,
-  );
-  assert.equal(
-    (await mcpFeedback.list("artifact-agent", target)).messages.at(-1)
-      ?.acknowledgedAt,
-    null,
-  );
-  assert.equal(answer.inReplyTo, append.messageId);
-  assert.equal(answer.threadId, before.threadId);
-
-  const row = await artifactService.saveDraft(artifact.ref, {
-    ...input,
-    anchor: { type: "row", blockId: "samples", rowId: "one" },
-    message: "Confirm the control count.",
-  });
-  await artifactService.submitFeedback(artifact.ref, row.feedbackId);
-  const projected = (
-    await mcpFeedback.list("artifact-agent", target)
-  ).messages.find(({ messageId }) => messageId === row.feedbackId);
-  assert.deepEqual(projected?.context, {
-    blockType: "table",
-    text: "Sample: Control\nTotal: 12",
-  });
 });

@@ -363,7 +363,7 @@ test("unrelated and linked files skip ZIP inspection", async (context) => {
   assert.equal(mock.archives.size, 1);
 });
 
-test("normalizes review, revision and data files for a renamed Artifact attachment", async (context) => {
+test("normalizes review, revision and data files for a renamed slide deck", async (context) => {
   const mock = fixture(context, {
     "results.json": "{}",
     "review\\feedback.json": "comments",
@@ -372,7 +372,7 @@ test("normalizes review, revision and data files for a renamed Artifact attachme
   });
   const attachment = item("results.json");
   attachment.attachmentContentType =
-    "application/vnd.scholar-sketch.artifact+json";
+    "application/vnd.scholar-sketch.slides+json";
   assert.equal(await normalizeAttachmentUploadZip(attachment), true);
   const entries = mock.archives.get(mock.zipPath)!;
   assert.equal(entries.get("review/feedback.json")?.data, "comments");
@@ -444,15 +444,14 @@ test("normalization failure rejects the upload rather than passing the broken ZI
 test("Zotero Storage uploads managed document packages and preserves native choices", async (context) => {
   const { ZFS } = fixture(context, {});
   const mode = new ZFS();
-  const artifact = item("renamed.json");
-  artifact.attachmentContentType =
-    "application/vnd.scholar-sketch.artifact+json";
+  const deck = item("renamed.slides.json");
+  deck.attachmentContentType = "application/vnd.scholar-sketch.slides+json";
   const html = item("snapshot.html");
   html.attachmentContentType = "text/html";
   const native = mode._isZipUpload;
   registerAttachmentZipCompatibility();
   registerAttachmentZipCompatibility();
-  for (const doc of [artifact, item("board.canvas"), item("note.md"), html]) {
+  for (const doc of [deck, item("board.canvas"), item("note.md"), html]) {
     assert.deepEqual(await mode.uploadFile({ document: doc }), [true, true]);
   }
   for (const doc of [

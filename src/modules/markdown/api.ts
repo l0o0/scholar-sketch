@@ -36,7 +36,7 @@ import { invalidateNoteLibrary } from "./note-library";
 import { editorSnapshotChanged } from "./api-guards";
 import type { MarkdownEditorHandle } from "./editor";
 import type { SaveCoordinator } from "./save-coordinator";
-import { ArtifactError } from "../artifacts/schema";
+import { ArtifactError } from "../research-package/schema";
 import { reviewService } from "./review";
 import { collabService } from "./collab-service";
 import type {

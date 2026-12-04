@@ -1,4 +1,4 @@
-import { button, element } from "../artifacts/ui-content";
+import { button, element } from "../research-package/ui-content";
 import { getString } from "../../utils/locale";
 import type { SlideDeck } from "./schema";
 import type { SlideReviewThread } from "./review";

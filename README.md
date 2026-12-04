@@ -22,7 +22,6 @@ Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connec
 - **Flowcharts in Markdown**: write Mermaid flowcharts, sequence diagrams, and mind maps directly in `.md` notes, preview them as you write, and include them in HTML/PDF exports.
 - **Linked notes**: `[[Note]]` links, an outline, backlinks, and library-wide full-text search.
 - **Research whiteboards**: organize papers, annotations, notes, and attachments with groups, connections, batch styling, and auto layout.
-- **Agent research artifacts** can be imported, reviewed by table row or image region, and referenced from several boards. [Artifact guide and example](docs/artifacts.md)
 - **Manuscript review and collaboration** supports comments on passages, private drafts, candidate edits, and the Suggestions and Auto-draft modes. [Markdown review](docs/markdown-api.md#document-review)
 - **Slide decks** can start from a whiteboard outline and support review, full-screen presentation, and PDF export. [Slide decks](docs/slides-api.md)
 - **Local MCP** connects compatible clients directly to Zotero over HTTP for reading, review, editing, and workspace file import. Includes a Scholar Sketch Agent Skill. [Local MCP setup](docs/research-mcp.md)

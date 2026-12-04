@@ -3,15 +3,14 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { prepareAsset } from "../src/modules/artifacts/repository.ts";
-import { artifactService } from "../src/modules/artifacts/service.ts";
+import { prepareAsset } from "../src/modules/research-package/repository.ts";
 import { collabService } from "../src/modules/markdown/collab-service.ts";
 import { reviewRevision } from "../src/modules/markdown/review-model.ts";
 import { slidesService } from "../src/modules/slides/service.ts";
 import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
 import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
 import { withWorkspaceAssets } from "../src/modules/mcp/workspace-assets.ts";
-import { MAX_ASSET_BYTES } from "../src/modules/artifacts/schema.ts";
+import { MAX_ASSET_BYTES } from "../src/modules/research-package/schema.ts";
 import {
   sampleDeck,
   sampleSource,
@@ -25,19 +24,15 @@ const posixWorkspace = {
 };
 
 test(
-  "MCP imports workspace image and CSV into a saved report and cleans staging after a failed revision",
+  "MCP preserves workspace images and cleans staging after a failed slide revision",
   posixWorkspace,
   async (t) => {
     const { host, staging, workspace, figure, png } = await workspaceHost(t);
-    const original = await artifactService.create({
-      kind: "report",
-      title: "Observations",
+    const original = await slidesService.create({
+      deck: sampleDeck,
       source: sampleSource,
-      content: {
-        blocks: [{ id: "intro", type: "markdown", markdown: "Observations" }],
-      },
     });
-    const target = { kind: "artifact", ref: original.ref } as const;
+    const target = { kind: "slides", ref: original.ref } as const;
     const grant: McpGrant = {
       id: "workspace-reader",
       name: "research",
@@ -55,50 +50,49 @@ test(
         { operation: "tool", name, arguments: { uri, ...args } },
         () => {},
       );
-    const content = {
-      blocks: [{ id: "figure", type: "image", assetId: "fig-1" }],
-    };
     const args = {
-      expectedRevision: original.currentRevision,
+      expectedRevision: original.revision,
       source: sampleSource,
-      content,
-      assets: [
-        { id: "fig-1", mimeType: "image/png", path: figure },
-        { id: "table-1", mimeType: "text/csv", path: table },
-      ],
+      deck: {
+        ...sampleDeck,
+        slides: [
+          {
+            id: "first",
+            layout: "content",
+            blocks: [
+              { id: "figure", type: "image", asset: "assets/fig-1.png" },
+            ],
+          },
+        ],
+      },
+      assets: [{ id: "fig-1", mimeType: "image/png", path: figure }],
     };
-    const updated = (await call("artifact_revise", args)) as {
+    const updated = (await call("slides_update", args)) as {
       revision: string;
     };
-    const saved = await artifactService.getRevision(
-      original.ref,
-      updated.revision,
+    const saved = await slidesService.read(original.ref, updated.revision);
+    const block = saved.deck.slides[0].blocks[0];
+    assert.ok(block.type === "image");
+    const loaded = (await call("asset_read", {
+      asset: block.asset,
+      revision: updated.revision,
+    })) as { base64: string };
+    assert.deepEqual(Buffer.from(loaded.base64, "base64"), png);
+    await assert.rejects(
+      call("slides_update", {
+        ...args,
+        assets: [{ id: "table", mimeType: "text/csv", path: table }],
+      }),
+      { code: "FILE_TYPE_NOT_ALLOWED" },
     );
-    assert.deepEqual(saved.content.blocks[0], {
-      id: "figure",
-      type: "image",
-      assetId: "fig-1",
-      caption: undefined,
-      sourceIds: undefined,
-    });
-    for (const [asset, expected] of [
-      ["fig-1", png],
-      ["table-1", csv],
-    ] as const) {
-      const loaded = (await call("asset_read", {
-        asset,
-        revision: updated.revision,
-      })) as { base64: string };
-      assert.deepEqual(Buffer.from(loaded.base64, "base64"), expected);
-    }
-    await assert.rejects(call("artifact_revise", args), {
+    await assert.rejects(call("slides_update", args), {
       code: "WRITE_CONFLICT",
     });
     assert.deepEqual(await fs.readdir(staging), []);
     assert.deepEqual(await fs.readFile(figure), png);
     assert.deepEqual(await fs.readFile(table), csv);
     await assert.rejects(
-      call("artifact_revise", {
+      call("slides_update", {
         ...args,
         assets: [
           { ...args.assets[0], path: path.join(host.root, "unavailable.png") },
@@ -107,7 +101,7 @@ test(
       { code: "FILE_OUTSIDE_WORKSPACE" },
     );
     await assert.rejects(
-      call("artifact_revise", {
+      call("slides_update", {
         ...args,
         assets: [{ ...args.assets[0], base64: png.toString("base64") }],
       }),
@@ -116,7 +110,7 @@ test(
     const wrongType = path.join(workspace, "mistyped.png");
     await fs.writeFile(wrongType, csv);
     await assert.rejects(
-      call("artifact_revise", {
+      call("slides_update", {
         ...args,
         assets: [{ ...args.assets[0], path: wrongType }],
       }),
@@ -131,18 +125,18 @@ test(
   posixWorkspace,
   async (t) => {
     const { workspace, staging } = await workspaceHost(t);
-    const file = path.join(workspace, "empty.csv");
+    const file = path.join(workspace, "empty.png");
     await fs.writeFile(file, "");
     const write = (mimeType: string) =>
       withWorkspaceAssets(
         [{ id: "table", mimeType, path: file }],
         [workspace],
-        "artifact_create",
+
         () => {},
         async () => assert.fail("invalid input committed"),
       );
     await assert.rejects(write("text/css"), { code: "FILE_TYPE_NOT_ALLOWED" });
-    await assert.rejects(write("text/csv"), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(write("image/png"), { code: "INVALID_ARGUMENT" });
     assert.deepEqual(await fs.readdir(staging), []);
   },
 );
@@ -151,13 +145,12 @@ test(
   "macOS imports the same file with alternative spellings of its authorized root",
   { skip: process.platform !== "darwin" },
   async (t) => {
-    const { workspace } = await workspaceHost(t);
+    const { workspace, png } = await workspaceHost(t);
     const name = "Références-中文-Maße-Σ-µm";
     const root = path.join(workspace, name);
     await fs.mkdir(root);
-    const file = "Résumé.csv";
-    const csv = Buffer.from("n,value\n1,42\n");
-    await fs.writeFile(path.join(root, file), csv);
+    const file = "Résumé.png";
+    await fs.writeFile(path.join(root, file), png);
     const alias = path.join(workspace, "MonRépertoire");
     await fs.symlink(root, alias, "dir");
     for (const [approved, spelling] of [
@@ -169,13 +162,13 @@ test(
       const submitted = path.join(workspace, spelling, file.normalize("NFD"));
       const write = () =>
         withWorkspaceAssets(
-          [{ id: "table", mimeType: "text/csv", path: submitted }],
+          [{ id: "table", mimeType: "image/png", path: submitted }],
           [root],
-          "artifact_create",
+
           () => {},
           async (files) => {
             const prepared = await prepareAsset(files?.[0]);
-            assert.deepEqual(Buffer.from(prepared.bytes), csv);
+            assert.deepEqual(Buffer.from(prepared.bytes), png);
           },
           approved === root ? {} : { [approved]: root },
         );
@@ -292,56 +285,23 @@ test(
 );
 
 test(
-  "parallel imports with the same idempotency key replay by content, including inline assets",
-  posixWorkspace,
-  async (t) => {
-    const { workspace, figure, png, staging } = await workspaceHost(t);
-    const shared = { id: "figure", mimeType: "image/png" };
-    const create = (assets: unknown) =>
-      withWorkspaceAssets(
-        assets,
-        [workspace],
-        "artifact_create",
-        () => {},
-        (files) =>
-          artifactService.create({
-            title: "Sample size",
-            kind: "image",
-            source: sampleSource,
-            content: { assetId: "figure" },
-            assets: files,
-            idempotencyKey: "sample-size-figure",
-          }),
-      );
-    const [first, replay] = await Promise.all([
-      create([{ ...shared, path: figure }]),
-      create([{ ...shared, base64: png.toString("base64") }]),
-    ]);
-    assert.deepEqual(first.ref, replay.ref);
-    assert.equal(first.currentRevision, replay.currentRevision);
-    assert.equal((await artifactService.list()).length, 1);
-    assert.deepEqual(await fs.readdir(staging), []);
-  },
-);
-
-test(
   "a batch shares one resource budget across inline and workspace files and discards staging on permission loss",
   posixWorkspace,
   async (t) => {
-    const { host, workspace, staging } = await workspaceHost(t);
-    const file = path.join(workspace, "measurements.bin");
-    await fs.writeFile(file, new Uint8Array());
+    const { host, workspace, staging, png } = await workspaceHost(t);
+    const file = path.join(workspace, "measurement.png");
+    await fs.writeFile(file, png);
     await fs.truncate(file, MAX_ASSET_BYTES);
-    const incoming = { mimeType: "application/octet-stream", path: file };
+    const incoming = { mimeType: "image/png", path: file };
     const entries = [
-      { id: "summary", mimeType: "text/plain", base64: "YQ==" },
+      { id: "summary", mimeType: "image/png", base64: png.toString("base64") },
       ...[1, 2, 3, 4].map((n) => ({ ...incoming, id: "data-" + n })),
     ];
     await assert.rejects(
       withWorkspaceAssets(
         entries,
         [workspace],
-        "artifact_create",
+
         () => {},
         async () => assert.fail("over-budget write"),
       ),
@@ -356,7 +316,7 @@ test(
       withWorkspaceAssets(
         [{ ...incoming, id: "one" }],
         [workspace],
-        "artifact_create",
+
         () => {
           if (!authorized) throw new Error("grant changed");
         },
@@ -372,21 +332,27 @@ test(
 test("hosts without descriptor access retain inline import", async (t) => {
   await setupSlides(t);
   Object.assign(Zotero, { isMac: false, isLinux: false, isWin: true });
-  const meta = { id: "attachment", mimeType: "text/plain" };
+  const meta = { id: "attachment", mimeType: "image/png" };
   await assert.rejects(
     withWorkspaceAssets(
-      [{ ...meta, path: "C:\\Research\\data.txt" }],
+      [{ ...meta, path: "C:\\Research\\data.png" }],
       ["C:\\Research"],
-      "artifact_create",
+
       () => {},
       async () => assert.fail("unsupported path import"),
     ),
     { code: "FILE_NOT_READABLE" },
   );
   const files = await withWorkspaceAssets(
-    [{ ...meta, base64: "YQ==" }],
+    [
+      {
+        ...meta,
+        base64:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=",
+      },
+    ],
     [],
-    "artifact_create",
+
     () => {},
     async (assets) => assets,
   );
@@ -404,13 +370,11 @@ test(
     t.after(() => fs.rm(links, { recursive: true, force: true }));
     const visibleRoot = path.join(links, "Research");
     await fs.symlink(workspace, visibleRoot, "dir");
-    const original = await artifactService.create({
-      kind: "report",
-      title: "Alias",
+    const original = await slidesService.create({
+      deck: sampleDeck,
       source: sampleSource,
-      content: { blocks: [] },
     });
-    const target = { kind: "artifact", ref: original.ref } as const;
+    const target = { kind: "slides", ref: original.ref } as const;
     const uri = targetURI(target);
     const grant: McpGrant = {
       id: "alias-test",
@@ -425,13 +389,26 @@ test(
         grant,
         {
           operation: "tool",
-          name: "artifact_revise",
+          name: "slides_update",
           arguments: {
             uri,
             expectedRevision: revision,
             source: sampleSource,
-            content: {
-              blocks: [{ type: "image", id: "figure", assetId: "display" }],
+            deck: {
+              ...sampleDeck,
+              slides: [
+                {
+                  id: "first",
+                  layout: "content",
+                  blocks: [
+                    {
+                      type: "image",
+                      id: "figure",
+                      asset: "assets/display.png",
+                    },
+                  ],
+                },
+              ],
             },
             assets: [
               {
@@ -444,13 +421,16 @@ test(
         },
         () => {},
       ) as Promise<{ revision: string }>;
-    const saved = await write(visibleRoot, original.currentRevision);
+    const saved = await write(visibleRoot, original.revision);
+    const block = (await slidesService.read(original.ref, saved.revision)).deck
+      .slides[0].blocks[0];
+    assert.ok(block.type === "image");
     const asset = (await dispatchMcp(
       grant,
       {
         operation: "tool",
         name: "asset_read",
-        arguments: { uri, revision: saved.revision, asset: "display" },
+        arguments: { uri, revision: saved.revision, asset: block.asset },
       },
       () => {},
     )) as { base64: string };

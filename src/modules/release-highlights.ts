@@ -48,10 +48,6 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
     version: "0.2.31",
     features: [
       {
-        title: "feature-updates-research-artifacts-title",
-        body: "feature-updates-research-artifacts-body",
-      },
-      {
         title: "feature-updates-canvas-compatibility-title",
         body: "feature-updates-canvas-compatibility-body",
       },

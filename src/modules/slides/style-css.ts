@@ -195,7 +195,7 @@ export function compileSlideStyleCss(css: string): Result {
   if (issues.length) return { ok: false, issues };
   for (const part of ["cover", "section"]) {
     tokens[part + "-background"] ??= tokens.background;
-    tokens[part + "-text"] ??= tokens.text;
+    if (part === "section") tokens["section-text"] ??= tokens.text;
   }
   if (utf8.encode(serializeSlideStyleCss(style)).byteLength > byteLimit)
     return tooLarge();
@@ -218,7 +218,9 @@ export function serializeSlideStyleCss(style: SlideStyle) {
     ...palette.filter((name) => !Object.hasOwn(defaults, name)),
   ];
   const ordered = Object.fromEntries(
-    keys.map((key) => [key, style.tokens[key]]),
+    keys
+      .filter((key) => Object.hasOwn(style.tokens, key))
+      .map((key) => [key, style.tokens[key]]),
   );
   return [
     block(":root", ordered, prefix),
@@ -242,6 +244,7 @@ export function applySlideStyle(page: HTMLElement, css: string): void {
   const result = compileSlideStyleCss(css);
   if (!result.ok) throw new Error(result.issues[0].message);
   const { tokens, rules } = result.style;
+  if (!tokens["cover-text"]) page.style.removeProperty(prefix + "cover-text");
   for (const [key, value] of Object.entries(tokens)) {
     const font = key === "heading-font" || key === "body-font";
     page.style.setProperty(
@@ -318,7 +321,16 @@ export function slideTextContrast(style: SlideStyle) {
       );
     return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
   };
-  const a = luminance(style.tokens.text),
-    b = luminance(style.tokens.background);
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const ratio = (fg: string, bg: string) => {
+    const a = luminance(fg),
+      b = luminance(bg);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+  const t = style.tokens;
+  return Math.min(
+    ratio(t.text, t.background),
+    ratio(t["cover-text"] ?? t.heading, t["cover-background"]),
+    ratio(t["cover-text"] ?? t.text, t["cover-background"]),
+    ratio(t["section-text"], t["section-background"]),
+  );
 }

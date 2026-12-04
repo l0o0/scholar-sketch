@@ -50,65 +50,13 @@ await api.update(itemID, saved.canvas, {
 
 Use `revision` unchanged; it is an exact saved-content token, not an mtime. Close an open canvas first. Do not automatically retry a conflict by replacing the revision: reread and reconcile the changes. History and atomic writes are shared with the editor. A later sync-metadata failure may occur after the file was saved; reread before retrying.
 
-`update` replaces the entire document, so preserve IDs, unmodified nodes, edges, array order and unknown extension fields. Remove affected edges when deleting nodes. A normalized node's standard fallback text and `bamboo.node` can both contain content: editing fallback `text` alone does not modify its authoritative plugin payload. Preserve source cards, or use a standard-only document for newly authored content. Use the Artifact placement methods for live editor insertion.
+`update` replaces the entire document, so preserve IDs, unmodified nodes, edges, array order and unknown extension fields. Remove affected edges when deleting nodes. A normalized node's standard fallback text and `bamboo.node` can both contain content: editing fallback `text` alone does not modify its authoritative plugin payload. Preserve source cards, or use a standard-only document for newly authored content.
 
-## Place research artifacts
+## Read selected cards and questions
 
-`listTargets({ libraryID?, parentItemID? })` returns imported Canvas attachments and
-their frame IDs and titles. An open Canvas is read from the live editor, so its
-uncommitted frames are visible. Entries with `available: false` could not be
-read. Use the attachment's `itemID` when calling `addArtifacts`.
+`getCardSelection(itemID)` reads selected cards from the open Canvas. `listQuestions(itemID)` returns questions created with **Ask about cards** and their available context cards. A question is placed in the same Frame when its selected cards share one. Note context includes content, note type and source, annotation quotes include their comment, and literature cards include their stored bibliographic snapshot.
 
-```js
-const { canvas, artifacts } = Zotero.ScholarSketch.api;
-const report = await artifacts.get(artifactItemID);
-const placement = await canvas.addArtifacts(
-  canvasItemID,
-  [{ target: report.ref }],
-  { idempotencyKey: "review-batch-031", frameId },
-);
-```
-
-Each `target` is an Artifact attachment item ID or a portable `{ library, key }`
-reference. Shared canvases only accept artifacts from the same group library.
-A caller can provide `revisionId` per entry to pin that card. Cards
-follow the latest revision by default. A placement accepts between 1 and 32
-references. Pass an optional `frameId` to place the cards inside that frame, or
-`nearNodeIds` to place them beside existing cards. Placement preserves existing
-geometry and reports `FRAME_FULL` if the entire batch does not fit in the frame.
-
-An open Canvas inserts the batch as one undoable operation. A closed Canvas
-requires the `expectedRevision` returned by `read`. Placement returns
-`{ status: "placed" | "reused", nodeIds }` after the save completes. Retrying with
-the same placement key and inputs reuses the receipt stored in this Zotero
-profile. The key for a completed placement remains reserved after undo. A new placement with the same key and different inputs returns
-`IDEMPOTENCY_CONFLICT`. If the Artifact save succeeded and placement returned
-`SAVE_FAILED`, resolve the Canvas save problem and retry the same placement
-key. Closing or transferring the editor during an in-flight placement may
-return `CANVAS_CHANGED`. Retry against the intended attachment.
-
-`getCardSelection(itemID)` reads the current selection of an open Canvas.
-`listQuestions(itemID)` reads question cards created by **Ask about cards** and
-returns the question and the available context cards. Artifact context includes
-the actual `revisionId` and `previewStatus` (`current`, `pinned`, `snapshot` when
-the attachment is unavailable, or `unavailable` for an out-of-scope reference). External tools can create
-an Artifact separately and call `addArtifacts` with `answerTo: question.id`.
-The reply appears near the question and its referenced cards and is marked AI.
-When the relevant cards share a Frame, questions and replies use the available
-space in that Frame unless the caller supplies another `frameId`. Context
-also includes `noteType` and readable `artifactExcerpt` provenance for Notes,
-`comment` for annotation quotes, and the `literature` snapshot for literature
-cards.
-
-Creating, importing, or updating a Canvas checks newly added fixed revisions
-against available Artifact manifests. Portable references can remain unresolved
-while the Artifact itself is unavailable. Copying Artifact cards into a group
-Canvas requires that their references belong to that group.
-
-Artifact previews use a standard Canvas text node. The title and excerpt remain
-readable in Canvas viewers and the portable reference and revision policy are
-stored in `bamboo.extensions.artifact`. Current readers also preserve unknown
-Bamboo node kinds with a valid JSON Canvas fallback and keep connected edges.
+Readers preserve unknown Bamboo node kinds with a valid JSON Canvas fallback, their extension fields and their connected edges.
 
 ## Import attachment annotations
 
@@ -151,10 +99,8 @@ their bytes.
 
 ## Errors
 
-Failures throw `CanvasApiError` with a stable `code`: `INVALID_ARGUMENT`, `ITEM_NOT_FOUND`, `NOT_CANVAS`, `CANVAS_OPEN`, `WRITE_CONFLICT`, `READ_ONLY`, or `OPERATION_FAILED`. Artifact placement can also return `CANVAS_CHANGED`, `FRAME_NOT_FOUND`, `FRAME_FULL`, `SELECTION_CHANGED`, `IDEMPOTENCY_CONFLICT`, `ARTIFACT_UNAVAILABLE`, `ARTIFACT_SCOPE`, `UNSUPPORTED_ATTACHMENT`, and `SAVE_FAILED`. Annotation listing can also return per-source failures without rejecting the entire call. External clients use a separately authorized [local MCP connection](research-mcp.md).
+Failures throw `CanvasApiError` with a stable `code`: `INVALID_ARGUMENT`, `ITEM_NOT_FOUND`, `NOT_CANVAS`, `CANVAS_OPEN`, `WRITE_CONFLICT`, `READ_ONLY`, or `OPERATION_FAILED`. Reading context from an unavailable editor returns `CANVAS_CHANGED`. Annotation listing can also return per-source failures without rejecting the entire call. External clients use a separately authorized [local MCP connection](research-mcp.md).
 
-## Research artifact placement
-
-For report references, selected-card context, frame placement, retries and revision pinning, see the [Artifacts API and example](artifacts.md).
+## Create slides from an outline
 
 Use `api.canvas.outline(itemID)` to read the live grouped Markdown outline (or the saved canvas when closed). The response contains `itemID`, `libraryID`, `title` and `markdown`. See [Slide decks](slides-api.md) for creating a presentation from this outline.

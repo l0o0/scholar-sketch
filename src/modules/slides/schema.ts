@@ -21,7 +21,7 @@ import {
   unique,
   type ArtifactSource,
   type StoredAsset,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import { canonicalSlideStyleCss } from "./style-css";
 
 export { SLIDES_MIME_TYPE } from "./detect";

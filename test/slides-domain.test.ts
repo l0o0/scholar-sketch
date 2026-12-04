@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { ArtifactError } from "../src/modules/artifacts/schema.ts";
+import { ArtifactError } from "../src/modules/research-package/schema.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
 import { slidesService } from "../src/modules/slides/service.ts";
 import type { SlideDeck } from "../src/modules/slides/schema.ts";

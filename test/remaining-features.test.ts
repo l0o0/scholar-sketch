@@ -263,12 +263,12 @@ test("Zotero's native session saves its own and third-party tabs with their stat
     title: "Canvas",
     data: { itemID: 44 },
   };
-  const artifact = {
-    type: "artifact",
-    title: "Artifact",
+  const deck = {
+    type: "slides",
+    title: "Presentation",
     data: { itemID: 45 },
   };
-  const tabs = [library, markdown, reader, whiteboard, extension, artifact];
+  const tabs = [library, markdown, reader, whiteboard, extension, deck];
   const nativeState = {
     type: "pane",
     geometry: { width: 900 },
@@ -296,7 +296,7 @@ test("Zotero's native session saves its own and third-party tabs with their stat
       reader,
       whiteboard,
       extension,
-      artifact,
+      deck,
     ]);
     pending = true;
     assert.equal(pane.getState(), null);
@@ -308,15 +308,15 @@ test("Zotero's native session saves its own and third-party tabs with their stat
   assert.equal(pane.getState(), nativeState);
 });
 
-test("workspace restores tabs behind the last selected Zotero tab or restores the previously selected report", async (t) => {
+test("workspace restores tabs behind the last selected Zotero tab or restores the previously selected presentation", async (t) => {
   const native = [
     { id: "zotero-pane", type: "library", title: "My Library" },
     { id: "reader", type: "reader", title: "PDF", data: { itemID: 7 } },
   ];
-  const report = {
-    id: "report",
-    type: "artifact",
-    title: "Report",
+  const presentation = {
+    id: "presentation",
+    type: "slides",
+    title: "Presentation",
     data: { itemID: 8 },
   };
   const canvas = {
@@ -353,8 +353,8 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
     if (original) Object.defineProperty(globalThis, "Zotero", original);
     else Reflect.deleteProperty(globalThis, "Zotero");
   });
-  rememberDocument(report.data.itemID, {
-    kind: "artifact",
+  rememberDocument(presentation.data.itemID, {
+    kind: "slides",
     surface: "tab",
     open: true,
   });
@@ -365,32 +365,23 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
   });
 
   for (const scenario of [
-    { before: "report", expected: "reopened-report" },
+    { before: "presentation", expected: "reopened-presentation" },
     { before: "reader", expected: "reader" },
     { before: "zotero-pane", expected: "zotero-pane" },
-    { before: "report", expected: "reader", during: ["reader"] },
+    { before: "presentation", expected: "reader", during: ["reader"] },
     {
-      before: "report",
+      before: "presentation",
       expected: "zotero-pane",
       during: ["reader", "zotero-pane"],
     },
-    { before: "report", expected: "user-report", userOpenedReport: true },
-    {
-      before: "report",
-      expected: "zotero-pane",
-      userOpenedReport: true,
-      background: true,
-    },
   ]) {
     await t.test(
-      scenario.userOpenedReport
-        ? `a report opened by the user is preserved ${scenario.background ? "in the background" : "in front"}`
-        : `${scenario.before} with intermediate selections ${scenario.during?.join(",") ?? "none"}`,
+      `${scenario.before} with intermediate selections ${scenario.during?.join(",") ?? "none"}`,
       async () => {
         const oldPane = {
           getState: () => ({
             type: "pane",
-            tabs: [...native, report, canvas].map((tab) => ({
+            tabs: [...native, presentation, canvas].map((tab) => ({
               ...tab,
               ...(tab.id === scenario.before ? { selected: true } : {}),
             })),
@@ -407,7 +398,7 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
         );
         assert.equal(
           serialized.tabs.find((entry) => entry.selected)?.id,
-          scenario.before === "report" ? undefined : scenario.before,
+          scenario.before === "presentation" ? undefined : scenario.before,
         );
 
         let selectedID =
@@ -434,24 +425,9 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
         await restoreWorkspace(
           win as unknown as _ZoteroTypes.MainWindow,
           async (_win, entry, shouldOpen) => {
-            if (scenario.userOpenedReport && entry.kind === "artifact") {
-              tabs.set("user-report", {
-                ...report,
-                id: "user-report",
-                data: { itemID: 10 },
-              });
-              if (!scenario.background) win.Zotero_Tabs.select("user-report");
-              assert.equal(shouldOpen(), false);
-              return;
-            }
-            assert.equal(
-              selectedID,
-              scenario.userOpenedReport && !scenario.background
-                ? "user-report"
-                : initiallySelected,
-            );
+            assert.equal(selectedID, initiallySelected);
             assert.equal(shouldOpen(), true);
-            const originalTab = entry.kind === "artifact" ? report : canvas;
+            const originalTab = entry.kind === "slides" ? presentation : canvas;
             const id = `reopened-${originalTab.id}`;
             tabs.set(id, { ...originalTab, id });
             opened.push(id);
@@ -461,12 +437,7 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
             return id;
           },
         );
-        assert.deepEqual(
-          opened,
-          scenario.userOpenedReport
-            ? ["reopened-canvas"]
-            : ["reopened-report", "reopened-canvas"],
-        );
+        assert.deepEqual(opened, ["reopened-presentation", "reopened-canvas"]);
         assert.equal(selectedID, scenario.expected);
         assert.equal(observers.size, 0);
       },
@@ -474,7 +445,7 @@ test("workspace restores tabs behind the last selected Zotero tab or restores th
   }
 });
 
-test("workspace retains artifact revisions through native close-all after a granted quit", (t) => {
+test("workspace retains slide locations through native close-all after a granted quit", (t) => {
   const observers = new Map<string, { observe(): void }>();
   const prefs = new Map<string, unknown>();
   for (const [name, value] of Object.entries({
@@ -505,14 +476,14 @@ test("workspace retains artifact revisions through native close-all after a gran
     });
   }
 
-  const oldRevision = "a".repeat(64);
-  const revision = "b".repeat(64);
-  const artifact = {
+  const oldSlide = "introduction";
+  const slideId = "results";
+  const deck = {
     itemID: 51,
-    kind: "artifact",
+    kind: "slides",
     surface: "tab",
     open: true,
-    artifactRevision: oldRevision,
+    slideId: oldSlide,
   } as const;
   const canvas = {
     itemID: 52,
@@ -521,36 +492,33 @@ test("workspace retains artifact revisions through native close-all after a gran
     open: true,
   } as const;
   assert.deepEqual(
-    parseWorkspace(
-      JSON.stringify([artifact, { ...canvas, artifactRevision: revision }]),
-    ),
-    [artifact, canvas],
+    parseWorkspace(JSON.stringify([deck, { ...canvas, slideId: slideId }])),
+    [deck, canvas],
   );
-  const { artifactRevision: _, ...unversioned } = artifact;
-  assert.deepEqual(
-    parseWorkspace([{ ...artifact, artifactRevision: "invalid" }]),
-    [unversioned],
-  );
+  const { slideId: _, ...unversioned } = deck;
+  assert.deepEqual(parseWorkspace([{ ...deck, slideId: "invalid slide id" }]), [
+    unversioned,
+  ]);
 
   resumeWorkspaceTracking();
   try {
     registerWorkspaceQuitObserver();
     registerWorkspaceQuitObserver();
-    rememberDocument(artifact.itemID, artifact);
-    rememberDocument(artifact.itemID, { artifactRevision: revision });
+    rememberDocument(deck.itemID, deck);
+    rememberDocument(deck.itemID, { slideId: slideId });
     rememberDocument(canvas.itemID, canvas);
 
     // Normal tab close updates plugin workspace before any quit was granted.
-    forgetOpenDocument(artifact.itemID);
-    assert.deepEqual(documentWorkspace(artifact.itemID), {
-      ...artifact,
+    forgetOpenDocument(deck.itemID);
+    assert.deepEqual(documentWorkspace(deck.itemID), {
+      ...deck,
       open: false,
-      artifactRevision: revision,
+      slideId: slideId,
     });
-    rememberDocument(artifact.itemID, { open: true });
+    rememberDocument(deck.itemID, { open: true });
 
     let tabs = [
-      { type: "artifact", selected: true, data: { itemID: artifact.itemID } },
+      { type: "slides", selected: true, data: { itemID: deck.itemID } },
     ];
     const pane = { getState: () => ({ tabs }) };
     const unregisterSerializer = registerWorkspaceTabSerialization({
@@ -564,14 +532,14 @@ test("workspace retains artifact revisions through native close-all after a gran
     const quit = observers.get("quit-application-granted");
     assert.ok(quit);
     quit.observe();
-    forgetOpenDocument(artifact.itemID);
+    forgetOpenDocument(deck.itemID);
     forgetOpenDocument(canvas.itemID);
     tabs = [{ type: "library", selected: true, data: { itemID: 0 } }];
     assert.deepEqual(pane.getState().tabs, tabs);
     assert.deepEqual([...prefs.entries()], beforeQuit);
-    assert.deepEqual(documentWorkspace(artifact.itemID), {
-      ...artifact,
-      artifactRevision: revision,
+    assert.deepEqual(documentWorkspace(deck.itemID), {
+      ...deck,
+      slideId: slideId,
     });
     assert.deepEqual(documentWorkspace(canvas.itemID), canvas);
   } finally {

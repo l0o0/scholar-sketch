@@ -1,7 +1,7 @@
 import MarkdownIt from "markdown-it";
 import { mountRenderedMarkdown } from "../markdown/preview-dom";
 import { getString } from "../../utils/locale";
-import { element } from "../artifacts/ui-content";
+import { element } from "../research-package/ui-content";
 import {
   citationOccurrences,
   resolveManuscriptCitations,

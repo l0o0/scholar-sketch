@@ -18,7 +18,7 @@ import {
   hasOpaqueCanvasNode,
   parseStoredCanvas,
 } from "../../../packages/whiteboard/src/model/canvas-file";
-import { digest, libraryRef } from "../artifacts/repository";
+import { digest, libraryRef } from "../research-package/repository";
 import { requiresExplicitSave, safeEmbeddedFilename } from "./embedded-file";
 import {
   parseCanvasDocument,

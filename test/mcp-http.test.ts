@@ -123,7 +123,7 @@ test("HTTP validates mirrored metadata, protocol version, and unsupported method
   delete old.headers["mcp-protocol-version"];
   assert.deepEqual(await request(old), [400, -32020, { supported: [version] }]);
   const mismatch = post("tools/call", { name: "research_capabilities" });
-  mismatch.headers["mcp-name"] = "canvas_place";
+  mismatch.headers["mcp-name"] = "canvas_questions";
   assert.deepEqual(await request(mismatch), [400, -32020, undefined]);
   const missing = post("ping", { _meta: {} });
   assert.deepEqual(await request(missing), [400, -32602, undefined]);
@@ -156,7 +156,7 @@ test("HTTP distinguishes transport rejection, resource errors and tool execution
       throw new McpHttpDomainError("TARGET_UNAVAILABLE");
     throw new McpHttpDomainError("WRITE_CONFLICT", true);
   });
-  const call = post("tools/call", { name: "artifact_revise" });
+  const call = post("tools/call", { name: "slides_update" });
   const { status, body } = await handleMcpHttp(call, port, auth);
   assert.equal(status, 200);
   assert.equal(body.result.resultType, "complete");

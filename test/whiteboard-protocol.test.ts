@@ -1843,224 +1843,40 @@ test("PDF selection draft targets require an ordered in-bounds selection", () =>
     );
 });
 
-test("artifact placement messages bind the batch to a request and document generation", () => {
+test("selected-card questions are scoped to their document and reject invalid selections", () => {
   const envelope = {
     source: WHITEBOARD_MESSAGE_SOURCE,
     v: WHITEBOARD_PROTOCOL_VERSION,
-    channel: "artifact-canvas",
+    channel: "board",
   };
-  const item = {
-    ref: { library: { type: "group", groupID: 5 }, key: "REPORT05" },
-    snapshot: {
-      title: "Initial title",
-      preview: "A lightweight excerpt",
-      revisionId: "revision-1",
-      sourceCount: 1,
-      unresolvedCount: 2,
-    },
-  };
-  const placement = {
-    nodeIds: ["artifact-1"],
-    items: [item],
-  };
-  const request = {
+  const ask = { action: "ask", generation: 3, nodeIds: ["node"] };
+  const send = (payload: unknown) =>
+    isWhiteboardToParentMessageForChannel(
+      { ...envelope, type: "canvasCardAction", payload },
+      envelope.channel,
+    );
+  assert.equal(send(ask), true);
+  assert.equal(send({ ...ask, generation: 0 }), false);
+  assert.equal(send({ ...ask, nodeIds: [] }), false);
+  assert.equal(send({ action: "create-slides", generation: 3 }), true);
+  const command = {
     ...envelope,
-    type: "artifactCanvasCommand",
+    type: "canvasCardCommand",
     payload: {
-      requestId: "request-1",
+      requestId: "request",
       generation: 3,
-      input: { command: "place", placement },
-    },
-  };
-  const ids = [
-    "question",
-    "long-".repeat(50),
-    ...Array.from({ length: 99 }, (_, i) => `source-${i}`),
-  ];
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      {
-        ...request,
-        payload: {
-          ...request.payload,
-          input: {
-            command: "place",
-            placement: { ...placement, nearNodeIds: ids },
-          },
-        },
-      },
-      envelope.channel,
-    ),
-    true,
-  );
-  assert.equal(
-    isWhiteboardToParentMessageForChannel(
-      {
-        ...envelope,
-        type: "snapshot",
-        payload: {
-          requestId: "snapshot",
-          rev: 1,
-          snapshot: {
-            version: 2,
-            nodes: [
-              {
-                id: ids[1],
-                kind: "text",
-                position: { x: 0, y: 0 },
-                width: 200,
-                height: 100,
-                data: { title: "Imported node" },
-              },
-            ],
-            connections: [],
-          },
-          artifactState: { generation: 3, selectedNodeIds: [ids[1]] },
-        },
-      },
-      envelope.channel,
-    ),
-    true,
-  );
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(request, envelope.channel),
-    true,
-  );
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(request, "other-channel"),
-    false,
-  );
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      {
-        ...request,
-        payload: { ...request.payload, generation: 0 },
-      },
-      envelope.channel,
-    ),
-    false,
-  );
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      {
-        ...request,
-        payload: {
-          ...request.payload,
-          input: {
-            command: "place",
-            placement: {
-              ...placement,
-              items: [{ ...item, snapshot: { ...item.snapshot, body: {} } }],
-            },
-          },
-        },
-      },
-      envelope.channel,
-    ),
-    false,
-  );
-  const extracted = (anchor: unknown) => ({
-    ...request,
-    payload: {
-      ...request.payload,
-      input: {
-        command: "place",
-        placement: {
-          nodeIds: placement.nodeIds,
-          items: [
-            {
-              noteType: "evidence",
-              excerpt: {
-                ref: item.ref,
-                revisionId: "a".repeat(64),
-                anchor,
-                title: "Report",
-                quote: "Selected point",
-              },
-            },
-          ],
-        },
-      },
-    },
-  });
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      extracted({ type: "point", blockId: "chart", pointId: "p1" }),
-      envelope.channel,
-    ),
-    true,
-  );
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      extracted({ type: "point", blockId: "chart", rowId: "p1" }),
-      envelope.channel,
-    ),
-    false,
-  );
-  const pin = {
-    nodeId: placement.nodeIds[0],
-    ref: item.ref,
-    preview: item.snapshot,
-  };
-  assert.equal(
-    isWhiteboardToParentMessageForChannel(
-      {
-        ...envelope,
-        type: "artifactCanvasAction",
-        payload: { action: "pin", generation: 3, ...pin },
-      },
-      envelope.channel,
-    ),
-    true,
-  );
-  const pinRequest = (ref: unknown) => ({
-    ...request,
-    payload: {
-      ...request.payload,
-      input: { command: "pin", ...pin, ref },
-    },
-  });
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      pinRequest(item.ref),
-      envelope.channel,
-    ),
-    true,
-  );
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      pinRequest({ key: item.ref.key }),
-      envelope.channel,
-    ),
-    false,
-  );
-  const reply = {
-    ...envelope,
-    type: "artifactCanvasReply",
-    payload: {
-      requestId: "request-1",
-      result: { status: "placed", nodeIds: ["artifact-1"] },
+      input: { command: "ask", question: "Which cohort?", nodeIds: ["node"] },
     },
   };
   assert.equal(
-    isWhiteboardToParentMessageForChannel(reply, envelope.channel),
+    isParentToWhiteboardMessageForChannel(command, envelope.channel),
     true,
   );
   assert.equal(
-    isWhiteboardToParentMessageForChannel(
-      {
-        ...reply,
-        payload: {
-          ...reply.payload,
-          result: { status: "placed", nodeIds: [] },
-        },
-      },
-      envelope.channel,
-    ),
+    isParentToWhiteboardMessageForChannel(command, "other-board"),
     false,
   );
 });
-
 test("native file imports and cross-realm preview bytes survive validated event snapshots", async (t) => {
   const peer = {} as Window;
   const bytes = runInNewContext("new Uint8Array([1,2,3])");
@@ -2170,7 +1986,7 @@ test("attachment sync reports only supported states and accepts only a parameter
   );
 });
 
-test("pinned clipboard ingress accepts portable snapshots and validates asset paths and apply deadlines", () => {
+test("clipboard ingress validates asset paths and apply deadlines", () => {
   const envelope = {
     source: WHITEBOARD_MESSAGE_SOURCE,
     v: WHITEBOARD_PROTOCOL_VERSION,
@@ -2179,14 +1995,12 @@ test("pinned clipboard ingress accepts portable snapshots and validates asset pa
   const payload = {
     requestId: "clipboard-1",
     generation: 4,
-    pins: [
-      {
-        ref: { key: "REPORT01", library: { type: "user" } },
-        revisionId: "older-portable-revision",
-      },
-    ],
+    assets: {
+      token: "clipboard-token",
+      paths: ["assets/f-" + "a".repeat(64) + ".txt"],
+    },
   };
-  const paste = { ...envelope, type: "canvasPastePins", payload };
+  const paste = { ...envelope, type: "canvasPasteSelection", payload };
   assert.equal(
     isWhiteboardToParentMessageForChannel(paste, envelope.channel),
     true,
@@ -2206,7 +2020,7 @@ test("pinned clipboard ingress accepts portable snapshots and validates asset pa
   );
   const request = {
     ...envelope,
-    type: "artifactCanvasCommand",
+    type: "canvasCardCommand",
     payload: {
       requestId: "command-1",
       generation: 4,

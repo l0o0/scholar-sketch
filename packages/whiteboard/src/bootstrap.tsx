@@ -134,7 +134,6 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       editable = data.payload.editable ?? true;
       fileImport = data.payload.fileImport === true;
       runtime?.setEditable(editable);
-      runtime?.setArtifactWritable(data.payload.artifactWritable ?? true);
       sidebar = data.payload.sidebar ?? false;
       sidebarFocused = data.payload.sidebarFocused ?? false;
       runtime?.setSidebar(sidebar);
@@ -188,35 +187,30 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       pasteRequests.delete(data.payload.requestId);
       break;
     case "requestSnapshot": {
-      const artifactState = runtime?.getArtifactState(
-        data.payload.includeHistoryPins,
-      );
+      const selectionState = runtime?.getSelectionState();
       postToParent({
         type: "snapshot",
         payload: {
           requestId: data.payload.requestId,
           rev,
-          ...(artifactState ? { artifactState } : {}),
+          ...(selectionState ? { selectionState } : {}),
           snapshot:
             runtime?.getSnapshot() ?? pendingSnapshot ?? emptyCanvasDocument(),
         },
       });
       break;
     }
-    case "artifactCanvasCommand":
+    case "canvasCardCommand":
       postToParent({
-        type: "artifactCanvasReply",
+        type: "canvasCardReply",
         payload: {
           requestId: data.payload.requestId,
-          result: runtime?.applyArtifactCommand(
+          result: runtime?.applyCardCommand(
             data.payload.generation,
             data.payload.input,
           ) ?? { status: "failed", code: "CANVAS_CHANGED" },
         },
       });
-      break;
-    case "artifactCanvasUpdate":
-      runtime?.updateArtifactPreview(data.payload);
       break;
     case "command":
       if (data.payload.command === "undo") runtime?.undo();
@@ -317,10 +311,10 @@ function boot() {
         onCopyAssets={(token, paths) =>
           postToParent({ type: "canvasCopyAssets", payload: { token, paths } })
         }
-        onPastePins={(payload) =>
+        onPasteSelection={(payload) =>
           new Promise((resolve) => {
             pasteRequests.set(payload.requestId, resolve);
-            postToParent({ type: "canvasPastePins", payload });
+            postToParent({ type: "canvasPasteSelection", payload });
           })
         }
         onPasteAssets={(token, paths) =>
@@ -354,8 +348,8 @@ function boot() {
         onOpenLink={(href) =>
           postToParent({ type: "openLink", payload: { href } })
         }
-        onArtifactAction={(payload) =>
-          postToParent({ type: "artifactCanvasAction", payload })
+        onCardAction={(payload) =>
+          postToParent({ type: "canvasCardAction", payload })
         }
         getFileStore={() => (fileImport ? storeImportedFile : undefined)}
         onOpenFile={(payload) => postToParent({ type: "openFile", payload })}

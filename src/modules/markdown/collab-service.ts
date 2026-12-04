@@ -6,7 +6,7 @@ import {
   requireEditable,
   itemRef,
   writeExclusive,
-} from "../artifacts/repository";
+} from "../research-package/repository";
 import {
   ArtifactError,
   array,
@@ -17,7 +17,7 @@ import {
   record,
   text,
   type StoredAsset,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import { readFileVersions } from "../file-safety";
 import {
   MAX_CANDIDATES,

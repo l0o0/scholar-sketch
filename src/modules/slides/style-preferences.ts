@@ -36,7 +36,13 @@ export function writeSlideStyleSettings(settings: SlideStyleSettings): void {
   )
     return;
   setPref("slideStyles", serialized);
-  for (const listener of listeners) listener(settings);
+  for (const listener of listeners) {
+    try {
+      listener(settings);
+    } catch (error) {
+      ztoolkit.log("Slide style settings listener failed", error);
+    }
+  }
 }
 export function watchSlideStyleSettings(listener: Listener) {
   listeners.add(listener);

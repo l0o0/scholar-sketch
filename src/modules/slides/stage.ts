@@ -1,4 +1,4 @@
-import { element } from "../artifacts/ui-content";
+import { element } from "../research-package/ui-content";
 import { slideOverflows } from "./render";
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from "./styles";
 

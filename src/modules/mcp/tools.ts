@@ -52,7 +52,7 @@ interface Spec {
   description: string;
   inputSchema: ReturnType<typeof fields>;
 }
-const reviewKinds: McpTargetKind[] = ["markdown", "slides", "artifact"];
+const reviewKinds: McpTargetKind[] = ["markdown", "slides"];
 function tool(
   scope: McpScope,
   kinds: McpTargetKind[],
@@ -99,10 +99,6 @@ export const mcpTools = {
     {
       ...receipt,
       expectedRevision: rev,
-      suggestedRevision: {
-        ...rev,
-        description: "Optional published revision of the target report.",
-      },
       body: str,
       source,
     },
@@ -110,8 +106,8 @@ export const mcpTools = {
   ),
   research_read: tool(
     "read",
-    ["markdown", "slides", "artifact", "canvas", "container"],
-    "Read a saved research document explicitly, including the selected asset descriptors or available Canvas frames. Omit revision for the current version.",
+    ["markdown", "slides", "canvas", "container"],
+    "Read a saved research document explicitly, including the available Canvas frames. Omit revision for the current version.",
     { revision: str },
   ),
   research_question: tool(
@@ -154,52 +150,12 @@ export const mcpTools = {
     { expectedRevision: rev, source, body: str },
     ["expectedRevision", "source", "body"],
   ),
-  artifact_preview: tool(
-    "write",
-    ["artifact"],
-    "Show the passage currently being edited in the open artifact reader. Send successive text snapshots as you work. Use null to withdraw the preview and artifact_revise to publish.",
-    {
-      expectedRevision: rev,
-      source,
-      sequence: { type: "integer", minimum: 1 },
-      text: { type: ["string", "null"], maxLength: 16384 },
-      blockId: str,
-    },
-    ["expectedRevision", "source", "sequence", "text"],
-  ),
-  artifact_revise: tool(
-    "write",
-    ["artifact"],
-    "Submit a new immutable artifact revision. Use content.blocks for a report, with stable block and row IDs.",
-    {
-      expectedRevision: rev,
-      source,
-      content: obj,
-      assets,
-      assetIds: list(str),
-    },
-    ["expectedRevision", "source", "content"],
-  ),
   markdown_create: tool(
     "write",
     ["container"],
     "Create a saved Markdown draft with a recorded source under an authorized manuscript.",
     { title: str, content: str, source },
     ["title", "content", "source"],
-  ),
-  artifact_create: tool(
-    "write",
-    ["container"],
-    "Create a research artifact under an authorized report parent. Use a stable idempotencyKey to retry.",
-    {
-      title: str,
-      kind: { enum: ["report", "image", "file"] },
-      content: obj,
-      source,
-      assets,
-      idempotencyKey: str,
-    },
-    ["title", "kind", "content", "source", "idempotencyKey"],
   ),
   slides_create: tool(
     "write",
@@ -227,42 +183,28 @@ export const mcpTools = {
   ),
   asset_read: tool(
     "read",
-    ["artifact", "slides"],
-    "Read one asset belonging to the saved revision. Use its published asset ID (report) or assets/ image reference (slides).",
+    ["slides"],
+    "Read an image from a saved slide revision using its assets/ path.",
     { asset: str, revision: str },
     ["asset"],
   ),
   canvas_questions: tool(
     "read",
     ["canvas"],
-    "List questions asked about selected cards and the granted card context. Answer a question using canvas_place with answerTo.",
+    "List questions and their selected card context on this canvas.",
     {},
   ),
   canvas_selection: tool(
     "read",
     ["canvas"],
-    "Read the current selection on this open canvas and context from separately granted reports.",
+    "Read the selected cards on this open canvas.",
     {},
   ),
   research_finish_batch: tool(
     "write",
-    ["markdown", "slides", "artifact", "canvas"],
+    ["markdown", "slides", "canvas"],
     "Request native auto-sync after the final write to this attachment, if it is pending and automatic sync is enabled.",
     {},
-  ),
-  canvas_place: tool(
-    "write",
-    ["canvas"],
-    "Place granted artifacts on this canvas. Each artifact must also be readable. Use the canvas revision and a stable placement key to retry.",
-    {
-      items: list(fields({ uri, revision: str }, ["uri"])),
-      expectedRevision: rev,
-      idempotencyKey: str,
-      frameId: str,
-      nearNodeIds: list(str),
-      answerTo: str,
-    },
-    ["items", "expectedRevision", "idempotencyKey"],
   ),
 };
 export type McpToolName = keyof typeof mcpTools;

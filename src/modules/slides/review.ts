@@ -3,7 +3,7 @@ import {
   humanReviewReceipts,
 } from "../mcp/feedback-receipts";
 import { withAttachmentWrite } from "../attachment-sync";
-import { itemRef, randomID } from "../artifacts/repository";
+import { itemRef, randomID } from "../research-package/repository";
 import {
   ArtifactError,
   array,
@@ -17,7 +17,7 @@ import {
   type ArtifactIdentifier,
   type ArtifactRef,
   type ArtifactSource,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import {
   assertReviewAuthor,
   currentReviewAuthor,

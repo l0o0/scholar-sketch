@@ -4,16 +4,7 @@ import {
   requestAttachmentSync,
 } from "../attachment-sync";
 import { createWhiteboardSourceGateway } from "./source-file-open";
-import {
-  assertPinsNotReclaimed,
-  canvasAllowsArtifactRef,
-  canvasAllowsArtifactWrites,
-} from "./api";
-import { withArtifactPinGuards } from "./artifact-revision-pins";
-import {
-  bindCanvasArtifactPreviews,
-  handleCanvasArtifactAction,
-} from "./artifact-surface";
+import { handleCanvasCardAction } from "./card-actions";
 import {
   acquireDeletedCanvasAssets,
   readWhiteboardAsset,
@@ -1145,10 +1136,6 @@ function mountWhiteboardUI(
       : {}),
     sidebar: session.surface === "sidebar",
     sidebarFocused: session.sidebar?.focused ?? false,
-    artifactWritable: (() => {
-      const attachment = Zotero.Items.get(session.itemID);
-      return Boolean(attachment && canvasAllowsArtifactWrites(attachment));
-    })(),
     editable: (() => {
       const attachment = Zotero.Items.get(session.itemID);
       const library =
@@ -1200,19 +1187,10 @@ function mountWhiteboardUI(
       addFrame: getString("whiteboard-add-frame"),
       addPdf: getString("whiteboard-add-pdf"),
       addFile: getString("whiteboard-add-file"),
-      artifactAdd: getString("whiteboard-artifact-add"),
-      artifactImport: getString("whiteboard-artifact-import"),
       slidesAdd: getString("slides-add"),
       slidesFromCanvas: getString("slides-from-canvas"),
-      artifactOpen: getString("whiteboard-artifact-open"),
-      artifactAsk: getString("whiteboard-artifact-ask"),
-      artifactPin: getString("whiteboard-artifact-pin"),
-      artifactPasteFailed: getString("whiteboard-artifact-paste-failed"),
-      artifactFollow: getString("whiteboard-artifact-follow"),
-      artifactNewRevision: getString("whiteboard-artifact-new"),
-      artifactSources: getString("whiteboard-artifact-sources"),
-      artifactUnresolved: getString("whiteboard-artifact-unresolved"),
-      artifactAi: getString("whiteboard-artifact-ai"),
+      askCards: getString("whiteboard-ask-cards"),
+      pasteAssetsFailed: getString("whiteboard-paste-assets-failed"),
       attachFile: getString("whiteboard-attach-file"),
       fileImage: getString("whiteboard-file-image"),
       filePdf: getString("whiteboard-file-pdf"),
@@ -1560,8 +1538,8 @@ function mountWhiteboardUI(
       const item = Zotero.Items.get(session.itemID);
       if (item) navigateDocumentLink(item, win, href);
     },
-    onArtifactAction(action) {
-      void handleCanvasArtifactAction(session, action, focusWhiteboard, toast);
+    onCardAction(action) {
+      void handleCanvasCardAction(session, action, toast);
     },
     async onReadCanvasAsset(path, mode) {
       // The first render requests thumbnails before this surface is registered.
@@ -1680,7 +1658,7 @@ function mountWhiteboardUI(
     onCopyAssets(token, paths) {
       rememberCopiedCanvasAssets(session.itemID, token, paths);
     },
-    async onPastePins({ requestId, generation, pins, refs, assets }) {
+    async onPasteSelection({ requestId, generation, assets }) {
       const editor = session.editor;
       const current = () =>
         editor &&
@@ -1692,47 +1670,28 @@ function mountWhiteboardUI(
       if (!editor || !current()) return false;
       const item = Zotero.Items.get(session.itemID);
       if (!item) return false;
-      if (
-        [...pins.map(({ ref }) => ref), ...(refs ?? [])].some(
-          (ref) => !canvasAllowsArtifactRef(item.libraryID, ref),
-        )
-      )
-        return false;
-      const targets = pins.map(({ ref, revisionId }) => ({
-        ref,
-        revisions: new Set([revisionId]),
-      }));
       const editable = () => {
         const library = Zotero.Libraries.get(item.libraryID);
         return (
           current() && item.isEditable() && library && library.filesEditable
         );
       };
-      return withArtifactPinGuards(
-        targets.map(({ ref }) => ref),
-        async () => {
-          if (!editable()) return false;
-          await assertPinsNotReclaimed(targets);
-          const accept = async () => {
-            if (!editable()) return false;
-            const result = await editor.requestArtifactCommand(generation, {
-              command: "paste",
-              pasteId: requestId,
-              // Ignore delivery after the host acknowledgement window.
-              expiresAt: Date.now() + 7500,
-            });
-            return result.status === "placed";
-          };
-          if (assets)
-            return copySelectionAssets(
-              session.itemID,
-              assets.token,
-              assets.paths,
-              () => !!editable(),
-              accept,
-            );
-          return accept();
-        },
+      const accept = async () => {
+        if (!editable()) return false;
+        const result = await editor.requestCardCommand(generation, {
+          command: "paste",
+          pasteId: requestId,
+          // Ignore delivery after the host acknowledgement window.
+          expiresAt: Date.now() + 7500,
+        });
+        return result.status === "placed";
+      };
+      return copySelectionAssets(
+        session.itemID,
+        assets.token,
+        assets.paths,
+        () => !!editable(),
+        accept,
       );
     },
     onPasteAssets(token, paths) {
@@ -2052,10 +2011,6 @@ async function mountWhiteboardSurface(
       item,
       refreshSync,
     );
-    void bindCanvasArtifactPreviews(openedSession).catch((error) => {
-      if (liveCanvasSession(openedSession))
-        ztoolkit.log("Canvas artifact previews unavailable", error);
-    });
     session.view!.root.inert = false;
     refreshTabTitle(session);
     if (surface !== "sidebar" && options.select !== false)

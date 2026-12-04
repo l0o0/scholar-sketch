@@ -14,7 +14,7 @@ export const testSuites = {
       "test/api-frontmatter-patch.test.ts",
       "test/async-render.test.ts",
       "test/example-workflows.test.ts",
-      "test/artifact-*.test.ts",
+      "test/source-history.test.ts",
       "test/mcp-*.test.ts",
       "test/attachment-icons.test.ts",
       "test/attachment-sync.test.ts",

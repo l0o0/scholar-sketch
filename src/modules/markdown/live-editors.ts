@@ -1,4 +1,4 @@
-import { ArtifactError } from "../artifacts/schema";
+import { ArtifactError } from "../research-package/schema";
 import { sessionRegistry } from "./session-registry";
 import { findSidebarSessions } from "./sidebar";
 import type { MarkdownEditorHandle } from "./editor";

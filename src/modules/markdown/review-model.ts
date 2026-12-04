@@ -1,4 +1,4 @@
-import type { ArtifactRef, ArtifactSource } from "../artifacts/schema";
+import type { ArtifactRef, ArtifactSource } from "../research-package/schema";
 import { noteHeadings } from "./note-links";
 
 export const REVIEW_SCHEMA_VERSION = 1;

@@ -5,7 +5,7 @@ import {
   removeOwnedPaths,
   StagedAssetInput,
   type AssetWriteInput,
-} from "../artifacts/repository";
+} from "../research-package/repository";
 import {
   array,
   ASSET_TYPES,
@@ -20,8 +20,7 @@ import {
   record,
   type ArtifactErrorCode,
   type AssetMimeType,
-} from "../artifacts/schema";
-import type { McpToolName } from "./tools";
+} from "../research-package/schema";
 
 const messages = {
   FILE_NOT_FOUND: "Workspace file was not found",
@@ -135,22 +134,6 @@ function verifyContent(bytes: Uint8Array, mimeType: AssetMimeType) {
       throw failure("FILE_TYPE_NOT_ALLOWED");
     throw error;
   }
-  if (
-    mimeType === "application/pdf" &&
-    !new TextDecoder().decode(bytes.subarray(0, 5)).startsWith("%PDF-")
-  )
-    throw failure("FILE_TYPE_NOT_ALLOWED");
-  if (
-    mimeType === "application/zip" &&
-    !(
-      bytes[0] === 0x50 &&
-      bytes[1] === 0x4b &&
-      ((bytes[2] === 3 && bytes[3] === 4) ||
-        (bytes[2] === 5 && bytes[3] === 6) ||
-        (bytes[2] === 7 && bytes[3] === 8))
-    )
-  )
-    throw failure("FILE_TYPE_NOT_ALLOWED");
 }
 
 export function supportsWorkspaceFileImport(): boolean {
@@ -221,7 +204,6 @@ async function readWorkspaceFile(
 export async function withWorkspaceAssets<T>(
   value: unknown,
   roots: readonly string[],
-  tool: McpToolName,
   assertTarget: () => void,
   consume: (files?: AssetWriteInput[]) => Promise<T>,
   aliases: Readonly<Record<string, string>> = {},
@@ -251,6 +233,8 @@ export async function withWorkspaceAssets<T>(
         mimeType: assetMimeType(asset.mimeType),
         filename: parseAssetFilename(asset.filename),
       };
+      if (ASSET_TYPES[meta.mimeType].preview !== "image")
+        throw failure("FILE_TYPE_NOT_ALLOWED");
       if (asset.path === undefined) {
         if (typeof asset.base64 !== "string") invalid("asset bytes");
         const size = base64AssetSize(asset.base64);
@@ -261,13 +245,6 @@ export async function withWorkspaceAssets<T>(
         continue;
       }
       if (typeof asset.path !== "string" || !asset.path) invalid("asset path");
-      if (
-        (tool === "slides_create" ||
-          tool === "slides_update" ||
-          tool === "markdown_edit") &&
-        ASSET_TYPES[meta.mimeType].preview !== "image"
-      )
-        throw failure("FILE_TYPE_NOT_ALLOWED");
       assertTarget();
       const limit = Math.min(remaining, MAX_ASSET_BYTES);
       const bytes = new Uint8Array(

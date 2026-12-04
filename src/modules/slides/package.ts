@@ -10,8 +10,12 @@ import {
   writeExclusive,
   writeJSON,
   type PreparedAsset,
-} from "../artifacts/repository";
-import { ArtifactError, invalid, type AssetInput } from "../artifacts/schema";
+} from "../research-package/repository";
+import {
+  ArtifactError,
+  invalid,
+  type AssetInput,
+} from "../research-package/schema";
 import {
   parseSlideDeck,
   parseSlideAssetPath,

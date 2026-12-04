@@ -1,6 +1,6 @@
 import { getString } from "../utils/locale";
-import type { ArtifactSource } from "./artifacts/schema";
-import { button, element } from "./artifacts/ui-content";
+import type { ArtifactSource } from "./research-package/schema";
+import { button, element } from "./research-package/ui-content";
 
 export interface SourceHistoryEntry {
   source: ArtifactSource;

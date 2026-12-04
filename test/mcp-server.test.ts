@@ -4,14 +4,10 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { artifactService } from "../src/modules/artifacts/service.ts";
-import {
-  clearArtifactEdits,
-  watchArtifactEdits,
-} from "../src/modules/artifacts/edit-activity.ts";
+import { slidesService } from "../src/modules/slides/service.ts";
 import { workspaceHost } from "./helpers/mcp-workspace.ts";
-import { sampleSource } from "./helpers/slides-fixture.ts";
-import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
+import { sampleDeck, sampleSource } from "./helpers/slides-fixture.ts";
+import { SLIDES_MIME_TYPE } from "../src/modules/slides/detect.ts";
 import {
   getFeedbackConsumerIds,
   getLocalMcpHttpConfig,
@@ -38,8 +34,8 @@ type Endpoint = new () => {
   ): Promise<[number, Record<string, string>, string]>;
 };
 const target: McpTarget = {
-  kind: "artifact",
-  ref: { library: { type: "user" }, key: "REPORT01" },
+  kind: "slides",
+  ref: { library: { type: "user" }, key: "SLIDE001" },
 };
 
 function hostFile(target: string) {
@@ -134,7 +130,7 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
     key: target.ref.key,
     libraryID: 1,
     deleted: false,
-    attachmentContentType: ARTIFACT_MIME_TYPE,
+    attachmentContentType: SLIDES_MIME_TYPE,
     attachmentLinkMode: 0,
     isRegularItem: () => false,
     isAttachment: () => true,
@@ -243,7 +239,7 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
     grantLocalMcp({
       ...input,
       scopes: ["read"],
-      targets: [{ ...target, kind: "slides" }],
+      targets: [{ ...target, kind: "canvas" }],
     }),
     /grant target is unavailable/,
   );
@@ -354,7 +350,7 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
   assert.deepEqual(getFeedbackConsumerIds(target), [grant.id]);
   const calls = (ctor: Endpoint, name: string, uri = targetURI(target)) =>
     request(ctor, token, "tools/call", { name, arguments: { uri } });
-  const missingScope = await calls(opened, "artifact_revise");
+  const missingScope = await calls(opened, "slides_update");
   assert.equal(missingScope.body.result.isError, true);
   assert.equal(
     JSON.parse(missingScope.body.result.content[0].text).reason,
@@ -402,8 +398,6 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
     ["FRAME_NOT_FOUND", false],
     ["FRAME_FULL", false],
     ["SELECTION_CHANGED", false],
-    ["ARTIFACT_SCOPE", false],
-    ["ARTIFACT_UNAVAILABLE", false],
     ["UNSUPPORTED_ATTACHMENT", false],
   ] as const) {
     resolveItem = async () => {
@@ -473,7 +467,7 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
   assert.ok((await grantLocalMcp({ ...input, scopes: ["read"] })).grant.id);
 });
 
-async function artifactHttpHost(t: TestContext) {
+async function slidesHttpHost(t: TestContext) {
   const fixture = await workspaceHost(t);
   const { host } = fixture;
   const port = 49227;
@@ -489,68 +483,15 @@ async function artifactHttpHost(t: TestContext) {
   });
   Object.assign(Zotero.File, { pathToFile: hostFile });
   await fs.mkdir(path.join(host.root, "scholar-sketch"), { recursive: true });
-  const report = await artifactService.create({
-    title: "Research report",
-    kind: "report",
+  const deck = await slidesService.create({
+    deck: sampleDeck,
     source: sampleSource,
-    content: { blocks: [] },
   });
-  const target = { kind: "artifact", ref: report.ref } as const;
+  const target = { kind: "slides", ref: deck.ref } as const;
   await startLocalMcp();
   t.after(stopLocalMcp);
-  return { ...fixture, port, endpoints, target, report };
+  return { ...fixture, port, endpoints, target, deck };
 }
-
-test("credential rotation, revocation and HTTP shutdown withdraw only the affected live previews", async (t) => {
-  const { port, endpoints, target, report } = await artifactHttpHost(t);
-  const create = (name: string) =>
-    grantLocalMcp({ name, targets: [target], scopes: ["read", "write"] });
-  const first = await create("First");
-  const second = await create("Second");
-  const input = {
-    expectedRevision: report.currentRevision,
-    source: sampleSource,
-    sequence: 1,
-  };
-  const seen = new Set<string>();
-  t.after(
-    watchArtifactEdits(report.ref, (edits) => {
-      seen.clear();
-      for (const edit of edits) if (edit.text) seen.add(edit.text);
-    }),
-  );
-  t.after(clearArtifactEdits);
-  async function preview(token: string, text: string) {
-    const response = await httpRequest(
-      port,
-      endpoints[MCP_HTTP_PATH],
-      token,
-      "tools/call",
-      {
-        name: "artifact_preview",
-        arguments: { ...input, uri: targetURI(target), text },
-      },
-    );
-    assert.equal(response.status, 200);
-    assert.ok(!response.body.result.isError);
-  }
-  await artifactService.previewRevision(report.ref, {
-    ...input,
-    text: "Local",
-  });
-  await preview(first.clientConfig.token, "First");
-  await preview(second.clientConfig.token, "Second");
-  assert.deepEqual(seen, new Set(["Local", "First", "Second"]));
-  await rotateLocalMcpCredential(first.grant.id);
-  assert.deepEqual(seen, new Set(["Local", "Second"]));
-  const renewed = await getLocalMcpHttpConfig(first.grant.id);
-  assert.ok(renewed);
-  await preview(renewed.token, "Renewed");
-  await revokeLocalMcp(second.grant.id);
-  assert.deepEqual(seen, new Set(["Local", "Renewed"]));
-  await stopLocalMcp();
-  assert.deepEqual(seen, new Set(["Local"]));
-});
 
 test(
   "an admitted workspace import drains on directory removal and shutdown, with committed bytes and no staging left",
@@ -567,8 +508,8 @@ test(
       port,
       endpoints,
       target,
-      report,
-    } = await artifactHttpHost(t);
+      deck,
+    } = await slidesHttpHost(t);
     const { clientConfig, grant } = await grantLocalMcp({
       name: "Import client",
       targets: [target],
@@ -581,7 +522,7 @@ test(
         name,
         arguments: { uri: targetURI(target), ...args },
       });
-    let revision = report.currentRevision;
+    let revision = deck.revision;
     for (const action of ["remove", "stop"]) {
       const entered = Promise.withResolvers<void>();
       const resume = Promise.withResolvers<void>();
@@ -595,10 +536,21 @@ test(
       const args = {
         expectedRevision: revision,
         source: sampleSource,
-        content: { blocks: [{ id: action, type: "image", assetId: "figure" }] },
+        deck: {
+          ...sampleDeck,
+          slides: [
+            {
+              id: "slide",
+              layout: "content",
+              blocks: [
+                { id: action, type: "image", asset: "assets/figure.png" },
+              ],
+            },
+          ],
+        },
         assets: [{ id: "figure", path: figure, mimeType: "image/png" }],
       };
-      const imported = call("artifact_revise", args);
+      const imported = call("slides_update", args);
       await Promise.race([
         entered.promise,
         imported.then((response) => assert.fail(JSON.stringify(response.body))),
@@ -616,13 +568,13 @@ test(
         if (action === "remove") {
           const [updated] = await listLocalMcpGrants();
           assert.deepEqual(updated.workspaceRoots, []);
-          const newRequest = await call("artifact_revise", args);
+          const newRequest = await call("slides_update", args);
           assert.equal(
             JSON.parse(newRequest.body.result.content[0].text).reason,
             "FILE_OUTSIDE_WORKSPACE",
           );
         } else {
-          assert.equal((await call("artifact_revise", args)).status, 503);
+          assert.equal((await call("slides_update", args)).status, 503);
         }
         assert.equal(finished, false);
       } finally {
@@ -638,11 +590,13 @@ test(
       revision = JSON.parse(response.body.result.content[0].text).revision;
       await drain;
       assert.deepEqual(await fs.readdir(staging), []);
-      const saved = await artifactService.getRevision(report.ref, revision);
-      assert.equal(saved.content.blocks[0].id, action);
-      const asset = await artifactService.getAsset(
-        report.ref,
-        "figure",
+      const saved = await slidesService.read(deck.ref, revision);
+      const block = saved.deck.slides[0].blocks[0];
+      assert.ok(block.type === "image");
+      assert.equal(block.id, action);
+      const asset = await slidesService.getAsset(
+        deck.ref,
+        block.asset,
         revision,
       );
       assert.deepEqual(Buffer.from(asset.base64, "base64"), png);

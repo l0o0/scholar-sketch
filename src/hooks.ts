@@ -51,24 +51,17 @@ import {
 } from "./modules/whiteboard";
 import { canvasApi } from "./modules/whiteboard/api";
 import { markdownApi } from "./modules/markdown/api";
-import { artifactApi } from "./modules/artifacts/api";
 import { getCapabilities, syncApi } from "./modules/collaboration-api";
 import {
-  registerArtifactMenus,
-  unregisterArtifactMenus,
-} from "./modules/artifacts/menu";
-import {
-  registerArtifactFileOpenInterceptor,
-  unregisterArtifactFileOpenInterceptor,
-} from "./modules/artifacts/open";
+  registerSlidesFileOpenInterceptor,
+  unregisterSlidesFileOpenInterceptor,
+} from "./modules/slides/open";
 import { slidesApi } from "./modules/slides/api";
 import {
   registerSlidesMenus,
   unregisterSlidesMenus,
 } from "./modules/slides/menu";
 import { slidesTabSave, closeSlidesViews } from "./modules/slides/view";
-import { artifactTabSave, closeArtifactViews } from "./modules/artifacts/view";
-import { clearArtifactEdits } from "./modules/artifacts/edit-activity";
 import { ensureDOMGlobals } from "./utils/dom";
 import { getString, initLocale } from "./utils/locale";
 import { bindMarkdownSettingsPreferencePane } from "./modules/markdown/settings";
@@ -146,7 +139,7 @@ async function onStartup() {
   if (stopped()) return;
   registerFileOpenInterceptor();
   registerWhiteboardFileOpenInterceptor();
-  registerArtifactFileOpenInterceptor();
+  registerSlidesFileOpenInterceptor();
 
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
@@ -163,7 +156,6 @@ async function onStartup() {
     createMarkdown: createMarkdownAttachment,
     markdown: markdownApi,
     canvas: canvasApi,
-    artifacts: artifactApi,
     slides: slidesApi,
     sync: syncApi,
     mcp: localMcpManagement,
@@ -206,17 +198,13 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   registerShortcuts();
 
   registerMarkdownTabHooks(win);
-  registerMarkdownTabCloseGuard(
-    win,
-    (window, id) => artifactTabSave(window, id) ?? slidesTabSave(window, id),
-  );
+  registerMarkdownTabCloseGuard(win, slidesTabSave);
   registerWhiteboardTabHooks(win);
   if (!workspaceSerializers.has(win))
     workspaceSerializers.set(win, registerWorkspaceTabSerialization(win));
   registerCreationToolbar(win);
   registerItemContextMenu(win);
   registerWhiteboardMenus(win);
-  registerArtifactMenus(win);
   registerSlidesMenus(win);
   injectMarkdownStyles(win);
   injectWhiteboardStyles(win);
@@ -246,8 +234,6 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
       ["workspaceSerializer", () => unregisterWorkspaceSerializer(_win)],
       ["documentPrints", () => cancelDocumentPrints(_win)],
       ["creationToolbar", () => unregisterCreationToolbar(_win)],
-      ["artifactMenus", () => unregisterArtifactMenus(_win)],
-      ["artifactViews", () => closeArtifactViews(_win)],
       ["slidesMenus", () => unregisterSlidesMenus(_win)],
       ["slidesViews", () => closeSlidesViews(_win)],
       ["markdownTabCloseGuard", () => unregisterMarkdownTabCloseGuard(_win)],
@@ -269,13 +255,7 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
   // Keep each cleanup independent without forcing unsaved editors closed.
   const reportError = (step: string, error: unknown) =>
     ztoolkit.log(`Shutdown cleanup failed (${step})`, error);
-  await runShutdownSteps(
-    [
-      ["localMcp", stopLocalMcp],
-      ["artifactEdits", clearArtifactEdits],
-    ],
-    reportError,
-  );
+  await runShutdownSteps([["localMcp", stopLocalMcp]], reportError);
   // Startup reports migration failures. Finish its file operations before unload.
   await storageStartup?.catch(() => undefined);
   const noteIndexSteps = [
@@ -284,16 +264,11 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
     ["noteIndex", closeNoteIndex],
   ] as const;
   if (isAppShutdown) {
-    // Windows may already be destroyed. Drain artifact draft writes and
-    // release background resources using state owned by the host.
+    // Windows may already be destroyed. Release host-owned resources.
     await runShutdownSteps(
       [
         ["retainWorkspace", retainWorkspaceOnShutdown],
         ["documentPrints", () => cancelDocumentPrints()],
-        [
-          "artifactDrafts",
-          () => closeArtifactViews(undefined, { closeTabs: false }),
-        ],
         ...noteIndexSteps,
       ],
       reportError,
@@ -365,12 +340,7 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
         "slidesMenus",
         () => Zotero.getMainWindows().forEach(unregisterSlidesMenus),
       ],
-      ["artifactViews", () => closeArtifactViews()],
-      [
-        "artifactMenus",
-        () => Zotero.getMainWindows().forEach(unregisterArtifactMenus),
-      ],
-      ["artifactFileHandler", unregisterArtifactFileOpenInterceptor],
+      ["slidesFileHandler", unregisterSlidesFileOpenInterceptor],
       ["whiteboardFileHandler", unregisterWhiteboardFileOpenInterceptor],
       ["markdownFileHandler", unregisterFileOpenInterceptor],
       [

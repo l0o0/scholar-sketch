@@ -1,6 +1,6 @@
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { getString } from "../../utils/locale";
-import { button, element } from "../artifacts/ui-content";
+import { button, element } from "../research-package/ui-content";
 import {
   assertReviewAuthor,
   currentReviewAuthor,

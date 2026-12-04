@@ -17,7 +17,7 @@ import {
   writeJSON,
   type PreparedAsset,
   type AssetWriteInput,
-} from "../artifacts/repository";
+} from "../research-package/repository";
 import {
   ASSET_TYPES,
   ArtifactError,
@@ -31,7 +31,7 @@ import {
   type ArtifactSource,
   type AssetInput,
   type StoredAsset,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import {
   markAttachmentForUpload,
   titleSyncNotifierData,
