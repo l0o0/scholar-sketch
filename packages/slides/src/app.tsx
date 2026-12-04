@@ -308,6 +308,10 @@ export function SlidesApp({
     if (editable && editor.deck.slides.some((s) => s.id === nextPage.id))
       editor.commit(replaceSlide(editor.deck, nextPage), key);
   }
+  function closeAdjust() {
+    setAdjust(false);
+    adjustButton.current?.focus({ preventScroll: true });
+  }
   function toggleReview(value: boolean) {
     end();
     if (value) {
@@ -561,8 +565,7 @@ export function SlidesApp({
       if (target && panelHost?.contains(target)) {
         if (e.key === "Escape" && !typing) {
           e.preventDefault();
-          setAdjust(false);
-          adjustButton.current?.focus({ preventScroll: true });
+          closeAdjust();
         }
         return;
       }
@@ -1165,6 +1168,7 @@ export function SlidesApp({
                           slide={slide}
                           onChange={saveSlide}
                           panelHost={adjust ? panelHost : null}
+                          onClosePanel={closeAdjust}
                           insertHost={insertHost}
                           pickImage={async () => {
                             const r = await port.request("insertImage", {});

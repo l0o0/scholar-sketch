@@ -124,7 +124,7 @@
 }
 .slides-free-panel {
   font: inherit;
-  padding: 12px;
+  padding: 0 12px 12px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
@@ -227,13 +227,21 @@
   gap: 8px;
   min-width: 0;
 }
-.slides-properties header {
+.slides-panel-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  margin-block-end: 4px;
+  padding-block: 6px;
+  background: var(--surface);
 }
-.slides-properties header span,
+.slides-panel-close {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+.slides-panel-header span,
 .slides-property-back {
   color: var(--zmd-board-muted);
 }

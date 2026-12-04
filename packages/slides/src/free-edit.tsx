@@ -24,6 +24,7 @@ import {
   IconTrash,
 } from "../../whiteboard/src/whiteboard/icons";
 import { MenuItem, SlideMenu } from "./menu";
+import { SlideIcon } from "./slide-icons";
 import { sid } from "./editor-state";
 import { slideTextColors } from "./stage";
 import type {
@@ -54,6 +55,7 @@ export interface FreeEditProps {
   onChange(next: Slide, group?: string): void;
   locale: string;
   panelHost?: HTMLElement | null;
+  onClosePanel(): void;
   insertHost?: HTMLElement | null;
   pickImage(): Promise<{ asset: string; caption?: string } | null>;
   pickCitation(
@@ -748,14 +750,20 @@ export function FreeEditLayer(props: FreeEditProps) {
     updateStyle,
     t,
   };
+  const slideLabel = t("Slide", "幻灯片", "Слайд");
+  const closeLabel = t(
+    "Close properties panel",
+    "关闭调整面板",
+    "Закрыть панель свойств",
+  );
   const panel = (
     <aside
       className="slides-free-panel"
       aria-label={t("Adjust", "调整", "Настроить")}
     >
-      {selected && formatProps ? (
-        <section className="slides-properties" key={selected}>
-          <header>
+      <header className="slides-panel-header">
+        {selected && formatProps ? (
+          <>
             <button
               type="button"
               className="slides-property-back"
@@ -764,11 +772,26 @@ export function FreeEditLayer(props: FreeEditProps) {
                 setTextEditor(undefined);
               }}
             >
-              {t("Slide", "幻灯片", "Слайд")}
+              {slideLabel}
             </button>
             <span aria-hidden="true">/</span>
             <h3>{t(...types[formatProps.kind])}</h3>
-          </header>
+          </>
+        ) : (
+          <h3>{slideLabel}</h3>
+        )}
+        <button
+          type="button"
+          className="zmd-editor-tool slides-panel-close"
+          title={closeLabel}
+          aria-label={closeLabel}
+          onClick={props.onClosePanel}
+        >
+          <SlideIcon name="close" />
+        </button>
+      </header>
+      {selected && formatProps ? (
+        <section className="slides-properties" key={selected}>
           <ElementFormat {...formatProps} panel />
           {selectedOverlay && "from" in selectedOverlay && (
             <div className="slides-free-switch">
