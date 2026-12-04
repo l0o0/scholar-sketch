@@ -664,7 +664,6 @@ export type FluentMessageId =
   | 'pref-user-guide'
   | 'prefs-title'
   | 'preview-back'
-  | 'preview-hint'
   | 'preview-image-missing'
   | 'preview-loading'
   | 'preview-retry'

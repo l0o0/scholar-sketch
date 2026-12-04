@@ -143,7 +143,6 @@ sidebar-more-planned = 更多侧栏功能规划中
 
 ## Read-only preview page
 preview-title = 只读预览
-preview-hint = 此页用于阅读，并作为 HTML / PDF 导出原稿
 preview-back = 返回编辑
 preview-image-missing = 图片缺失或尚未同步
 preview-loading = 正在渲染预览…

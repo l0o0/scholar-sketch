@@ -31,7 +31,10 @@ self.addEventListener("message", (event) => {
       bodyHtml:
         selected.headingFound === false
           ? ""
-          : renderMarkdownCore(selected.source, undefined, reviewSourceLines),
+          : renderMarkdownCore(selected.source, undefined, {
+              readingTables: !fragment,
+              reviewSourceLines,
+            }),
       ...(selected.headingFound !== undefined
         ? { headingFound: selected.headingFound }
         : {}),

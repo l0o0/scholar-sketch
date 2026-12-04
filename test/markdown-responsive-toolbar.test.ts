@@ -52,11 +52,15 @@ interface Spec {
   attributes?: Record<string, string>;
   children?: Spec[];
 }
-function fixture(initialWidth = 560, withMotion = false) {
+function fixture(
+  initialWidth = 560,
+  withMotion = false,
+  mode: "live" | "preview" = "live",
+) {
   const win = new Window();
   const doc = win.document;
   const root = doc.createElement("main");
-  root.className = "zotero-markdown-root mode-live";
+  root.className = `zotero-markdown-root mode-${mode}`;
   const workspace = doc.createElement("div");
   root.append(workspace);
   doc.body.append(root);
@@ -320,6 +324,35 @@ function fixture(initialWidth = 560, withMotion = false) {
 }
 
 describe("responsive Markdown toolbar", () => {
+  it("reserves formatting controls for editing and keeps reading navigation visible", async () => {
+    for (const mode of ["live", "preview"] as const) {
+      const f = fixture(900, false, mode);
+      try {
+        f.controller.updateMode(mode === "preview");
+        const visible = (selector: string) =>
+          f.win.getComputedStyle(f.toolbar.querySelector(selector)!).display !==
+          "none";
+        for (const selector of [
+          ".zotero-markdown-fmt",
+          '[data-action="undo"]',
+          '[data-action="redo"]',
+        ])
+          assert.equal(visible(selector), mode === "live", selector);
+        for (const selector of [
+          '[data-action="save"]',
+          '[data-action="outline-toggle"]',
+          '[data-action="mode-toggle"]',
+        ])
+          assert.ok(visible(selector), selector);
+        if (mode === "preview") {
+          f.controller.updateMode(true, false);
+          assert.equal(visible('[data-action="save"]'), false);
+        }
+      } finally {
+        await f.destroy();
+      }
+    }
+  });
   it("shares the floating inset with preview and editor, releasing it when hidden", async () => {
     const f = fixture();
     try {

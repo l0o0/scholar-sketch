@@ -97,11 +97,11 @@ The palette uses cool neutral surfaces and one blue accent reserved for links, f
 
 **Label Font:** The body stack, at 12px and medium weight for toolbar controls and status details.
 
-**Character:** Reading-oriented system sans typography. Live Preview uses 1.7 line height and a centered 48rem maximum text column. Source mode may use a monospace stack without changing the surrounding shell.
+**Character:** The default pairs a 15px system sans with a 1.75 line height. Reading and Live Preview share a centered column so a note keeps its line breaks when switching modes. Source mode uses the full editor width.
 
 ### Hierarchy
 
-- **Document body** (14px, 400, 1.7): primary writing and reading content.
+- **Document body** (15px, 400, 1.75): primary writing and reading content.
 - **Toolbar label** (12px, 500, 1): tooltip and control label context only; buttons themselves are icon-first.
 - **Status detail** (11px, 500): word and line counts, save status, and time. Use tabular numbers where time or counts appear.
 
@@ -114,6 +114,8 @@ Depth is primarily structural: separated surfaces use a one-pixel border and ton
 ### Toolbar
 
 In note tabs and standalone windows, the toolbar floats at the top center of the editor workspace, with 12px outer spacing. Its width follows its controls and is bounded by the workspace after sidebars take their space; it does not reserve a separate layout row. Keep functional groups separated by a one-pixel divider and use the existing full/grouped/compact layouts as the workspace narrows.
+
+In Reading mode the toolbar keeps the outline, mode switch, review and other available actions visible. Formatting and undo/redo controls return when editing resumes.
 
 The floating shell does not intercept clicks outside the toolbelt. Its measured height supplies the initial content inset and scroll margin in the iframe and read-only preview, so the first line and navigation targets remain clear. Always-hide mode removes that inset; auto-hide keeps it stable while the toolbar fades to avoid moving the document. Do not translate or filter the toolbar container: its menus use viewport-based fixed positioning. The native item-pane editor keeps its compact inline toolbar.
 
@@ -136,7 +138,7 @@ The top toolbar setting offers Always show, Auto-hide, and Always hide. Auto-hid
 
 ### Editor Column
 
-- **Live Preview:** 48rem maximum width, centered, with 28px inline and 20px top padding.
+- **Reading and Live Preview** share the selected preset’s column width. The default 720px column gives prose 656px on wide panes. The left and right insets taper from 34px and 30px to 20px on narrow panes. The first block starts 24px below the toolbar inset. The item-pane editor reserves 20px on the left.
 - **Source:** unconstrained document width and monospace text, while retaining the same surrounding shell.
 - **List markers:** use an explicit high-contrast marker treatment in dark mode; do not rely on muted syntax opacity for list labels.
 
@@ -158,7 +160,7 @@ both labels. Display platform-specific bindings and label table-only actions.
 
 ### Do:
 
-- **Do** align the toolbar and rendered tables to the Live text boundaries inside the centered 48rem reading column.
+- **Do** align the toolbar and rendered tables to the Live text boundaries inside the centered reading column.
 - **Do** use icon-first controls with 36px targets and visible tooltips.
 - **Do** keep interaction states restrained: a muted surface hover is enough for ordinary toolbar actions.
 - **Do** preserve a clear, semantic save state in the status bar.
@@ -300,7 +302,7 @@ The toolbar table control opens an anchored `8 x 8` grid. Hovering previews a co
 
 In Live mode, GFM tables remain a restrained rendered grid with shared column widths, a tinted header, one-pixel borders, and Markdown alignment markers respected. Clicking a cell activates only that cell: it receives a subtle focus background and shows its local Markdown source in place, while the row and all other cells remain rendered. The delimiter line stays collapsed throughout Live mode. CodeMirror remains the only document authority; cell input replaces only the exact cell content range.
 
-Table borders use the same `34px` left and `30px` right insets as Live prose instead of extending to the outer reading-column edges.
+Table borders follow the Live prose insets, including on narrow panes. In Reading mode, tables use horizontal row dividers and a local horizontal scroll area when their columns need more room.
 
 The active table cell uses single-click activation with no input border. `Enter`, `Escape`, or a click outside the table commits and exits cell editing. `Tab` and `Shift+Tab` commit and move between logical cells; Tab from the final cell appends a body row. Right-click keeps the structural table menu available, and Source mode continues to expose normal Markdown without Live cell widgets.
 
