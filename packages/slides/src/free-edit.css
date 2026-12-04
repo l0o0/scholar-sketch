@@ -322,3 +322,15 @@
   font: inherit;
   border: 0;
 }
+
+.slides-free-panel .slides-column-ratio {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+}
+.slides-column-ratio input {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--zmd-board-accent);
+}

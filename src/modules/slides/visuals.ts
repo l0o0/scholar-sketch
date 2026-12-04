@@ -26,6 +26,14 @@ export interface SlidePlacement extends SlidePoint, TextFormat {
   height?: number;
   zIndex?: number;
 }
+export function blockPlacement(
+  placements: Record<string, SlidePlacement> | undefined,
+  id: string,
+): SlidePlacement | undefined {
+  return placements && Object.hasOwn(placements, id)
+    ? placements[id]
+    : undefined;
+}
 export interface OverlayStyle extends TextFormat {
   stroke?: string;
   fill?: string;

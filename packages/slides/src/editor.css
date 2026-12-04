@@ -274,6 +274,12 @@ body,
   width: 1280px;
   height: 720px;
 }
+.ss-page-mount[data-render-failed] {
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  background: var(--surface);
+}
 .ss-overflow .ss-paper-space::after {
   content: "";
   position: absolute;
@@ -516,6 +522,23 @@ body,
   display: flex;
   flex-direction: column;
   gap: 32px;
+}
+.ss-overview-nav,
+.ss-grid .ss-rail-window,
+.ss-grid .ss-rail-window > div,
+.ss-grid .ss-rail-window > div > div {
+  display: contents;
+}
+.ss-grid .ss-deck-title {
+  min-width: 0;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font:
+    650 clamp(19px, 2.2vw, 28px)/1.3 system-ui,
+    sans-serif;
 }
 .ss-grid .ss-pages-group h2 {
   font-size: 17px;

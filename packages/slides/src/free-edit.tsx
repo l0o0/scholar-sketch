@@ -26,6 +26,8 @@ import type {
   OverlayStyle,
 } from "../../../src/modules/slides/schema";
 import { lm } from "./locale";
+import { sid } from "./editor-state";
+import { blockPlacement } from "../../../src/modules/slides/visuals";
 import {
   PAGE_H,
   PAGE_W,
@@ -146,7 +148,7 @@ function stageBoxes(root: HTMLElement) {
   const bounds = root.getBoundingClientRect();
   const sx = bounds.width / PAGE_W,
     sy = bounds.height / PAGE_H;
-  const boxes: Record<string, Box> = {};
+  const boxes: Record<string, Box> = Object.create(null);
   if (!sx || !sy) return boxes;
   for (const el of root.querySelectorAll(selector)) {
     const id = nameOf(el);
@@ -183,7 +185,15 @@ function currentBox(slide: Slide, id: string, boxes: Record<string, Box>) {
       box.height = boxes[id].height;
     return box;
   }
-  return boxes[id];
+  const placement = blockPlacement(slide.placements, id);
+  const measured = boxes[id];
+  if (!placement || !measured) return measured;
+  return {
+    x: placement.x,
+    y: placement.y,
+    width: placement.width,
+    height: placement.height ?? measured.height,
+  };
 }
 function editable(target: Element | null) {
   return target?.closest(
@@ -201,6 +211,8 @@ interface Drag {
   scale: number;
   margins: { x: number; y: number };
   slide: Slide;
+  captureTarget: HTMLElement;
+  minimum: number;
   moved: boolean;
   preview?: ReturnType<typeof dragBox>;
   element?: HTMLElement | SVGElement;
@@ -225,13 +237,16 @@ export function FreeEditLayer(props: FreeEditProps) {
     }
   >();
   const [textEditor, setTextEditor] = useState<string>();
+  const textGesture = useRef<string | undefined>(undefined);
+  const columnGesture = useRef<string | undefined>(undefined);
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [error, setError] = useState("");
-  const { slide, onChange, panelHost, locale } = props;
+  const { slide, panelHost, locale } = props;
   const t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
   const selectedOverlay = slide.overlays?.find((o) => o.id === selected);
   const selectedBlock = slide.blocks.find((o) => o.id === selected);
-  const placement = selectedBlock && slide.placements?.[selectedBlock.id];
+  const placement =
+    selectedBlock && blockPlacement(slide.placements, selectedBlock.id);
   const style =
     selectedOverlay && "style" in selectedOverlay
       ? selectedOverlay.style
@@ -243,25 +258,29 @@ export function FreeEditLayer(props: FreeEditProps) {
   }
   function release(g: Drag) {
     if (g.element && g.previous) Object.assign(g.element.style, g.previous);
+    if (g.captureTarget.hasPointerCapture(g.pointer))
+      g.captureTarget.releasePointerCapture(g.pointer);
     drag.current = null;
     setGuides({});
   }
   function commit(next: Slide, group?: string) {
     setError("");
     try {
-      onChange(next, group);
+      latest.current.onChange(next, group);
     } catch (e) {
       setError(String(e));
     }
   }
   function remove() {
+    const selected = selection.current;
+    const slide = latest.current.slide;
     if (!selected) return;
-    if (selectedOverlay)
+    if (slide.overlays?.some((o) => o.id === selected))
       commit({
         ...slide,
         overlays: slide.overlays?.filter((o) => o.id !== selected),
       });
-    else if (selectedBlock) {
+    else {
       const placements = { ...slide.placements };
       delete placements[selected];
       commit({
@@ -323,6 +342,7 @@ export function FreeEditLayer(props: FreeEditProps) {
       setError("");
       setSelected(overlay.id);
       if (overlay.type === "text") setTextEditor(overlay.id);
+      else layer.current?.focus({ preventScroll: true });
     },
     [],
   );
@@ -397,6 +417,10 @@ export function FreeEditLayer(props: FreeEditProps) {
     const doc = root.ownerDocument;
     const win = doc.defaultView!;
     let swallowClick = false;
+    let nudgeGroup: string | undefined;
+    const finishNudge = () => {
+      nudgeGroup = undefined;
+    };
     function down(e: PointerEvent) {
       if (e.button !== 0 || !e.isPrimary) return;
       const target = e.target as Element;
@@ -433,6 +457,10 @@ export function FreeEditLayer(props: FreeEditProps) {
         },
         moved: false,
         slide: current,
+        captureTarget: root!,
+        minimum: current.overlays?.some((o) => o.id === id && "from" in o)
+          ? 0
+          : 8,
         element: elementFor(root!, id),
       };
       setSelected(id);
@@ -475,6 +503,7 @@ export function FreeEditLayer(props: FreeEditProps) {
         others,
         e.altKey ? 0 : 5 / g.scale,
         g.margins,
+        g.minimum,
       );
       g.preview = next;
       const b = next.box;
@@ -493,8 +522,6 @@ export function FreeEditLayer(props: FreeEditProps) {
       const g = drag.current;
       if (!g || e.pointerId !== g.pointer) return;
       release(g);
-      if (root!.hasPointerCapture(e.pointerId))
-        root!.releasePointerCapture(e.pointerId);
       if (!g.moved) return;
       swallowClick = true;
       const state = latest.current;
@@ -514,7 +541,9 @@ export function FreeEditLayer(props: FreeEditProps) {
         e.stopImmediatePropagation();
         return;
       }
-      const el = (e.target as Element).closest("[data-overlay-id]");
+      const target = e.target as Element;
+      if (editable(target)) return;
+      const el = target.closest(selector);
       const id = el && nameOf(el);
       if (
         id &&
@@ -529,6 +558,7 @@ export function FreeEditLayer(props: FreeEditProps) {
     }
     const resetClick = () => {
       swallowClick = false;
+      finishNudge();
     };
     function key(e: KeyboardEvent) {
       const id = selection.current;
@@ -549,7 +579,16 @@ export function FreeEditLayer(props: FreeEditProps) {
       };
       if (e.key === "Escape") {
         setSelected(undefined);
+        finishNudge();
+        e.preventDefault();
         e.stopPropagation();
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+        remove();
+        finishNudge();
         return;
       }
       const d = dir[e.key];
@@ -562,7 +601,12 @@ export function FreeEditLayer(props: FreeEditProps) {
       e.stopPropagation();
       const step = e.shiftKey ? 8 : 1;
       const result = dragBox(b, "move", d[0] * step, d[1] * step, [], 0);
-      current.onChange(moveElement(current.slide, id, result.box, measured));
+      if (result.box.x === b.x && result.box.y === b.y) return;
+      nudgeGroup ??= sid();
+      current.onChange(
+        moveElement(current.slide, id, result.box, measured),
+        nudgeGroup,
+      );
     }
     const preventNativeDrag = (event: DragEvent) => {
       if (drag.current && (event.target as Element).closest(selector))
@@ -576,6 +620,7 @@ export function FreeEditLayer(props: FreeEditProps) {
     win.addEventListener("pointercancel", end, true);
     root.addEventListener("click", click, true);
     root.addEventListener("keydown", key, true);
+    root.addEventListener("focusout", finishNudge);
     return () => {
       if (drag.current) release(drag.current);
       root.removeEventListener("dragstart", preventNativeDrag);
@@ -586,6 +631,7 @@ export function FreeEditLayer(props: FreeEditProps) {
       win.removeEventListener("pointercancel", end, true);
       root.removeEventListener("click", click, true);
       root.removeEventListener("keydown", key, true);
+      root.removeEventListener("focusout", finishNudge);
     };
   }, [slide.id]);
   function flipArrow(axis: "x" | "y") {
@@ -718,6 +764,41 @@ export function FreeEditLayer(props: FreeEditProps) {
               ))}
             </select>
           </label>
+          {slide.positioning !== "free" &&
+            ["two-column", "image-left", "image-right"].includes(
+              slide.layout,
+            ) && (
+              <label className="slides-column-ratio">
+                {t("Left column width", "左栏宽度", "Ширина левой колонки")}
+                <output>{Math.round((slide.columnRatio ?? 0.5) * 100)}%</output>
+                <input
+                  type="range"
+                  min="28"
+                  max="72"
+                  step="1"
+                  value={Math.round((slide.columnRatio ?? 0.5) * 100)}
+                  aria-valuetext={
+                    Math.round((slide.columnRatio ?? 0.5) * 100) + "%"
+                  }
+                  onChange={(e) => {
+                    columnGesture.current ??= sid();
+                    commit(
+                      { ...slide, columnRatio: e.target.valueAsNumber / 100 },
+                      columnGesture.current,
+                    );
+                  }}
+                  onPointerUp={() => {
+                    columnGesture.current = undefined;
+                  }}
+                  onKeyUp={() => {
+                    columnGesture.current = undefined;
+                  }}
+                  onBlur={() => {
+                    columnGesture.current = undefined;
+                  }}
+                />
+              </label>
+            )}
           <div
             role="group"
             className="slides-free-switch"
@@ -861,17 +942,24 @@ export function FreeEditLayer(props: FreeEditProps) {
               }}
               value={selectedOverlay.text}
               onFocus={(e) => e.target.select()}
-              onChange={(e) =>
-                commit({
-                  ...slide,
-                  overlays: slide.overlays?.map((o) =>
-                    o.id === selected && o.type === "text"
-                      ? { ...o, text: e.target.value }
-                      : o,
-                  ),
-                })
-              }
-              onBlur={() => setTextEditor(undefined)}
+              onChange={(e) => {
+                textGesture.current ??= sid();
+                commit(
+                  {
+                    ...slide,
+                    overlays: slide.overlays?.map((o) =>
+                      o.id === selected && o.type === "text"
+                        ? { ...o, text: e.target.value }
+                        : o,
+                    ),
+                  },
+                  textGesture.current,
+                );
+              }}
+              onBlur={() => {
+                textGesture.current = undefined;
+                setTextEditor(undefined);
+              }}
               onKeyDown={(e) => {
                 if (
                   e.key === "Escape" ||

@@ -215,7 +215,7 @@ export const mcpTools = {
   ),
   research_finish_batch: tool(
     "write",
-    ["markdown", "slides", "canvas"],
+    ["markdown", "slides"],
     "Request native auto-sync after the final write to this attachment, if it is pending and automatic sync is enabled.",
     {},
   ),

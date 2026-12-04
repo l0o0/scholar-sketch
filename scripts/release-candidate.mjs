@@ -120,8 +120,38 @@ export async function verifyCandidate(directory, expected = {}) {
   for (const asset of [
     "content/mcp/scholar-sketch/SKILL.md",
     "content/mcp/workspace-file-worker.js",
+    "content/slides/index.html",
+    "content/slides-style-sample.svg",
+    "content/editor-control-dialog.css",
   ]) {
     assert.ok(packagedPaths.includes(asset), `XPI is missing ${asset}`);
+  }
+  const slides = execFileSync(
+    "unzip",
+    ["-p", xpiPath, "content/slides/index.html"],
+    {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  assert.doesNotMatch(
+    slides,
+    /\/\*__SLIDES_(?:BUNDLE|STYLE)__\*\//,
+    "Uncompiled slides template",
+  );
+  assert.match(slides, /<script>\s*[^\s<]/i, "Missing inline slides script");
+  assert.match(slides, /<style>\s*[^\s<]/i, "Missing inline slides styles");
+  const fonts = [...slides.matchAll(/@font-face\s*\{[^}]*\bKaTeX_[^}]*\}/gi)];
+  assert.ok(fonts.length, "Missing bundled KaTeX fonts");
+  for (const [face] of fonts) {
+    const sources = [...face.matchAll(/url\(\s*["']?([^)'"]+)/gi)];
+    assert.ok(
+      sources.length &&
+        sources.every(([, url]) =>
+          /^data:font\/woff2;base64,d09GMg/i.test(url),
+        ),
+      "KaTeX fonts must be embedded as WOFF2",
+    );
   }
   const retiredAdapter = "content/mcp/scholar-sketch-mcp.mjs";
   assert.ok(

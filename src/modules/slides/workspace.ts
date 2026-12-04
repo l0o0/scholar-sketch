@@ -84,7 +84,8 @@ export function mountSlidesWorkspace(
   status.hidden = true;
   const dialogs = element(doc, "link");
   dialogs.rel = "stylesheet";
-  dialogs.href = "chrome://bamboo/content/editor-control-dialog.css";
+  const contentRoot = "chrome://" + addon.data.config.addonRef + "/content/";
+  dialogs.href = contentRoot + "editor-control-dialog.css";
   root.append(
     dialogs,
     element(doc, "style", reviewStyle + historyTheme),
@@ -146,13 +147,16 @@ export function mountSlidesWorkspace(
   };
   const themes = () =>
     slidePresets(settings).map((p) => ({ ...p, name: slidePresetName(p) }));
-  const css = (source = snapshot, preview = previewCss) =>
-    preview ??
-    source.deck.style?.css ??
-    (source.styleIssue
+  const defaultTheme = (source: SlidesSnapshot) =>
+    source.styleIssue
       ? BUILTIN_SLIDE_PRESETS[0]
-      : selectedSlidePreset(settings)
-    ).css;
+      : selectedSlidePreset(settings);
+  const css = (source = snapshot, preview = previewCss) =>
+    preview ?? source.deck.style?.css ?? defaultTheme(source).css;
+  const themeState = (source: SlidesSnapshot) => ({
+    defaultThemeId: defaultTheme(source).id,
+    themes: themes(),
+  });
   const review = mountSlidesReview(aside, {
     item,
     editable,
@@ -200,12 +204,8 @@ export function mountSlidesWorkspace(
         source.deck.slides[0].id,
       styleCss: preview
         ? css(source)
-        : (source.deck.style?.css ??
-          (source.styleIssue
-            ? BUILTIN_SLIDE_PRESETS[0]
-            : selectedSlidePreset(settings)
-          ).css),
-      themes: themes(),
+        : (source.deck.style?.css ?? defaultTheme(source).css),
+      ...themeState(source),
       citations,
       pins,
       issue: source.issue,
@@ -227,6 +227,7 @@ export function mountSlidesWorkspace(
     const initial = await initialState(next, old, false);
     if (closed || generation !== loadGeneration) return;
     if (expectedEditRev !== delivered) {
+      lastExternal = next.revision;
       emit({
         type: "external",
         revision: next.revision,
@@ -250,6 +251,7 @@ export function mountSlidesWorkspace(
     void review.refresh();
   }
   async function checkExternal() {
+    if (closed || !ready || writes) return;
     const request = ++latestRequest;
     try {
       const next = await slidesService.read(item.id);
@@ -299,17 +301,30 @@ export function mountSlidesWorkspace(
     };
     await preserveFileDraft(item, JSON.stringify(recovery, null, 2));
   }
+  function enqueueWrite<T>(operation: () => Promise<T>) {
+    ++writes;
+    const task = writing.then(operation).finally(() => {
+      writes--;
+      if (!writes && !closed) void checkExternal();
+    });
+    writing = task.catch(() => {});
+    return task;
+  }
+  function saveResult() {
+    return {
+      revision: snapshot.revision,
+      visualReviewSlideIds: snapshot.visualReviewSlideIds,
+    };
+  }
   function save(value: SlideDraft) {
     record(value);
-    const perform = async () => {
+    return enqueueWrite(async () => {
       if (value.editRev < saved)
         throw new ArtifactError(
           "WRITE_CONFLICT",
           getString("revision-history-stale"),
         );
-      if (value.editRev === saved && saved > 0)
-        return { revision: snapshot.revision };
-      writes++;
+      if (value.editRev === saved && saved > 0) return saveResult();
       try {
         assertWritable();
         const next = await slidesService.saveEdits(
@@ -332,19 +347,28 @@ export function mountSlidesWorkspace(
         if (draft && draft.editRev <= saved) draft = undefined;
         else if (draft?.expectedRevision === value.expectedRevision)
           draft = { ...draft, expectedRevision: next.revision };
-        onLocation(slideId, next.deck.title);
-        return { revision: next.revision };
+        if (!closed) onLocation(slideId, next.deck.title);
+        return saveResult();
       } catch (error) {
-        await preserve(draft ?? value);
+        try {
+          await preserve(draft ?? value);
+        } catch (backupError) {
+          ztoolkit.log(
+            "Could not preserve the slide draft after saving failed",
+            backupError,
+          );
+          throw new ArtifactError(
+            error instanceof ArtifactError ? error.code : "OPERATION_FAILED",
+            (error instanceof Error ? error.message : String(error)) +
+              " " +
+              getString("slides-workspace-draft-backup-failed"),
+            error instanceof ArtifactError && error.retryable,
+            error instanceof ArtifactError ? error.currentRevision : undefined,
+          );
+        }
         throw error;
-      } finally {
-        writes--;
-        if (!writes && !closed) void checkExternal();
       }
-    };
-    const task = writing.then(perform);
-    writing = task.catch(() => {});
-    return task;
+    });
   }
   async function showHistory() {
     if (history?.open) return;
@@ -390,7 +414,9 @@ export function mountSlidesWorkspace(
     note.setAttribute("role", "status");
     const selectRevision = () => {
       restore.disabled =
-        !writableLibrary() || select.value === entries[0]?.revision;
+        !select.value ||
+        !writableLibrary() ||
+        select.value === entries[0]?.revision;
       peek.disabled = !select.value;
     };
     select.onchange = selectRevision;
@@ -401,18 +427,28 @@ export function mountSlidesWorkspace(
         if (restore && !win.confirm(getString("revision-history-confirm")))
           return;
         const expectedEditRev = delivered;
-        const next = restore
-          ? await slidesService.restoreRevision(item.id, {
-              revisionId: select.value,
+        const revisionId = select.value;
+        if (restore) {
+          await enqueueWrite(async () => {
+            const next = await slidesService.restoreRevision(item.id, {
+              revisionId,
               expectedRevision: entries[0].revision,
-            })
-          : await slidesService.readSourceRevision(item.id, select.value);
+            });
+            if (active()) await load(next, false, expectedEditRev);
+          });
+        } else {
+          const next = await slidesService.readSourceRevision(
+            item.id,
+            revisionId,
+          );
+          if (active())
+            await load(
+              next,
+              next.revision !== entries[0]?.revision,
+              expectedEditRev,
+            );
+        }
         if (!active()) return;
-        await load(
-          next,
-          next.revision !== entries[0]?.revision && !restore,
-          expectedEditRev,
-        );
         if (historical) void checkExternal();
         dialog.close();
       } catch (error) {
@@ -434,24 +470,26 @@ export function mountSlidesWorkspace(
             assertWritable();
             if (!win.confirm(getString("revision-history-confirm"))) return;
             const value = JSON.parse(d.content);
-            const next = await slidesService.saveEdits(
-              item.id,
-              {
-                expectedRevision: snapshot.revision,
-                deck: parseSlideDeck(value.deck),
-                assets: value.assets,
-                source: {
-                  agent: "Scholar Sketch",
-                  sessionId: session,
-                  at: new Date().toISOString(),
+            const expectedEditRev = delivered;
+            const expectedRevision = snapshot.revision;
+            await enqueueWrite(async () => {
+              const next = await slidesService.saveEdits(
+                item.id,
+                {
+                  expectedRevision,
+                  deck: parseSlideDeck(value.deck),
+                  assets: value.assets,
+                  source: {
+                    agent: "Scholar Sketch",
+                    sessionId: session,
+                    at: new Date().toISOString(),
+                  },
                 },
-              },
-              assertWritable,
-            );
-            if (active()) {
-              await load(next);
-              dialog.close();
-            }
+                assertWritable,
+              );
+              if (active()) await load(next, false, expectedEditRev);
+            });
+            if (active()) dialog.close();
           } catch (error) {
             note.textContent = String(error);
           }
@@ -556,7 +594,7 @@ export function mountSlidesWorkspace(
     },
     previewTheme: ({ css: value }) => {
       previewCss = value === null ? undefined : canonicalSlideStyleCss(value);
-      emit({ type: "style", css: css(), themes: themes() });
+      emit({ type: "style", css: css(), ...themeState(snapshot) });
     },
     theme: async ({ action, presetId }) => {
       if (action === "saveLocal") {
@@ -573,10 +611,12 @@ export function mountSlidesWorkspace(
       const preset = slidePresets(settings).find((p) => p.id === presetId);
       if (action !== "apply" && action !== "unbind") invalid("slide theme");
       if (action === "apply" && !preset) invalid("slide preset");
-      try {
-        const expectedEditRev = delivered;
+      const expectedEditRev = delivered;
+      const expectedRevision = snapshot.revision;
+      return enqueueWrite(async () => {
+        assertWritable();
         const next = await slidesService.setStyle(item.id, {
-          expectedRevision: snapshot.revision,
+          expectedRevision,
           style:
             action === "unbind"
               ? null
@@ -587,11 +627,7 @@ export function mountSlidesWorkspace(
                 },
         });
         await load(next, false, expectedEditRev);
-      } catch (e) {
-        if (e instanceof ArtifactError && e.code === "WRITE_CONFLICT")
-          await checkExternal();
-        throw e;
-      }
+      });
     },
     fullscreen: async ({ open }) => {
       if (open) {
@@ -732,7 +768,7 @@ export function mountSlidesWorkspace(
   );
   const stopTheme = watchSlideStyleSettings((next) => {
     settings = next;
-    emit({ type: "style", css: css(), themes: themes() });
+    emit({ type: "style", css: css(), ...themeState(snapshot) });
   });
   const stop = slidesService.subscribe(item.id, () => void checkExternal());
   const observer = Zotero.Notifier?.registerObserver(
@@ -762,11 +798,7 @@ export function mountSlidesWorkspace(
     },
     { capture: true, once: true, signal: controller.signal },
   );
-  frame.src =
-    "chrome://" +
-    addon.data.config.addonRef +
-    "/content/slides/index.html#" +
-    session;
+  frame.src = contentRoot + "slides/index.html#" + session;
   host.append(root);
   function flush() {
     if (flushing) return flushing;

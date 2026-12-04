@@ -8,6 +8,7 @@ import {
   writeExclusive,
 } from "../research-package/repository";
 import {
+  parseStoredAsset,
   ArtifactError,
   array,
   hashId,
@@ -27,7 +28,6 @@ import {
   collabConflict,
   editAnchor,
   locateEditAnchor,
-  parseCollabAsset,
   parseCollabMode,
   parseCollabSource,
   parseCollabSummary,
@@ -456,7 +456,7 @@ async function parseEdit(input: SubmitEdit) {
   const byId = new Map(
     assets.map((image) => [
       image.descriptor.id,
-      parseCollabAsset(image.descriptor),
+      parseStoredAsset(image.descriptor),
     ]),
   );
   const allUsed = new Set<StoredAsset>();

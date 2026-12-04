@@ -12,7 +12,7 @@ import type {
   SlideOverlay,
   SlidePoint,
 } from "./schema";
-import type { TextFormat } from "./visuals";
+import { blockPlacement, type TextFormat } from "./visuals";
 import { applySlideStyle } from "./style-css";
 
 const markdown = new MarkdownIt({
@@ -413,7 +413,8 @@ export async function renderWebSlide(
         row.append(body);
       }
       const placement =
-        slide.positioning === "free" && slide.placements?.[block.id];
+        slide.positioning === "free" &&
+        blockPlacement(slide.placements, block.id);
       if (placement) {
         row.dataset.placed = "";
         Object.assign(row.style, {
@@ -453,6 +454,13 @@ export async function renderWebSlide(
       if (row.dataset.blockType === "heading") blocks.append(row);
       else (row.dataset.blockType === "image" ? figures : prose).append(row);
     }
+    const headersInFlow = blocks.querySelectorAll(
+      ":scope > :not([data-placed])",
+    ).length;
+    blocks.style.gridTemplateRows = [
+      ...Array<string>(headersInFlow).fill("auto"),
+      "minmax(5em, 1fr)",
+    ].join(" ");
     blocks.append(figures, prose);
   } else blocks.append(...rows);
   if (
@@ -586,16 +594,21 @@ export function slideOverflows(page: HTMLElement, reviewOpen = false) {
   // Only a visible reader control adds horizontal overflow outside the grid.
   // The print and fullscreen pages keep the native scroll-box measurement.
   if (wide && !reviewOpen) return true;
-  if (!wide && page.dataset.layout !== "two-column") return false;
-  return [...blocks.querySelectorAll<HTMLElement>(".zmd-slides-block")].some(
-    (row) => {
-      const content = row.firstElementChild as HTMLElement;
-      const width = Math.max(content.offsetWidth, content.scrollWidth);
-      // A wide first column can overlap its neighbour while still fitting on the page.
-      return (
-        width > row.clientWidth + 1 ||
-        row.offsetLeft + content.offsetLeft + width > blocks.clientWidth + 1
-      );
-    },
+  const columns = page.matches(
+    '[data-layout="two-column"],[data-layout="image-left"],[data-layout="image-right"]',
   );
+  if (!wide && !columns) return false;
+  return [
+    ...blocks.querySelectorAll<HTMLElement>(
+      ".zmd-slides-block:not([data-placed])",
+    ),
+  ].some((row) => {
+    const content = row.firstElementChild as HTMLElement;
+    const width = Math.max(content.offsetWidth, content.scrollWidth);
+    // A wide first column can overlap its neighbour while still fitting on the page.
+    return (
+      width > row.clientWidth + 1 ||
+      row.offsetLeft + content.offsetLeft + width > blocks.clientWidth + 1
+    );
+  });
 }

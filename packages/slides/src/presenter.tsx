@@ -3,6 +3,7 @@ import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { Stage } from "./stage";
 import { Thumbnail } from "./navigation";
 import { lm, slidesWebMessages } from "./locale";
+const noStrokes: number[][] = [];
 export type ShowMode = "presenter" | "show";
 function Ink({
   active,
@@ -14,7 +15,9 @@ function Ink({
   change: (s: number[][]) => void;
 }) {
   const [live, setLive] = useState<string | null>(null);
-  const activeStroke = useRef<number[] | null>(null);
+  const activeStroke = useRef<{ pointerId: number; points: number[] } | null>(
+    null,
+  );
   useEffect(() => {
     activeStroke.current = null;
     setLive(null);
@@ -43,24 +46,25 @@ function Ink({
       className="ss-ink"
       style={{ pointerEvents: active ? "auto" : "none" }}
       onPointerDown={(e) => {
-        if (!e.isPrimary) return;
-        activeStroke.current = point(e);
+        if (!e.isPrimary || e.button !== 0 || activeStroke.current) return;
+        activeStroke.current = { pointerId: e.pointerId, points: point(e) };
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {
-        if (activeStroke.current) {
-          activeStroke.current.push(...point(e));
-          setLive(path(activeStroke.current));
+        if (activeStroke.current?.pointerId === e.pointerId) {
+          activeStroke.current.points.push(...point(e));
+          setLive(path(activeStroke.current.points));
         }
       }}
       onPointerUp={(e) => {
-        if (activeStroke.current) {
-          change([...strokes, [...activeStroke.current, ...point(e)]]);
+        if (activeStroke.current?.pointerId === e.pointerId) {
+          change([...strokes, [...activeStroke.current.points, ...point(e)]]);
           activeStroke.current = null;
           setLive(null);
         }
       }}
-      onPointerCancel={() => {
+      onLostPointerCapture={(e) => {
+        if (activeStroke.current?.pointerId !== e.pointerId) return;
         activeStroke.current = null;
         setLive(null);
       }}
@@ -187,8 +191,9 @@ export function Presenter({
     >
       <Stage deck={deck} slide={slide}>
         <Ink
+          key={slide.id}
           active={pen}
-          strokes={strokes[slide.id] ?? []}
+          strokes={strokes[slide.id] ?? noStrokes}
           change={(s) => setStrokes((all) => ({ ...all, [slide.id]: s }))}
         />
       </Stage>

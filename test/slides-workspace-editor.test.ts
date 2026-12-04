@@ -27,6 +27,7 @@ const initial: SlidesInitial = {
   styleCss: "",
   citations: [],
   themes: [],
+  defaultThemeId: "scholarly",
   pins: [],
   canAttachPdf: false,
 };
@@ -103,7 +104,10 @@ test("failure preserves the latest local deck and external conflicts require an 
   assert.equal(editor.status, "failed");
   editor.external("elsewhere", ["page"]);
   fail = false;
-  await assert.rejects(editor.flush(), /WRITE_CONFLICT/);
+  await assert.rejects(editor.flush(), {
+    code: "WRITE_CONFLICT",
+    message: /keep a copy/i,
+  });
   assert.equal(writes.length, 1);
   editor.reset({
     ...initial,
@@ -115,6 +119,34 @@ test("failure preserves the latest local deck and external conflicts require an 
   editor.commit({ ...initial.deck, title: "Merged" });
   await editor.flush();
   assert.equal(writes[1].expectedRevision, "elsewhere");
+});
+test("reloading detaches the previous save while keeping later edits in a single write queue", async (t) => {
+  const old = Promise.withResolvers<{ revision: string }>();
+  const current = Promise.withResolvers<{ revision: string }>();
+  const writes: SlideDraft[] = [];
+  const editor = client(async (value) => {
+    writes.push(value);
+    return value.expectedRevision === "initial" ? old.promise : current.promise;
+  });
+  t.after(() => editor.dispose());
+  editor.commit({ ...initial.deck, title: "Before reload" });
+  const staleFlush = editor.flush();
+  editor.reset({ ...initial, revision: "remote" });
+  editor.commit({ ...initial.deck, title: "After reload" });
+  const newFlush = editor.flush();
+  assert.deepEqual(
+    writes.map((d) => d.expectedRevision),
+    ["initial", "remote"],
+  );
+  old.reject(
+    Object.assign(new Error("Stale revision"), { code: "WRITE_CONFLICT" }),
+  );
+  current.resolve({ revision: "latest" });
+  await Promise.all([staleFlush, newFlush]);
+  assert.equal(writes.length, 2);
+  assert.equal(editor.revision, "latest");
+  assert.equal(editor.status, "saved");
+  assert.equal(editor.deck.title, "After reload");
 });
 test("splitting a free slide keeps each block's own geometry and places notes and overlays only once", () => {
   const slide = {
@@ -244,6 +276,7 @@ test("inserting and saving a slide updates the page numbers without remounting e
     locale: "en-US",
     styleCss: "",
     citations: new Map(),
+    thumbnailCache: new Map(),
     imageUrl: async () => "",
     openLink() {},
   };
@@ -289,6 +322,16 @@ test("inserting and saving a slide updates the page numbers without remounting e
     assert.equal(
       page.querySelector<HTMLElement>(".zmd-slides-progress")?.style.width,
       "100%",
+    );
+
+    // Scroll a preview out of view, change the deck footer, then revisit it.
+    await act(() => root.render(null));
+    assert.equal(heading.isConnected, false);
+    await act(() => editor.commit({ ...editor.deck, title: "Renamed deck" }));
+    assert.equal(app.querySelector("h2"), heading);
+    assert.equal(
+      page.querySelector("footer span")?.textContent,
+      "Renamed deck",
     );
   } finally {
     editor.dispose();

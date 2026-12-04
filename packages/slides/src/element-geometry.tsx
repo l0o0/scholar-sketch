@@ -36,7 +36,9 @@ function Dimension({
           setDraft(undefined);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+            e.currentTarget.blur();
+          } else if (e.key === "Enter") {
             e.preventDefault();
             e.currentTarget.blur();
           } else if (e.key === "Escape" && draft !== undefined) {

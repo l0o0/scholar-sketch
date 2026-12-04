@@ -78,9 +78,9 @@ export const slideLayout = `${typeof __SLIDES_MATH_CSS__ === "string" ? __SLIDES
 .zmd-slides-page[data-layout="quote"] [data-block-type="text"] { font:1.32em/1.5 var(--zmd-slide-heading-font,Georgia,serif); }
 .zmd-slides-page[data-layout="quote"] [data-block-type="text"]:last-child:not(:first-child) { color:var(--muted); justify-self:end; font-size:.86em; }
 .zmd-slides-page:is([data-layout="two-column"],[data-layout="image-left"],[data-layout="image-right"]) .zmd-slides-blocks { grid-template-columns:minmax(0,var(--left-column,1fr)) minmax(0,var(--right-column,1fr)); }
-.zmd-slides-page:is([data-layout="image-left"],[data-layout="image-right"]) .zmd-slides-blocks { align-content:stretch; gap:.72em 2.2em; grid-template-rows: auto minmax(5em,1fr); }
+.zmd-slides-page:is([data-layout="image-left"],[data-layout="image-right"]) .zmd-slides-blocks { align-content:stretch; gap:.72em 2.2em; }
 .zmd-slides-page:is([data-layout="image-left"],[data-layout="image-right"]) [data-block-type="heading"] { grid-column:1/-1; }
-.zmd-slides-figure-column,.zmd-slides-prose-column { display:grid; min-height:0; min-width:0; grid-row:2; gap:.6em; }
+.zmd-slides-figure-column,.zmd-slides-prose-column { display:grid; min-height:0; min-width:0; grid-row:-2; gap:.6em; }
 .zmd-slides-figure-column { grid-column:1; grid-auto-rows:minmax(0,1fr); }
 .zmd-slides-prose-column { grid-column:2; align-self:safe center; align-content:start; }
 .zmd-slides-page[data-layout="image-right"] .zmd-slides-figure-column { grid-column:2; }

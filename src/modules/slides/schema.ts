@@ -117,7 +117,7 @@ export function parseSlideAssetPath(value: unknown): string {
 }
 
 export function slideAssetPath(asset: StoredAsset) {
-  return `assets/${asset.hash}.${ASSET_TYPES[asset.mimeType].extension}`;
+  return `assets/${asset.hash}.${ASSET_TYPES[asset.mimeType]}`;
 }
 
 export function parseSlideBlock(value: unknown): SlideBlock {
@@ -316,13 +316,6 @@ export function slideImagePaths(deck: SlideDeck): string[] {
   ];
 }
 
-export function parseSlidesAsset(value: unknown) {
-  const asset = parseStoredAsset(value);
-  if (ASSET_TYPES[asset.mimeType].preview !== "image")
-    invalid("slides MIME type");
-  return asset;
-}
-
 export function parseSlideFeedbackIds(value: unknown) {
   return unique(
     array(value, "slide feedback IDs", MAX_FEEDBACK).map((entry) =>
@@ -350,7 +343,7 @@ export function parseSlidesRevision(value: unknown): SlidesRevision {
   );
   const deck = parseSlideDeck(input.deck);
   const assets = unique(
-    array(input.assets, "slides resources", MAX_ASSETS).map(parseSlidesAsset),
+    array(input.assets, "slides resources", MAX_ASSETS).map(parseStoredAsset),
     slideAssetPath,
     "slides resources",
   );

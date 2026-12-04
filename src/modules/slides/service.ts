@@ -19,6 +19,7 @@ import {
   type AssetWriteInput,
 } from "../research-package/repository";
 import {
+  parseStoredAsset,
   ASSET_TYPES,
   ArtifactError,
   hashId,
@@ -56,7 +57,6 @@ import {
   parseSlideDeckStyle,
   previewSlideDeckStyle,
   parseSlideFeedbackIds,
-  parseSlidesAsset,
   parseSlidesRevision,
   patchSlideDeck,
   slideAssetPath,
@@ -355,9 +355,9 @@ async function prepareResources(
   const known = new Map(prior.map((asset) => [slideAssetPath(asset), asset]));
   const names = new Map<string, PreparedAsset>();
   for (const asset of prepared) {
-    const descriptor = parseSlidesAsset(asset.descriptor);
+    const descriptor = parseStoredAsset(asset.descriptor);
     const name = parseSlideAssetPath(
-      `assets/${descriptor.filename ?? descriptor.id + "." + ASSET_TYPES[descriptor.mimeType].extension}`,
+      `assets/${descriptor.filename ?? descriptor.id + "." + ASSET_TYPES[descriptor.mimeType]}`,
     );
     if (names.has(name.toLowerCase())) invalid("duplicate slide image names");
     if (

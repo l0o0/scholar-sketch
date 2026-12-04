@@ -24,6 +24,7 @@ export type PageOptions = {
   locale: string;
   styleCss: string;
   citations: Map<string, ManuscriptCitation>;
+  thumbnailCache: Map<Slide, HTMLElement>;
   imageUrl: (asset: string) => Promise<string>;
   openLink: (href: string) => void;
 };
@@ -46,12 +47,20 @@ export function Page({
   const currentDeck = useRef(deck);
   currentDeck.current = deck;
   const index = deck.slides.indexOf(slide);
-  const [failed, setFailed] = useState(false);
   const notify = useRef(onReady);
   notify.current = onReady;
   useEffect(() => {
     let active = true;
     const msg = slidesWebMessages(opts.locale);
+    let painted: HTMLElement | undefined;
+    const display = (page: HTMLElement) => {
+      if (!active || !mount.current) return;
+      updateSlideFooter(page, currentDeck.current);
+      delete mount.current.dataset.renderFailed;
+      mount.current.replaceChildren(page);
+      painted = page;
+      notify.current?.(page);
+    };
     const paint = () => {
       const source = currentDeck.current;
       void renderWebSlide(document, source, slide, {
@@ -63,25 +72,29 @@ export function Page({
         browserLinks: false,
         openLink: thumbnail ? undefined : opts.openLink,
         openCitation: thumbnail ? undefined : opts.openLink,
-      }).then(
-        (page) => {
-          if (!active || !mount.current) return;
-          if (source !== currentDeck.current)
-            updateSlideFooter(page, currentDeck.current);
-          setFailed(false);
-          mount.current.replaceChildren(page);
-          notify.current?.(page);
-        },
-        () => {
-          if (active) setFailed(true);
-        },
-      );
+      }).then(display, () => {
+        if (!active || !mount.current) return;
+        mount.current.dataset.renderFailed = "";
+        mount.current.textContent = msg.renderFailed;
+      });
     };
-    const timeout = delay ? setTimeout(paint, delay) : undefined;
-    if (!delay) paint();
+    const cache = opts.thumbnailCache;
+    const previous = thumbnail ? cache.get(slide) : undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    if (previous && !previous.isConnected) {
+      cache.delete(slide);
+      display(previous);
+    } else if (delay) timeout = setTimeout(paint, delay);
+    else paint();
     return () => {
       active = false;
       clearTimeout(timeout);
+      // Keep recent read-only previews for reverse scrolling within this rendering context.
+      if (thumbnail && painted) {
+        cache.delete(slide);
+        cache.set(slide, painted);
+        if (cache.size > 8) cache.delete(cache.keys().next().value!);
+      }
     };
   }, [slide, opts, delay, thumbnail]);
   useLayoutEffect(() => {
@@ -89,11 +102,7 @@ export function Page({
     if (page?.dataset.slideId === slide.id)
       updateSlideFooter(page, currentDeck.current);
   }, [slide.id, index, deck.title, deck.slides.length]);
-  return (
-    <div ref={mount} className="ss-page-mount">
-      {failed && slidesWebMessages(opts.locale).renderFailed}
-    </div>
-  );
+  return <div ref={mount} className="ss-page-mount" />;
 }
 
 // The edit field sits outside the rendered page. Use the slide's painted
@@ -291,6 +300,7 @@ export function Stage({
       >
         <div
           className="ss-paper"
+          tabIndex={-1}
           ref={paper}
           style={{ transform: `scale(${scale})` }}
           onClick={(event) => {
@@ -410,6 +420,10 @@ export function InlineInput({
           (e.key === "Enter" && (e.ctrlKey || e.metaKey))
         ) {
           e.preventDefault();
+          e.stopPropagation();
+          e.currentTarget
+            .closest<HTMLElement>(".ss-paper")
+            ?.focus({ preventScroll: true });
           close();
         }
       }}

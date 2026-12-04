@@ -119,10 +119,7 @@ function verifyExtension(path: string, type: AssetMimeType) {
     .slice(1)
     .at(-1)
     ?.toLowerCase();
-  if (
-    ext !== ASSET_TYPES[type].extension &&
-    !(type === "image/jpeg" && ext === "jpeg")
-  )
+  if (ext !== ASSET_TYPES[type] && !(type === "image/jpeg" && ext === "jpeg"))
     throw failure("FILE_TYPE_NOT_ALLOWED");
 }
 
@@ -223,7 +220,6 @@ export async function withWorkspaceAssets<T>(
       if ((asset.base64 === undefined) === (asset.path === undefined))
         invalid("asset source");
       if (
-        asset.path !== undefined &&
         typeof asset.mimeType === "string" &&
         !Object.hasOwn(ASSET_TYPES, asset.mimeType)
       )
@@ -233,8 +229,6 @@ export async function withWorkspaceAssets<T>(
         mimeType: assetMimeType(asset.mimeType),
         filename: parseAssetFilename(asset.filename),
       };
-      if (ASSET_TYPES[meta.mimeType].preview !== "image")
-        throw failure("FILE_TYPE_NOT_ALLOWED");
       if (asset.path === undefined) {
         if (typeof asset.base64 !== "string") invalid("asset bytes");
         const size = base64AssetSize(asset.base64);

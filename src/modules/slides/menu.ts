@@ -36,7 +36,13 @@ export async function createSlidesFromCanvas(
       ? { parentItemID: canvas.parentItem.id }
       : {}),
   });
-  if (active()) await openSlidesView(result.itemID, { shouldOpen: active });
+  if (active()) {
+    const mainWindows = Zotero.getMainWindows();
+    const owner =
+      mainWindows.find((candidate) => candidate === win) ??
+      mainWindows.find((candidate) => candidate === win.opener);
+    await openSlidesView(result.itemID, { win: owner, shouldOpen: active });
+  }
 }
 
 export function registerSlidesMenus(win: MainWindow) {

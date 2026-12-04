@@ -23,6 +23,17 @@ const posixWorkspace = {
   skip: process.platform === "win32" && "Windows uses inline MCP assets",
 };
 
+test("inline research assets reject retired report file types", async () => {
+  await assert.rejects(
+    prepareAsset({
+      id: "table",
+      mimeType: "text/csv",
+      base64: Buffer.from("time,observation").toString("base64"),
+    }),
+    { code: "INVALID_ARGUMENT", message: "Invalid asset MIME type" },
+  );
+});
+
 test(
   "MCP preserves workspace images and cleans staging after a failed slide revision",
   posixWorkspace,

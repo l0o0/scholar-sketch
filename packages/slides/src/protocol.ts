@@ -15,6 +15,7 @@ export interface SlidesInitial {
   styleCss: string;
   locale: string;
   slideId?: string;
+  defaultThemeId: string;
   themes: Array<{ id: string; name: string; css: string }>;
   canAttachPdf: boolean;
   syncStatus?: "pending" | "synced";
@@ -38,7 +39,10 @@ export type CitationSelection = {
 type Operation<I, O = void> = { input: I; output: O };
 export interface SlidesOperations {
   draft: Operation<SlideDraft>;
-  save: Operation<SlideDraft, { revision: string }>;
+  save: Operation<
+    SlideDraft,
+    { revision: string; visualReviewSlideIds?: string[] }
+  >;
   image: Operation<{ asset: string }, string>;
   insertImage: Operation<
     Record<string, never>,
@@ -82,7 +86,12 @@ export type SlidesEvent =
   | { type: "goTo"; slideId: string; blockId?: string }
   | { type: "sync"; status?: "pending" | "synced" }
   | { type: "snapshot"; expectedEditRev?: number; initial: SlidesInitial }
-  | { type: "style"; css: string; themes: SlidesInitial["themes"] }
+  | {
+      type: "style";
+      css: string;
+      defaultThemeId: string;
+      themes: SlidesInitial["themes"];
+    }
   | { type: "pins"; pins: SlidePin[] }
   | { type: "external"; revision: string; changedPages: string[] };
 export interface SlidesPort {

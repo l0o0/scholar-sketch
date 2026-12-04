@@ -1,4 +1,5 @@
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
+import { slidesWebMessages } from "./locale";
 import type { SlidesInitial, SlidesPort } from "./protocol";
 
 export type SaveStatus = "saved" | "dirty" | "saving" | "failed" | "external";
@@ -9,7 +10,8 @@ export class SlideEditorState {
   editRev = 0;
   locked = false;
   status: SaveStatus = "saved";
-  changedPages: string[] = [];
+  changedPages: string[];
+  private readonly conflictMessage: string;
   private savedEditRev = 0;
   private past: SlideDeck[] = [];
   private future: SlideDeck[] = [];
@@ -26,6 +28,8 @@ export class SlideEditorState {
   ) {
     this.deck = initial.deck;
     this.revision = initial.revision;
+    this.changedPages = initial.visualReviewSlideIds ?? [];
+    this.conflictMessage = slidesWebMessages(initial.locale).conflict;
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -99,7 +103,10 @@ export class SlideEditorState {
   flush = async (): Promise<void> => {
     clearTimeout(this.timer);
     if (!this.dirty) return;
-    if (this.status === "external") throw new Error("WRITE_CONFLICT");
+    if (this.status === "external")
+      throw Object.assign(new Error(this.conflictMessage), {
+        code: "WRITE_CONFLICT",
+      });
     if (this.writing) {
       await this.writing;
       return this.flush();
@@ -114,19 +121,18 @@ export class SlideEditorState {
         expectedRevision: this.revision,
         editRev,
       })
-      .then(({ revision }) => {
+      .then(({ revision, visualReviewSlideIds }) => {
         if (this.generation !== generation || !this.active) return;
         this.revision = revision;
         this.savedEditRev = editRev;
-        if (this.status !== "external")
+        if (this.status !== "external") {
+          this.changedPages = visualReviewSlideIds ?? [];
           this.status = this.dirty ? "dirty" : "saved";
+        }
       })
       .catch((err: unknown) => {
-        if (
-          this.generation === generation &&
-          this.active &&
-          this.status !== "external"
-        ) {
+        if (this.generation !== generation || !this.active) return;
+        if (this.status !== "external") {
           this.status =
             (err as { code?: string })?.code === "WRITE_CONFLICT"
               ? "external"
@@ -135,6 +141,7 @@ export class SlideEditorState {
         throw err;
       })
       .finally(() => {
+        if (this.generation !== generation) return;
         this.writing = undefined;
         this.notify();
       });
@@ -169,6 +176,7 @@ export class SlideEditorState {
       return false;
     }
     ++this.generation;
+    this.writing = undefined;
     clearTimeout(this.timer);
     this.deck = initial.deck;
     this.revision = initial.revision;
@@ -176,7 +184,7 @@ export class SlideEditorState {
     this.past = [];
     this.future = [];
     this.group = undefined;
-    this.changedPages = [];
+    this.changedPages = initial.visualReviewSlideIds ?? [];
     this.status = "saved";
     this.notify();
     return true;

@@ -29,7 +29,17 @@ const boxes = {
 test("first drag captures each visible block, later edits retain the other placement and automatic layout can be restored", () => {
   const target = dragBox(boxes.b, "move", 100, 12, [], 0).box;
   const free = parseSlide(moveElement(slide, "b", target, boxes));
-  assert.deepEqual(free.placements, { a: boxes.a, b: target });
+  assert.deepEqual(free.placements, {
+    a: { x: 70, y: 52, width: 500 },
+    b: { x: 170, y: 172, width: 500 },
+  });
+  const resized = moveElement(
+    free,
+    "b",
+    { ...target, height: 180 },
+    { ...boxes, b: target },
+  );
+  assert.equal(resized.placements?.b.height, 180);
   assert.deepEqual(toLayout(free), { ...slide, positioning: "layout" });
   assert.deepEqual(slide.blocks, free.blocks);
   assert.equal(slide.placements, undefined);
@@ -100,6 +110,38 @@ test("moving a double-headed reversed arrow retains its orientation and automati
     { ...arrow, from: { x: 480, y: 300 }, to: { x: 420, y: 340 } },
   ]);
   assert.equal(moved.positioning, undefined);
+  const straight = dragBox(
+    { x: 300, y: 200, width: 120, height: 70 },
+    "s",
+    0,
+    -70,
+    [],
+    0,
+    undefined,
+    0,
+  );
+  const horizontal = parseSlide(moveElement(deck, "arrow", straight.box, boxes))
+    .overlays![0];
+  assert.ok("from" in horizontal);
+  assert.equal(horizontal.from.y, horizontal.to.y);
+  const triangle = {
+    id: "label",
+    type: "text" as const,
+    x: 20,
+    y: 10,
+    width: 20,
+    text: "A",
+  };
+  const ordered = reorder(
+    { ...deck, overlays: [arrow, triangle] },
+    ["a", "b", "label", "arrow"],
+    boxes,
+  );
+  assert.equal(ordered.positioning, undefined);
+  assert.deepEqual(
+    namedLayers(ordered).map((el) => el.id),
+    ["a", "b", "label", "arrow"],
+  );
   const reordered = parseSlide(reorder(moved, ["b", "arrow", "a"], boxes));
   assert.deepEqual(
     namedLayers(reordered).map((l) => l.id),
@@ -197,4 +239,54 @@ test("portable font families survive a deck round trip and reach both block and 
       }),
     /font family/,
   );
+});
+
+test("a free right column fits within page coordinates and a wide figure-side paragraph still overflows its automatic column", async (t) => {
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const doc = win.document as unknown as Document;
+  for (const layout of ["two-column", "image-right", "image-left"] as const) {
+    const draft: Slide = {
+      id: "page",
+      layout,
+      blocks: [
+        { id: "constructor", type: "text", text: "Column text" },
+        { id: "right", type: "text", text: "B" },
+      ],
+      placements: { right: { x: 700, y: 80, width: 504 } },
+      positioning: "free",
+    };
+    const page = await renderWebSlide(
+      doc,
+      { schemaVersion: 1, title: "Study", slides: [draft] },
+      draft,
+      { imageUrl: async () => "", missingCitation: "", missingImage: "" },
+    );
+    doc.body.replaceChildren(page);
+    const blocks = page.querySelector<HTMLElement>(".zmd-slides-blocks")!;
+    Object.defineProperties(blocks, {
+      clientWidth: { value: 1128 },
+      clientHeight: { value: 600 },
+    });
+    const right = page.querySelector<HTMLElement>('[data-block-id="right"]')!;
+    Object.defineProperties(right, {
+      offsetLeft: { value: 700 },
+      clientWidth: { value: 504 },
+    });
+    Object.defineProperty(right.firstElementChild!, "offsetWidth", {
+      value: 504,
+    });
+    const left = page.querySelector<HTMLElement>(
+      '[data-block-id="constructor"]',
+    )!;
+    assert.equal(left.hasAttribute("data-placed"), false);
+    Object.defineProperty(left, "clientWidth", { value: 504 });
+    let width = 504;
+    Object.defineProperty(left.firstElementChild!, "scrollWidth", {
+      get: () => width,
+    });
+    assert.equal(slideOverflows(page), false);
+    width = 600;
+    assert.equal(slideOverflows(page), true);
+  }
 });

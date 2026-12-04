@@ -156,11 +156,24 @@ function Pins({
       data-slide-control
       onClick={(e) => {
         if ((e.target as Element).closest("button")) return;
-        const box = e.currentTarget.getBoundingClientRect(),
-          point = {
-            x: Math.round(((e.clientX - box.left) * 1280) / box.width),
-            y: Math.round(((e.clientY - box.top) * 720) / box.height),
-          };
+        const box = e.currentTarget.getBoundingClientRect();
+        if (!box.width || !box.height) return;
+        const point = {
+          x: Math.max(
+            0,
+            Math.min(
+              1280,
+              Math.round(((e.clientX - box.left) * 1280) / box.width),
+            ),
+          ),
+          y: Math.max(
+            0,
+            Math.min(
+              720,
+              Math.round(((e.clientY - box.top) * 720) / box.height),
+            ),
+          ),
+        };
         let nearest: string | undefined,
           min = Infinity;
         for (const row of e.currentTarget.parentElement!.querySelectorAll<HTMLElement>(
@@ -231,7 +244,8 @@ export function SlidesApp({
   );
   const [overflow, setOverflow] = useState(false),
     [error, setError] = useState(""),
-    [preview, setPreview] = useState<string | null>(null);
+    [previewId, setPreview] = useState<string | null>(null);
+  const preview = info.themes.find((theme) => theme.id === previewId);
   const [located, setLocated] = useState<{
     slideId: string;
     blockId: string;
@@ -276,8 +290,9 @@ export function SlidesApp({
   const options = useMemo(
     () => ({
       locale: info.locale,
-      styleCss: preview ?? info.styleCss,
+      styleCss: preview?.css ?? info.styleCss,
       citations: new Map(info.citations.map((c) => [c.id, c])),
+      thumbnailCache: new Map<Slide, HTMLElement>(),
       imageUrl: (asset: string) => {
         let cached = images.current.get(asset);
         if (!cached) {
@@ -560,7 +575,12 @@ export function SlidesApp({
         setActive(e.slideId);
       }
       if (e.type === "style") {
-        setInfo((v) => ({ ...v, styleCss: e.css, themes: e.themes }));
+        setInfo((v) => ({
+          ...v,
+          styleCss: e.css,
+          defaultThemeId: e.defaultThemeId,
+          themes: e.themes,
+        }));
       }
       if (e.type === "sync") {
         setInfo((v) => ({ ...v, syncStatus: e.status }));
@@ -602,15 +622,20 @@ export function SlidesApp({
   useEffect(() => {
     const node = workspace.current;
     if (!node) return;
-    // Docking changes the stage dimensions, but not the available workspace.
-    const o = new ResizeObserver(([e]) =>
-      setNarrow(
-        e.contentRect.width < (notes ? 820 : 700) || e.contentRect.height < 320,
-      ),
-    );
-    o.observe(node);
-    return () => o.disconnect();
-  }, [grid, show, notes]);
+    const notesBar = node.querySelector<HTMLElement>(".ss-notes");
+    const measure = () => {
+      const isNarrow =
+        node.clientWidth - (panelHost?.offsetWidth ?? 0) < 700 ||
+        node.clientHeight - (notesBar?.offsetHeight ?? 0) < 320;
+      setNarrow(isNarrow);
+      if (!isNarrow) setRailExpanded(false);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    if (panelHost) observer.observe(panelHost);
+    if (notesBar) observer.observe(notesBar);
+    return () => observer.disconnect();
+  }, [grid, show, notes, panelHost]);
   useEffect(() => {
     if (!editor.deck.slides.some((s) => s.id === active))
       setActive(editor.deck.slides[0].id);
@@ -733,9 +758,14 @@ export function SlidesApp({
             <MenuItem
               key={theme.id}
               icon={<IconPalette />}
-              checked={options.styleCss === theme.css}
+              checked={
+                theme.id ===
+                  (preview?.id ??
+                    (deck.style ? deck.style.presetId : info.defaultThemeId)) &&
+                options.styleCss === theme.css
+              }
               onClick={() => {
-                setPreview(theme.css);
+                setPreview(theme.id);
                 run(port.request("previewTheme", { css: theme.css }));
               }}
             >
@@ -745,7 +775,7 @@ export function SlidesApp({
           <hr />
           <MenuItem
             icon={<SlideIcon name="close" />}
-            disabled={preview === null}
+            disabled={previewId === null}
             onClick={() => {
               setPreview(null);
               run(port.request("previewTheme", { css: null }));
@@ -759,13 +789,12 @@ export function SlidesApp({
                 icon={<IconCheck />}
                 disabled={editor.locked || !preview}
                 onClick={() => {
-                  const preset = info.themes.find((s) => s.css === preview);
-                  if (!preset) return;
+                  if (!preview) return;
                   run(
                     editor.revisionAction(async () => {
                       await port.request("theme", {
                         action: "apply",
-                        presetId: preset.id,
+                        presetId: preview.id,
                       });
                       setPreview(null);
                     }),
@@ -871,19 +900,20 @@ export function SlidesApp({
   ];
   const railVisible = !narrow || railExpanded;
   const currentReview =
-    (editor.changedPages.includes(slide.id) ||
-      info.visualReviewSlideIds?.includes(slide.id)) &&
+    editor.changedPages.includes(slide.id) &&
     (slide.positioning === "free" || !!slide.overlays?.length);
   const otherDock = dock === "bottom" ? "left" : "bottom";
-  const targetDock = railVisible ? otherDock : dock;
-  const dockLabel = railVisible
-    ? targetDock === "left"
+  const targetDock = narrow ? dock : otherDock;
+  const dockLabel = narrow
+    ? railVisible
+      ? t("Hide thumbnails", "收起缩略图", "Скрыть миниатюры")
+      : t("Show thumbnails", "展开缩略图", "Показать миниатюры")
+    : targetDock === "left"
       ? t("Dock slides left", "缩略图停靠左侧", "Миниатюры слева")
-      : t("Dock slides below", "缩略图停靠底部", "Миниатюры снизу")
-    : t("Show thumbnails", "展开缩略图", "Показать миниатюры");
+      : t("Dock slides below", "缩略图停靠底部", "Миниатюры снизу");
   function switchRail() {
-    if (!railVisible) {
-      setRailExpanded(true);
+    if (narrow) {
+      setRailExpanded((expanded) => !expanded);
       return;
     }
     run(
@@ -901,6 +931,10 @@ export function SlidesApp({
       grid={grid}
       locale={info.locale}
       editable={editable}
+      onTitleChange={(title) =>
+        editor.commit({ ...editor.deck, title }, "deck-title")
+      }
+      onTitleBlur={() => editor.endGroup()}
       onSelect={(id) => select(id)}
       onReorder={reorder}
       onAction={pageOp}
@@ -1163,7 +1197,10 @@ export function SlidesApp({
               currentReview) && (
               <div className="ss-alert" role="status">
                 <span>
-                  {error && saveStatus.issue && saveStatus.issue + " "}
+                  {error &&
+                    saveStatus.issue &&
+                    error !== saveStatus.issue &&
+                    saveStatus.issue + " "}
                   {error ||
                     (editor.status === "external" || editor.status === "failed"
                       ? status
@@ -1345,26 +1382,34 @@ export function SlidesApp({
                   </label>
                 )}
               </div>
-              {grid ? (
-                navigation
-              ) : (
-                <div
-                  className={`ss-rail-dock${railVisible ? "" : " is-collapsed"}`}
+              <div
+                className={
+                  grid
+                    ? "ss-overview-nav"
+                    : `ss-rail-dock${railVisible ? "" : " is-collapsed"}`
+                }
+              >
+                <button
+                  hidden={grid}
+                  type="button"
+                  className="ss-dock zmd-editor-tool"
+                  onClick={switchRail}
+                  title={dockLabel}
+                  aria-label={dockLabel}
+                  aria-expanded={narrow ? railVisible : undefined}
                 >
-                  <button
-                    type="button"
-                    className="ss-dock zmd-editor-tool"
-                    onClick={switchRail}
-                    title={dockLabel}
-                    aria-label={dockLabel}
-                  >
-                    <SlideIcon
-                      name={targetDock === "left" ? "panel" : "rail"}
-                    />
-                  </button>
-                  {railVisible && navigation}
-                </div>
-              )}
+                  <SlideIcon
+                    name={
+                      narrow && railVisible
+                        ? "close"
+                        : targetDock === "left"
+                          ? "panel"
+                          : "rail"
+                    }
+                  />
+                </button>
+                {(grid || railVisible) && navigation}
+              </div>
             </div>
           </>
         )}

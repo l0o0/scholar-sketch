@@ -94,6 +94,46 @@ test("theme preview is local to a reader; bound and unbound tabs respond to chan
   );
 });
 
+test("a pending theme write can be observed from another tab without conflicting its own editor", async (t) => {
+  const { open, win } = await setupReader(t);
+  const original = await slidesService.create({ deck: sampleDeck });
+  const editing = await open(original);
+  const watching = await open(original);
+  const published = Promise.withResolvers<SlidesSnapshot>();
+  const release = Promise.withResolvers<void>();
+  const setStyle = slidesService.setStyle;
+  t.mock.method(
+    slidesService,
+    "setStyle",
+    async (...args: Parameters<typeof setStyle>) => {
+      const next = await setStyle(...args);
+      published.resolve(next);
+      await release.promise;
+      return next;
+    },
+  );
+  const write = editing.request("theme", {
+    action: "apply",
+    presetId: "slate",
+  });
+  try {
+    const next = await published.promise;
+    win.dispatchEvent(new win.Event("focus"));
+    await t.waitFor(() =>
+      assert.ok(
+        watching.events.some(
+          (e) => e.type === "external" && e.revision === next.revision,
+        ),
+      ),
+    );
+    assert.ok(!editing.events.some((e) => e.type === "external"));
+  } finally {
+    release.resolve();
+    await write;
+  }
+  assert.equal(editing.initial().deck.style?.presetId, "slate");
+});
+
 test("a read-only shared theme can be previewed or saved locally without writing a group revision", async (t) => {
   const { open, fixture, win } = await setupReader(t);
   const original = await slidesService.create({

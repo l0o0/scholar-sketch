@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
+import { emptyCanvasDocument } from "../packages/whiteboard/src/model/document.ts";
+import { serializeCanvasDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
+import { canvasQuestionNode } from "../packages/whiteboard/src/model/questions.ts";
+import {
+  whiteboardRegistry,
+  type WhiteboardSession,
+} from "../src/modules/whiteboard/session-registry.ts";
 import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
 import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
@@ -88,4 +95,79 @@ test("research_read distinguishes portable slides from a damaged preview", async
   Object.assign(broken.slides[0].blocks[0], { text: { corrupt: true } });
   await fs.writeFile(path, JSON.stringify(broken));
   await assert.rejects(call(), { code: "INCOMPLETE_PACKAGE" });
+});
+
+test("a canvas grant reads saved questions and live selected cards, with synchronization reserved for writable target types", async (t) => {
+  const f = await setupSlides(t);
+  Object.assign(Zotero.Items, { get: (id: number) => f.items.get(id) });
+  const board = new Zotero.Item("attachment");
+  board.attachmentFilename = "Questions.canvas";
+  board.attachmentContentType = "application/json";
+  await Zotero.DB.executeTransaction(async () => {
+    await board.save();
+  });
+  const doc = emptyCanvasDocument();
+  doc.nodes = [
+    {
+      id: "evidence",
+      kind: "note",
+      noteType: "evidence",
+      content: "Eight observations",
+      position: { x: 0, y: 0 },
+      width: 200,
+      height: 100,
+    },
+    canvasQuestionNode("question", "How many?", ["evidence"], { x: 220, y: 0 }),
+  ];
+  const dir = Zotero.Attachments.getStorageDirectory(board).path;
+  await fs.mkdir(dir, { recursive: true });
+  const file = await board.getFilePathAsync();
+  assert.ok(file);
+  await fs.writeFile(file, serializeCanvasDocument(doc));
+  const target = {
+    kind: "canvas",
+    ref: { library: { type: "user" }, key: board.key },
+  } as const;
+  const grant: McpGrant = {
+    id: "board-reader",
+    name: "Researcher",
+    targets: [target],
+    scopes: ["read", "write"],
+  };
+  const call = (name: string) =>
+    dispatchMcp(
+      grant,
+      { operation: "tool", name, arguments: { uri: targetURI(target) } },
+      () => {},
+    );
+  const card = { id: "evidence", kind: "note", text: "Eight observations" };
+  const json = (value: unknown) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(json(await call("canvas_questions")), [
+    {
+      id: "question",
+      question: "How many?",
+      nodeIds: ["evidence"],
+      cards: [card],
+    },
+  ]);
+  await assert.rejects(call("canvas_selection"), { code: "CANVAS_CHANGED" });
+  await assert.rejects(call("research_finish_batch"), { code: "SCOPE_DENIED" });
+  const session = {
+    itemID: board.id,
+    tabID: "canvas-question-test",
+    canvasId: "test",
+    win: { closed: false },
+    path: file,
+    title: "Questions",
+    editor: {
+      requestSnapshot: async () => ({
+        snapshot: doc,
+        selectionState: { selectedNodeIds: ["evidence"], generation: 4 },
+        rev: 1,
+      }),
+    },
+  } as unknown as WhiteboardSession;
+  whiteboardRegistry.register(session);
+  t.after(() => whiteboardRegistry.unregister(session.tabID));
+  assert.deepEqual(json(await call("canvas_selection")), { cards: [card] });
 });

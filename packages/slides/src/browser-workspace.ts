@@ -239,6 +239,7 @@ export async function browserWorkspace(
       editable: true,
       styleCss: opened.deck.style?.css ?? selectedSlidePreset(styles).css,
       locale,
+      defaultThemeId: selectedSlidePreset(styles).id,
       themes: slidePresets(styles),
       canAttachPdf: false,
       citations: [],
@@ -307,7 +308,12 @@ export async function browserWorkspace(
           localStorage.setItem(themeKey, JSON.stringify(updated));
         });
         const data = initial();
-        emit({ type: "style", css: data.styleCss, themes: data.themes });
+        emit({
+          type: "style",
+          css: data.styleCss,
+          defaultThemeId: data.defaultThemeId,
+          themes: data.themes,
+        });
         return;
       }
       const { style: _style, ...deck } = opened.deck;

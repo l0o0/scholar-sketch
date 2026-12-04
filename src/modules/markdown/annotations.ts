@@ -23,10 +23,7 @@ export interface MarkdownAnnotation {
 export const escapeAnnotationMarkdown = (value: string) =>
   value.replace(/([\\`*_{}[\]<>#!|])/g, "\\$1");
 
-function annotationLines(
-  annotation: MarkdownAnnotation,
-  inlineCitation = false,
-): string[] {
+export function annotationPdfLocation(annotation: MarkdownAnnotation) {
   if (
     !/^[A-Za-z0-9]{8}$/.test(annotation.attachmentKey) ||
     !/^[A-Za-z0-9]{8}$/.test(annotation.key)
@@ -43,6 +40,14 @@ function annotationLines(
       ? annotation.page
       : undefined;
   const href = `zotero://open-pdf/${scope}/items/${annotation.attachmentKey}?${page ? `page=${page}&` : ""}annotation=${annotation.key}`;
+  return { href, page };
+}
+
+function annotationLines(
+  annotation: MarkdownAnnotation,
+  inlineCitation = false,
+): string[] {
+  const { href, page } = annotationPdfLocation(annotation);
   let linkLabel = annotation.pageLabel || "PDF";
   if (inlineCitation) {
     const pageLabel = annotation.pageLabel.trim() || (page ? String(page) : "");

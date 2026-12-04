@@ -52,10 +52,7 @@ export const Thumbnail = memo(function Thumbnail({
     const node = ref.current!;
     const watch = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) {
-          setVisible(true);
-          watch.disconnect();
-        }
+        setVisible(entry.isIntersecting);
       },
       { rootMargin: "100px" },
     );
@@ -85,11 +82,13 @@ function ThumbnailRail({
   dock,
   locale,
   addButton,
+  grid,
   children,
 }: {
   dock: "bottom" | "left";
   locale: string;
   addButton: React.ReactNode;
+  grid: boolean;
   children: React.ReactNode;
 }) {
   const frame = useRef<HTMLDivElement>(null);
@@ -103,6 +102,7 @@ function ThumbnailRail({
     end: true,
   });
   useLayoutEffect(() => {
+    if (grid) return;
     const viewport = rail.current!;
     const bounds = frame.current!;
     function update() {
@@ -130,7 +130,7 @@ function ThumbnailRail({
       observer.disconnect();
       viewport.removeEventListener("scroll", update);
     };
-  }, [vertical]);
+  }, [vertical, grid]);
   function scroll(previous: boolean) {
     if (previous ? edges.start : edges.end) return;
     const viewport = rail.current!;
@@ -144,7 +144,7 @@ function ThumbnailRail({
     });
   }
   function scrollButton(previous: boolean) {
-    if (!edges.overflow) return null;
+    if (grid || !edges.overflow) return null;
     const label = previous
       ? lm(
           locale,
@@ -179,8 +179,8 @@ function ThumbnailRail({
     <>
       <div className="ss-rail-window" ref={frame}>
         {scrollButton(true)}
-        <div className="ss-rail" ref={rail} id={id}>
-          <div className="ss-rail-list" ref={list}>
+        <div className={grid ? undefined : "ss-rail"} ref={rail} id={id}>
+          <div className={grid ? undefined : "ss-rail-list"} ref={list}>
             {children}
           </div>
         </div>
@@ -188,6 +188,42 @@ function ThumbnailRail({
       </div>
       {addButton}
     </>
+  );
+}
+
+function DeckTitle({
+  title,
+  label,
+  onChange,
+  onBlur,
+}: {
+  title: string;
+  label: string;
+  onChange: (title: string) => void;
+  onBlur: () => void;
+}) {
+  const [empty, setEmpty] = useState<string | null>(null);
+  return (
+    <input
+      className="ss-deck-title"
+      aria-label={label}
+      title={label}
+      maxLength={300}
+      value={empty ?? title}
+      onChange={(event) => {
+        const value = event.currentTarget.value;
+        setEmpty(value.trim() ? null : value);
+        if (value.trim()) onChange(value);
+      }}
+      onBlur={() => {
+        setEmpty(null);
+        onBlur();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing)
+          event.currentTarget.blur();
+      }}
+    />
   );
 }
 
@@ -200,6 +236,8 @@ export function Navigation({
   counts,
   editable,
   onSelect,
+  onTitleChange,
+  onTitleBlur,
   onReorder,
   onAction,
 }: {
@@ -211,6 +249,8 @@ export function Navigation({
   counts: Map<string, number>;
   editable: boolean;
   onSelect: (id: string) => void;
+  onTitleChange: (title: string) => void;
+  onTitleBlur: () => void;
   onReorder: (from: string, to: string) => void;
   onAction: (action: PageAction, id: string) => void;
 }) {
@@ -383,16 +423,30 @@ export function Navigation({
       className={grid ? "ss-grid" : "ss-rail-tools"}
       aria-label={msg.pages}
     >
-      {grid ? (
-        <>
-          {groups}
-          {addButton}
-        </>
-      ) : (
-        <ThumbnailRail dock={dock} locale={locale} addButton={addButton}>
-          {groups}
-        </ThumbnailRail>
-      )}
+      {grid &&
+        (editable ? (
+          <DeckTitle
+            title={deck.title}
+            label={lm(
+              locale,
+              "Presentation title",
+              "演示文稿标题",
+              "Название презентации",
+            )}
+            onChange={onTitleChange}
+            onBlur={onTitleBlur}
+          />
+        ) : (
+          <h1 className="ss-deck-title">{deck.title}</h1>
+        ))}
+      <ThumbnailRail
+        dock={dock}
+        locale={locale}
+        grid={grid}
+        addButton={addButton}
+      >
+        {groups}
+      </ThumbnailRail>
       {editable && menu && (
         <MenuPanel
           anchor={menu}

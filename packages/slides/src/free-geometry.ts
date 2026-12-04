@@ -4,6 +4,7 @@ import type {
   SlidePlacement,
 } from "../../../src/modules/slides/schema";
 
+import { blockPlacement } from "../../../src/modules/slides/visuals";
 import {
   SLIDE_WIDTH as PAGE_W,
   SLIDE_HEIGHT as PAGE_H,
@@ -47,18 +48,23 @@ export function overlayBox(overlay: SlideOverlay): Box {
   };
 }
 
+function resizedBox(
+  box: Box,
+  height: number | undefined,
+  measured?: Box,
+): SlidePlacement {
+  if (height === undefined && box.height === measured?.height)
+    return { x: box.x, y: box.y, width: box.width };
+  return box;
+}
+
 function moveOverlay(
   overlay: SlideOverlay,
   box: Box,
   measured?: Box,
 ): SlideOverlay {
-  if (!("from" in overlay)) {
-    if (overlay.height === undefined && box.height === measured?.height) {
-      const { height: _height, ...positionAndWidth } = box;
-      return { ...overlay, ...positionAndWidth };
-    }
-    return { ...overlay, ...box };
-  }
+  if (!("from" in overlay))
+    return { ...overlay, ...resizedBox(box, overlay.height, measured) };
   const toRight = overlay.from.x <= overlay.to.x,
     toBottom = overlay.from.y <= overlay.to.y;
   return {
@@ -87,9 +93,10 @@ function adjustAxis(
   bound: number,
   references: number[],
   tolerance: number,
+  minimum: number,
 ): AxisResult {
   if (mode === "none") return { start, size };
-  const minSize = Math.min(8, size || 1);
+  const minSize = Math.min(minimum, size || 1);
   const ends =
     mode === "move"
       ? [start, start + size / 2, start + size]
@@ -127,6 +134,7 @@ export function dragBox(
   others: Box[],
   tolerance = 5,
   margins = { x: 72, y: 52 },
+  minimum = 8,
 ) {
   const axes = (start: "x" | "y", size: "width" | "height", bound: number) => [
     0,
@@ -156,6 +164,7 @@ export function dragBox(
     PAGE_W,
     axes("x", "width", PAGE_W),
     tolerance,
+    minimum,
   );
   const y = adjustAxis(
     box.y,
@@ -165,6 +174,7 @@ export function dragBox(
     PAGE_H,
     axes("y", "height", PAGE_H),
     tolerance,
+    minimum,
   );
   return {
     box: { x: x.start, y: y.start, width: x.size, height: y.size },
@@ -175,8 +185,11 @@ export function dragBox(
 
 export function toFree(slide: Slide, boxes: Record<string, Box>): Slide {
   const placements: Record<string, SlidePlacement> = { ...slide.placements };
-  for (const { id } of slide.blocks) {
-    if (!placements[id] && boxes[id]) placements[id] = { ...boxes[id] };
+  for (const { id, type } of slide.blocks) {
+    if (blockPlacement(placements, id) || !Object.hasOwn(boxes, id)) continue;
+    const { x, y, width, height } = boxes[id];
+    placements[id] =
+      type === "image" ? { x, y, width, height } : { x, y, width };
   }
   return { ...slide, positioning: "free", placements };
 }
@@ -199,11 +212,12 @@ export function moveElement(
       ),
     };
   const next = toFree(slide, boxes);
+  const placement = blockPlacement(next.placements, id);
   return {
     ...next,
     placements: {
       ...next.placements,
-      [id]: { ...next.placements?.[id], ...box },
+      [id]: { ...placement, ...resizedBox(box, placement?.height, boxes[id]) },
     },
   };
 }
@@ -214,7 +228,7 @@ export function namedLayers(slide: Slide) {
       id: block.id,
       type: block.type,
       text: block.type === "image" ? block.caption : block.text,
-      z: slide.placements?.[block.id]?.zIndex ?? 0,
+      z: blockPlacement(slide.placements, block.id)?.zIndex ?? 0,
     })),
     ...(slide.overlays ?? []).map((o) => ({
       id: o.id,
@@ -236,14 +250,23 @@ export function reorder(
   ids: string[],
   boxes: Record<string, Box>,
 ): Slide {
+  const order = new Map(ids.map((id, i) => [id, i + 1]));
+  const overlays = slide.overlays?.map((el) => ({
+    ...el,
+    zIndex: order.get(el.id),
+  }));
+  if (
+    slide.positioning !== "free" &&
+    slide.blocks.every((block, i) => block.id === ids[i])
+  )
+    return { ...slide, overlays };
   const next = toFree(slide, boxes);
   const placements = { ...next.placements };
-  const order = new Map(ids.map((id, i) => [id, i + 1]));
   for (const [id, p] of Object.entries(placements))
     placements[id] = { ...p, zIndex: order.get(id) };
   return {
     ...next,
     placements,
-    overlays: next.overlays?.map((el) => ({ ...el, zIndex: order.get(el.id) })),
+    overlays,
   };
 }
