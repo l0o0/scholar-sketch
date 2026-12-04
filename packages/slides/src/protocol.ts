@@ -63,6 +63,7 @@ export interface SlidesOperations {
     presetId?: string;
   }>;
   previewTheme: Operation<{ css: string | null }>;
+  fullscreen: Operation<{ open: boolean }>;
   sync: Operation<Record<string, never>>;
   setRailDock: Operation<{ dock: "bottom" | "left" }>;
   exportDraft: Operation<{ deck: SlideDeck }>;
@@ -75,6 +76,8 @@ export interface SlidesOperations {
 }
 export type SlidesOp = keyof SlidesOperations;
 export type SlidesEvent =
+  | { type: "exitShow" }
+  | { type: "reviewClosed" }
   | { type: "citations"; citations: ManuscriptCitation[] }
   | { type: "goTo"; slideId: string; blockId?: string }
   | { type: "sync"; status?: "pending" | "synced" }

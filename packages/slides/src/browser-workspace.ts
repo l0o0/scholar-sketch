@@ -326,6 +326,10 @@ export async function browserWorkspace(
       await save({ deck: next, expectedRevision: opened.revision, editRev: 0 });
       emit({ type: "snapshot", initial: initial() });
     },
+    async fullscreen({ open }) {
+      if (open) await document.documentElement.requestFullscreen();
+      else if (document.fullscreenElement) await document.exitFullscreen();
+    },
     previewTheme() {},
     history: unavailable,
     export: unavailable,

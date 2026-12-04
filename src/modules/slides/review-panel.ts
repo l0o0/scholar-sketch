@@ -43,6 +43,7 @@ export function mountSlidesReview(
     getSnapshot(): SlidesSnapshot;
     getSlideId(): string;
     locate(location: SlideReviewLocation): void;
+    onClose(): void;
     onChanged(threads: SlideReviewThread[], busy: boolean): void;
   },
 ) {
@@ -68,11 +69,10 @@ export function mountSlidesReview(
   status.setAttribute("role", "status");
   const threadsEl = element(doc, "div");
   const heading = element(doc, "h2", getString("markdown-review-title"));
-  const close = button(
-    doc,
-    getString("markdown-review-close"),
-    () => (panel.hidden = true),
-  );
+  const close = button(doc, getString("markdown-review-close"), () => {
+    panel.hidden = true;
+    options.onClose();
+  });
   panel.append(heading, close, composer, status, threadsEl);
   const history = mountSourceHistory(panel, status);
   let threads: SlideReviewThread[] = [];

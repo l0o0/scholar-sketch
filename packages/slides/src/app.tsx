@@ -358,13 +358,16 @@ export function SlidesApp({
     end();
     if (review) toggleReview(false);
     setShow(mode);
-    if (mode === "show" && root.current?.requestFullscreen)
-      void root.current.requestFullscreen().catch(() => {});
+    if (mode === "show") {
+      void port.request("fullscreen", { open: true }).catch((error) => {
+        setShow(null);
+        fail(error);
+      });
+    }
   }
   function exitShow() {
     setShow(null);
-    if (document.fullscreenElement)
-      void document.exitFullscreen().catch(() => {});
+    run(port.request("fullscreen", { open: false }));
     requestAnimationFrame(() =>
       showButton.current?.querySelector("button")?.focus(),
     );
@@ -494,6 +497,13 @@ export function SlidesApp({
             (e.initial.deck.slides.some((s) => s.id === activeRef.current)
               ? activeRef.current
               : e.initial.deck.slides[0].id),
+        );
+      }
+      if (e.type === "reviewClosed") setReview(false);
+      if (e.type === "exitShow") {
+        setShow(null);
+        requestAnimationFrame(() =>
+          showButton.current?.querySelector("button")?.focus(),
         );
       }
       if (e.type === "goTo") {

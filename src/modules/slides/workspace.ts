@@ -148,6 +148,7 @@ export function mountSlidesWorkspace(
     getSnapshot: () => snapshot,
     getSlideId: () => slideId,
     locate: (location) => goTo(location.slideId, location.blockId),
+    onClose: () => emit({ type: "reviewClosed" }),
     onChanged(threads) {
       pins = threads.map((t) => ({
         id: t.id,
@@ -577,6 +578,13 @@ export function mountSlidesWorkspace(
         throw e;
       }
     },
+    fullscreen: async ({ open }) => {
+      if (open) {
+        if (!isSelected())
+          throw new Error(getString("slides-view-present-failed"));
+        await root.requestFullscreen();
+      } else if (doc.fullscreenElement === root) await doc.exitFullscreen();
+    },
     sync: async () => {
       await requestAttachmentSync(item);
     },
@@ -694,6 +702,16 @@ export function mountSlidesWorkspace(
         });
     }
   }
+  let presenting = false;
+  doc.addEventListener(
+    "fullscreenchange",
+    () => {
+      const next = doc.fullscreenElement === root;
+      if (presenting && !next) emit({ type: "exitShow" });
+      presenting = next;
+    },
+    { signal: controller.signal },
+  );
   const stopSync = observeAttachmentSync(item, () =>
     emit({ type: "sync", status: getAttachmentSyncStatus(item) }),
   );
