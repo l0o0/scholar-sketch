@@ -29,9 +29,10 @@ export function mountBacklinksSidebar(
   sidebar: HTMLElement,
   toggle: HTMLButtonElement,
   onLayoutChange?: () => void,
-): () => void {
+  onVisibilityChange?: (visible: boolean) => void,
+) {
   let expanded: boolean | undefined;
-  let visible = false;
+  let visible: boolean | undefined;
   let occupiedWidth = 0;
   let previousWidth: number | undefined;
   let disposed = false;
@@ -57,6 +58,7 @@ export function mountBacklinksSidebar(
       if (previousWidth !== undefined && previousWidth !== state.rootWidth)
         motion.finish();
       previousWidth = state.rootWidth;
+      const visibilityChanged = visible !== state.visible;
       visible = state.visible;
       resize.setEnabled(visible && !state.floating);
       motion.update(
@@ -68,6 +70,7 @@ export function mountBacklinksSidebar(
         },
         animate,
       );
+      if (visibilityChanged) onVisibilityChange?.(state.visible);
       const nextOccupied = visible && !state.floating ? state.width : 0;
       if (occupiedWidth !== nextOccupied) onLayoutChange?.();
       occupiedWidth = nextOccupied;
@@ -80,7 +83,8 @@ export function mountBacklinksSidebar(
       toggle.focus({ preventScroll: true });
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.isComposing || event.defaultPrevented)
+      return;
     expanded = false;
     layout?.sync(true);
     toggle.focus();
@@ -99,15 +103,21 @@ export function mountBacklinksSidebar(
   if (sidebar.id) toggle.setAttribute("aria-controls", sidebar.id);
   toggle.addEventListener("click", onToggle);
   sidebar.addEventListener("keydown", onKeyDown);
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    layout?.destroy();
-    motion.destroy();
-    resize.destroy();
-    unbindDismiss();
-    toggle.removeEventListener("click", onToggle);
-    sidebar.removeEventListener("keydown", onKeyDown);
+  return {
+    open() {
+      expanded = true;
+      layout.sync(true);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      layout.destroy();
+      motion.destroy();
+      resize.destroy();
+      unbindDismiss();
+      toggle.removeEventListener("click", onToggle);
+      sidebar.removeEventListener("keydown", onKeyDown);
+    },
   };
 }
 
@@ -118,6 +128,7 @@ export function mountNoteBacklinks(
   win: Window,
   options: {
     fullHeight?: boolean;
+    tabbed?: boolean;
     onNavigateNote?: (
       note: PortableNote,
       heading?: string,
@@ -209,23 +220,17 @@ export function mountNoteBacklinks(
     svg.append(shape);
     return svg;
   };
-  const panel = doc.createElement("details");
+  const panel = doc.createElement(options.tabbed ? "div" : "details");
   panel.className = "zmd-backlinks";
-  panel.open = true;
   panel.style.cssText =
     "flex:0 1 auto;max-height:40%;min-height:34px;overflow:auto;padding:10px;border-top:1px solid var(--zmd-border,#d8dee8);font:inherit;color:inherit";
-  if (options.fullHeight) {
+  if (options.tabbed || options.fullHeight) {
     panel.style.maxHeight = "none";
     panel.style.borderTop = "0";
     panel.style.flex = "1 1 auto";
   }
-  const summary = doc.createElement("summary");
-  const heading = doc.createElement("span");
-  heading.textContent = referenceLabels.title;
   const count = doc.createElement("span");
   count.className = "zmd-backlinks-count";
-  summary.append(heading, count);
-  summary.style.cursor = "pointer";
   const refresh = doc.createElement("button");
   refresh.type = "button";
   refresh.title = labels.refresh;
@@ -236,7 +241,6 @@ export function mountNoteBacklinks(
   refreshIcon.width = refreshIcon.height = 16;
   refresh.append(refreshIcon);
   refresh.className = "zmd-backlinks-refresh";
-  summary.append(refresh);
   const status = doc.createElement("p");
   status.className = "zmd-backlinks-status";
   status.setAttribute("role", "status");
@@ -315,7 +319,21 @@ export function mountNoteBacklinks(
   list.id = panelID;
   list.setAttribute("role", "tabpanel");
   failures.append(failureSummary, downloadStatus, downloadAll, failureList);
-  panel.append(summary, controls, filters, status, list, failures);
+  const header = doc.createElement(options.tabbed ? "div" : "summary");
+  if (options.tabbed) {
+    header.className = "zmd-reference-header";
+    header.tabIndex = -1;
+    header.append(controls, count, refresh);
+    panel.append(header);
+  } else {
+    panel.setAttribute("open", "");
+    header.style.cursor = "pointer";
+    const heading = doc.createElement("span");
+    heading.textContent = referenceLabels.title;
+    header.append(heading, count, refresh);
+    panel.append(header, controls);
+  }
+  panel.append(filters, status, list, failures);
   parent.append(panel);
   let disposed = false;
   let generation = 0;
@@ -616,7 +634,7 @@ export function mountNoteBacklinks(
     const target =
       occurrence ||
       group?.querySelector<HTMLElement>(".zmd-reference-open") ||
-      (downloading ? summary : directionButtons.get(direction)!);
+      (downloading ? header : directionButtons.get(direction)!);
     target.focus({ preventScroll: true });
   }
 

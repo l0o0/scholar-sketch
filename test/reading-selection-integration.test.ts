@@ -519,6 +519,14 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
   );
   const app = await fixture(t, "tab", 0);
   const review = app.win.document.querySelector(".zmd-review-sidebar")!;
+  const toolbarToggle = app.win.document.querySelector<HTMLButtonElement>(
+    ".zotero-markdown-backlinks-toggle",
+  )!;
+  const referencesTab = app.win.document.querySelector<HTMLButtonElement>(
+    ".zmd-references-tab",
+  )!;
+  const reviewTab =
+    app.win.document.querySelector<HTMLButtonElement>(".zmd-review-tab")!;
   const text = "Selected reading sentence.";
   const from = app.source.indexOf(text);
   const to = from + text.length;
@@ -556,6 +564,9 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
   };
 
   await app.mode("source");
+  referencesTab.click();
+  toolbarToggle.click();
+  assert.equal(toolbarToggle.getAttribute("aria-expanded"), "false");
   app.message("textSelection", {
     rev: 0,
     from,
@@ -567,6 +578,16 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
     .querySelector<HTMLButtonElement>(".zmd-reading-selection-comment")!
     .click();
   assert.equal(review.hasAttribute("hidden"), false);
+  assert.equal(toolbarToggle.getAttribute("aria-expanded"), "true");
+  assert.equal(reviewTab.getAttribute("aria-selected"), "true");
+  const composer = review.querySelector<HTMLTextAreaElement>("textarea")!;
+  assert.equal(app.win.document.activeElement, composer);
+  composer.value = "Check this statement";
+  referencesTab.click();
+  assert.equal(review.hasAttribute("hidden"), true);
+  reviewTab.click();
+  assert.equal(review.querySelector("textarea")!.value, "Check this statement");
+  assert.equal(created.mock.callCount(), 0);
   await saveDraft("Check this statement");
   assert.equal(created.mock.callCount(), 1);
   assert.equal(submitted.mock.callCount(), 0);
@@ -666,6 +687,7 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
   ).click();
   const draftInput = review.querySelector<HTMLTextAreaElement>("textarea")!;
   draftInput.value = "Unfinished reply";
+  referencesTab.click();
   failDraftSave = true;
   t.mock.method(app.session.save, "request", async () => {});
   const userClose = () =>
@@ -676,6 +698,8 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
   await assert.rejects(userClose(), {
     message: getString("markdown-review-save-failed"),
   });
+  assert.equal(reviewTab.getAttribute("aria-selected"), "true");
+  assert.equal(review.hasAttribute("hidden"), false);
   assert.equal(draftInput.value, "Unfinished reply");
   assert.equal(sessionRegistry.get(app.session.tabID), app.session);
   assert.equal(app.session.closing, false);
@@ -691,14 +715,57 @@ test("Markdown review shares selection, draft, question and lost-anchor controls
   assert.equal(notify, undefined, "closing unregisters the review observer");
 });
 
-test("a URL-imported Markdown attachment can edit and translate but offers no document review creation", async (t) => {
+test("the standalone right sidebar shares accessible References and Review tabs, preserving review restrictions on a URL import", async (t) => {
   const app = await fixture(t, "window", 1);
-  const toggle = app.win.document.querySelector<HTMLButtonElement>(
-    ".zotero-markdown-review-toggle",
+  const doc = app.win.document;
+  const toggle = doc.querySelector<HTMLButtonElement>(
+    ".zotero-markdown-backlinks-toggle",
   )!;
-  toggle.click();
-  const review = app.win.document.querySelector(".zmd-review-sidebar")!;
+  const sidebar = doc.getElementById(toggle.getAttribute("aria-controls")!)!;
+  const tabs = sidebar.querySelector('[role="tablist"]')!;
+  const [referencesTab, reviewTab] =
+    tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+  const [references, review] = [referencesTab, reviewTab].map((tab) => {
+    const panel = doc.getElementById(tab.getAttribute("aria-controls")!)!;
+    assert.equal(panel.getAttribute("role"), "tabpanel");
+    assert.equal(panel.getAttribute("aria-labelledby"), tab.id);
+    assert.ok(sidebar.contains(panel));
+    return panel;
+  });
+  assert.equal(referencesTab.textContent, getString("note-references-title"));
+  assert.equal(reviewTab.textContent, getString("markdown-review-title"));
+  const icon = (button: HTMLButtonElement) =>
+    button
+      .querySelector<HTMLElement>(".zmd-icon")!
+      .style.getPropertyValue("--zmd-icon-url");
+  const insertAnnotation = doc.querySelector<HTMLButtonElement>(
+    '[data-action="annotation"]',
+  )!;
+  assert.ok(icon(insertAnnotation) && icon(reviewTab));
+  assert.notEqual(icon(insertAnnotation), icon(reviewTab));
+  assert.equal(references.hidden, false);
+  assert.equal(review.hidden, true);
+  referencesTab.focus();
+  referencesTab.dispatchEvent(
+    new app.win.KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  assert.equal(doc.activeElement, reviewTab);
+  assert.equal(reviewTab.getAttribute("aria-selected"), "true");
+  assert.equal(referencesTab.tabIndex, -1);
+  assert.equal(reviewTab.tabIndex, 0);
+  assert.equal(references.hidden, true);
+  assert.equal(review.hidden, false);
   assert.ok(review.textContent?.includes(getString("markdown-review-linked")));
+  toggle.click();
+  assert.equal(sidebar.hidden, true);
+  toggle.click();
+  assert.equal(sidebar.hidden, false);
+  assert.equal(review.hidden, false);
+  assert.equal(references.hidden, true);
   assert.equal(
     app.win.document.querySelector(".zmd-reading-selection-comment"),
     null,

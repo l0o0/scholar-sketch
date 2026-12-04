@@ -419,6 +419,7 @@ export type FluentMessageId =
   | 'markdown-collab-revert'
   | 'markdown-collab-reverted'
   | 'markdown-collab-suggestion'
+  | 'markdown-document-sidebar'
   | 'markdown-import-complete'
   | 'markdown-insert-annotation'
   | 'markdown-insert-annotation-title'

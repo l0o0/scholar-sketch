@@ -252,22 +252,24 @@ test("undo restores a review anchor after its entire quote was deleted", async (
   const f = await setup(t);
   await f.question();
   const win = new Window();
-  const root = win.document.createElement("main") as unknown as HTMLElement;
-  const toggle = win.document.createElement(
-    "button",
-  ) as unknown as HTMLButtonElement;
-  const preview = win.document.createElement("div") as unknown as HTMLElement;
-  const statusBar = win.document.createElement(
-    "footer",
-  ) as unknown as HTMLElement;
-  root.append(toggle, preview, statusBar);
+  const dom = win.document as unknown as Document;
+  const tab = dom.createElement("button");
+  const tabPanel = dom.createElement("div");
+  tabPanel.hidden = true;
+  const preview = dom.createElement("div");
+  const statusBar = dom.createElement("footer");
+  dom.body.append(tab, tabPanel, preview, statusBar);
   let ranges: Array<{ from: number; to: number }> = [];
   const panel = mountMarkdownReview({
     item: f.item as unknown as Zotero.Item,
     sourceID: "undo-review-anchor",
     initialContent: doc,
-    root,
-    toggle,
+    panel: tabPanel,
+    tab,
+    open() {
+      tabPanel.hidden = false;
+      panel.shown();
+    },
     statusBar,
     preview,
     editor: () =>
@@ -276,7 +278,6 @@ test("undo restores a review anchor after its entire quote was deleted", async (
           ranges = next;
         },
         setSuggestionRanges() {},
-        view: { requestMeasure() {} },
       }) as MarkdownEditorHandle,
     reveal() {},
     save: async () => {},

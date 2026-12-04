@@ -228,7 +228,7 @@ const editor = createMarkdownEditor(element("markdown-host"), {
   },
   onResolveAsset: async () => ({ error: "No image files in this fixture." }),
 });
-const disposeBacklinksSidebar = mountBacklinksSidebar(
+const backlinksSidebar = mountBacklinksSidebar(
   element("workspace"),
   element("references"),
   element("backlinks-toggle") as HTMLButtonElement,
@@ -365,7 +365,7 @@ if (import.meta.hot)
   import.meta.hot.dispose(() => {
     window.clearTimeout(readyTimer);
     disposeBacklinks?.();
-    disposeBacklinksSidebar();
+    backlinksSidebar.dispose();
     sidebarStyle.remove();
     clearNoteLibraries();
     editor.destroy();

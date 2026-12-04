@@ -339,14 +339,6 @@ describe("toolbar insert templates", () => {
         window.document.body.append(root);
         const inner = root.querySelector(".zotero-markdown-toolbar-inner")!;
         const actions = root.querySelector(".zotero-markdown-toolbar-actions")!;
-        const toolbarIcon = (selector: string) =>
-          root
-            .querySelector<HTMLElement>(`${selector} .zmd-icon`)!
-            .style.getPropertyValue("--zmd-icon-url");
-        const reviewIcon = toolbarIcon(".zotero-markdown-review-toggle");
-        const annotationIcon = toolbarIcon('[data-action="annotation"]');
-        assert.ok(reviewIcon && annotationIcon);
-        assert.notEqual(reviewIcon, annotationIcon);
         const modeLabels = {
           live: "实时预览",
           source: "Source",
@@ -407,7 +399,6 @@ describe("toolbar insert templates", () => {
           [
             "zotero-markdown-btn zotero-markdown-mode-toggle",
             "zotero-markdown-btn zotero-markdown-backlinks-toggle",
-            "zotero-markdown-btn zotero-markdown-review-toggle",
             "zotero-markdown-btn zotero-markdown-more",
           ],
         );
