@@ -70,12 +70,17 @@ test("slide Markdown renders citations and leaves HTML, remote images, and code 
     root.querySelector("code")?.textContent,
     "[@zotero-user-ABCD1234]",
   );
-  assert.equal(root.querySelector("img,script,a"), null);
+  assert.equal(
+    root.querySelector("img,script,a:not(.zmd-slides-citation)"),
+    null,
+  );
   assert.equal(
     root.querySelector("[data-slides-missing-citation]")?.textContent,
     "@zotero-user-NONE1234",
   );
-  const reference = root.querySelector<HTMLButtonElement>("button")!;
+  const reference = root.querySelector<HTMLAnchorElement>(
+    "a.zmd-slides-citation",
+  )!;
   assert.equal(reference.textContent, "Lin 2025");
   reference.click();
   assert.deepEqual(clicked, ["zotero://select/library/items/ABCD1234"]);
@@ -151,11 +156,36 @@ test("timed out and cancelled print jobs remove their browser and cannot print l
   });
   let onTimeout: (() => void) | undefined;
   let prints = 0;
+  const loadedDocument =
+    win.document.implementation.createHTMLDocument("Print");
+  Object.defineProperties(loadedDocument, {
+    documentURI: {
+      get: () =>
+        win.document.querySelector(".print-browser")?.getAttribute("src"),
+    },
+    readyState: { value: "complete" },
+  });
+  let viewportWidth = 0;
+  let onResize: (() => void) | undefined;
+  Object.defineProperty(loadedDocument.documentElement, "clientWidth", {
+    get: () => viewportWidth,
+  });
+  Object.defineProperty(win, "ResizeObserver", {
+    value: class {
+      constructor(private readonly callback: () => void) {}
+      observe() {
+        onResize = this.callback;
+      }
+      disconnect() {
+        onResize = undefined;
+      }
+    },
+  });
   const createBrowser = () => {
     const element = win.document.createElement("div");
     element.className = "print-browser";
     Object.defineProperties(element, {
-      contentDocument: { value: win.document },
+      contentDocument: { configurable: true, value: win.document },
       browsingContext: {
         value: {
           print: () => {
@@ -179,23 +209,38 @@ test("timed out and cancelled print jobs remove their browser and cannot print l
     () => onTimeout!(),
     () => cancelDocumentPrints(owner),
   ]) {
-    let prepare!: () => void;
+    viewportWidth = 0;
+    let finishPreparation!: () => void;
+    const preparation = new Promise<void>((resolve) => {
+      finishPreparation = resolve;
+    });
+    let prepared: Document | undefined;
     const job = renderDocumentPdf(
       owner,
       "Title",
       "/unused.pdf",
       "slides",
-      async () => {
-        await new Promise<void>((resolve) => {
-          prepare = resolve;
-        });
+      async (document) => {
+        prepared = document;
+        await preparation;
       },
     );
-    assert.ok(win.document.querySelector(".print-browser"));
+    const frame = win.document.querySelector(".print-browser")!;
+    frame.dispatchEvent(new win.Event("load"));
+    await settle();
+    assert.equal(prepared, undefined);
+    Object.defineProperty(frame, "contentDocument", { value: loadedDocument });
+    frame.dispatchEvent(new win.Event("load"));
+    await settle();
+    assert.equal(prepared, undefined);
+    viewportWidth = 1280;
+    onResize!();
+    await settle();
+    assert.equal(prepared, loadedDocument);
     cancel();
     await assert.rejects(job);
     assert.equal(win.document.querySelector(".print-browser"), null);
-    prepare();
+    finishPreparation();
     await settle();
     assert.equal(prints, 0);
   }
@@ -245,6 +290,7 @@ test("native view owns its visible revision and carries unsaved review into a re
     configurable: true,
     writable: true,
     value: {
+      Prefs: { get: () => undefined },
       Libraries: { get: () => ({ editable: true, filesEditable: true }) },
       Users: { getCurrentUserID: () => 42 },
       ItemTypes: { getName: () => "presentation" },
@@ -373,7 +419,7 @@ test("native view owns its visible revision and carries unsaved review into a re
   );
   assert.ok(
     host
-      .querySelector("footer details")
+      .querySelector(".zmd-slides-notes")
       ?.textContent?.includes("First page notes"),
   );
   stage.dispatchEvent(
@@ -421,7 +467,7 @@ test("native view owns its visible revision and carries unsaved review into a re
   assert.equal(selected.at(-1), "middle");
   assert.equal(view.needsSave(), false);
 
-  const history = host.querySelector("header details")!;
+  const history = host.querySelector(".zmd-slides-history")!;
   const select = history.querySelector("select")!;
   history.open = true;
   history.dispatchEvent(new win.Event("toggle") as unknown as Event);

@@ -60,6 +60,8 @@
 - **当前证据：** [CI 配置](.github/workflows/ci.yml) 执行 lint、build、Node 与 Fake 检查；[测试归属清单](scripts/test-suites.mjs) 将原生 Zotero suite 分开。它们证明执行范围，不证明所有断言有效或用户操作已验收。
 - **验证边界：** 没运行、跳过或环境受阻就如实记录；不能用构建成功、测试数量或另一个版本的宿主结果补齐缺失证据。
 
+- **原生 PDF 验收** 在 Zotero 10.0.9，打印浏览器刚挂载时的临时文档会在异步读取图片期间被替换，导出的 PDF 可以正常打开，却只有一张空白页。打印应在目标文档完成加载并可测量时排版。六页样稿需检查实际 PDF 的页数、纸张方向、图片与正文，并比较另存文件和 Zotero 附件。见[打印入口](src/modules/print-document.ts)和[宿主边界回归](test/fake-zotero-slides-view.test.ts)。
+
 ## L-005 原生 HTML 挂载可能移除 Zotero 链接
 
 - **适用场景** 在 Zotero chrome 文档或其白板 iframe 中挂载 Markdown 渲染结果。

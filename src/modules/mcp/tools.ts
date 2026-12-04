@@ -211,7 +211,7 @@ export const mcpTools = {
   slides_update: tool(
     "write",
     ["slides"],
-    "Update the deck by its exact revision. Provide either deck or a stable slide/block patch.",
+    "Update the deck by its exact revision. Provide either deck or a stable slide/block patch. An omitted deck.style preserves the bound theme.",
     {
       expectedRevision: rev,
       source,

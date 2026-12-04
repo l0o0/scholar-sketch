@@ -52,6 +52,8 @@ import {
   parseSlideAssetPath,
   parseSlideDeck,
   parseSlideDeckPreview,
+  parseSlideDeckStyle,
+  previewSlideDeckStyle,
   parseSlideFeedbackIds,
   parseSlidesAsset,
   parseSlidesRevision,
@@ -59,6 +61,7 @@ import {
   slideAssetPath,
   slideImagePaths,
   type SlideDeck,
+  type SlideDeckStyle,
   type SlidePatch,
   type SlidesRevision,
 } from "./schema";
@@ -175,7 +178,7 @@ async function readCurrent(item: Zotero.Item) {
   try {
     const { revision, ...deck } = record(
       file.value,
-      ["schemaVersion", "title", "slides", "revision"],
+      ["schemaVersion", "title", "slides", "style", "revision"],
       "stored slides document",
     );
     const current = await readRevision(
@@ -228,6 +231,7 @@ export async function readSlidesSnapshot(item: Zotero.Item, revision?: string) {
 
 export type SlidesSnapshot = Awaited<ReturnType<typeof readSlidesSnapshot>> & {
   issue?: "portable" | "damaged";
+  styleIssue?: true;
 };
 
 async function readViewRevision(item: Zotero.Item, requested?: string) {
@@ -252,7 +256,7 @@ async function readViewRevision(item: Zotero.Item, requested?: string) {
   const file = await readJSON(path);
   const manifest = record(
     file.value,
-    ["schemaVersion", "title", "slides", "revision"],
+    ["schemaVersion", "title", "slides", "style", "revision"],
     "slides document",
   );
   const { revision: pointer, ...deck } = manifest;
@@ -273,6 +277,16 @@ async function readViewRevision(item: Zotero.Item, requested?: string) {
       } catch (error) {
         if (!(error instanceof ArtifactError)) throw error;
         issue = "damaged";
+        if (previewSlideDeckStyle(deck.style).styleIssue) {
+          const { style: _style, ...content } = snapshot.deck;
+          return {
+            directory,
+            snapshot: { ...snapshot, deck: content },
+            verified: true,
+            issue,
+            styleIssue: true as const,
+          };
+        }
       }
       return { directory, snapshot, verified: true, issue };
     } catch (error) {
@@ -302,7 +316,13 @@ async function readViewRevision(item: Zotero.Item, requested?: string) {
       "REVISION_NOT_FOUND",
       "The requested slide revision is unavailable",
     );
-  return { directory, snapshot, verified: false, issue };
+  return {
+    directory,
+    snapshot,
+    verified: false,
+    issue,
+    styleIssue: preview.styleIssue,
+  };
 }
 
 async function getSnapshot(
@@ -311,8 +331,15 @@ async function getSnapshot(
 ): Promise<SlidesSnapshot> {
   return safe(async () => {
     const item = await readSlidesItem(identifier);
-    const { snapshot, issue } = await readViewRevision(item, revision);
-    return { ...publicSnapshot(item, snapshot), issue };
+    const { snapshot, issue, styleIssue } = await readViewRevision(
+      item,
+      revision,
+    );
+    return {
+      ...publicSnapshot(item, snapshot),
+      issue,
+      ...(styleIssue && { styleIssue }),
+    };
   });
 }
 
@@ -561,14 +588,53 @@ async function updateSlides(
   options: UpdateSlidesOptions,
   assertAtCommit?: () => void,
 ) {
+  record(
+    options,
+    ["expectedRevision", "deck", "patch", "assets", "source", "feedbackIds"],
+    "slides update options",
+  );
+  if ((options.deck === undefined) === (options.patch === undefined))
+    invalid("slides update body");
+  const source = parseSource(options.source);
+  return publishSlideChange(
+    identifier,
+    { ...options, source },
+    (current) => {
+      if (options.deck === undefined)
+        return patchSlideDeck(current, options.patch);
+      const deck = parseSlideDeck(options.deck);
+      if (deck.style === undefined && current.style) deck.style = current.style;
+      return deck;
+    },
+    assertAtCommit,
+  );
+}
+
+async function setSlideStyle(
+  identifier: ArtifactIdentifier,
+  options: { expectedRevision: string; style: SlideDeckStyle | null },
+) {
+  record(options, ["expectedRevision", "style"], "slides style options");
+  const style =
+    options.style === null ? null : parseSlideDeckStyle(options.style);
+  return publishSlideChange(identifier, options, (current) => {
+    const { style: _previous, ...deck } = current;
+    return style ? { ...deck, style } : deck;
+  });
+}
+
+async function publishSlideChange(
+  identifier: ArtifactIdentifier,
+  options: {
+    expectedRevision: string;
+    assets?: AssetWriteInput[];
+    source?: ArtifactSource;
+    feedbackIds?: string[];
+  },
+  change: (current: SlideDeck) => SlideDeck,
+  assertAtCommit?: () => void,
+) {
   return safe(async () => {
-    record(
-      options,
-      ["expectedRevision", "deck", "patch", "assets", "source", "feedbackIds"],
-      "slides update options",
-    );
-    if ((options.deck === undefined) === (options.patch === undefined))
-      invalid("slides update body");
     const expected = hashId(
       options.expectedRevision,
       "expected slides revision",
@@ -589,11 +655,7 @@ async function updateSlides(
         const { current, directory, path, source } = await readCurrent(item);
         if (current.revision !== expected) throw conflict(current.revision);
         for (const asset of current.assets) await readAsset(directory, asset);
-        const next =
-          options.deck === undefined
-            ? patchSlideDeck(current.deck, options.patch)
-            : parseSlideDeck(options.deck);
-        const requestedSource = parseSource(options.source);
+        const next = change(current.deck);
         const feedbackIds =
           options.feedbackIds === undefined
             ? []
@@ -607,7 +669,7 @@ async function updateSlides(
         const revision = await buildRevision(
           resources.deck,
           resources.assets,
-          requestedSource,
+          options.source,
           current.revision,
           feedbackIds,
         );
@@ -802,16 +864,19 @@ async function restoreSlidesRevision(
         base64: encodeBase64(bytes),
       });
     }
-    return updateSlides(item.id, {
-      expectedRevision,
-      deck: snapshot.deck,
-      assets,
-      source: {
-        agent: "human",
-        sessionId: `restore-${randomID()}`,
-        at: new Date().toISOString(),
+    return publishSlideChange(
+      item.id,
+      {
+        expectedRevision,
+        assets,
+        source: {
+          agent: "human",
+          sessionId: `restore-${randomID()}`,
+          at: new Date().toISOString(),
+        },
       },
-    });
+      () => snapshot.deck,
+    );
   });
 }
 
@@ -965,6 +1030,7 @@ export const slidesService = {
   create: createSlides,
   read: getSnapshot,
   update: updateSlides,
+  setStyle: setSlideStyle,
   list: listSlides,
   listSourceRevisions,
   readSourceRevision,

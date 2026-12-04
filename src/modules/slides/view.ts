@@ -9,7 +9,11 @@ import { showReviewFileHistory } from "../file-history-ui";
 import { writeExclusive } from "../artifacts/repository";
 import { navigateDocumentLink } from "../markdown/document-links";
 import { forgetOpenDocument, rememberDocument } from "../workspace-state";
-import { exportSlidesPdf } from "./pdf";
+import { exportSlidesPdf, SlidePageOverflowError } from "./pdf";
+import { applySlideStyle } from "./style-css";
+import { mountSlideStage } from "./stage";
+import { mountSlidesNavigation } from "./navigation";
+import { mountReaderTheme } from "./reader-theme";
 import { renderSlide, renderSlideText, slideCitations } from "./render";
 import { mountSlidesReview } from "./review-panel";
 import {
@@ -259,12 +263,19 @@ export function mountSlidesView(
   footer.className = "zmd-slides-footer";
   const position = element(doc, "span");
   position.setAttribute("aria-live", "polite");
-  const notes = element(doc, "details");
-  const notesContent = element(doc, "div");
-  notes.append(
-    element(doc, "summary", getString("slides-view-notes")),
-    notesContent,
+  const notes = button(doc, getString("slides-view-notes"), () =>
+    setNotes(!notesOpen),
   );
+  const notesContent = element(doc, "section");
+  notesContent.className = "zmd-slides-notes";
+  notesContent.setAttribute("aria-label", getString("slides-view-notes"));
+  let notesOpen = false;
+  function setNotes(open: boolean) {
+    notesOpen = open;
+    notes.setAttribute("aria-expanded", String(open));
+    notesContent.hidden = !open || notes.hidden;
+  }
+  setNotes(false);
   const library = Zotero.Libraries.get(item.libraryID);
   const editable = !!(
     item.isEditable() &&
@@ -286,6 +297,45 @@ export function mountSlidesView(
   let exporting = false;
   let index = locateSlide(initial, preferredSlideId);
   let reviewThreads: SlideReviewThread[] = [];
+  const overflowMessage = element(doc, "p");
+  overflowMessage.className = "zmd-slides-overflow-message";
+  overflowMessage.setAttribute("role", "status");
+  const sheet = mountSlideStage(stage, (overflow) => {
+    overflowMessage.hidden = !overflow;
+    overflowMessage.textContent = overflow
+      ? getString("slides-view-page-overflow", { args: { page: index + 1 } })
+      : "";
+  });
+  const navigation = mountSlidesNavigation(
+    main,
+    stage,
+    aside,
+    (page) => void show(page),
+  );
+  const theme = mountReaderTheme(doc, {
+    snapshot: () => snapshot,
+    writable: () =>
+      editable &&
+      !snapshot.issue &&
+      !switching &&
+      latest?.revision === snapshot.revision,
+    commit: (style) => {
+      const expectedRevision = snapshot.revision;
+      switchRevision(
+        () => slidesService.setStyle(item.id, { expectedRevision, style }),
+        true,
+        true,
+      );
+    },
+    repaint: (css) => {
+      const page = stage.querySelector<HTMLElement>(".zmd-slides-page");
+      if (page) {
+        applySlideStyle(page, css);
+        sheet.measure();
+      }
+    },
+    report,
+  });
 
   function locateSlide(deck: SlidesSnapshot, id?: string) {
     return Math.max(
@@ -302,6 +352,7 @@ export function mountSlidesView(
     switchRevision(() => latest),
   );
   const historyDetails = element(doc, "details");
+  historyDetails.className = "zmd-slides-history zmd-slides-tool-menu";
   historyDetails.append(
     element(doc, "summary", getString("revision-history-title")),
   );
@@ -338,7 +389,9 @@ export function mountSlidesView(
       );
     },
   );
-  historyDetails.append(historySelector, restoreAsNew, historyStatus);
+  const historyPanel = element(doc, "div");
+  historyPanel.append(historySelector, restoreAsNew, historyStatus);
+  historyDetails.append(historyPanel);
   historyDetails.addEventListener("toggle", () => {
     if (historyDetails.open) void refreshHistory();
   });
@@ -349,6 +402,7 @@ export function mountSlidesView(
   });
 
   function historyControls() {
+    theme.refresh();
     historyDetails.hidden = !!snapshot.issue;
     historySelector.disabled = switching || !revisionHistory.length;
     restoreAsNew.hidden =
@@ -390,7 +444,8 @@ export function mountSlidesView(
   }
 
   function showIssue() {
-    if (snapshot.issue)
+    if (snapshot.styleIssue) report(getString("slides-reader-invalid-style"));
+    else if (snapshot.issue)
       report(
         getString(
           snapshot.issue === "portable"
@@ -414,6 +469,7 @@ export function mountSlidesView(
       const result = await slidesService.read(item.id);
       if (closed || request !== revisionRequest) return;
       latest = result;
+      theme.refresh();
       if (
         historyDetails.open &&
         !result.issue &&
@@ -457,6 +513,7 @@ export function mountSlidesView(
     select: () =>
       SlidesSnapshot | undefined | Promise<SlidesSnapshot | undefined>,
     restoring = false,
+    changingStyle = false,
   ) {
     if (switching || closed) return;
     switching = true;
@@ -481,6 +538,7 @@ export function mountSlidesView(
         const next = await select();
         if (closed || !next) return;
         snapshot = next;
+        theme.reset();
         if (restoring) {
           latest = next;
           void refreshLatest();
@@ -493,6 +551,7 @@ export function mountSlidesView(
         if (restoring && historyDetails.open) void refreshHistory();
       } catch (error) {
         if (closed) return;
+        if (changingStyle) report(getString("slides-reader-style-failed"));
         historyStatus.textContent = getString(
           restoring
             ? error instanceof ArtifactError && error.code === "WRITE_CONFLICT"
@@ -511,6 +570,7 @@ export function mountSlidesView(
   }
 
   function decorateReview() {
+    navigation.update(snapshot.deck, index, reviewThreads);
     for (const block of stage.querySelectorAll<HTMLElement>(
       "[data-block-id]",
     )) {
@@ -576,13 +636,51 @@ export function mountSlidesView(
     presenting = fullscreen;
     finish.hidden = !presenting;
     if (presenting) {
-      readerNotesOpen = notes.open;
-      notes.open = false;
+      readerNotesOpen = notesOpen;
+      setNotes(false);
+      wakeControls();
       stage.focus();
     } else {
-      notes.open = readerNotesOpen;
+      win.clearTimeout(hideControls);
+      root.classList.remove("controls-idle");
+      if (navigation.isOverview()) navigation.overview(false);
+      setNotes(readerNotesOpen);
       if (!closed && isSelected()) present.focus();
     }
+  }
+
+  let hideControls: number | undefined;
+  function wakeControls() {
+    if (!presenting) return;
+    root.classList.remove("controls-idle");
+    win.clearTimeout(hideControls);
+    hideControls = win.setTimeout(
+      () => root.classList.add("controls-idle"),
+      2500,
+    );
+  }
+  root.addEventListener("pointermove", wakeControls);
+  root.addEventListener("focusin", wakeControls);
+
+  function handleSurfaceKey(event: KeyboardEvent) {
+    const key = event.key.toLowerCase();
+    if (key === "escape" && navigation.isOverview()) {
+      navigation.overview(false);
+    } else if (
+      event.target instanceof win.Element &&
+      event.target.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+      )
+    )
+      return false;
+    else if (key === "o" || key === "g")
+      navigation.overview(!navigation.isOverview());
+    else if (key === "n" && !notes.hidden) {
+      setNotes(!notesOpen);
+      wakeControls();
+    } else return false;
+    event.preventDefault();
+    return true;
   }
 
   function onPresentationKey(event: KeyboardEvent) {
@@ -595,11 +693,20 @@ export function mountSlidesView(
       event.shiftKey
     )
       return;
+    if (handleSurfaceKey(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       exitPresentation();
       return;
     }
+    if (
+      navigation.isOverview() ||
+      (event.target instanceof win.Element &&
+        event.target.closest(
+          "button, a, summary, input, select, textarea, [contenteditable]",
+        ))
+    )
+      return;
     const page = keyboardPage(event.key, true);
     if (page === undefined) return;
     event.preventDefault();
@@ -611,8 +718,7 @@ export function mountSlidesView(
 
   const reviewToggle = button(doc, getString("markdown-review-title"), () => {
     aside.hidden = !aside.hidden;
-    root.classList.toggle("review-open", !aside.hidden);
-    reviewToggle.setAttribute("aria-expanded", String(!aside.hidden));
+    syncReviewVisibility();
     if (!aside.hidden) void review.refresh();
   });
   reviewToggle.setAttribute("aria-expanded", "false");
@@ -622,6 +728,8 @@ export function mountSlidesView(
   function syncReviewVisibility() {
     root.classList.toggle("review-open", !aside.hidden);
     reviewToggle.setAttribute("aria-expanded", String(!aside.hidden));
+    navigation.layout();
+    sheet.measure();
   }
   const exportButton = button(
     doc,
@@ -686,6 +794,7 @@ export function mountSlidesView(
         printed,
         () => !closed,
         attach,
+        theme.current().css,
       );
       report(
         completed
@@ -695,12 +804,12 @@ export function mountSlidesView(
     } catch (error) {
       ztoolkit.log("Could not export slide deck PDF", String(error));
       report(
-        error instanceof Error &&
-          [
-            getString("slides-view-pdf-extension"),
-            getString("slides-view-print-unavailable"),
-            getString("slides-view-print-overflow"),
-          ].includes(error.message)
+        error instanceof SlidePageOverflowError ||
+          (error instanceof Error &&
+            [
+              getString("slides-view-pdf-extension"),
+              getString("slides-view-print-unavailable"),
+            ].includes(error.message))
           ? error.message
           : getString("slides-view-export-fail"),
       );
@@ -814,23 +923,42 @@ export function mountSlidesView(
     showSaved: true,
     onSynced: () => void review.refresh(),
   });
+  const exportsMenu = element(doc, "details");
+  exportsMenu.className = "zmd-slides-tool-menu";
+  const exportActions = element(doc, "div");
+  exportActions.append(exportButton, packageButton);
+  exportsMenu.append(
+    element(doc, "summary", getString("slides-reader-export")),
+    exportActions,
+  );
   toolbar.append(
+    navigation.toggleRail,
+    navigation.toggleGrid,
     title,
+    historyDetails,
+    theme.menu,
+    reviewToggle,
+    exportsMenu,
     syncButton,
     present,
-    historyDetails,
-    reviewToggle,
-    packageButton,
-    exportButton,
   );
   if (
     editable &&
     item.parentItem &&
     Zotero.ItemTypes.getName(item.parentItem.itemTypeID) === "presentation"
   )
-    toolbar.append(attachButton);
+    exportActions.append(attachButton);
   footer.append(previous, position, next, notes, finish);
-  root.append(style, toolbar, banner, main, footer);
+  theme.refresh();
+  root.append(
+    style,
+    toolbar,
+    banner,
+    overflowMessage,
+    main,
+    notesContent,
+    footer,
+  );
   host.append(root);
 
   async function paintPage(blockId?: string) {
@@ -848,12 +976,17 @@ export function mountSlidesView(
     previous.disabled = index === 0;
     next.disabled = index === selected.deck.slides.length - 1;
     position.textContent = getString("slides-view-position", {
-      args: { current: index + 1, total: selected.deck.slides.length },
+      args: {
+        current: String(index + 1).padStart(2, "0"),
+        total: String(selected.deck.slides.length).padStart(2, "0"),
+      },
     });
     stage.setAttribute("aria-busy", "true");
-    stage.replaceChildren();
+    sheet.clear();
+    navigation.update(selected.deck, index, reviewThreads);
     const speakerNotes = slide.notes;
     notes.hidden = !speakerNotes?.trim();
+    setNotes(notesOpen);
     notesContent.replaceChildren();
     onLocation(slide.id, selected.deck.title);
     try {
@@ -861,6 +994,7 @@ export function mountSlidesView(
       const controls = {
         openCitation: (href: string) => navigateDocumentLink(item, win, href),
         openLink: (href: string) => Zotero.launchURL(href),
+        styleCss: theme.current().css,
         ...(editable && !selected.issue
           ? {
               commentBlock: (block: SlideBlock) => {
@@ -871,6 +1005,8 @@ export function mountSlidesView(
                   () => review.start({ anchor }, quote(block)),
                 );
                 control.className = "zmd-slides-block-comment";
+                control.title = getString("slides-view-comment-block");
+                control.setAttribute("aria-label", control.title);
                 control.disabled = review.isBusy();
                 return control;
               },
@@ -879,8 +1015,10 @@ export function mountSlidesView(
       };
       const page = await renderSlide(doc, selected, slide, citations, controls);
       if (closed || request !== pageRequest) return;
-      stage.replaceChildren(page);
-      stage.scrollTop = 0;
+      const currentStyle = theme.current().css;
+      if (currentStyle !== controls.styleCss)
+        applySlideStyle(page, currentStyle);
+      sheet.show(page);
       if (speakerNotes)
         renderSlideText(notesContent, speakerNotes, citations, controls);
       review.locationChanged();
@@ -913,6 +1051,7 @@ export function mountSlidesView(
       (slide) => slide.id === slideId,
     );
     if (page < 0) return;
+    if (navigation.isOverview()) navigation.overview(false);
     await show(page, blockId);
     if (!blockId && !closed) stage.focus();
   }
@@ -932,6 +1071,7 @@ export function mountSlidesView(
         return fullscreen ? index - 1 : undefined;
       case "ArrowDown":
       case "PageDown":
+      case " ":
         return fullscreen ? index + 1 : undefined;
     }
   }
@@ -945,7 +1085,12 @@ export function mountSlidesView(
       event.ctrlKey ||
       event.metaKey ||
       event.shiftKey ||
-      !(event.target instanceof win.Element) ||
+      !(event.target instanceof win.Element)
+    )
+      return;
+    if (
+      handleSurfaceKey(event) ||
+      navigation.isOverview() ||
       event.target.closest(
         "button, a, summary, input, select, textarea, [contenteditable]",
       )
@@ -970,6 +1115,7 @@ export function mountSlidesView(
     "scholar-sketch-slides-view",
   );
   showIssue();
+  theme.warnIfInvalid();
   void paintPage();
   return {
     goTo: (slideId: string) => void reveal({ slideId }),
@@ -983,6 +1129,10 @@ export function mountSlidesView(
       if (closed) return;
       closed = true;
       stop();
+      win.clearTimeout(hideControls);
+      theme.dispose();
+      navigation.dispose();
+      sheet.dispose();
       unbindSync();
       closeFileHistory?.();
       doc.removeEventListener("fullscreenchange", presentationChanged);
