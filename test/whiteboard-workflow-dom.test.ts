@@ -2480,7 +2480,15 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     const beforePlacement = runtime!.getSnapshot();
     const edited = beforePlacement.nodes.find((node) => node.id === "export-a");
     assert.equal(edited?.kind === "note" && edited.content, newText);
-    await act(async () => inProgress.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Enter", ctrlKey: true,bubbles:true})));
+    await act(async () =>
+      inProgress.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
+          key: "Enter",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      ),
+    );
     const added = runtime!.getSnapshot();
     const selectedCard = container.querySelector(
       '[data-id="export-a"].react-flow__node',

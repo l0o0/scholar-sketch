@@ -11,7 +11,11 @@ import {
   writeJSON,
   type PreparedAsset,
 } from "../research-package/repository";
-import { ArtifactError, invalid, type AssetInput } from "../research-package/schema";
+import {
+  ArtifactError,
+  invalid,
+  type AssetInput,
+} from "../research-package/schema";
 import {
   parseSlideDeck,
   parseSlideAssetPath,

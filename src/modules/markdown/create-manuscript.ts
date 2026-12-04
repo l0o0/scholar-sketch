@@ -1,4 +1,7 @@
-import { reserveItemKey, removeOwnedPaths } from "../research-package/repository";
+import {
+  reserveItemKey,
+  removeOwnedPaths,
+} from "../research-package/repository";
 import {
   ArtifactError,
   invalid,
