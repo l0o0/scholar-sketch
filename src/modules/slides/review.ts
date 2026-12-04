@@ -38,7 +38,10 @@ import {
 } from "../markdown/review-storage";
 import { readSlidesItem, readSlidesSnapshot } from "./service";
 
+import { parseSlidePoint, type SlidePoint } from "./schema";
+
 export interface SlideReviewLocation {
+  pin?: SlidePoint;
   slideId: string;
   blockId?: string;
 }
@@ -86,9 +89,14 @@ export interface ReplySlideReviewThread {
 }
 
 function parseLocation(value: unknown): SlideReviewLocation {
-  const input = record(value, ["slideId", "blockId"], "slide review anchor");
+  const input = record(
+    value,
+    ["slideId", "blockId", "pin"],
+    "slide review anchor",
+  );
   return {
     slideId: id(input.slideId, "review slide ID"),
+    ...(input.pin === undefined ? {} : { pin: parseSlidePoint(input.pin) }),
     ...(input.blockId === undefined
       ? {}
       : { blockId: id(input.blockId, "review block ID") }),
@@ -116,7 +124,7 @@ function parseThreads(value: unknown, state: ReviewMessage["state"]) {
       invalid("slide review thread state");
     const { snapshot, ...location } = record(
       thread.anchor,
-      ["slideId", "blockId", "snapshot"],
+      ["slideId", "blockId", "pin", "snapshot"],
       "slide review anchor",
     );
     const { slideIndex, text: savedText } = record(

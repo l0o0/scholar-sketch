@@ -15,6 +15,7 @@ declare namespace _ZoteroTypes {
       "markdownBackgroundColor": string;
       "markdownStyles": string;
       "slideStyles": string;
+      "slidesRailDock": string;
       "markdownToolbarVisible": boolean;
       "markdownToolbarMode": string;
       "markdownSlashSearchLanguage": string;

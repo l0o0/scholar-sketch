@@ -24,9 +24,33 @@ import {
 } from "../research-package/schema";
 import { canonicalSlideStyleCss } from "./style-css";
 
+import {
+  parseSlideVisuals,
+  type SlidePlacement,
+  type SlideOverlay,
+} from "./visuals";
+export {
+  parseSlidePoint,
+  type SlidePoint,
+  type SlidePlacement,
+  type SlideOverlay,
+  type OverlayStyle,
+} from "./visuals";
+
 export { SLIDES_MIME_TYPE } from "./detect";
 export const SLIDES_FILENAME = "deck.slides.json";
-const LAYOUTS = ["title", "content", "section", "two-column", "blank"] as const;
+export const SLIDE_LAYOUTS = [
+  "title",
+  "section",
+  "statement",
+  "fact",
+  "content",
+  "two-column",
+  "image-left",
+  "image-right",
+  "quote",
+  "blank",
+] as const;
 
 export const SLIDES_LIMITS = {
   jsonBytes: MAX_JSON_BYTES,
@@ -40,7 +64,7 @@ export const SLIDES_LIMITS = {
   text: 32_768,
 } as const;
 
-export type SlideLayout = (typeof LAYOUTS)[number];
+export type SlideLayout = (typeof SLIDE_LAYOUTS)[number];
 export type SlideBlock =
   | { id: string; type: "heading" | "text"; text: string }
   | { id: string; type: "image"; asset: string; caption?: string };
@@ -49,6 +73,10 @@ export interface Slide {
   layout: SlideLayout;
   blocks: SlideBlock[];
   notes?: string;
+  columnRatio?: number;
+  positioning?: "layout" | "free";
+  placements?: Record<string, SlidePlacement>;
+  overlays?: SlideOverlay[];
 }
 export interface SlideDeck {
   schemaVersion: 1;
@@ -73,6 +101,7 @@ export interface SlidesRevision {
   source?: ArtifactSource;
   feedbackIds: string[];
   assets: StoredAsset[];
+  visualReviewSlideIds?: string[];
 }
 
 export function parseSlideAssetPath(value: unknown): string {
@@ -128,19 +157,36 @@ export function parseSlideBlock(value: unknown): SlideBlock {
   invalid("slide block type");
 }
 
+const slideFields = [
+  "id",
+  "layout",
+  "blocks",
+  "notes",
+  "columnRatio",
+  "positioning",
+  "placements",
+  "overlays",
+];
+
 export function parseSlide(value: unknown): Slide {
-  const input = record(value, ["id", "layout", "blocks", "notes"], "slide");
-  const layout = LAYOUTS.find((name) => name === input.layout);
+  const input = record(value, slideFields, "slide");
+  const layout = SLIDE_LAYOUTS.find((name) => name === input.layout);
   if (!layout) invalid("slide layout");
+  const blocks = unique(
+    array(input.blocks, "slide blocks", SLIDES_LIMITS.blocksPerSlide).map(
+      parseSlideBlock,
+    ),
+    (block) => block.id,
+    "slide block IDs",
+  );
   return {
     id: id(input.id, "slide ID"),
     layout,
-    blocks: unique(
-      array(input.blocks, "slide blocks", SLIDES_LIMITS.blocksPerSlide).map(
-        parseSlideBlock,
-      ),
-      (block) => block.id,
-      "slide block IDs",
+    blocks,
+    ...parseSlideVisuals(
+      input,
+      new Set(blocks.map((b) => b.id)),
+      parseSlideAssetPath,
     ),
     ...(input.notes === undefined
       ? {}
@@ -207,6 +253,25 @@ export function parseSlideDeck(value: unknown): SlideDeck {
   };
 }
 
+/** Preserve the user's manual layout when an external editor submits only semantic blocks. */
+export function inheritSlideVisuals(before: Slide, after: Slide): Slide {
+  const ids = new Set(after.blocks.map((b) => b.id));
+  const positioning = after.positioning ?? before.positioning;
+  const inherited =
+    before.placements &&
+    Object.fromEntries(
+      Object.entries(before.placements).filter(([key]) => ids.has(key)),
+    );
+  return parseSlide({
+    ...after,
+    positioning,
+    placements:
+      positioning === "free" ? (after.placements ?? inherited) : undefined,
+    columnRatio: after.columnRatio ?? before.columnRatio,
+    overlays: after.overlays ?? before.overlays,
+  });
+}
+
 export function patchSlideDeck(deck: SlideDeck, value: unknown): SlideDeck {
   const patch = record(value, ["slideId", "blockId", "value"], "slide patch");
   const slideId = id(patch.slideId, "slide ID");
@@ -214,7 +279,7 @@ export function patchSlideDeck(deck: SlideDeck, value: unknown): SlideDeck {
   if (!selected) invalid("slide patch target");
   let replacement: Slide;
   if (patch.blockId === undefined) {
-    replacement = parseSlide(patch.value);
+    replacement = inheritSlideVisuals(selected, parseSlide(patch.value));
     if (replacement.id !== selected.id) invalid("changed slide ID");
   } else {
     const blockId = id(patch.blockId, "block ID");
@@ -242,8 +307,8 @@ export function patchSlideDeck(deck: SlideDeck, value: unknown): SlideDeck {
 export function slideImagePaths(deck: SlideDeck): string[] {
   return [
     ...new Set(
-      deck.slides.flatMap(({ blocks }) =>
-        blocks.flatMap((block) =>
+      deck.slides.flatMap(({ blocks, overlays }) =>
+        [...blocks, ...(overlays ?? [])].flatMap((block) =>
           block.type === "image" ? [block.asset] : [],
         ),
       ),
@@ -279,6 +344,7 @@ export function parseSlidesRevision(value: unknown): SlidesRevision {
       "source",
       "feedbackIds",
       "assets",
+      "visualReviewSlideIds",
     ],
     "slides revision",
   );
@@ -314,6 +380,24 @@ export function parseSlidesRevision(value: unknown): SlidesRevision {
     ...(input.source === undefined
       ? {}
       : { source: parseSource(input.source) }),
+    ...(input.visualReviewSlideIds === undefined
+      ? {}
+      : {
+          visualReviewSlideIds: unique(
+            array(
+              input.visualReviewSlideIds,
+              "slides to review",
+              SLIDES_LIMITS.slides,
+            ).map((value) => {
+              const key = id(value, "slide ID");
+              if (!deck.slides.some((slide) => slide.id === key))
+                invalid("slide to review");
+              return key;
+            }),
+            (key) => key,
+            "slide review IDs",
+          ),
+        }),
     feedbackIds: parseSlideFeedbackIds(input.feedbackIds),
     assets,
   };
@@ -329,11 +413,7 @@ export function parseSlideDeckPreview(value: unknown) {
   let damaged = false;
   const slides = array(input.slides, "slides", SLIDES_LIMITS.slides).map(
     (value) => {
-      const { blocks, ...slide } = record(
-        value,
-        ["id", "layout", "blocks", "notes"],
-        "slide",
-      );
+      const { blocks, ...slide } = record(value, slideFields, "slide");
       const candidates = array(
         blocks,
         "slide blocks",
@@ -361,7 +441,23 @@ export function parseSlideDeckPreview(value: unknown) {
         reserved.add(placeholder);
         return { id: placeholder, type: "text", text: "" };
       });
-      return { ...slide, blocks: validated };
+      const { columnRatio, positioning, placements, overlays, ...semantic } =
+        slide;
+      const page = { ...semantic, blocks: validated };
+      try {
+        return {
+          ...page,
+          ...parseSlideVisuals(
+            { columnRatio, positioning, placements, overlays },
+            new Set(validated.map((block) => block.id)),
+            parseSlideAssetPath,
+          ),
+        };
+      } catch (error) {
+        if (!(error instanceof ArtifactError)) throw error;
+        damaged = true;
+        return page;
+      }
     },
   );
   const deck = parseSlideDeck({ ...input, slides });

@@ -5,7 +5,7 @@ import test from "node:test";
 import { ArtifactError } from "../src/modules/research-package/schema.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
 import { slidesService } from "../src/modules/slides/service.ts";
-import type { SlideDeck } from "../src/modules/slides/schema.ts";
+import { parseSlide, type SlideDeck } from "../src/modules/slides/schema.ts";
 import {
   sampleDeck,
   sampleSource,
@@ -768,4 +768,123 @@ test("permission loss after the prepared files reach the original package rolls 
     code: "REVISION_NOT_FOUND",
   });
   assert.equal((await slidesService.read(first.ref)).revision, first.revision);
+});
+
+test("external semantic edits retain the visual layer and portable image while a local layout reset clears it", async (t) => {
+  const host = await setupSlides(t);
+  const base = await slidesService.create({ deck: sampleDeck });
+  const slide = sampleDeck.slides[0];
+  const styled: SlideDeck = {
+    ...sampleDeck,
+    slides: [
+      {
+        ...slide,
+        layout: "image-right",
+        columnRatio: 0.4,
+        positioning: "free",
+        placements: { body: { x: 88, y: 162, width: 472, fontWeight: 700 } },
+        overlays: [
+          {
+            id: "detail",
+            type: "image",
+            asset: "assets/chart.png",
+            x: 660,
+            y: 90,
+            width: 500,
+            height: 470,
+          },
+        ],
+      },
+    ],
+  };
+  const local = await slidesService.saveEdits(base.ref, {
+    deck: styled,
+    expectedRevision: base.revision,
+    source: { ...sampleSource, agent: "human" },
+    assets: [figure()],
+  });
+  const overlay = local.deck.slides[0].overlays?.[0];
+  assert.ok(overlay?.type === "image");
+  assert.match(overlay.asset, /^assets\/[a-f0-9]{64}\.png$/);
+  const source = {
+    ...sampleDeck,
+    slides: [
+      {
+        ...slide,
+        blocks: [
+          {
+            id: "body",
+            type: "text" as const,
+            text: "Updated by an external editor",
+          },
+        ],
+      },
+    ],
+  };
+  const next = await slidesService.update(base.ref, {
+    deck: source,
+    source: sampleSource,
+    expectedRevision: local.revision,
+  });
+  const reopened = await slidesService.read(base.ref, next.revision);
+  assert.deepEqual(reopened.visualReviewSlideIds, [slide.id]);
+  assert.deepEqual(
+    reopened.deck.slides[0].placements,
+    styled.slides[0].placements,
+  );
+  assert.equal(reopened.deck.slides[0].columnRatio, 0.4);
+  assert.deepEqual(reopened.deck.slides[0].overlays, [overlay]);
+  const exported = await slidesService.exportPackage(base.ref, host.root);
+  const imported = await slidesService.importPackage(exported.directory);
+  assert.equal(
+    (await slidesService.getAsset(imported.ref, overlay.asset)).base64,
+    png,
+  );
+  const cleared = await slidesService.saveEdits(base.ref, {
+    deck: source,
+    expectedRevision: next.revision,
+    source: { ...sampleSource, agent: "human" },
+  });
+  assert.equal(cleared.deck.slides[0].placements, undefined);
+  assert.equal(cleared.visualReviewSlideIds, undefined);
+  assert.equal(
+    (await slidesService.getAsset(base.ref, overlay.asset, next.revision))
+      .base64,
+    png,
+  );
+});
+
+test("visual geometry and portable citation cards reject malformed external data before publication", () => {
+  const base = sampleDeck.slides[0];
+  const rect = {
+    id: "rectangle",
+    type: "rect",
+    x: 0,
+    y: 0,
+    width: 150,
+    height: 100,
+  };
+  for (const data of [
+    { columnRatio: 0.9 },
+    { positioning: "free", placements: { removed: { x: 1, y: 1, width: 50 } } },
+    { overlays: [{ ...rect, x: -10 }] },
+    { overlays: [{ ...rect, style: { fill: "url(https://example.com)" } }] },
+    { overlays: [{ ...rect, style: { strokeWidth: 9 } }] },
+    {
+      overlays: [
+        {
+          id: "card",
+          type: "citation-card",
+          x: 0,
+          y: 0,
+          width: 50,
+          citationKey: "zotero-user-ABCDEFGH",
+          href: "https://example.com/",
+        },
+      ],
+    },
+  ])
+    assert.throws(() => parseSlide({ ...base, ...data }), {
+      code: "INVALID_ARGUMENT",
+    });
 });

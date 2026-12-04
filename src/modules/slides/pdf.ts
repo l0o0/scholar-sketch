@@ -3,26 +3,14 @@ import { getString } from "../../utils/locale";
 import { readBounded, writeExclusive } from "../research-package/repository";
 import { element } from "../research-package/ui-content";
 import { publishPaper } from "../markdown/paper/export";
-import { renderSlide, slideCitations, slideOverflows } from "./render";
 import type { SlidesSnapshot } from "./service";
-import { SLIDE_HEIGHT, SLIDE_WIDTH, slideLayout } from "./styles";
 
-export class SlidePageOverflowError extends Error {
-  constructor(readonly page: number) {
-    super(getString("slides-view-page-overflow", { args: { page } }));
-  }
-}
-
-const printStyle = `
-@page { size: ${SLIDE_WIDTH}px ${SLIDE_HEIGHT}px; margin: 0; }
-:root { color-scheme: light; }
-html, body { margin: 0; padding: 0; }
-.zmd-slides-page {
-  break-inside: avoid; break-after: page;
-}
-.zmd-slides-page:last-child { break-after: auto; }
-`;
-
+import {
+  prepareSlideExportPage,
+  slideExportCss,
+  slideExportBasename,
+} from "./export-page";
+export { SlidePageOverflowError } from "./export-page";
 async function createPdf(
   win: Window,
   snapshot: SlidesSnapshot,
@@ -37,57 +25,23 @@ async function createPdf(
     path,
     "slides",
     async (doc, signal) => {
-      const style = element(doc, "style", slideLayout + printStyle);
-      doc.head.append(style);
-      // Sequentially resolve layouts and assets so a large deck cannot open a
-      // separate print job or fan out every image read at once.
-      for (const slide of snapshot.deck.slides) {
-        const page = await renderSlide(
+      doc.head.append(element(doc, "style", slideExportCss));
+      for (const [index, slide] of snapshot.deck.slides.entries()) {
+        await prepareSlideExportPage(
           doc,
           snapshot,
           slide,
-          await slideCitations(slide, libraryID),
-          { styleCss },
+          index,
+          libraryID,
+          styleCss,
+          () => {
+            signal.throwIfAborted();
+            assertCurrent();
+          },
         );
-        signal.throwIfAborted();
-        assertCurrent();
-        doc.body.append(page);
-      }
-      await doc.fonts.ready;
-      signal.throwIfAborted();
-      await Promise.all(
-        [...doc.images].map(async (image) => {
-          try {
-            await image.decode();
-          } catch (error) {
-            if (signal.aborted) return;
-            ztoolkit.log("Slide image could not be decoded for print", error);
-            const placeholder = element(
-              doc,
-              "p",
-              getString("slides-view-missing-image"),
-            );
-            placeholder.className = "zmd-slides-missing";
-            image.replaceWith(placeholder);
-          }
-        }),
-      );
-      signal.throwIfAborted();
-      const pages = doc.querySelectorAll<HTMLElement>(".zmd-slides-page");
-      for (const [index, page] of pages.entries()) {
-        if (slideOverflows(page)) throw new SlidePageOverflowError(index + 1);
       }
       assertCurrent();
     },
-  );
-}
-
-function basename(title: string) {
-  return (
-    title
-      .replace(/[\\/:*?"<>|]+/g, " ")
-      .trim()
-      .slice(0, 80) || "Slides"
   );
 }
 
@@ -125,7 +79,7 @@ export async function exportSlidesPdf(
       throw new Error(getString("slides-view-print-unavailable"));
   };
   if (attachToPresentation) assertAttachable(item);
-  const filename = `${basename(snapshot.deck.title)}.pdf`;
+  const filename = `${slideExportBasename(snapshot.deck.title)}.pdf`;
   let target: string | undefined;
   if (!attachToPresentation) {
     target =

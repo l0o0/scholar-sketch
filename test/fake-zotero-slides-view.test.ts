@@ -6,7 +6,8 @@ import {
   renderDocumentPdf,
 } from "../src/modules/print-document.ts";
 import { openSlidesAttachment } from "../src/modules/slides/open.ts";
-import { mountSlidesView } from "../src/modules/slides/view.ts";
+import { openTestWorkspace } from "./helpers/slides-workspace-client.ts";
+import { setupSlides } from "./helpers/slides-fixture.ts";
 import {
   renderSlideText,
   slideCitations,
@@ -282,33 +283,10 @@ test("opening a linked slides attachment claims the route and shows the unsuppor
   assert.deepEqual(notices, [getString("slides-linked")]);
 });
 
-test("native view owns its visible revision and carries unsaved review into a revision switch", async (t) => {
+test("the workspace keeps review drafts across external and historical revisions", async (t) => {
+  await setupSlides(t);
   const win = new Window();
-  const zotero = Object.getOwnPropertyDescriptor(globalThis, "Zotero");
-  const toolkit = Object.getOwnPropertyDescriptor(globalThis, "ztoolkit");
-  Object.defineProperty(globalThis, "Zotero", {
-    configurable: true,
-    writable: true,
-    value: {
-      Prefs: { get: () => undefined },
-      Libraries: { get: () => ({ editable: true, filesEditable: true }) },
-      Users: { getCurrentUserID: () => 42 },
-      ItemTypes: { getName: () => "presentation" },
-    },
-  });
-  Object.defineProperty(globalThis, "ztoolkit", {
-    configurable: true,
-    writable: true,
-    value: { log() {} },
-  });
-  t.after(async () => {
-    await view.dispose();
-    if (zotero) Object.defineProperty(globalThis, "Zotero", zotero);
-    else Reflect.deleteProperty(globalThis, "Zotero");
-    if (toolkit) Object.defineProperty(globalThis, "ztoolkit", toolkit);
-    else Reflect.deleteProperty(globalThis, "ztoolkit");
-    await win.happyDOM.close();
-  });
+  t.after(() => win.happyDOM.close());
   const snapshot: SlidesSnapshot = {
     itemID: 7,
     ref: { key: "SLIDES01", library: { type: "user" }, type: "slides" },
@@ -397,97 +375,262 @@ test("native view owns its visible revision and carries unsaved review into a re
     if (refuse) throw new Error("Rejected write");
     writes.push(structuredClone(draft));
   });
-  const host = win.document.body as unknown as HTMLElement;
   const selected: string[] = [];
-  const view = mountSlidesView(
-    host,
+  const tab = await openTestWorkspace(
+    t,
+    win,
     {
       id: 7,
+      key: "SLIDES01",
       libraryID: 1,
       isEditable: () => true,
       parentItem: false,
     } as unknown as Zotero.Item,
     snapshot,
-    "title",
     (id) => selected.push(id),
   );
-  await settle();
-  const stage = host.querySelector<HTMLElement>(".zmd-slides-stage")!;
-  assert.equal(
-    stage.querySelector("[data-slide-id]")?.getAttribute("data-slide-id"),
-    "title",
+  t.after(() => tab.view.dispose());
+  assert.equal(tab.initial().slideId, "title");
+  assert.equal(tab.initial().deck.slides[0].notes, "First page notes");
+  await tab.request("select", { slideId: "middle" });
+  await assert.rejects(
+    tab.request("image", { asset: "assets/lost.png" }),
+    /Missing figure/,
   );
-  assert.ok(
-    host
-      .querySelector(".zmd-slides-notes")
-      ?.textContent?.includes("First page notes"),
-  );
-  stage.dispatchEvent(
-    new win.KeyboardEvent("keydown", {
-      key: "ArrowRight",
-      bubbles: true,
-      cancelable: true,
-    }) as unknown as KeyboardEvent,
-  );
-  await settle();
-  assert.match(stage.textContent!, /Original claim/);
-  assert.match(stage.textContent!, /slides-view-missing-image/);
-  const action = (id: Parameters<typeof getString>[0]) =>
-    [...host.querySelectorAll("button")].find(
-      (node) => node.textContent === getString(id),
-    );
-  action("markdown-review-title")!.click();
-  action("slides-view-comment-block")!.click();
-  const input = host.querySelector("textarea")!;
+  await tab.request("review", {
+    open: true,
+    slideId: "middle",
+    blockId: "claim",
+    pin: { x: 100, y: 120 },
+    compose: true,
+  });
+  const input = tab.host.querySelector("textarea")!;
   input.value = "Unsubmitted evidence query";
   input.dispatchEvent(
     new win.Event("input", { bubbles: true }) as unknown as Event,
   );
   listener();
-  await settle();
-  assert.match(stage.textContent!, /Original claim/);
+  await t.waitFor(() =>
+    assert.ok(
+      tab.events.some(
+        (e) => e.type === "external" && e.revision === newer.revision,
+      ),
+    ),
+  );
+  assert.equal(tab.initial().revision, snapshot.revision);
+  await assert.rejects(tab.request("reload", {}));
   assert.equal(input.value, "Unsubmitted evidence query");
-  action("slides-view-load-new")!.click();
-  await settle();
-  assert.match(stage.textContent!, /Original claim/);
-  assert.equal(input.value, "Unsubmitted evidence query");
-  assert.equal(view.needsSave(), true);
+  assert.equal(tab.initial().revision, snapshot.revision);
   refuse = false;
-  action("slides-view-load-new")!.click();
-  await settle();
-  assert.match(stage.textContent!, /Revised claim/);
+  await tab.request("reload", {});
+  assert.equal(tab.initial().revision, newer.revision);
+  assert.equal(tab.initial().slideId, "middle");
   assert.deepEqual(writes, [
     {
       allowPrevious: true,
       expectedRevision: snapshot.revision,
       body: "Unsubmitted evidence query",
-      anchor: { slideId: "middle", blockId: "claim" },
+      anchor: { slideId: "middle", blockId: "claim", pin: { x: 100, y: 120 } },
     },
   ]);
   assert.equal(selected.at(-1), "middle");
-  assert.equal(view.needsSave(), false);
 
-  const history = host.querySelector(".zmd-slides-history")!;
-  const select = history.querySelector("select")!;
-  history.open = true;
-  history.dispatchEvent(new win.Event("toggle") as unknown as Event);
-  await settle();
-  assert.equal(select.options.length, 2);
-  select.value = snapshot.revision;
-  select.dispatchEvent(new win.Event("change") as unknown as Event);
-  await settle();
-  assert.match(stage.textContent!, /Original claim/);
-  const publish = action("revision-history-restore")!;
-  assert.equal(publish.hidden, false);
+  async function history() {
+    await tab.request("history", {});
+    const dialog = tab.host.querySelector("dialog")!;
+    const select = dialog.querySelector("select")!;
+    select.value = snapshot.revision;
+    select.dispatchEvent(new win.Event("change") as unknown as Event);
+    const button = (key: Parameters<typeof getString>[0]) =>
+      [...dialog.querySelectorAll("button")].find(
+        (b) => b.textContent === getString(key),
+      )!;
+    return { select, button };
+  }
+  const past = await history();
+  assert.equal(past.select.options.length, 2);
+  past.button("slides-view-preview").click();
+  await t.waitFor(() =>
+    assert.equal(tab.initial().revision, snapshot.revision),
+  );
+  assert.equal(tab.initial().editable, false);
+  await assert.rejects(
+    tab.request("draft", {
+      deck: snapshot.deck,
+      expectedRevision: snapshot.revision,
+      editRev: 1,
+    }),
+    { code: "READ_ONLY" },
+  );
+  const restoreDialog = await history();
   let approved = false;
   Object.defineProperty(win, "confirm", { value: () => approved });
-  publish.click();
+  restoreDialog.button("revision-history-restore").click();
   assert.equal(restore.mock.callCount(), 0);
   approved = true;
-  publish.click();
-  await settle();
+  restoreDialog.button("revision-history-restore").click();
+  await t.waitFor(() => assert.equal(tab.initial().revision, current.revision));
   assert.equal(restore.mock.callCount(), 1);
-  assert.equal(select.value, current.revision);
-  assert.equal(select.options.length, 3);
-  assert.equal(publish.hidden, true);
+  assert.equal(tab.initial().editable, true);
+  const latest = await history();
+  assert.equal(latest.select.options.length, 3);
+});
+
+test("PNG export captures each logical page at 2× and publishes the numbered set only on success", async (t) => {
+  const fs = await import("node:fs/promises"),
+    path = await import("node:path");
+  const { setupSlides, sampleDeck } =
+    await import("./helpers/slides-fixture.ts");
+  const { exportSlidesPng } = await import("../src/modules/slides/png.ts");
+  const host = await setupSlides(t);
+  const win = new Window(),
+    content = new Window();
+  t.after(async () => {
+    await win.close();
+    await content.close();
+  });
+  const snapshot = await slidesService.create({
+    deck: {
+      ...sampleDeck,
+      title: "Test pages",
+      slides: [sampleDeck.slides[0], { ...sampleDeck.slides[0], id: "second" }],
+    },
+  });
+  const parent = path.join(host.root, "exports");
+  await fs.mkdir(parent);
+  const toolkit = Object.getOwnPropertyDescriptor(globalThis, "ztoolkit");
+  Object.defineProperty(globalThis, "ztoolkit", {
+    configurable: true,
+    value: {
+      FilePicker: class {
+        async open() {
+          return parent;
+        }
+      },
+    },
+  });
+  t.after(() => {
+    if (toolkit) Object.defineProperty(globalThis, "ztoolkit", toolkit);
+    else Reflect.deleteProperty(globalThis, "ztoolkit");
+  });
+  Object.defineProperty(content.document.documentElement, "clientWidth", {
+    value: 1280,
+  });
+  Object.defineProperty(content.document, "documentURI", {
+    value: "about:blank?scholar-sketch-print",
+  });
+  Object.defineProperty(content.document, "readyState", { value: "complete" });
+  Object.defineProperty(content.document, "fonts", {
+    value: { ready: Promise.resolve() },
+  });
+  let current = true,
+    stopOnSecond = false;
+  let overflow = false;
+  const measurements = (height: boolean) =>
+    function (this: HTMLElement) {
+      return this.classList.contains("zmd-slides-blocks")
+        ? height
+          ? 600
+          : 1120
+        : 0;
+    };
+  Object.defineProperties(content.HTMLElement.prototype, {
+    clientWidth: { get: measurements(false), configurable: true },
+    clientHeight: { get: measurements(true), configurable: true },
+    scrollHeight: {
+      get: function (this: HTMLElement) {
+        return this.classList.contains("zmd-slides-blocks") &&
+          overflow &&
+          this.parentElement?.dataset.slideId === "second"
+          ? 790
+          : 0;
+      },
+      configurable: true,
+    },
+  });
+  let sampled = "";
+  Object.defineProperty(win.document, "createXULElement", {
+    value: () => {
+      const frame = win.document.createElement("div");
+      Object.defineProperties(frame, {
+        contentDocument: { value: content.document },
+        browsingContext: {
+          value: {
+            currentWindowGlobal: {
+              drawSnapshot: async (rect: DOMRect, scale: number) => {
+                assert.deepEqual(
+                  [rect.x, rect.y, rect.width, rect.height, scale],
+                  [0, 0, 1280, 720, 2],
+                );
+                const pages =
+                  content.document.querySelectorAll(".zmd-slides-page");
+                assert.equal(pages.length, 1);
+                const page = pages[0].getAttribute("data-slide-id")!;
+                if (stopOnSecond && page === "second") current = false;
+                return { page, close() {} };
+              },
+            },
+          },
+        },
+      });
+      queueMicrotask(() => frame.dispatchEvent(new win.Event("load")));
+      return frame;
+    },
+  });
+  t.mock.method(win.HTMLCanvasElement.prototype, "getContext", function (
+    this: HTMLCanvasElement,
+  ) {
+    assert.deepEqual([this.width, this.height], [2560, 1440]);
+    return {
+      drawImage: (bitmap: { page: string }) => {
+        sampled = bitmap.page;
+      },
+    };
+  } as never);
+  t.mock.method(
+    win.HTMLCanvasElement.prototype,
+    "toBlob",
+    (callback: (blob: Blob) => void, type: string) => {
+      assert.equal(type, "image/png");
+      callback(new Blob([sampled], { type }));
+    },
+  );
+  const run = () =>
+    exportSlidesPng(win as unknown as Window, snapshot, () => current);
+  stopOnSecond = true;
+  await assert.rejects(run(), /cancelled/);
+  assert.deepEqual(await fs.readdir(parent), []);
+  current = true;
+  stopOnSecond = false;
+  overflow = true;
+  await assert.rejects(
+    run(),
+    (error: unknown) =>
+      error instanceof Error && "page" in error && error.page === 2,
+  );
+  assert.deepEqual(await fs.readdir(parent), []);
+  overflow = false;
+  const dir = path.join(parent, "Test pages - PNG");
+  const move = IOUtils.move;
+  const race = t.mock.method(IOUtils, "move", async (source, dest, options) => {
+    if (dest !== dir) return move(source, dest, options);
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, "other-export"), "keep");
+    // IOUtils treats an existing directory as a parent, including with noOverwrite.
+    await fs.rename(source, path.join(dir, path.basename(source)));
+  });
+  await assert.rejects(run(), /destination-exists/);
+  assert.deepEqual(await fs.readdir(dir), ["other-export"]);
+  assert.equal(
+    await fs.readFile(path.join(dir, "other-export"), "utf8"),
+    "keep",
+  );
+  race.mock.restore();
+  await fs.rm(dir, { recursive: true });
+  assert.equal(await run(), true);
+  assert.deepEqual(await fs.readdir(dir), ["001.png", "002.png"]);
+  assert.equal(await fs.readFile(path.join(dir, "001.png"), "utf8"), "s-one");
+  assert.equal(await fs.readFile(path.join(dir, "002.png"), "utf8"), "second");
+  await assert.rejects(run(), /destination-exists/);
+  assert.deepEqual(await fs.readdir(parent), ["Test pages - PNG"]);
 });

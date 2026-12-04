@@ -2,10 +2,12 @@ import { defineConfig } from "zotero-plugin-scaffold";
 import pkg from "./package.json";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 
+import { slidesMathCss } from "./scripts/slides-math-css.mjs";
+
 const scriptBuildTime = new Date().toISOString();
 
 export default defineConfig({
-  source: ["src", "addon", "packages/whiteboard/src"],
+  source: ["src", "addon", "packages/whiteboard/src", "packages/slides/src"],
   dist: ".scaffold/build",
   name: pkg.config.addonName,
   id: pkg.config.addonID,
@@ -34,6 +36,7 @@ export default defineConfig({
       {
         entryPoints: ["src/index.ts"],
         define: {
+          __SLIDES_MATH_CSS__: JSON.stringify(slidesMathCss),
           __env__: `"${process.env.NODE_ENV}"`,
           __buildVersion__: JSON.stringify(pkg.version),
           __buildTime__: JSON.stringify(scriptBuildTime),
@@ -65,6 +68,53 @@ export default defineConfig({
         minify: true,
         target: "firefox115",
         outfile: `.scaffold/build/addon/content/workers/preview-worker.js`,
+      },
+      {
+        entryPoints: ["packages/slides/src/bootstrap.tsx"],
+        bundle: true,
+        minify: true,
+        target: "firefox115",
+        jsx: "automatic",
+        write: false,
+        define: {
+          __SLIDES_MATH_CSS__: JSON.stringify(slidesMathCss),
+          "process.env.NODE_ENV": '"production"',
+        },
+        outfile: ".scaffold/build/addon/content/slides/slides.js",
+        plugins: [
+          {
+            name: "slides-sandbox-document",
+            setup(build) {
+              build.onEnd(async (result) => {
+                if (result.errors.length) return;
+                const script = result.outputFiles?.find((file) =>
+                  file.path.endsWith(".js"),
+                );
+                const styles = result.outputFiles?.find((file) =>
+                  file.path.endsWith(".css"),
+                );
+                if (!script || !styles)
+                  throw new Error("Missing slide workspace bundle");
+                const template = await readFile(
+                  "addon/content/slides/index.html",
+                  "utf8",
+                );
+                const html = template
+                  .replace("/*__SLIDES_STYLE__*/", () => styles.text)
+                  .replace("/*__SLIDES_BUNDLE__*/", () =>
+                    script.text.replace(/<\/script/gi, "<\\/script"),
+                  );
+                await mkdir(".scaffold/build/addon/content/slides", {
+                  recursive: true,
+                });
+                await writeFile(
+                  ".scaffold/build/addon/content/slides/index.html",
+                  html,
+                );
+              });
+            },
+          },
+        ],
       },
       // Loaded only when a Mermaid block is visible or exported.
       {

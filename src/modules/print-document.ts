@@ -68,12 +68,14 @@ function settings(
   return result;
 }
 
-export async function renderDocumentPdf(
+export async function withRenderDocument<T>(
   win: Window,
   title: string,
-  path: string,
-  layout: "paper" | "slides",
-  prepare: (doc: Document, signal: AbortSignal) => Promise<void>,
+  render: (
+    doc: Document,
+    signal: AbortSignal,
+    context: CanonicalBrowsingContext,
+  ) => Promise<T>,
 ) {
   const frame = win.document.createXULElement("browser");
   // A newly attached browser has a provisional about:blank document. Gecko
@@ -139,12 +141,24 @@ export async function renderDocumentPdf(
     signal.throwIfAborted();
     doc.title = title;
     doc.documentElement.lang = Zotero.locale || "en-US";
+    const context = frame.browsingContext as CanonicalBrowsingContext | null;
+    if (!context) throw new Error(getString("error-print-window"));
+    return render(doc, signal, context);
+  }
+}
+
+export async function renderDocumentPdf(
+  win: Window,
+  title: string,
+  path: string,
+  layout: "paper" | "slides",
+  prepare: (doc: Document, signal: AbortSignal) => Promise<void>,
+) {
+  return withRenderDocument(win, title, async (doc, signal, context) => {
     await prepare(doc, signal);
     signal.throwIfAborted();
-    const printContext =
-      frame.browsingContext as CanonicalBrowsingContext | null;
-    if (!printContext?.print) throw new Error(getString("error-print-window"));
-    await printContext.print(settings(title, path, layout));
+    if (!context.print) throw new Error(getString("error-print-window"));
+    await context.print(settings(title, path, layout));
     signal.throwIfAborted();
     const pdf = await readBounded(path, MAX_PRINT_PDF_BYTES);
     if (
@@ -153,5 +167,5 @@ export async function renderDocumentPdf(
     )
       throw new Error(getString("error-print-window"));
     return pdf;
-  }
+  });
 }

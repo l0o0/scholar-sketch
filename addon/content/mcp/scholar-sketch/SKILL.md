@@ -20,6 +20,7 @@ Use `research_read` to read the current content and revision before changing it.
 
 - **Manuscript.** `markdown_edit` uses an exact quote and UTF-16 offsets in LF-normalized text. In human-authored mode the change becomes a suggestion. Reference an uploaded candidate image with `![Figure](review/fig-1)` where `fig-1` is the asset ID.
 - **Slide deck.** Create with `slides_create` under a presentation parent. A minimal deck is `{"schemaVersion":1,"title":"Findings","slides":[{"id":"summary","layout":"content","blocks":[{"id":"body","type":"text","text":"Summary"}]}]}`. With a PNG named by the default asset ID `fig-1`, an image block uses `{"id":"figure","type":"image","asset":"assets/fig-1.png"}`.
+  When changing semantic content, keep stable slide and block IDs. Omit manual placements and overlays that you are not editing so the user’s visual arrangement carries forward. Inline and display math use `$…$` and `$$…$$`.
 - **Whiteboard.** Use `canvas_selection` for a live selection or `canvas_questions` for a stored question.
 
 ## Files and completion

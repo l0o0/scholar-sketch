@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  SlideEditorState,
+  splitSlide,
+} from "../packages/slides/src/editor-state.ts";
+import type {
+  SlideDraft,
+  SlidesInitial,
+  SlidesPort,
+} from "../packages/slides/src/protocol.ts";
+
+const initial: SlidesInitial = {
+  deck: {
+    schemaVersion: 1,
+    title: "Original",
+    slides: [{ id: "page", layout: "content", blocks: [] }],
+  },
+  revision: "initial",
+  editable: true,
+  locale: "en-US",
+  styleCss: "",
+  citations: [],
+  themes: [],
+  pins: [],
+  canAttachPdf: false,
+};
+function client(
+  save: (draft: SlideDraft) => Promise<{ revision: string }>,
+  draft: (change: SlideDraft) => void = () => {},
+) {
+  return new SlideEditorState(
+    {
+      request(op: string, input: SlideDraft) {
+        if (op === "save") return save(input);
+        if (op === "draft") draft(input);
+        return Promise.resolve();
+      },
+    } as SlidesPort,
+    initial,
+  );
+}
+test("flush during an autosave writes later edits against the acknowledged revision", async (t) => {
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const published: SlideDraft[] = [],
+    drafts: SlideDraft[] = [];
+  const editor = client(
+    async (edit) => {
+      published.push(edit);
+      if (published.length === 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      return { revision: "saved-" + edit.editRev };
+    },
+    (d) => drafts.push(d),
+  );
+  t.after(() => editor.dispose());
+  editor.commit({ ...initial.deck, title: "One" }, "title");
+  await entered.promise;
+  editor.commit({ ...initial.deck, title: "Two" }, "title");
+  const flush = editor.flush();
+  assert.deepEqual(
+    drafts.map((d) => d.deck.title),
+    ["One", "Two"],
+  );
+  release.resolve();
+  await flush;
+  assert.deepEqual(
+    published.map(({ deck, expectedRevision }) => [
+      deck.title,
+      expectedRevision,
+    ]),
+    [
+      ["One", "initial"],
+      ["Two", "saved-1"],
+    ],
+  );
+  assert.equal(editor.dirty, false);
+  editor.undo();
+  assert.equal(editor.deck.title, "Original");
+  editor.redo();
+  assert.equal(editor.deck.title, "Two");
+});
+test("failure preserves the latest local deck and external conflicts require an explicit reload", async (t) => {
+  let fail = true;
+  const writes: SlideDraft[] = [];
+  const editor = client(async (d) => {
+    writes.push(d);
+    if (fail) throw new Error("storage unavailable");
+    return { revision: "saved" };
+  });
+  t.after(() => editor.dispose());
+  editor.commit({ ...initial.deck, title: "Unsaved" });
+  await assert.rejects(editor.flush(), /storage unavailable/);
+  assert.equal(editor.deck.title, "Unsaved");
+  assert.equal(editor.status, "failed");
+  editor.external("elsewhere", ["page"]);
+  fail = false;
+  await assert.rejects(editor.flush(), /WRITE_CONFLICT/);
+  assert.equal(writes.length, 1);
+  editor.reset({
+    ...initial,
+    revision: "elsewhere",
+    deck: { ...initial.deck, title: "Remote" },
+  });
+  assert.equal(editor.deck.title, "Remote");
+  assert.equal(editor.canUndo, false);
+  editor.commit({ ...initial.deck, title: "Merged" });
+  await editor.flush();
+  assert.equal(writes[1].expectedRevision, "elsewhere");
+});
+test("splitting a free slide keeps each block's own geometry and places notes and overlays only once", () => {
+  const slide = {
+    id: "p",
+    layout: "blank" as const,
+    positioning: "free" as const,
+    notes: "Speaker",
+    blocks: [
+      { id: "a", type: "heading" as const, text: "A" },
+      { id: "b", type: "text" as const, text: "B" },
+    ],
+    placements: {
+      a: { x: 0, y: 10, width: 100 },
+      b: { x: 20, y: 80, width: 200 },
+    },
+    overlays: [
+      {
+        id: "mark",
+        type: "rect" as const,
+        x: 15,
+        y: 12,
+        width: 50,
+        height: 50,
+      },
+    ],
+  };
+  const [first, later] = splitSlide(slide);
+  assert.deepEqual(first.placements, { a: slide.placements.a });
+  assert.deepEqual(later.placements, { b: slide.placements.b });
+  assert.equal(first.notes, slide.notes);
+  assert.equal(later.notes, undefined);
+  assert.deepEqual(first.overlays, slide.overlays);
+  assert.equal(later.overlays, undefined);
+});
+test("an overflowing single table splits its data across two pages with the same column headings", () => {
+  const table =
+    "| Group | N |\n| --- | ---: |\n| A | 10 |\n| B | 16 |\n| C | 30 |";
+  const [first, later] = splitSlide({
+    id: "table-page",
+    layout: "content",
+    blocks: [{ id: "cohorts", type: "text", text: table }],
+  });
+  assert.deepEqual(first.blocks, [
+    {
+      id: "cohorts",
+      type: "text",
+      text: table.slice(0, table.lastIndexOf("\n")),
+    },
+  ]);
+  assert.equal(
+    later.blocks[0].type === "text" && later.blocks[0].text,
+    "| Group | N |\n| --- | ---: |\n| C | 30 |",
+  );
+});
+test("a revision operation freezes edits through its flush and host reply; rejected or late snapshots keep the local deck", async (t) => {
+  const write = Promise.withResolvers<{ revision: string }>(),
+    reply = Promise.withResolvers<void>(),
+    entered = Promise.withResolvers<void>();
+  const editor = client(() => write.promise);
+  t.after(() => editor.dispose());
+  editor.commit({ ...initial.deck, title: "First" });
+  const switching = editor.revisionAction(() => {
+    entered.resolve();
+    return reply.promise;
+  });
+  editor.commit({ ...initial.deck, title: "During flush" });
+  editor.undo();
+  assert.equal(editor.deck.title, "First");
+  assert.equal(editor.editRev, 1);
+  write.resolve({ revision: "first" });
+  await entered.promise;
+  editor.commit({ ...initial.deck, title: "During request" });
+  assert.equal(editor.deck.title, "First");
+  reply.reject(new Error("Unable to load"));
+  await assert.rejects(switching, /Unable to load/);
+  assert.equal(editor.locked, false);
+  editor.commit({ ...initial.deck, title: "New local edits" });
+  assert.equal(editor.editRev, 2);
+  assert.equal(
+    editor.reset({ ...initial, revision: "stale-response" }, 1),
+    false,
+  );
+  assert.equal(editor.status, "external");
+  assert.equal(editor.deck.title, "New local edits");
+  assert.equal(editor.revision, "first");
+  assert.equal(
+    editor.reset({ ...initial, revision: "accepted-latest" }, 2),
+    true,
+  );
+  assert.equal(editor.deck.title, "Original");
+  assert.equal(editor.dirty, false);
+});

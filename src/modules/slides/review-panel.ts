@@ -1,3 +1,5 @@
+import { showReviewFileHistory } from "../file-history-ui";
+import { writeExclusive } from "../research-package/repository";
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { getString } from "../../utils/locale";
 import { button, element } from "../research-package/ui-content";
@@ -88,6 +90,62 @@ export function mountSlidesReview(
     () => !closed && options.isSelected(),
   );
   if (attach) panel.append(attach);
+  let closeFiles: (() => void) | undefined;
+  const filesButton = button(
+    doc,
+    getString("file-history-review"),
+    async () => {
+      try {
+        closeFiles?.();
+        closeFiles = await showReviewFileHistory(
+          win,
+          item,
+          () => !closed && options.isSelected(),
+        );
+      } catch (error) {
+        status.textContent = String(error);
+      }
+    },
+  );
+  const exportReview = button(
+    doc,
+    getString("markdown-review-export"),
+    async () => {
+      const selected = options.getSnapshot();
+      exportReview.disabled = true;
+      const current = () =>
+        !closed &&
+        options.isSelected() &&
+        options.getSnapshot().revision === selected.revision;
+      try {
+        const path = await new ztoolkit.FilePicker(
+          getString("markdown-review-export"),
+          "save",
+          [["JSON", "*.json"]],
+          "slides-feedback-" + selected.revision.slice(0, 10) + ".json",
+          win,
+        ).open();
+        if (!path || !current()) return;
+        const data = await slidesReview.exportSubmitted(
+          item.id,
+          selected.revision,
+        );
+        if (current()) {
+          await writeExclusive(
+            path,
+            new TextEncoder().encode(JSON.stringify(data, null, 2)),
+          );
+          status.textContent = getString("markdown-review-exported");
+        }
+      } catch (error) {
+        status.textContent = getString("slides-feedback-export-failed");
+        ztoolkit.log("Could not export slide feedback", error);
+      } finally {
+        exportReview.disabled = false;
+      }
+    },
+  );
+  panel.append(filesButton, exportReview);
   let historyRevision: string | undefined;
   let revisions: Awaited<ReturnType<typeof slidesService.listSourceRevisions>> =
     [];
@@ -480,6 +538,7 @@ export function mountSlidesReview(
     async dispose() {
       if (closed) return;
       closed = true;
+      closeFiles?.();
       stop();
       win.removeEventListener("focus", onFocus);
       panel.removeEventListener("focusin", onFocus);
