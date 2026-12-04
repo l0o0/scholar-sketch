@@ -158,18 +158,14 @@ export function registerWhiteboardMenus(win: _ZoteroTypes.MainWindow) {
       };
       importItem.addEventListener("command", onImport);
       const onCreationShowing = (event: Event) => {
-        if (
-          event.target !== groups.root &&
-          event.target !== groups.create &&
-          event.target !== groups.transfer
-        )
+        if (event.target !== groups.root && event.target !== groups.transfer)
           return;
         refreshCollection();
         if (!importing && creationTarget(win).editable)
           importItem.removeAttribute("disabled");
         else importItem.setAttribute("disabled", "true");
       };
-      groups.create.append(fromCollection);
+      groups.createSeparator.before(fromCollection);
       groups.transfer.insertBefore(importItem, groups.exportSeparator);
       groups.root.addEventListener("popupshowing", onCreationShowing);
       refreshCollection();

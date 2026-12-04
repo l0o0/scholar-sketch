@@ -2,15 +2,12 @@
 ### Исходный перевод. https://gist.github.com/ashed/e5b7ef2b51e3692a5455167e3137b843/a100dcd98ea439a93669506e9e40caeddf5e8afd
 
 toolbar-create-document = Scholar Sketch
-toolbar-new = Создать
 toolbar-transfer = Импорт и экспорт
 toolbar-recent = Недавние документы
 toolbar-recent-empty = Нет недавно открытых документов
 toolbar-recent-loading = Загрузка недавних документов…
 toolbar-recent-unavailable = Не удалось загрузить недавние документы
-toolbar-create-whiteboard = Доска…
-toolbar-create-slides = Презентация…
-toolbar-create-markdown = Заметка Markdown…
+toolbar-create-markdown = Создать заметку Markdown…
 toolbar-create-failed = Не удалось создать документ. Повторите попытку.
 toolbar-created-open-failed = Документ создан, но не удалось открыть его редактор.
 startup-begin = Scholar Sketch загружается
@@ -18,8 +15,8 @@ startup-finish = Scholar Sketch готов к работе
 startup-storage-migration-failed = Не удалось перенести локальные данные Scholar Sketch. Проверьте каталоги scholar-canvas / scholar-sketch в каталоге данных Zotero на наличие проблем с правами доступа или конфликтов имён, затем перезапустите Zotero.
 startup-settings-migration-failed = Не удалось перенести некоторые старые настройки. Исходные шаблоны сохранены; перезапустите Zotero, чтобы повторить попытку.
 menuitem-create-md = Новый Markdown…
-menuitem-new-whiteboard = Новая доска…
-menuitem-new-whiteboard-from-collection = Доска из коллекции…
+menuitem-new-whiteboard = Создать доску…
+menuitem-new-whiteboard-from-collection = Создать доску из коллекции…
 whiteboard-tab-title = Доска
 whiteboard-open = Открыть
 whiteboard-save = Сохранить
@@ -1225,7 +1222,7 @@ markdown-review-copy-session = Скопировать ID сеанса
 markdown-review-session-copied = ID сеанса скопирован.
 markdown-review-session-copy-failed = Не удалось скопировать ID сеанса.
 
-toolbar-create-manuscript = Черновик рукописи
+toolbar-create-manuscript = Создать черновик рукописи
 markdown-manuscript-untitled = Рукопись без названия
 markdown-review-sessions = Внешние сеансы рецензирования
 markdown-review-export-thread = Экспортировать обсуждение

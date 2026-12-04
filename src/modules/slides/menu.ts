@@ -108,12 +108,7 @@ export function registerSlidesMenus(win: MainWindow) {
       }
     };
     const refresh = (event: Event) => {
-      if (
-        event.target !== popup &&
-        event.target !== groups?.create &&
-        event.target !== groups?.transfer
-      )
-        return;
+      if (event.target !== popup && event.target !== groups?.transfer) return;
       const library = Zotero.Libraries.get(
         getSelectedLibraryIDs(win.ZoteroPane)[0] ??
           Zotero.Libraries.userLibraryID,
@@ -127,14 +122,7 @@ export function registerSlidesMenus(win: MainWindow) {
     for (const action of ["new", "import"] as const) {
       const entry = doc.createXULElement("menuitem");
       entry.id = `${addon.data.config.addonRef}-slides-${action}`;
-      entry.setAttribute(
-        "label",
-        getString(
-          groups && action === "new"
-            ? "toolbar-create-slides"
-            : `slides-${action}`,
-        ),
-      );
+      entry.setAttribute("label", getString(`slides-${action}`));
       if (action === "new") {
         entry.setAttribute("class", "menuitem-iconic");
         entry.setAttribute(
@@ -145,7 +133,7 @@ export function registerSlidesMenus(win: MainWindow) {
       entry.addEventListener("command", () => void run(action));
       elements.push(entry);
       if (!groups) popup.append(entry);
-      else if (action === "new") groups.create.append(entry);
+      else if (action === "new") groups.whiteboard.after(entry);
       else groups.transfer.insertBefore(entry, groups.exportSeparator);
     }
     popup.addEventListener("popupshowing", refresh);

@@ -20,7 +20,7 @@ The current version supports Zotero 9, 10, and 11 for desktop.
 2. In Zotero, open **Tools → Plugins**.
 3. Click the gear button, choose **Install Plugin From File…**, and select the downloaded `.xpi` file.
 
-After installation, a Scholar Sketch button appears in the toolbar above your Zotero library. Click it to choose **New**, **Import and Export**, or **Open Recent**.
+After installation, a Scholar Sketch button appears in the toolbar above your Zotero library. Open it to create a Markdown note, manuscript draft, whiteboard or slide deck, or choose **Import and Export** or **Open Recent**.
 
 The screenshots in this guide use the Chinese interface, including Zotero's dark appearance on macOS. The instructions use the English interface labels. Icons and menu wording may vary slightly between operating systems and versions.
 
@@ -33,7 +33,7 @@ The screenshots in this guide use the Chinese interface, including Zotero's dark
 ### Create a Markdown note
 
 1. Select a paper in Zotero.
-2. Click the Scholar Sketch toolbar button and choose **New → Markdown Note…**.
+2. Click the Scholar Sketch toolbar button and choose **New Markdown Note…**.
 3. Enter a title and body in the editor.
 
 When a paper is selected, the new note becomes its attachment. With no paper selected, Scholar Sketch creates a standalone Markdown attachment in the current library or collection.
@@ -46,7 +46,7 @@ Zotero’s right sidebar uses one **Scholar Sketch** icon. Selecting a `.md` or 
 
 ### Create a whiteboard
 
-Click the same Scholar Sketch button and choose **New → Whiteboard…**. Whiteboards are saved as `.canvas` attachments. If a paper is selected, the whiteboard is attached to it; otherwise, it is created in the current library or collection.
+Click the same Scholar Sketch button and choose **New Whiteboard…**. Whiteboards are saved as `.canvas` attachments. If a paper is selected, the whiteboard is attached to it; otherwise, it is created in the current library or collection.
 
 To try the whiteboard controls, choose **Help → Scholar Sketch: Create Example Whiteboard**. Follow the example's prompts to add papers, write cards, and connect them.
 

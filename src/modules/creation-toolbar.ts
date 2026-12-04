@@ -59,7 +59,8 @@ export function creationTarget(
 
 interface ToolbarGroups {
   root: Element;
-  create: Element;
+  whiteboard: Element;
+  createSeparator: Element;
   transfer: Element;
   exportSeparator: Element;
 }
@@ -92,8 +93,8 @@ export function watchCreationMenus(
       root
         ? {
             root,
-            create: doc.getElementById(ref + "-toolbar-new")!
-              .firstElementChild!,
+            whiteboard: doc.getElementById(ref + "-create-whiteboard")!,
+            createSeparator: doc.getElementById(ref + "-create-separator")!,
             transfer: doc.getElementById(ref + "-toolbar-transfer")!
               .firstElementChild!,
             exportSeparator: doc.getElementById(
@@ -150,7 +151,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     }
   `;
   const popup = doc.createXULElement("menupopup") as XUL.MenuPopup;
-  function submenu(id: "toolbar-new" | "toolbar-transfer" | "toolbar-recent") {
+  function submenu(id: "toolbar-transfer" | "toolbar-recent") {
     const group = doc.createXULElement("menu");
     group.id = `${ref}-${id}`;
     group.setAttribute("label", getString(id));
@@ -159,9 +160,6 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     popup.append(group);
     return entries;
   }
-  const createPopup = submenu("toolbar-new");
-  const transferPopup = submenu("toolbar-transfer");
-  const recentPopup = submenu("toolbar-recent");
   const markdown = doc.createXULElement("menuitem") as XUL.MenuItem;
   markdown.id = `${ref}-create-markdown`;
   markdown.setAttribute("label", getString("toolbar-create-markdown"));
@@ -174,9 +172,14 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   manuscript.setAttribute("image", `${icons}attachment-markdown.svg`);
   const whiteboard = doc.createXULElement("menuitem") as XUL.MenuItem;
   whiteboard.id = `${ref}-create-whiteboard`;
-  whiteboard.setAttribute("label", getString("toolbar-create-whiteboard"));
+  whiteboard.setAttribute("label", getString("menuitem-new-whiteboard"));
   whiteboard.setAttribute("class", "menuitem-iconic");
   whiteboard.setAttribute("image", `${icons}attachment-canvas.svg`);
+  const createSeparator = doc.createXULElement("menuseparator");
+  createSeparator.id = `${ref}-create-separator`;
+  popup.append(markdown, manuscript, whiteboard, createSeparator);
+  const transferPopup = submenu("toolbar-transfer");
+  const recentPopup = submenu("toolbar-recent");
   const transferSeparator = doc.createXULElement("menuseparator");
   transferSeparator.id = `${ref}-markdown-transfer-separator`;
   const importMarkdown = doc.createXULElement("menuitem") as XUL.MenuItem;
@@ -185,7 +188,6 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   const exportMarkdown = doc.createXULElement("menuitem") as XUL.MenuItem;
   exportMarkdown.id = `${ref}-export-markdown`;
   exportMarkdown.setAttribute("label", getString("toolbar-export-markdown"));
-  createPopup.append(markdown, manuscript, whiteboard);
   transferPopup.append(importMarkdown, transferSeparator, exportMarkdown);
   button.append(popup);
 
@@ -433,12 +435,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     }
   }
   const onShowing = (event: Event) => {
-    if (
-      event.target === popup ||
-      event.target === createPopup ||
-      event.target === transferPopup
-    )
-      refresh();
+    if (event.target === popup || event.target === transferPopup) refresh();
     if (event.target === popup || event.target === recentPopup) refreshRecent();
   };
 

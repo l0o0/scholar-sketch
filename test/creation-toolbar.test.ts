@@ -374,16 +374,10 @@ test("mounts one native dropdown after the note button without changing its menu
   );
   assert.equal(button.previousElementSibling, nativeNote);
   assert.equal(button.nextElementSibling?.id, "native-next-button");
-  assert.deepEqual(
-    Array.from(button.firstElementChild!.children, (group) => group.id),
-    ["bamboo-toolbar-new", "bamboo-toolbar-transfer", "bamboo-toolbar-recent"],
-  );
   assert.equal(nativeNote?.innerHTML, nativeContents);
-  assert.equal(menuItem(win, "markdown").parentElement?.localName, "menupopup");
-  assert.equal(
-    menuItem(win, "whiteboard").parentElement?.localName,
-    "menupopup",
-  );
+  for (const kind of ["markdown", "manuscript", "whiteboard"] as const) {
+    assert.equal(menuItem(win, kind).parentElement, button.firstElementChild);
+  }
 });
 
 test("each document command creates, selects and opens in its owning window", async (t) => {

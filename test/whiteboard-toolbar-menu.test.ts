@@ -227,7 +227,7 @@ function fixture(t: TestContext) {
   };
 }
 
-test("the library menu groups creation, transfer, and recent documents without Tools duplicates", (t) => {
+test("the library menu lists each create command directly before the transfer and recent submenus", (t) => {
   const f = fixture(t);
   const win = f.makeWindow();
   f.registerCreationToolbar(win);
@@ -236,18 +236,23 @@ test("the library menu groups creation, transfer, and recent documents without T
     f.registerSlidesMenus(win);
   }
   const ids = (group: Element) => Array.from(group.children, (item) => item.id);
-  assert.deepEqual(ids(f.popup(win)), [
-    "bamboo-toolbar-new",
-    "bamboo-toolbar-transfer",
-    "bamboo-toolbar-recent",
-  ]);
-  assert.deepEqual(ids(f.group(win, "new")), [
-    "bamboo-create-markdown",
-    "bamboo-create-manuscript",
-    "bamboo-create-whiteboard",
-    "bamboo-toolbar-whiteboard-collection",
-    "bamboo-slides-new",
-  ]);
+  assert.deepEqual(
+    Array.from(f.popup(win).children, (node) =>
+      node.localName === "menuseparator"
+        ? node.localName
+        : `${node.localName}#${node.id}`,
+    ),
+    [
+      "menuitem#bamboo-create-markdown",
+      "menuitem#bamboo-create-manuscript",
+      "menuitem#bamboo-create-whiteboard",
+      "menuitem#bamboo-slides-new",
+      "menuitem#bamboo-toolbar-whiteboard-collection",
+      "menuseparator",
+      "menu#bamboo-toolbar-transfer",
+      "menu#bamboo-toolbar-recent",
+    ],
+  );
   assert.deepEqual(ids(f.group(win, "transfer")), [
     "bamboo-import-markdown",
     "bamboo-toolbar-whiteboard-import",
@@ -297,12 +302,15 @@ test("deferred and recreated toolbars retain their commands and remove the Tools
     f.registerCreationToolbar(win);
     await setImmediate();
     assert.equal(win.document.querySelectorAll("#bamboo-slides-new").length, 1);
-    assert.ok(f.group(win, "new").querySelector("#bamboo-slides-new"));
-    assert.ok(
-      f
-        .group(win, "new")
-        .querySelector("#bamboo-toolbar-whiteboard-collection"),
-    );
+    for (const id of [
+      "bamboo-slides-new",
+      "bamboo-toolbar-whiteboard-collection",
+    ]) {
+      assert.equal(
+        win.document.getElementById(id)?.parentElement,
+        f.popup(win),
+      );
+    }
     assert.ok(
       f
         .group(win, "transfer")
@@ -318,7 +326,10 @@ test("deferred and recreated toolbars retain their commands and remove the Tools
   f.unregisterSlidesMenus(win);
   f.registerCreationToolbar(win);
   await setImmediate();
-  assert.ok(f.group(win, "new").querySelector("#bamboo-create-whiteboard"));
+  assert.equal(
+    win.document.getElementById("bamboo-create-whiteboard")?.parentElement,
+    f.popup(win),
+  );
   assert.equal(win.document.getElementById("bamboo-slides-new"), null);
   assert.equal(
     win.document.getElementById("bamboo-toolbar-whiteboard-collection"),

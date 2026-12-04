@@ -1,6 +1,6 @@
 # Slide decks
 
-In the Scholar Sketch toolbar menu, choose **New → Slide Deck…** to create a presentation or **Import and Export → Import slide deck…** to open a slide package. Scholar Sketch creates a stored attachment under a presentation item. Selecting an existing presentation lets you add the deck to that item. Double-click the attachment in the library to open its workspace in a Zotero tab.
+In the Scholar Sketch toolbar menu, choose **New slide deck…** to create a presentation or **Import and Export → Import slide deck…** to open a slide package. Scholar Sketch creates a stored attachment under a presentation item. Selecting an existing presentation lets you add the deck to that item. Double-click the attachment in the library to open its workspace in a Zotero tab.
 
 In a whiteboard's insert menu, **Create slides from outline** uses the current canvas, including edits still open in its editor. Frame headings become slides in reading order. A canvas outline carries text, captions and portable source links. **Add slide deck** adds a link to the selected slide attachment. A shared board can reference slides from the same group. Removing the card leaves the presentation in Zotero.
 
