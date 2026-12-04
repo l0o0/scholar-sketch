@@ -17,6 +17,7 @@ import {
 export function mountReaderTheme(
   doc: Document,
   options: {
+    preview?: SlideDeckStyle;
     snapshot(): SlidesSnapshot;
     writable(): boolean;
     commit(style: SlideDeckStyle | null): void;
@@ -34,7 +35,7 @@ export function mountReaderTheme(
   let settings = readSlideStyleSettings(() => {
     badSettings = true;
   });
-  let preview: SlideDeckStyle | undefined;
+  let preview = options.preview;
   const fallbackPreset = () =>
     options.snapshot().styleIssue
       ? BUILTIN_SLIDE_PRESETS[0]
@@ -124,6 +125,7 @@ export function mountReaderTheme(
   return {
     menu,
     current,
+    preview: () => preview,
     refresh,
     reset() {
       preview = undefined;

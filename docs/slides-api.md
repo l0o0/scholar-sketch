@@ -4,15 +4,17 @@ Choose **New slide deck** or **Import slide deck** from the Zotero creation menu
 
 In a whiteboard's insert menu, **Create slides from outline** uses the current canvas, including edits still open in its editor. Frame headings become slides in reading order. A canvas outline carries text, captions and portable source links. **Add slide deck** adds a link to the selected slide attachment. A shared board can reference slides from the same group. Removing the card leaves the presentation in Zotero.
 
-Open **Revision history** in the slide viewer to read a previous version. Choose **Restore as new revision…** to publish that version’s slides and images as a new latest revision. Existing versions and review threads remain in history. If the latest revision changes before the restore finishes, review the update and try again. Restore is a reader action confirmed by the researcher. Plugins continue to publish changes through `slides.update` with their own source metadata.
+In the slide tab, choose **Review and tools → Revision history** to read a previous version. Choose **Restore as new revision…** to publish that version’s slides and images as a new latest revision. Existing versions and review threads remain in history. If the latest revision changes before the restore finishes, review the update and try again. Restore is a reader action confirmed by the researcher. Plugins continue to publish changes through `slides.update` with their own source metadata.
 
-## Edit and present in a browser
+## Edit and present in Zotero or a browser
 
-In the Zotero slide viewer, choose **Open in browser**. The local webpage opens on the selected slide with its theme, figures and citations. Keep Zotero running while you work. Use the bottom thumbnails or **Grid** to move between slides. Choose **Present** for full-screen playback, use the arrow keys to change slides and press Escape to return.
+Double-click a slide attachment to edit or present directly in its Zotero tab. The tab loads the packaged editor without a local HTTP connection. The same editor can open in a separate browser through **Review and tools → Open in browser**. Keep Zotero running for that browser session. Both views show the selected slide with its theme, figures and citations. Use the bottom thumbnails or **Grid** to move between slides. Choose **Present** for playback, use the arrow keys to change slides and press Escape to return.
 
 Double-click a text block or choose **Edit** to open the side panel. Changes to headings, Markdown text, image captions and layouts appear immediately on the slide. The panel also lets you edit speaker notes, add or reorder slides, and add or move text blocks.
 
 Choose **Save** or press Ctrl+S (Cmd+S on macOS) to write a new revision to the original Zotero attachment. A historical revision or a deck in a read-only library opens for viewing and presenting. If another user, tab or agent saves first, the browser keeps your edits. Use **Download draft JSON** to keep a copy of the edited deck before reopening the current revision. This JSON references the figures stored in the Zotero attachment.
+
+In Zotero, opening **Review and tools** or closing the tab saves pending edits first. If saving fails, the tab keeps the draft. **Reload** asks for confirmation before discarding it. If Zotero closes the window while the deck cannot be saved, right-click the attachment and choose **Local history…** to recover the draft. **Back to slides** returns from the Zotero tools to the same slide and revision.
 
 ## Open file format
 
@@ -90,7 +92,7 @@ When updating a complete deck, omitting `style` preserves the current binding. A
 
 ## Review and export
 
-Open **Overview** with `O` or `G` to browse the deck. Select a page to jump there or press Escape to return to the current page. Page badges show unresolved review threads. Open the review panel to comment on a page or a block. A draft belongs to its author on this device. Submitting it makes it available to external tools and native file sync. Later replies have their own draft and submission. Threads retain their original text when an update removes their target.
+In the editor, use **Grid** or `G` to browse the deck. In **Review and tools**, open **Overview** with `O` or `G` to see the unresolved review badges, or choose **Speaker notes** to read the notes. Select a page to jump there or press Escape to return to the current page. Open the review panel to comment on a page or a block. A draft belongs to its author on this device. Submitting it makes it available to external tools and native file sync. Later replies have their own draft and submission. Threads retain their original text when an update removes their target.
 
 In **Export**, choose **Export PDF…** to save a file or **Save PDF to presentation** to attach it in Zotero. Both use the visible theme and produce one 16:9 landscape page per slide with its figures. If a page overflows, the reader identifies it so you can split or shorten its content before exporting. The print job times out after 60 seconds and supports PDFs up to 128 MiB, including an existing PDF being replaced. **Export slide package…** includes the saved deck, its bound theme and the referenced images.
 

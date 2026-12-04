@@ -2,6 +2,8 @@
 
 从外部程序创建报告、订阅反馈及提交修订，见[本机 MCP 连接](research-mcp.md)。 各阶段的实测结果、适用版本和同步环境见[Artifacts v0.2 功能验收](research-acceptance.md)。
 
+**研究报告**适合连续阅读、核对证据和审阅。正文可以包含表格、图表和指向原文的来源，也能将某段证据摘到白板。**演示稿**把内容组织成一页页幻灯片，支持手动排版、演讲备注和放映。两者都可以在 Zotero 文库中双击附件，在标签页内使用。演示稿还支持在外部浏览器打开。详见[演示稿说明](slides-api.md)。
+
 ## 在 Zotero 中试用
 
 1. 在 Scholar Sketch 创建菜单中选择「导入产物包…」，选取[示例目录](../examples/artifacts/study-comparison)中的 `artifact.json`。请将同目录的 `assets/` 和 `files/` 一起保留。导入后可从 Zotero 条目树双击附件，或从创建菜单的「最近保存的产物」打开。

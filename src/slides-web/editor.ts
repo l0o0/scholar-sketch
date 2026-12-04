@@ -28,6 +28,12 @@ export interface SlidesWebPorts {
   ): Promise<{ revision: string }>;
   imageUrl(path: string): string | Promise<string>;
   loadCitations(revision: string): Promise<ManuscriptCitation[]>;
+  saveDraftCopy?(json: string): Promise<boolean>;
+  onSlideChange?(slideId: string): void;
+  onOpenTools?(): void;
+  onReload?(): void;
+  openCitation?(href: string): void;
+  openLink?(href: string): void;
 }
 
 const paths = {
@@ -45,8 +51,14 @@ const paths = {
   up: "m6 14 6-6 6 6",
   down: "m6 10 6 6 6-6",
   trash: "M3 6h18 M9 6V3h6v3 M6 6l1 14h10l1-14 M10 10v6 M14 10v6",
+  tools: "M3 5h18 M3 12h18 M3 19h18 M8 3v4 M16 10v4 M9 17v4",
 };
 type Icon = keyof typeof paths;
+
+function copyDeck(deck: SlideDeck): SlideDeck {
+  // Decks cross between the Zotero sandbox and the page as portable JSON.
+  return JSON.parse(JSON.stringify(deck)) as SlideDeck;
+}
 
 export function mountSlidesWeb(
   root: HTMLElement,
@@ -60,7 +72,8 @@ export function mountSlidesWeb(
   const citations = new Map(
     initial.citations?.map((entry) => [entry.id, entry]),
   );
-  const deck = structuredClone(initial.deck);
+  const deck = copyDeck(initial.deck);
+  let styleCss = initial.styleCss;
   let revision = initial.revision;
   let selected = Math.max(
     0,
@@ -72,8 +85,10 @@ export function mountSlidesWeb(
   let disposed = false;
   let generation = 0;
   let persisted = 0;
-  let saving = false;
+  let pendingSave: Promise<boolean> | undefined;
+  let reportedSlide: string | undefined;
   let error = "";
+  let copyStatus = "";
   let stageRequest = 0;
   const page = () => deck.slides[selected];
 
@@ -137,7 +152,10 @@ export function mountSlidesWeb(
   const save = button(msg.save, () => void persist(), "save");
   const play = button(msg.present, () => void startShow(), "play");
   play.className = "ssw-primary";
-  top.append(identity, views, pager, edit, save, play);
+  top.append(identity, views, pager, edit, save);
+  if (ports.onOpenTools)
+    top.append(button(msg.tools, ports.onOpenTools, "tools"));
+  top.append(play);
 
   const body = el("div", "ssw-body");
   const stage = el("div", "ssw-stage");
@@ -154,6 +172,8 @@ export function mountSlidesWeb(
   status.setAttribute("role", "status");
   const copy = button(msg.copy, downloadDraft);
   notice.append(status, copy);
+  const reload = ports.onReload && button(msg.reload, ports.onReload);
+  if (reload) notice.append(reload);
   const showControls = el("div", "ssw-show-controls");
   const leave = button(msg.exit, stopShow, "exit", false);
   const showPrev = button(
@@ -203,9 +223,11 @@ export function mountSlidesWeb(
 
   function draw(slide: Slide) {
     return renderWebSlide(doc, deck, slide, {
-      styleCss: initial.styleCss,
+      styleCss,
       citations,
       imageUrl: ports.imageUrl,
+      openCitation: ports.openCitation,
+      openLink: ports.openLink,
       missingImage: msg.missingImage,
       missingCitation: msg.missingCitation,
     });
@@ -283,15 +305,16 @@ export function mountSlidesWeb(
     doc.title = deck.title || msg.noTitle;
     const dirty = generation !== persisted;
     edit.hidden = save.hidden = !initial.editable;
-    save.disabled = !dirty || saving;
+    save.disabled = !dirty || !!pendingSave;
     save.classList.toggle("ssw-unsaved", dirty);
     let stateLabel = "";
     if (!initial.editable) stateLabel = msg.readOnly;
-    else if (saving) stateLabel = msg.saving;
+    else if (pendingSave) stateLabel = msg.saving;
     else if (dirty) stateLabel = msg.pending;
     else if (persisted) stateLabel = msg.saved;
-    status.textContent = error || stateLabel;
+    status.textContent = error ? copyStatus || error : stateLabel;
     copy.hidden = !error || !dirty;
+    if (reload) reload.hidden = copy.hidden;
     notice.hidden = !status.textContent || presenting;
     notice.classList.toggle("ssw-error", !!error);
     edit.setAttribute("aria-expanded", String(editing));
@@ -299,6 +322,10 @@ export function mountSlidesWeb(
     grid.setAttribute("aria-pressed", String(overview));
   }
   function updatePage() {
+    if (reportedSlide !== page().id) {
+      reportedSlide = page().id;
+      ports.onSlideChange?.(reportedSlide);
+    }
     const display = selected + 1 + " / " + deck.slides.length;
     count.textContent = showCount.textContent = display;
     prev.disabled = showPrev.disabled = selected === 0;
@@ -327,7 +354,16 @@ export function mountSlidesWeb(
     updatePage();
     if (editing) buildInspector();
   }
+  function redrawDeck() {
+    for (const slide of deck.slides) {
+      const thumb = thumbs.get(slide.id)!;
+      thumb.painted = false;
+      if (thumb.visible) void paintThumb(slide);
+    }
+    void drawStage();
+  }
   function changed(refreshPage = true) {
+    copyStatus = "";
     generation++;
     if (!refreshPage) {
       refreshToolbar();
@@ -425,12 +461,8 @@ export function mountSlidesWeb(
     deckTitle.addEventListener("input", () => {
       deck.title = deckTitle.value;
       // Every rendered footer reflects the presentation title.
-      for (const thumb of thumbs.values()) thumb.painted = false;
-      changed();
-      for (const entry of deck.slides) {
-        const thumb = thumbs.get(entry.id)!;
-        if (thumb.visible) void paintThumb(entry);
-      }
+      changed(false);
+      redrawDeck();
     });
     const layout = el("select");
     const labels = {
@@ -564,36 +596,40 @@ export function mountSlidesWeb(
       const entries = await ports.loadCitations(at);
       if (disposed || revision !== at) return;
       for (const entry of entries) citations.set(entry.id, entry);
-      for (const slide of deck.slides) {
-        const thumb = thumbs.get(slide.id)!;
-        thumb.painted = false;
-        if (thumb.visible) void paintThumb(slide);
-      }
-      void drawStage();
+      redrawDeck();
     } catch {
       // The deck is saved. Unresolved references keep their visible citation key.
     }
   }
-  async function persist() {
-    if (saving || !initial.editable || generation === persisted) return;
+  function persist(): Promise<boolean> {
+    if (pendingSave) return pendingSave;
+    if (generation === persisted) return Promise.resolve(true);
+    if (disposed || !initial.editable) return Promise.resolve(false);
+    copyStatus = "";
     if (!deck.title.trim()) {
       error = msg.emptyTitle;
       refreshToolbar();
-      return;
+      return Promise.resolve(false);
     }
-    const requested = generation;
-    saving = true;
     error = "";
+    pendingSave = writeRevision(generation).finally(() => {
+      pendingSave = undefined;
+      if (!disposed) refreshToolbar();
+    });
     refreshToolbar();
+    return pendingSave;
+  }
+  async function writeRevision(requested: number) {
     try {
-      const snapshot = structuredClone(deck);
+      const snapshot = copyDeck(deck);
       const result = await ports.save(snapshot, revision);
-      if (disposed) return;
+      if (disposed) return false;
       revision = result.revision;
       persisted = requested;
       void refreshNewCitations(snapshot, revision);
+      return true;
     } catch (problem) {
-      if (disposed) return;
+      if (disposed) return false;
       const code =
         problem && typeof problem === "object" && "code" in problem
           ? problem.code
@@ -603,22 +639,40 @@ export function mountSlidesWeb(
         code === "WRITE_CONFLICT" || detail.includes("WRITE_CONFLICT")
           ? msg.conflict
           : msg.saveError;
+      return false;
+    }
+  }
+  async function downloadDraft() {
+    if (copy.disabled) return;
+    copy.disabled = true;
+    const copying = generation;
+    try {
+      const json = JSON.stringify(deck, null, 2);
+      if (ports.saveDraftCopy) {
+        if (
+          (await ports.saveDraftCopy(json)) &&
+          !disposed &&
+          copying === generation
+        )
+          copyStatus = msg.copySaved;
+      } else {
+        const object = win.URL.createObjectURL(
+          new win.Blob([json], { type: "application/json" }),
+        );
+        const link = el("a");
+        link.href = object;
+        link.download = "deck.slides.json";
+        link.click();
+        win.setTimeout(() => win.URL.revokeObjectURL(object), 0);
+      }
+    } catch {
+      if (!disposed && copying === generation) copyStatus = msg.copyFailed;
     } finally {
       if (!disposed) {
-        saving = false;
+        copy.disabled = false;
         refreshToolbar();
       }
     }
-  }
-  function downloadDraft() {
-    const object = win.URL.createObjectURL(
-      new Blob([JSON.stringify(deck, null, 2)], { type: "application/json" }),
-    );
-    const link = el("a");
-    link.href = object;
-    link.download = "deck.slides.json";
-    link.click();
-    win.setTimeout(() => win.URL.revokeObjectURL(object), 0);
   }
   function presentView(on: boolean) {
     presenting = on;
@@ -703,6 +757,29 @@ export function mountSlidesWeb(
   inspector.hidden = showControls.hidden = true;
   syncThumbs();
   return {
+    currentSlideId: () => page().id,
+    isDirty: () => generation !== persisted,
+    waitForPendingSave: async () => {
+      await pendingSave;
+    },
+    snapshotDraft: () => copyDeck(deck),
+    focus: () => stage.focus(),
+    selectSlide(slideId: string) {
+      const index = deck.slides.findIndex((slide) => slide.id === slideId);
+      if (index >= 0 && index !== selected) select(index);
+    },
+    setStyle(css: string) {
+      if (styleCss === css) return;
+      styleCss = css;
+      redrawDeck();
+    },
+    async save(): Promise<boolean> {
+      // Closing a Zotero tab must also cover edits made while a save is pending.
+      while (!disposed && generation !== persisted) {
+        if (!(await persist())) return false;
+      }
+      return !disposed;
+    },
     dispose() {
       disposed = true;
       visible.disconnect();

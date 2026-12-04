@@ -1,6 +1,8 @@
 import { getSelectedLibraryIDs } from "../../compat/zotero-pane";
 import { getString } from "../../utils/locale";
 import { canvasApi } from "../whiteboard/api";
+import { registerFileHistoryMenu } from "../file-history-ui";
+import { isSlidesAttachment } from "./detect";
 import { deckFromOutline } from "./outline";
 import { slidesService } from "./service";
 import { openSlidesView, registerSlidesTabHooks } from "./view";
@@ -43,6 +45,9 @@ export function registerSlidesMenus(win: MainWindow) {
   unregisterSlidesMenus(win);
   const release = registerSlidesTabHooks(win);
   const doc = win.document;
+  const itemPopup = doc.querySelector<HTMLElement>("#zotero-itemmenu");
+  const releaseHistory =
+    itemPopup && registerFileHistoryMenu(win, itemPopup, isSlidesAttachment);
   const popup =
     doc
       .getElementById(`${addon.data.config.addonRef}-create-document`)
@@ -124,6 +129,7 @@ export function registerSlidesMenus(win: MainWindow) {
   }
   windows.set(win, () => {
     active = false;
+    releaseHistory?.();
     popup?.removeEventListener("popupshowing", refresh);
     elements.forEach((entry) => entry.remove());
     release();

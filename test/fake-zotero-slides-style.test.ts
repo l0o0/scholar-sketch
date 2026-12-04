@@ -11,7 +11,7 @@ import {
   readSlideStyleSettings,
   writeSlideStyleSettings,
 } from "../src/modules/slides/style-preferences.ts";
-import { mountSlidesView } from "../src/modules/slides/view.ts";
+import { mountSlidesReviewView } from "../src/modules/slides/review-view.ts";
 import { getString } from "../src/utils/locale.ts";
 import {
   sampleDeck,
@@ -23,7 +23,7 @@ async function setupReader(t: TestContext) {
   const fixture = await setupSlides(t);
   const win = new Window();
   const doc = win.document as unknown as Document;
-  const mounted: ReturnType<typeof mountSlidesView>[] = [];
+  const mounted: ReturnType<typeof mountSlidesReviewView>[] = [];
   t.after(async () => {
     await Promise.all(mounted.map((view) => view.dispose()));
     await win.happyDOM.close();
@@ -32,7 +32,13 @@ async function setupReader(t: TestContext) {
     const host = doc.createElement("div");
     doc.body.append(host);
     const item = fixture.item(snapshot.itemID) as unknown as Zotero.Item;
-    const view = mountSlidesView(host, item, snapshot, undefined, () => {});
+    const view = mountSlidesReviewView(
+      host,
+      item,
+      snapshot,
+      undefined,
+      () => {},
+    );
     mounted.push(view);
     await t.waitFor(() => assert.ok(host.querySelector(".zmd-slides-page")));
     function action(id: Parameters<typeof getString>[0]) {

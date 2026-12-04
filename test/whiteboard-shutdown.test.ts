@@ -52,6 +52,7 @@ const applicationCleanup = [
   "retainWorkspaceOnShutdown",
   "cancelDocumentPrints",
   "closeArtifactViews",
+  "closeSlidesViews",
   ...noteIndexCleanup,
 ] as const;
 

@@ -6,7 +6,7 @@ import {
   renderDocumentPdf,
 } from "../src/modules/print-document.ts";
 import { openSlidesAttachment } from "../src/modules/slides/open.ts";
-import { mountSlidesView } from "../src/modules/slides/view.ts";
+import { mountSlidesReviewView } from "../src/modules/slides/review-view.ts";
 import {
   renderSlideText,
   slideCitations,
@@ -399,7 +399,7 @@ test("native view owns its visible revision and carries unsaved review into a re
   });
   const host = win.document.body as unknown as HTMLElement;
   const selected: string[] = [];
-  const view = mountSlidesView(
+  const view = mountSlidesReviewView(
     host,
     {
       id: 7,

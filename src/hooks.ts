@@ -296,6 +296,10 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
           "artifactDrafts",
           () => closeArtifactViews(undefined, { closeTabs: false }),
         ],
+        [
+          "slideDrafts",
+          () => closeSlidesViews(undefined, { closeTabs: false }),
+        ],
         ...noteIndexSteps,
       ],
       reportError,
