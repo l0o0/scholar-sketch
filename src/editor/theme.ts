@@ -20,25 +20,30 @@ import type {
   EditorTheme,
 } from "../modules/markdown/editor-protocol";
 import { THEME_TOKENS } from "../modules/markdown/theme-tokens";
-import { PROSE_INSETS } from "../modules/markdown/prose-layout";
+import {
+  proseSideInsets,
+  PROSE_TOP_INSET,
+} from "../modules/markdown/prose-layout";
 
 import { CODE_FONT_FAMILY as FONT_MONO } from "../ui/theme";
 
 const FONT_PROSE =
   'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
+const editorInsets = proseSideInsets("vw");
+
 function createLiveEditorGeometry(leftInset: string) {
   return {
-    contentPadding: `${PROSE_INSETS.top} 0 8px`,
-    linePadding: `0 ${PROSE_INSETS.right} 0 ${leftInset}`,
-    tableMargin: `0 ${PROSE_INSETS.right} 0 ${leftInset}`,
+    contentPadding: `${PROSE_TOP_INSET} 0 8px`,
+    linePadding: `0 ${editorInsets.right} 0 ${leftInset}`,
+    tableMargin: `0 ${editorInsets.right} 0 ${leftInset}`,
     tablePadding: "0",
-    tableEdgeSize: PROSE_INSETS.right,
+    tableEdgeSize: editorInsets.right,
     tableCellMinHeight: "1.7em",
   } as const;
 }
 
-const LIVE_EDITOR_GEOMETRY = createLiveEditorGeometry(PROSE_INSETS.left);
+const LIVE_EDITOR_GEOMETRY = createLiveEditorGeometry(editorInsets.left);
 
 function createLivePreviewStyles(
   liveGeometry: ReturnType<typeof createLiveEditorGeometry>,
@@ -536,7 +541,7 @@ const tableContextMenuStyles = {
 
 export function liveEditorGeometry(surface: EditorSurface = "default") {
   return surface === "sidebar"
-    ? createLiveEditorGeometry(PROSE_INSETS.sidebarLeft)
+    ? createLiveEditorGeometry("20px")
     : LIVE_EDITOR_GEOMETRY;
 }
 

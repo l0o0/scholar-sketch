@@ -115,6 +115,8 @@ Depth is primarily structural: separated surfaces use a one-pixel border and ton
 
 In note tabs and standalone windows, the toolbar floats at the top center of the editor workspace, with 12px outer spacing. Its width follows its controls and is bounded by the workspace after sidebars take their space; it does not reserve a separate layout row. Keep functional groups separated by a one-pixel divider and use the existing full/grouped/compact layouts as the workspace narrows.
 
+In Reading mode the toolbar keeps the outline, mode switch, review and other available actions visible. Formatting and undo/redo controls return when editing resumes.
+
 The floating shell does not intercept clicks outside the toolbelt. Its measured height supplies the initial content inset and scroll margin in the iframe and read-only preview, so the first line and navigation targets remain clear. Always-hide mode removes that inset; auto-hide keeps it stable while the toolbar fades to avoid moving the document. Do not translate or filter the toolbar container: its menus use viewport-based fixed positioning. The native item-pane editor keeps its compact inline toolbar.
 
 The top toolbar setting offers Always show, Auto-hide, and Always hide. Auto-hide fades the toolbar in when the pointer reaches the editor's top edge and fades it out after the pointer leaves. Open menus and keyboard focus within the toolbar keep it visible. Respect reduced-motion preferences by disabling the fade. The bottom-bar action reveals an auto-hidden toolbar temporarily without changing the setting; in Always-hide mode it restores Always show. Existing hidden/visible choices remain intact until the user saves a mode: `markdownToolbarMode` is authoritative when valid, otherwise the legacy `markdownToolbarVisible` preference resolves to Hidden only when explicitly false. Only the new mode is written.
@@ -136,7 +138,7 @@ The top toolbar setting offers Always show, Auto-hide, and Always hide. Auto-hid
 
 ### Editor Column
 
-- **Reading and Live Preview** share the selected preset’s column width. The default 744px column gives prose 680px after reserving 34px on the left and 30px on the right for editing controls. The first block starts 24px below the toolbar inset. The item-pane editor reserves 20px on the left.
+- **Reading and Live Preview** share the selected preset’s column width. The default 720px column gives prose 656px on wide panes. The left and right insets taper from 34px and 30px to 20px on narrow panes. The first block starts 24px below the toolbar inset. The item-pane editor reserves 20px on the left.
 - **Source:** unconstrained document width and monospace text, while retaining the same surrounding shell.
 - **List markers:** use an explicit high-contrast marker treatment in dark mode; do not rely on muted syntax opacity for list labels.
 
@@ -300,7 +302,7 @@ The toolbar table control opens an anchored `8 x 8` grid. Hovering previews a co
 
 In Live mode, GFM tables remain a restrained rendered grid with shared column widths, a tinted header, one-pixel borders, and Markdown alignment markers respected. Clicking a cell activates only that cell: it receives a subtle focus background and shows its local Markdown source in place, while the row and all other cells remain rendered. The delimiter line stays collapsed throughout Live mode. CodeMirror remains the only document authority; cell input replaces only the exact cell content range.
 
-Table borders use the same `34px` left and `30px` right insets as Live prose instead of extending to the outer reading-column edges.
+Table borders follow the Live prose insets, including on narrow panes. In Reading mode, tables use horizontal row dividers and a local horizontal scroll area when their columns need more room.
 
 The active table cell uses single-click activation with no input border. `Enter`, `Escape`, or a click outside the table commits and exits cell editing. `Tab` and `Shift+Tab` commit and move between logical cells; Tab from the final cell appends a body row. Right-click keeps the structural table menu available, and Source mode continues to expose normal Markdown without Live cell widgets.
 

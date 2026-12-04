@@ -11,32 +11,26 @@ import {
 } from "../src/editor/theme.ts";
 import { THEME_TOKENS } from "../src/modules/markdown/theme-tokens.ts";
 
-test("live editor puts horizontal spacing on lines for aligned selections", () => {
-  assert.deepEqual(liveEditorGeometry(), {
-    contentPadding: "24px 0 8px",
-    linePadding: "0 30px 0 34px",
-    tableMargin: "0 30px 0 34px",
-    tablePadding: "0",
-    tableEdgeSize: "30px",
-    tableCellMinHeight: "1.7em",
-  });
-});
-
-test("sidebar live editor uses a narrower safe left inset", () => {
-  assert.deepEqual(liveEditorGeometry("sidebar"), {
-    contentPadding: "24px 0 8px",
-    linePadding: "0 30px 0 20px",
-    tableMargin: "0 30px 0 20px",
-    tablePadding: "0",
-    tableEdgeSize: "30px",
-    tableCellMinHeight: "1.7em",
-  });
-  assert.deepEqual(livePreviewGeometryStyles("sidebar"), {
-    tableMargin: "0 30px 0 20px",
-    tablePadding: "0",
-    tableEdgeSize: "30px",
-    codeBlockBackgroundClip: "padding-box",
-  });
+test("Live prose and table controls share bounded gutters down to the narrow pane", () => {
+  const wideLeft = "clamp(20px, calc(10vw - 16px), 34px)";
+  const right = "clamp(20px, calc(10vw - 20px), 30px)";
+  for (const [surface, left] of [
+    ["default", wideLeft],
+    ["sidebar", "20px"],
+  ] as const) {
+    const geometry = liveEditorGeometry(surface);
+    assert.equal(geometry.linePadding, `0 ${right} 0 ${left}`);
+    assert.equal(geometry.tableMargin, geometry.linePadding);
+    assert.equal(geometry.contentPadding, "24px 0 8px");
+    assert.equal(geometry.tableCellMinHeight, "1.7em");
+    assert.equal(geometry.tablePadding, "0");
+    assert.deepEqual(livePreviewGeometryStyles(surface), {
+      tableMargin: geometry.linePadding,
+      tablePadding: "0",
+      tableEdgeSize: right,
+      codeBlockBackgroundClip: "padding-box",
+    });
+  }
 });
 
 test("shell and iframe share the same theme tokens", () => {

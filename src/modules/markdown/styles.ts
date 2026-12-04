@@ -2001,6 +2001,15 @@ ${toolbarWidthAlignmentCSS()}
   tab-size: 4;
 }
 
+/* Reading keeps navigation, save, review and display controls in the toolbar. */
+.mode-preview .zotero-markdown-fmt,
+.mode-preview .zotero-markdown-toolbar-inner > .zotero-markdown-sep,
+.mode-preview .zotero-markdown-toolbar-inner > [data-action="undo"],
+.mode-preview .zotero-markdown-toolbar-inner > [data-action="redo"],
+.mode-preview .zotero-markdown-toolbar-inner > [data-action="save"]:disabled {
+  display: none;
+}
+
 /* ========== preview (read-only export surface) ========== */
 .zotero-markdown-preview-host {
   display: none;
@@ -2075,13 +2084,6 @@ ${toolbarWidthAlignmentCSS()}
 
 .zotero-markdown-preview-error-state button:hover {
   background: var(--zmd-surface-2);
-}
-
-.zotero-markdown-root.mode-preview .zotero-markdown-fmt button,
-.zotero-markdown-root.mode-preview [data-action="undo"],
-.zotero-markdown-root.mode-preview [data-action="redo"] {
-  opacity: 0.38;
-  pointer-events: none;
 }
 
 ${previewDocumentCss()}

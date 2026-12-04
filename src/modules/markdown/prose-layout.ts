@@ -1,7 +1,10 @@
-// The live table's row and column controls sit in these same page margins.
-export const PROSE_INSETS = {
-  left: "34px",
-  sidebarLeft: "20px",
-  right: "30px",
-  top: "24px",
-} as const;
+export const PROSE_TOP_INSET = "24px";
+
+// Both units refer to the available pane: the editor iframe viewport or the
+// reader's page container. Keep space for the Live table handles at all widths.
+export function proseSideInsets(unit: "vw" | "cqi") {
+  return {
+    left: `clamp(20px, calc(10${unit} - 16px), 34px)`,
+    right: `clamp(20px, calc(10${unit} - 20px), 30px)`,
+  };
+}

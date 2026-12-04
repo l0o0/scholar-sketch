@@ -58,7 +58,10 @@ function syncResult(
 ): RenderedMarkdown {
   return {
     title: documentTitleCore(source),
-    bodyHtml: renderMarkdownCore(source, undefined, reviewSourceLines),
+    bodyHtml: renderMarkdownCore(source, undefined, {
+      readingTables: true,
+      reviewSourceLines,
+    }),
   };
 }
 

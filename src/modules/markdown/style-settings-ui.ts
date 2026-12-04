@@ -8,7 +8,8 @@ import {
 import { DEFAULT_MARKDOWN_STYLE } from "./style-presets";
 import { compileMarkdownStyleCss } from "./style-css";
 import { markdownStylePrompt } from "./style-prompt";
-import { applyPreviewStyle, renderMarkdown } from "./preview";
+import { applyPreviewStyle } from "./preview";
+import { renderMarkdownCore } from "./preview-render-core";
 import { iconInfo } from "./icons";
 
 const builtinLabels: Record<string, FluentMessageId> = {
@@ -178,7 +179,13 @@ export function createMarkdownStyleSettingsUI(
   previewPage.className = "zotero-markdown-preview-page";
   const article = doc.createElement("article");
   article.className = "zotero-markdown-preview-inner";
-  article.innerHTML = renderMarkdown(getString("settings-style-sample"));
+  article.innerHTML = renderMarkdownCore(
+    getString("settings-style-sample"),
+    undefined,
+    {
+      readingTables: true,
+    },
+  );
   for (const link of article.querySelectorAll("a")) link.tabIndex = -1;
   previewPage.append(article);
   preview.append(previewPage);

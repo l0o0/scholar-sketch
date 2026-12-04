@@ -1,6 +1,6 @@
 import { resolvedMarkdownDecorations } from "./style-decoration";
 import { DEFAULT_MARKDOWN_STYLE, type MarkdownStyle } from "./style-presets";
-import { PROSE_INSETS } from "./prose-layout";
+import { proseSideInsets, PROSE_TOP_INSET } from "./prose-layout";
 import { appearanceFontFamily } from "./preferences";
 import { markdownProseCss } from "./prose-styles";
 import {
@@ -184,11 +184,11 @@ function previewStyleCss(
 
 /** Printable / exportable prose styles shared by the in-app preview. */
 export function previewDocumentCss(): string {
+  const insets = proseSideInsets("cqi");
   return `
 ${mermaidStyles()}
 .katex-display { display:block; text-align:center; overflow-x:auto; margin:1em 0; }
 .katex math { font-size:1.15em; }
-.footnotes { font-size:.9em; }
 .zotero-markdown-preview-page {
   margin: 0;
   background: var(--zmd-style-background, var(--zmd-bg));
@@ -204,7 +204,7 @@ ${mermaidStyles()}
   max-width: var(--zmd-style-width, ${DEFAULT_MARKDOWN_STYLE.contentWidth}px);
   margin: 0 auto;
   width: 100%;
-  padding: ${PROSE_INSETS.top} ${PROSE_INSETS.right} 48px ${PROSE_INSETS.left};
+  padding: ${PROSE_TOP_INSET} ${insets.right} 48px ${insets.left};
   overflow-wrap: anywhere;
   background: var(--zmd-style-background, var(--zmd-surface));
   color: var(--zmd-style-text, var(--zmd-text));
@@ -218,6 +218,9 @@ ${mermaidStyles()}
   padding: 3em 1em;
 }
 ${markdownProseCss(".zotero-markdown-preview-inner")}
+@media screen {
+  .zotero-markdown-preview-page { container-type: inline-size; }
+}
 @media print {
   .zotero-markdown-preview-page { background: var(--zmd-style-background, #fff); }
   .zotero-markdown-preview-inner {
@@ -240,7 +243,9 @@ export function buildStandaloneDocument(options: {
   const title = options.title || documentTitle(options.source);
   return buildStandaloneDocumentFromRendered({
     title,
-    bodyHtml: renderMarkdown(options.source),
+    bodyHtml: renderMarkdownCore(options.source, undefined, {
+      readingTables: true,
+    }),
     assets: options.assets,
     theme: options.theme,
     style: options.style,

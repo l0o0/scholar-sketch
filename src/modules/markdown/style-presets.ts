@@ -55,10 +55,10 @@ export const DEFAULT_MARKDOWN_STYLE: MarkdownStyle = {
   fontSize: 15,
   lineHeight: 1.75,
   paragraphSpacing: 1,
-  contentWidth: 744,
+  contentWidth: 720,
   headings: [
     { size: 1.75, weight: 700, before: 1.2, after: 0.5 },
-    { size: 1.4, weight: 650, before: 1.55, after: 0.52 },
+    { size: 1.35, weight: 600, before: 1.75, after: 0.5 },
     { size: 1.2, weight: 600, before: 1.25, after: 0.4 },
     { size: 1.05, weight: 600, before: 0.5, after: 0.2 },
     { size: 1.05, weight: 600, before: 0.5, after: 0.2 },
