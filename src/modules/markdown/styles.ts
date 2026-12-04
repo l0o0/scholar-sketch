@@ -461,7 +461,6 @@ ${sidebarResizeCSS()}
   margin: 8px 0 4px;
   font: inherit;
 }
-.zotero-markdown-btn.zmd-collab-mode { flex: 0 0 auto; width: auto; white-space: nowrap; padding-inline: 6px; }
 .zmd-collab-suggestions:empty { display: none; }
 .zmd-collab-card { display: grid; gap: 6px; margin-block: 8px; }
 .zmd-collab-card > section { border-block-start: 1px solid color-mix(in srgb, CanvasText 15%, transparent); padding-block-start: 6px; }
@@ -2103,7 +2102,7 @@ ${previewDocumentCss()}
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px;
   box-sizing: border-box;
   padding: 3px 16px;
   height: 28px;
@@ -2203,6 +2202,7 @@ ${previewDocumentCss()}
 }
 
 button.zmd-status-summary,
+button.zmd-collab-mode,
 button.zotero-markdown-toolbar-restore {
   appearance: none;
   height: auto;
@@ -2224,14 +2224,19 @@ button.zotero-markdown-toolbar-restore {
   text-align: start;
   cursor: pointer;
 }
+button.zmd-collab-mode,
 button.zotero-markdown-toolbar-restore {
   width: auto;
   flex: 0 0 auto;
   padding-inline: 6px;
+  white-space: nowrap;
 }
+button.zmd-collab-mode:disabled { cursor: default; }
 button.zmd-status-summary:hover,
+button.zmd-collab-mode:enabled:hover,
 button.zotero-markdown-toolbar-restore:hover { background: var(--zmd-toolbar-hover-bg); }
 button.zmd-status-summary:focus-visible,
+button.zmd-collab-mode:focus-visible,
 button.zotero-markdown-toolbar-restore:focus-visible {
   outline: 2px solid var(--zmd-accent);
   outline-offset: 2px;

@@ -112,6 +112,9 @@ export const iconImage = () =>
 /** message-square-quote */
 export const iconAnnotation = () => iconAsset("annotation");
 
+/** Checked manuscript page — review sidebar */
+export const iconReview = () => iconAsset("review");
+
 /** plus — Insert group */
 export const iconInsert = () => iconAsset("plus");
 

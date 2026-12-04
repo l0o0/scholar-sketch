@@ -23,7 +23,7 @@ Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connec
 - **Linked notes**: `[[Note]]` links, an outline, backlinks, and library-wide full-text search.
 - **Research whiteboards**: organize papers, annotations, notes, and attachments with groups, connections, batch styling, and auto layout.
 - **Agent research artifacts** can be imported, reviewed by table row or image region, and referenced from several boards. [Artifact guide and example](docs/artifacts.md)
-- **Manuscript review and collaboration** supports comments on passages, private drafts, candidate edits, and Human-authored and Auto-draft modes. [Markdown review](docs/markdown-api.md#document-review)
+- **Manuscript review and collaboration** supports comments on passages, private drafts, candidate edits, and the Suggestions and Auto-draft modes. [Markdown review](docs/markdown-api.md#document-review)
 - **Slide decks** can start from a whiteboard outline and support review, full-screen presentation, and PDF export. [Slide decks](docs/slides-api.md)
 - **Local MCP** connects compatible clients directly to Zotero over HTTP for reading, review, editing, and workspace file import. Includes a Scholar Sketch Agent Skill. [Local MCP setup](docs/research-mcp.md)
 - **Zotero integration**: drag papers onto a board, browse PDF annotations, or turn text annotations into Markdown notes.

@@ -46,6 +46,7 @@ export function mountMarkdownReview(options: {
   initialContent: string;
   root: HTMLElement;
   toggle: HTMLButtonElement;
+  statusBar: HTMLElement;
   preview: HTMLElement;
   editor(): MarkdownEditorHandle | undefined;
   reveal(position: number): void;
@@ -215,7 +216,7 @@ export function mountMarkdownReview(options: {
         initialContent: content,
         sourceID: options.sourceID,
         editable,
-        toggle,
+        statusBar: options.statusBar,
         suggestions,
         history: collaborationDetails,
         editor: options.editor,

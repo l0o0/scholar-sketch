@@ -257,7 +257,10 @@ test("undo restores a review anchor after its entire quote was deleted", async (
     "button",
   ) as unknown as HTMLButtonElement;
   const preview = win.document.createElement("div") as unknown as HTMLElement;
-  root.append(toggle, preview);
+  const statusBar = win.document.createElement(
+    "footer",
+  ) as unknown as HTMLElement;
+  root.append(toggle, preview, statusBar);
   let ranges: Array<{ from: number; to: number }> = [];
   const panel = mountMarkdownReview({
     item: f.item as unknown as Zotero.Item,
@@ -265,6 +268,7 @@ test("undo restores a review anchor after its entire quote was deleted", async (
     initialContent: doc,
     root,
     toggle,
+    statusBar,
     preview,
     editor: () =>
       ({

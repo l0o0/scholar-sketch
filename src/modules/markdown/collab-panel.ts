@@ -17,19 +17,21 @@ export function mountCollaboration(options: {
   initialContent: string;
   sourceID: string;
   editable: boolean;
-  toggle: HTMLButtonElement;
+  statusBar: HTMLElement;
   suggestions: HTMLElement;
   history: HTMLDetailsElement;
-  editor(): MarkdownEditorHandle | undefined;
+  editor():
+    | Pick<MarkdownEditorHandle, "requestSnapshot" | "setSuggestionRanges">
+    | undefined;
   reveal(position: number): void;
   save(): Promise<void>;
   open(): void;
   isCurrent(): boolean;
   isClosing(): boolean;
 }) {
-  const { item, toggle, suggestions, history, editable, sourceID } = options;
+  const { item, statusBar, suggestions, history, editable, sourceID } = options;
   const itemID = item.id;
-  const doc = toggle.ownerDocument;
+  const doc = statusBar.ownerDocument;
   const win = doc.defaultView!;
   const canAct = () => options.isCurrent() && !options.isClosing() && editable;
   let content = options.initialContent.replace(/\r\n?/g, "\n");
@@ -114,13 +116,18 @@ export function mountCollaboration(options: {
     )
       return;
     act(async () => {
-      if (next === "auto") await options.save();
+      if (next === "auto") {
+        // The iframe may have changed before the host's save queue sees the edit.
+        await options.editor()?.requestSnapshot();
+        if (!canAct()) return;
+        await options.save();
+      }
       if (canAct()) await collabService.setMode(itemID, next);
     });
   });
-  switchMode.className = "zotero-markdown-btn zmd-collab-mode";
+  switchMode.className = "zmd-collab-mode";
   switchMode.disabled = true;
-  toggle.before(switchMode);
+  statusBar.append(switchMode);
 
   function act(run: () => Promise<unknown>) {
     if (pending || !canAct()) return;
@@ -256,7 +263,11 @@ export function mountCollaboration(options: {
       "aria-label",
       getString("markdown-collab-mode-label", { args: { mode: currentMode } }),
     );
-    switchMode.title = getString("markdown-collab-mode");
+    switchMode.title = getString(
+      state.mode === "human"
+        ? "markdown-collab-human-description"
+        : "markdown-collab-auto-description",
+    );
     const cards = state.suggestions
       .filter(({ status }) => status === "pending")
       .map((suggestion) => {
