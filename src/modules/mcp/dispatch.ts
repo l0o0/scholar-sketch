@@ -1,7 +1,11 @@
 import { requestAttachmentSync } from "../attachment-sync";
 import { getCapabilities } from "../collaboration-api";
 import { artifactApi } from "../artifacts/api";
-import { itemForRef, digestJSON } from "../artifacts/repository";
+import {
+  itemForRef,
+  digestJSON,
+  isSupportedArtifactAttachment,
+} from "../artifacts/repository";
 import {
   ArtifactError,
   type ArtifactRef,
@@ -22,7 +26,7 @@ import { slidesApi } from "../slides/api";
 import { canvasApi, placeCanvasArtifacts } from "../whiteboard/api";
 import {
   grantCoversItem,
-  mcpTargetForItem,
+  availableMcpTargetForItem,
   targetFromURI,
   targetURI,
   type McpGrant,
@@ -39,18 +43,28 @@ function refused(
     throw new ArtifactError(code, "The authorized target is unavailable");
   throw Object.assign(new Error(code), { code });
 }
-async function authorizedItem(grant: McpGrant, target: McpTarget) {
+async function grantedItem(grant: McpGrant, target: McpTarget) {
   const item = await itemForRef(target.ref);
-  if (!item || !grantCoversItem(grant, target, item))
-    refused("TARGET_UNAVAILABLE");
+  if (!item || !grantCoversItem(grant, target, item)) return;
+  if (
+    target.kind === "artifact" &&
+    !(await isSupportedArtifactAttachment(item))
+  )
+    return;
   return item;
+}
+async function authorizedItem(grant: McpGrant, target: McpTarget) {
+  return (await grantedItem(grant, target)) ?? refused("TARGET_UNAVAILABLE");
 }
 async function children(parent: Zotero.Item) {
   const children = await Zotero.Items.getAsync(parent.getAttachments());
-  return children.flatMap((item) => {
-    const target = mcpTargetForItem(item);
-    return target && item.parentItemID === parent.id ? [{ target, item }] : [];
-  });
+  const supported = [];
+  for (const item of children) {
+    if (item.parentItemID !== parent.id) continue;
+    const target = await availableMcpTargetForItem(item);
+    if (target) supported.push({ target, item });
+  }
+  return supported;
 }
 function resource(target: McpTarget, item: Zotero.Item) {
   return {
@@ -65,8 +79,8 @@ async function catalog(grant: McpGrant) {
     { target: McpTarget; item: Zotero.Item }
   >();
   for (const target of grant.targets) {
-    const item = await itemForRef(target.ref);
-    if (!item || !grantCoversItem(grant, target, item)) continue;
+    const item = await grantedItem(grant, target);
+    if (!item) continue;
     candidates.set(targetURI(target), { target, item });
     if (target.kind === "container")
       for (const child of await children(item))
@@ -76,8 +90,14 @@ async function catalog(grant: McpGrant) {
     grantCoversItem(grant, target, item),
   );
   const kinds = new Set(visible.map(({ target }) => target.kind));
+  const parentTypes = new Set(
+    visible
+      .filter(({ target }) => target.kind === "container")
+      .map(({ item }) => item.itemType),
+  );
   const tools = Object.entries(mcpTools).flatMap(([name, tool]) =>
     grant.scopes.includes(tool.scope) &&
+    (!tool.parentType || parentTypes.has(tool.parentType)) &&
     (!tool.kinds.length || tool.kinds.some((kind) => kinds.has(kind)))
       ? [{ name, description: tool.description, inputSchema: tool.inputSchema }]
       : [],
@@ -192,6 +212,8 @@ async function call(
   const target = targetFromURI(input.uri);
   if (!spec.kinds.includes(target.kind)) refused("SCOPE_DENIED");
   const item = await authorizedItem(grant, target);
+  if (spec.parentType && item.itemType !== spec.parentType)
+    invalid("Zotero parent type");
   const related = new Map<string, { target: McpTarget; item: Zotero.Item }>();
   const assertTarget = () => {
     active();
@@ -212,8 +234,8 @@ async function call(
       const target: McpTarget = { kind: "artifact", ref },
         uri = targetURI(target);
       if (related.has(uri)) return true;
-      const item = await itemForRef(ref);
-      if (!item || !grantCoversItem(grant, target, item)) return false;
+      const item = await grantedItem(grant, target);
+      if (!item) return false;
       related.set(uri, { target, item });
       return true;
     },

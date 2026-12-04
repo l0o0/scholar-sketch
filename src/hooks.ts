@@ -159,7 +159,7 @@ async function onStartup() {
   tutorialStartup = ensureTutorialWhiteboard();
 
   addon.api = {
-    version: 7,
+    version: 8,
     openMarkdown: openMarkdownAttachment,
     createMarkdown: createMarkdownAttachment,
     markdown: markdownApi,

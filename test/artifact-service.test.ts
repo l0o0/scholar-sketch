@@ -17,12 +17,10 @@ import {
   type WhiteboardSession,
 } from "../src/modules/whiteboard/session-registry.ts";
 import { canvasApi } from "../src/modules/whiteboard/api.ts";
-import { chartGeometry } from "../src/modules/artifacts/chart.ts";
 import {
   exportArtifactPackage,
   importArtifactPackage,
 } from "../src/modules/artifacts/package.ts";
-import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
 import { artifactApi } from "../src/modules/artifacts/api.ts";
 import { artifactService } from "../src/modules/artifacts/service.ts";
 import {
@@ -31,11 +29,12 @@ import {
   watchArtifactEdits,
   type ArtifactEditActivity,
 } from "../src/modules/artifacts/edit-activity.ts";
+import { ArtifactError } from "../src/modules/artifacts/schema.ts";
 import {
-  ArtifactError,
-  type ChartBlock,
-} from "../src/modules/artifacts/schema.ts";
-import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
+  ARTIFACT_MIME_TYPE,
+  digestJSON,
+  isSupportedArtifactAttachment,
+} from "../src/modules/artifacts/repository.ts";
 
 const png = {
   id: "figure",
@@ -49,24 +48,17 @@ const source = {
   sessionId: "test-study",
   at: "2026-12-01T08:00:00.000Z",
 };
-function report(title = "Evidence table") {
+function imageContent(caption: string) {
+  return { assetId: png.id, caption };
+}
+
+function imageArtifact(title = "Evidence figure") {
   return {
     title,
-    kind: "report" as const,
+    kind: "image" as const,
     source,
     assets: [png, { ...png, id: "duplicate-figure" }],
-    content: {
-      blocks: [
-        { type: "markdown", id: "summary", markdown: "**Study findings**" },
-        {
-          type: "table",
-          id: "reports",
-          columns: [{ id: "outcome", label: "Outcome" }],
-          rows: [{ id: "study1", cells: { outcome: "Control" } }],
-        },
-        { type: "image", id: "figure", assetId: "figure" },
-      ],
-    },
+    content: imageContent("Study findings"),
   };
 }
 
@@ -172,7 +164,7 @@ async function setup(context: TestContext) {
       return this.type === "attachment";
     }
     isRegularItem() {
-      return this.type === "report";
+      return this.type === "journalArticle";
     }
     isEditable() {
       return true;
@@ -348,6 +340,12 @@ async function setup(context: TestContext) {
   });
   return {
     errors,
+    createParent: async () => {
+      const parent = new Item("journalArticle");
+      parent.key = Zotero.Utilities.generateObjectKey();
+      await Zotero.DB.executeTransaction(() => parent.save());
+      return parent;
+    },
     items,
     directory,
     root,
@@ -380,18 +378,18 @@ async function setup(context: TestContext) {
   };
 }
 
-test("creates one portable imported attachment and native report, with deduplicated resources", async (t) => {
+test("creates standalone or parented imported attachments with deduplicated resources", async (t) => {
   const host = await setup(t);
-  const input = { ...report(), idempotencyKey: "report-create" };
+  const input = { ...imageArtifact(), idempotencyKey: "image-create" };
   const [created, retried] = await Promise.all([
     artifactApi.create(input),
     artifactApi.create(input),
   ]);
   assert.deepEqual(created, retried);
-  assert.equal(host.items.size, 2);
+  assert.equal(host.items.size, 1);
   const attachment = host.items.get(created.itemID)!;
   assert.equal(attachment.attachmentContentType, ARTIFACT_MIME_TYPE);
-  assert.equal(host.items.get(attachment.parentID)?.type, "report");
+  assert.equal(attachment.parentID, 0);
   const directory = host.directory(attachment);
   assert.equal((await fs.readdir(path.join(directory, "assets"))).length, 1);
   assert.equal(
@@ -427,20 +425,135 @@ test("creates one portable imported attachment and native report, with deduplica
       code: "IDEMPOTENCY_CONFLICT",
     },
   );
-  assert.equal(host.items.size, 2);
-  host.unload(attachment.parentID);
+  assert.equal(host.items.size, 1);
+  const parent = await host.createParent();
+  host.unload(parent.id);
   const sibling = await artifactApi.create({
-    ...report("Another report"),
-    parentItemID: attachment.parentID,
+    ...imageArtifact("Another figure"),
+    parentItemID: parent.id,
   });
-  assert.equal(host.items.get(sibling.itemID)?.parentID, attachment.parentID);
+  assert.equal(host.items.get(sibling.itemID)?.parentID, parent.id);
   assert.equal(host.items.size, 3);
+});
+
+test("retired reports stay untouched and cannot be discovered, edited, imported or created", async (t) => {
+  const host = await setup(t);
+  const image = await artifactApi.create(imageArtifact());
+  const file = await artifactApi.create({
+    ...imageArtifact("Data attachment"),
+    kind: "file",
+  });
+  const old = await artifactApi.create(imageArtifact("Legacy research"));
+  const item = host.items.get(old.itemID)!;
+  const directory = host.directory(item);
+  const manifestPath = path.join(directory, "artifact.json");
+  const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+  const legacyContent = {
+    blocks: [{ id: "intro", type: "markdown", markdown: "Original report" }],
+  };
+  const priorPath = path.join(
+    directory,
+    "revisions",
+    old.currentRevision + ".json",
+  );
+  const prior = JSON.parse(await fs.readFile(priorPath, "utf8"));
+  const body = {
+    kind: "report",
+    content: legacyContent,
+    createdAt: prior.createdAt,
+    source: prior.source,
+    assets: prior.assets,
+  };
+  const revisionId = await digestJSON(body);
+  const revisionPath = path.join(directory, "revisions", revisionId + ".json");
+  const originalRevision = JSON.stringify({ ...body, revisionId });
+  const legacy = JSON.stringify({
+    ...manifest,
+    kind: "report",
+    currentRevision: revisionId,
+    revisions: [revisionId],
+  });
+  await fs.unlink(priorPath);
+  await fs.writeFile(manifestPath, legacy);
+  await fs.writeFile(revisionPath, originalRevision);
+  assert.equal(
+    await isSupportedArtifactAttachment(
+      await Zotero.Items.getAsync(old.itemID),
+    ),
+    false,
+  );
+  assert.equal(
+    await isSupportedArtifactAttachment(
+      await Zotero.Items.getAsync(image.itemID),
+    ),
+    true,
+  );
+  assert.deepEqual(
+    (await artifactApi.list()).map((summary) => summary.itemID).sort(),
+    [image.itemID, file.itemID].sort(),
+  );
+  const unsupported = { code: "UNSUPPORTED_ATTACHMENT" };
+  await assert.rejects(artifactApi.get(old.ref), unsupported);
+  await assert.rejects(artifactApi.getRevision(old.ref), unsupported);
+  await assert.rejects(
+    artifactApi.addRevision(old.ref, {
+      expectedRevision: revisionId,
+      source,
+      content: imageContent("Replaced"),
+    }),
+    unsupported,
+  );
+  await assert.rejects(
+    artifactApi.putAsset(old.ref, {
+      mimeType: "text/plain",
+      base64: btoa("staged"),
+    }),
+    unsupported,
+  );
+  await assert.rejects(
+    artifactService.saveDraft(old.ref, {
+      baseRevision: revisionId,
+      anchor: { type: "artifact" },
+      kind: "comment",
+      message: "New review",
+    }),
+    unsupported,
+  );
+  await assert.rejects(
+    artifactService.commitReclaim(old.ref, {
+      revisionIds: [revisionId],
+      planId: "a".repeat(64),
+    }),
+    unsupported,
+  );
+  const request = {
+    title: "Archived report",
+    kind: "report",
+    source,
+    content: legacyContent,
+  };
+  const importPath = path.join(host.root, "exported-report.json");
+  await fs.writeFile(
+    importPath,
+    JSON.stringify({ schemaVersion: 1, ...request }),
+  );
+  await assert.rejects(importArtifactPackage(importPath), {
+    code: "INVALID_ARGUMENT",
+  });
+  // JSON API clients can send kinds outside the current TypeScript union.
+  await assert.rejects(
+    artifactApi.create(JSON.parse(JSON.stringify(request))),
+    { code: "INVALID_ARGUMENT" },
+  );
+  assert.equal(host.items.size, 3);
+  assert.equal(await fs.readFile(manifestPath, "utf8"), legacy);
+  assert.equal(await fs.readFile(revisionPath, "utf8"), originalRevision);
 });
 
 test("a retry recovers a committed artifact when local idempotency completion was interrupted", async (t) => {
   const host = await setup(t);
   const input = {
-    ...report(),
+    ...imageArtifact(),
     idempotencyKey: "recover-after-commit",
     libraryID: 2,
   };
@@ -449,17 +562,17 @@ test("a retry recovers a committed artifact when local idempotency completion wa
     code: "OPERATION_FAILED",
     retryable: true,
   });
-  assert.equal(host.items.size, 2);
+  assert.equal(host.items.size, 1);
   host.failCreationLedger(false);
   const recovered = await artifactApi.create(input);
   assert.deepEqual(recovered.ref.library, { type: "group", groupID: 23 });
   assert.equal((await artifactApi.get(recovered.ref)).itemID, recovered.itemID);
-  assert.equal(host.items.size, 2);
+  assert.equal(host.items.size, 1);
 });
 
 test("rejects unsafe package inputs before creating Zotero items or attachment files", async (t) => {
   const host = await setup(t);
-  const input = report();
+  const input = imageArtifact();
   await assert.rejects(
     artifactApi.create({
       ...input,
@@ -534,7 +647,7 @@ const portableExample = fileURLToPath(
   new URL("../examples/artifacts/study-comparison", import.meta.url),
 );
 
-test("a portable package round-trips its image, dataset, report and source", async (t) => {
+test("a portable package round-trips its image, dataset, caption and source", async (t) => {
   const host = await setup(t);
   const originalManifest = path.join(portableExample, "artifact.json");
   const fixture = JSON.parse(await fs.readFile(originalManifest, "utf8"));
@@ -615,10 +728,16 @@ test("damaged, absent or escaping package resources are rejected before creating
 
 test("rejects a competing update, preserves anchored drafts and isolates each feedback submission", async (t) => {
   await setup(t);
-  const input = report();
+  const input = imageArtifact();
   const created = await artifactApi.create(input);
   const { ref, currentRevision } = created;
-  const anchor = { type: "row" as const, blockId: "reports", rowId: "study1" };
+  const anchor = {
+    type: "region" as const,
+    x: 0,
+    y: 0,
+    width: 0.5,
+    height: 0.5,
+  };
   const draft = await artifactService.saveDraft(ref, {
     baseRevision: currentRevision,
     anchor,
@@ -657,19 +776,13 @@ test("rejects a competing update, preserves anchored drafts and isolates each fe
     artifactApi.addRevision(ref, {
       expectedRevision: currentRevision,
       source,
-      content: {
-        blocks: [{ type: "markdown", id: "summary", markdown: "Second pass" }],
-      },
-      assetIds: [staged.id],
+      content: imageContent("Second pass"),
+      assetIds: ["figure", staged.id],
     }),
     artifactApi.addRevision(ref, {
       expectedRevision: currentRevision,
       source,
-      content: {
-        blocks: [
-          { type: "markdown", id: "summary", markdown: "Concurrent edit" },
-        ],
-      },
+      content: imageContent("Concurrent edit"),
     }),
   ]);
   const [next, conflicting] = revisions;
@@ -720,7 +833,10 @@ test("rejects a competing update, preserves anchored drafts and isolates each fe
 
 test("unsubmitted group drafts stay private on disk and submission survives cleanup failure", async (t) => {
   const host = await setup(t);
-  const created = await artifactApi.create({ ...report(), libraryID: 2 });
+  const created = await artifactApi.create({
+    ...imageArtifact(),
+    libraryID: 2,
+  });
   const { ref, currentRevision } = created;
   const folder = host.directory(host.items.get(created.itemID)!);
   const anchor = { type: "artifact" as const };
@@ -767,7 +883,10 @@ test("unsubmitted group drafts stay private on disk and submission survives clea
 
 test("private drafts remain available while a read-only group attachment has a pending download", async (t) => {
   const host = await setup(t);
-  const created = await artifactApi.create({ ...report(), libraryID: 2 });
+  const created = await artifactApi.create({
+    ...imageArtifact(),
+    libraryID: 2,
+  });
   const item = host.items.get(created.itemID)!;
   item.attachmentSyncState = "to_download";
   host.setGroupEditable(false);
@@ -789,34 +908,9 @@ test("private drafts remain available while a read-only group attachment has a p
   assert.equal(item.attachmentSyncState, "to_download");
 });
 
-test("a group report preserves personal citation metadata without opening the viewer's private item", async (t) => {
-  const host = await setup(t);
-  const personal = await artifactApi.create(report());
-  const cite = {
-    id: "personal",
-    ref: personal.ref,
-    title: "Original evidence",
-  };
-  const linked = await artifactApi.create({
-    ...report(),
-    libraryID: 2,
-    content: { blocks: [], sources: [cite] },
-  });
-  assert.equal(host.items.size, 4);
-  host.unload(personal.itemID);
-  assert.equal(await artifactService.resolveCitation(cite, personal.ref), true);
-  assert.equal(await artifactService.resolveCitation(cite, linked.ref), false);
-  await assert.rejects(artifactService.openCitation(cite, linked.ref), {
-    code: "ITEM_NOT_FOUND",
-  });
-  const revision = await artifactApi.getRevision(linked.ref);
-  assert.equal(revision.kind, "report");
-  assert.equal(revision.content.sources[0].title, "Original evidence");
-});
-
 test("a partial feedback export write leaves no destination or temporary data", async (t) => {
   const host = await setup(t);
-  const created = await artifactApi.create(report());
+  const created = await artifactApi.create(imageArtifact());
   const draft = await artifactService.saveDraft(created.ref, {
     baseRevision: created.currentRevision,
     anchor: { type: "artifact" },
@@ -850,7 +944,7 @@ test("a partial feedback export write leaves no destination or temporary data", 
 
 test("manifest write failure preserves the original and a post-commit upload failure leaves the new revision usable", async (t) => {
   const host = await setup(t);
-  const input = report();
+  const input = imageArtifact();
   const created = await artifactApi.create(input);
   const item = host.items.get(created.itemID)!;
   item.attachmentSyncState = 2;
@@ -865,9 +959,7 @@ test("manifest write failure preserves the original and a post-commit upload fai
         base64: btoa("fresh resource"),
       },
     ],
-    content: {
-      blocks: [{ type: "markdown", id: "summary", markdown: "Another pass" }],
-    },
+    content: imageContent("Another pass"),
   };
   host.failFile("artifact.json");
   await assert.rejects(artifactApi.addRevision(created.ref, update), {
@@ -908,15 +1000,13 @@ test("manifest write failure preserves the original and a post-commit upload fai
 
 test("public revision rollback leaves the active files of a downloaded replacement intact", async (t) => {
   const host = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const bytes = btoa("shared by local and remote revisions");
   const asset = { id: "data", mimeType: "text/plain" as const, base64: bytes };
   const remote = await artifactApi.create({
     title: "Remote revision",
-    kind: "report",
-    content: {
-      blocks: [{ type: "markdown", id: "remote", markdown: "Remote revision" }],
-    },
+    kind: "file",
+    content: { assetId: "data", caption: "Remote revision" },
     source,
     assets: [asset],
   });
@@ -935,7 +1025,7 @@ test("public revision rollback leaves the active files of a downloaded replaceme
     artifactApi.addRevision(first.ref, {
       expectedRevision: first.currentRevision,
       source,
-      content: reclaimReport("Local revision"),
+      content: imageContent("Local revision"),
       assets: [asset],
     }),
     { code: "WRITE_CONFLICT" },
@@ -950,7 +1040,7 @@ test("public revision rollback leaves the active files of a downloaded replaceme
 
 test("submission rechecks a thread that was resolved while the researcher drafted an append", async (t) => {
   await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const draft = {
     baseRevision: first.currentRevision,
     anchor: { type: "artifact" as const },
@@ -978,31 +1068,10 @@ test("submission rechecks a thread that was resolved while the researcher drafte
   );
 });
 
-test("damaged blocks degrade locally, while linked assets cannot expose other files", async (t) => {
+test("linked assets cannot expose other files", async (t) => {
   const host = await setup(t);
-  const created = await artifactApi.create(report());
+  const created = await artifactApi.create(imageArtifact());
   const folder = host.directory(host.items.get(created.itemID)!);
-  const revisionPath = path.join(
-    folder,
-    "revisions",
-    `${created.currentRevision}.json`,
-  );
-  const raw = JSON.parse(await fs.readFile(revisionPath, "utf8"));
-  raw.content.blocks[1] = {
-    type: "table",
-    id: "reports",
-    columns: ["broken"],
-    rows: [],
-  };
-  await fs.writeFile(revisionPath, JSON.stringify(raw));
-  const revision = await artifactApi.getRevision(created.ref);
-  assert.equal(revision.kind, "report");
-  assert.deepEqual(
-    revision.content.blocks.map((block) => block.id),
-    ["summary", "figure"],
-  );
-  assert.equal(revision.issues[0].blockId, "reports");
-
   const filesName = (await fs.readdir(path.join(folder, "assets")))[0];
   const filePath = path.join(folder, "assets", filesName);
   const outside = path.join(host.root, "private.png");
@@ -1014,15 +1083,9 @@ test("damaged blocks degrade locally, while linked assets cannot expose other fi
   });
 });
 
-function reclaimReport(markdown: string) {
-  const blocks = report().content.blocks.slice();
-  blocks[0] = { id: "summary", type: "markdown", markdown };
-  return { blocks };
-}
-
-test("restoring an old report publishes a new current revision and retains newer history, asset bytes and feedback", async (t) => {
+test("restoring an old image publishes a new current revision and retains newer history, asset bytes and feedback", async (t) => {
   await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const newImage = {
     ...png,
     base64: Buffer.concat([
@@ -1032,7 +1095,7 @@ test("restoring an old report publishes a new current revision and retains newer
   };
   const latest = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("The newer report"),
+    content: imageContent("The newer image"),
     assetIds: [],
     assets: [newImage],
     source,
@@ -1109,15 +1172,16 @@ for (const interruption of [
   "download",
   "download before manifest staging",
 ] as const) {
-  test(`report restore preserves the visible package after ${interruption} interruption`, async (t) => {
+  test(`image restore preserves the visible package after ${interruption} interruption`, async (t) => {
     const f = await setup(t);
-    const first = await artifactApi.create({ ...report(), libraryID: 2 });
+    const first = await artifactApi.create({
+      ...imageArtifact(),
+      libraryID: 2,
+    });
     const latest = await artifactApi.addRevision(first.ref, {
       expectedRevision: first.currentRevision,
-      content: {
-        blocks: [{ type: "markdown", id: "summary", markdown: "New report" }],
-      },
-      assetIds: [],
+      content: imageContent("New caption"),
+      assetIds: ["figure"],
       source,
     });
     const directory = f.directory(f.items.get(first.itemID)!);
@@ -1209,12 +1273,12 @@ test("artifact reclamation releases exclusive package bytes and restores the ori
     ]).toString("base64"),
   };
   const first = await artifactApi.create({
-    ...report(),
+    ...imageArtifact(),
     assets: [png, uniqueImage],
   });
   const second = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Kept current manuscript"),
+    content: imageContent("Kept current manuscript"),
     source,
     assetIds: ["figure"],
   });
@@ -1283,7 +1347,7 @@ test("artifact reclamation releases exclusive package bytes and restores the ori
 
   const third = await artifactApi.addRevision(first.ref, {
     expectedRevision: second.currentRevision,
-    content: reclaimReport("New content after reclaim"),
+    content: imageContent("New content after reclaim"),
     source,
   });
   await artifactService.restoreReclaimed(first.ref, first.currentRevision);
@@ -1302,21 +1366,21 @@ test("artifact reclamation releases exclusive package bytes and restores the ori
 
 test("a whiteboard Undo after the last pin scan restores a revision that remains available", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const second = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Can be reclaimed"),
+    content: imageContent("Can be reclaimed"),
     source,
   });
   await artifactApi.addRevision(first.ref, {
     expectedRevision: second.currentRevision,
-    content: reclaimReport("Current"),
+    content: imageContent("Current"),
     source,
   });
 
   const board: CanvasDocument = { version: 2, nodes: [], connections: [] };
   const placed = applyCanvasArtifactPlacement(board, {
-    nodeIds: ["fixed-report"],
+    nodeIds: ["fixed-image"],
     items: [
       {
         ref: first.ref,
@@ -1414,10 +1478,10 @@ test("a whiteboard Undo after the last pin scan restores a revision that remains
 
 test("whole Canvas create and update wait for cleanup before publishing new fixed revisions", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Current"),
+    content: imageContent("Current"),
     source,
   });
   const empty: CanvasDocument = { version: 2, nodes: [], connections: [] };
@@ -1546,8 +1610,12 @@ test("whole Canvas create and update wait for cleanup before publishing new fixe
 
 test("artifact revision publication rechecks the granted parent after the final file read", async (t) => {
   const f = await setup(t);
-  const previous = await artifactApi.create(report());
-  const nextParent = await artifactApi.create(report("Unrelated report"));
+  const initialParent = await f.createParent();
+  const previous = await artifactApi.create({
+    ...imageArtifact(),
+    parentItemID: initialParent.id,
+  });
+  const nextParent = await f.createParent();
   const attachment = f.items.get(previous.itemID)!;
   const grantedParent = attachment.parentID;
   const directory = f.directory(attachment);
@@ -1558,8 +1626,7 @@ test("artifact revision publication rechecks the granted parent after the final 
   let reads = 0;
   t.mock.method(Zotero.File, "getContentsAsync", async (file: string) => {
     const bytes = await read(file);
-    if (file === manifest && ++reads === 2)
-      attachment.parentID = f.items.get(nextParent.itemID)!.parentID;
+    if (file === manifest && ++reads === 2) attachment.parentID = nextParent.id;
     return bytes;
   });
   await assert.rejects(
@@ -1568,7 +1635,7 @@ test("artifact revision publication rechecks the granted parent after the final 
       {
         expectedRevision: previous.currentRevision,
         source,
-        content: reclaimReport("A revision outside the permitted parent"),
+        content: imageContent("A revision outside the permitted parent"),
       },
       () => {
         if (attachment.parentID !== grantedParent)
@@ -1591,10 +1658,10 @@ test("artifact revision publication rechecks the granted parent after the final 
 
 test("a new review draft invalidates an old preview and still protects its historical revision after account change", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const second = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Current"),
+    content: imageContent("Current"),
     source,
   });
   const request = { revisionIds: [first.currentRevision] };
@@ -1634,10 +1701,10 @@ test("a new review draft invalidates an old preview and still protects its histo
 
 test("a physical reclamation failure resumes the confirmed plan after the manifest commits", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const second = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Keep current"),
+    content: imageContent("Keep current"),
     source,
   });
   const request = { revisionIds: [first.currentRevision] };
@@ -1696,15 +1763,15 @@ test("a physical reclamation failure resumes the confirmed plan after the manife
 
 test("one restored revision does not prevent a partial reclaim from recovering or cleaning up the others", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const second = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Second"),
+    content: imageContent("Second"),
     source,
   });
   await artifactApi.addRevision(first.ref, {
     expectedRevision: second.currentRevision,
-    content: reclaimReport("Keep current"),
+    content: imageContent("Keep current"),
     source,
   });
   const request = {
@@ -1774,15 +1841,15 @@ test("one restored revision does not prevent a partial reclaim from recovering o
 
 test("cleanup reports only files removed when the revision that failed to move is restored", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const second = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Keep after the failed move"),
+    content: imageContent("Keep after the failed move"),
     source,
   });
   await artifactApi.addRevision(first.ref, {
     expectedRevision: second.currentRevision,
-    content: reclaimReport("Latest"),
+    content: imageContent("Latest"),
     source,
   });
   const files = path.join(f.directory(f.items.get(first.itemID)!), "revisions");
@@ -1848,10 +1915,10 @@ test("cleanup reports only files removed when the revision that failed to move i
 
 test("reclaim upload registration can be retried after all files were removed", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const second = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Keep current"),
+    content: imageContent("Keep current"),
     source,
   });
   const item = f.items.get(first.itemID)!;
@@ -1885,15 +1952,15 @@ test("reclaim upload registration can be retried after all files were removed", 
 
 test("a corrupt historical revision and absent attachment files cannot hide healthy artifact history", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const second = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Keep current"),
+    content: imageContent("Keep current"),
     source,
   });
   const missing = await artifactApi.create({
-    ...report(),
-    title: "Incomplete Report",
+    ...imageArtifact(),
+    title: "Incomplete image",
   });
   await fs.rm(f.directory(f.items.get(missing.itemID)!), { recursive: true });
   const old = path.join(
@@ -1920,10 +1987,10 @@ test("a corrupt historical revision and absent attachment files cannot hide heal
 
 test("a selected revision changing after backup invalidates exact reclamation before any files are removed", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   const current = await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Current"),
+    content: imageContent("Current"),
     source,
   });
   const directory = f.directory(f.items.get(first.itemID)!);
@@ -1983,10 +2050,10 @@ test("a selected revision changing after backup invalidates exact reclamation be
 
 test("a new confirmed plan can reclaim the same revision again after it was restored", async (t) => {
   const f = await setup(t);
-  const first = await artifactApi.create(report());
+  const first = await artifactApi.create(imageArtifact());
   await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: reclaimReport("Current"),
+    content: imageContent("Current"),
     source,
   });
   const request = { revisionIds: [first.currentRevision] };
@@ -2028,18 +2095,20 @@ test("a new confirmed plan can reclaim the same revision again after it was rest
 
 async function historyWithUniqueImage(t: TestContext) {
   const f = await setup(t);
-  const first = await artifactApi.create({ ...report(), libraryID: 2 });
+  const first = await artifactApi.create({ ...imageArtifact(), libraryID: 2 });
   await artifactApi.addRevision(first.ref, {
     expectedRevision: first.currentRevision,
-    content: {
-      blocks: [
-        {
-          id: "summary",
-          type: "markdown",
-          markdown: "Current without the older figure",
-        },
-      ],
-    },
+    content: { assetId: "replacement" },
+    assets: [
+      {
+        ...png,
+        id: "replacement",
+        base64: Buffer.concat([
+          Buffer.from(png.base64, "base64"),
+          Buffer.from("new"),
+        ]).toString("base64"),
+      },
+    ],
     source,
     assetIds: [],
   });
@@ -2050,7 +2119,8 @@ async function historyWithUniqueImage(t: TestContext) {
     first.currentRevision + ".json",
   );
   const assetDir = path.join(directory, "assets");
-  const image = (await fs.readdir(assetDir))[0];
+  const original = JSON.parse(await fs.readFile(revisionFile, "utf8"));
+  const image = original.assets[0].hash + ".png";
   const imageFile = path.join(assetDir, image);
   const oldBytes = await fs.readFile(revisionFile);
   const imageBytes = await fs.readFile(imageFile);
@@ -2172,124 +2242,9 @@ test("restore checks the original archived bytes even when modified JSON is sema
   await assert.rejects(fs.access(revisionFile));
 });
 
-test("validated chart points keep their IDs across revisions, feedback export and package import", async (t) => {
-  const host = await setup(t);
-  const chart: ChartBlock = {
-    type: "chart",
-    id: "results",
-    chartType: "scatter",
-    xLabel: "Dose",
-    yLabel: "Effect",
-    points: [
-      { id: "low", label: "Low", x: -Number.MAX_VALUE, y: 4 },
-      { id: "high", label: "High", x: Number.MAX_VALUE, y: 8 },
-    ],
-  };
-  const options = { title: "Effect sizes", kind: "report" as const, source };
-  const geometry = chartGeometry(chart);
-  assert.deepEqual(
-    geometry.points.map(({ x, y }) => [x, y]),
-    [
-      [0, 1],
-      [1, 0],
-    ],
-  );
-  assert.equal(geometry.xAt?.(0.5), 0);
-  for (const malformed of [
-    { ...chart, points: [{ id: "x", x: NaN, y: 1 }] },
-    { ...chart, points: [{ id: "x", x: 1, y: Infinity }] },
-    {
-      ...chart,
-      points: [
-        { id: "same", x: 1, y: 2 },
-        { id: "same", x: 2, y: 3 },
-      ],
-    },
-    { ...chart, chartType: "bar" },
-    { ...chart, svg: "<svg/>" },
-  ]) {
-    await assert.rejects(
-      artifactApi.create({ ...options, content: { blocks: [malformed] } }),
-      { code: "INVALID_ARGUMENT" },
-    );
-  }
-  assert.equal(host.items.size, 0);
-  const artifact = await artifactApi.create({
-    ...options,
-    content: { blocks: [chart] },
-  });
-  const anchor = {
-    type: "point",
-    blockId: "results",
-    pointId: "high",
-  } as const;
-  const draft = {
-    baseRevision: artifact.currentRevision,
-    kind: "comment" as const,
-    message: "Check the high dose.",
-    anchor,
-  };
-  await assert.rejects(
-    artifactService.saveDraft(artifact.ref, {
-      ...draft,
-      anchor: { ...anchor, pointId: "unused" },
-    }),
-    { code: "INVALID_ARGUMENT" },
-  );
-  const entry = await artifactService.saveDraft(artifact.ref, draft);
-  await artifactService.submitFeedback(artifact.ref, entry.feedbackId);
-  const next = await artifactApi.addRevision(artifact.ref, {
-    expectedRevision: artifact.currentRevision,
-    content: { blocks: [{ ...chart, points: [...chart.points].reverse() }] },
-    source,
-  });
-  const [message] = (
-    await mcpFeedback.list("chart-reader", {
-      kind: "artifact",
-      ref: artifact.ref,
-    })
-  ).messages;
-  assert.equal(message.baseRevision, artifact.currentRevision);
-  assert.deepEqual(message.anchor, anchor);
-  assert.deepEqual(message.context, {
-    blockType: "chart",
-    chartType: "scatter",
-    point: chart.points[1],
-    text: `High · Dose: ${Number.MAX_VALUE} · Effect: 8`,
-  });
-  assert.equal(next.currentRevision !== artifact.currentRevision, true);
-
-  const exported = path.join(host.root, "points.json");
-  await artifactService.exportFeedback(
-    artifact.ref,
-    artifact.currentRevision,
-    exported,
-  );
-  assert.deepEqual(
-    JSON.parse(await fs.readFile(exported, "utf8")).feedback[0].anchor,
-    anchor,
-  );
-  const revision = await artifactApi.getRevision(artifact.ref);
-  const manifest = path.join(host.root, "portable-chart.json");
-  await fs.writeFile(
-    manifest,
-    JSON.stringify({
-      schemaVersion: 1,
-      ...options,
-      assets: [],
-      content: revision.content,
-    }),
-  );
-  const imported = await importArtifactPackage(manifest);
-  assert.deepEqual(
-    (await artifactApi.getRevision(imported.ref)).content,
-    revision.content,
-  );
-});
-
 test("live edit previews replay per writer, ignore stale snapshots and leave stored revisions untouched", async (t) => {
   const host = await setup(t);
-  const saved = await artifactApi.create(report());
+  const saved = await artifactApi.create(imageArtifact());
   const manifest = path.join(
     host.directory(host.items.get(saved.itemID)!),
     "artifact.json",
@@ -2300,7 +2255,6 @@ test("live edit previews replay per writer, ignore stale snapshots and leave sto
     expectedRevision: saved.currentRevision,
     source,
     sequence: 1,
-    blockId: "summary",
     text: "Study",
   };
   await artifactApi.previewRevision(saved.ref, initial);
@@ -2347,11 +2301,11 @@ test("live edit previews replay per writer, ignore stale snapshots and leave sto
   assert.equal((await artifactApi.get(saved.ref)).revisionCount, 1);
 });
 
-test("ordinary revisions display their changed block, clear temporary edits after publish or failure, and do not affect other artifacts", async (t) => {
+test("ordinary revisions display their updated caption, clear temporary edits after publish or failure, and do not affect other artifacts", async (t) => {
   await setup(t);
   const [saved, other] = await Promise.all([
-    artifactApi.create(report()),
-    artifactApi.create(report("Other")),
+    artifactApi.create(imageArtifact()),
+    artifactApi.create(imageArtifact("Other")),
   ]);
   t.after(clearArtifactEdits);
   const options = {
@@ -2383,9 +2337,7 @@ test("ordinary revisions display their changed block, clear temporary edits afte
     { code: "INVALID_ARGUMENT" },
   );
   assert.equal(seen.at(-1)?.length, 1);
-  const content = {
-    blocks: [{ type: "markdown", id: "summary", markdown: "Observed change" }],
-  };
+  const content = imageContent("Observed change");
   const committed = await artifactApi.addRevision(saved.ref, {
     expectedRevision: saved.currentRevision,
     source,
@@ -2394,10 +2346,7 @@ test("ordinary revisions display their changed block, clear temporary edits afte
   assert.ok(
     seen.some((edits) =>
       edits.some(
-        (edit) =>
-          edit.phase === "saving" &&
-          edit.text === "Observed change" &&
-          edit.blockId === "summary",
+        (edit) => edit.phase === "saving" && edit.text === "Observed change",
       ),
     ),
   );
@@ -2418,7 +2367,7 @@ test("ordinary revisions display their changed block, clear temporary edits afte
 
 test("abandoned previews expire, and a preview still reading on unload cannot recreate its activity", async (t) => {
   await setup(t);
-  const saved = await artifactApi.create(report());
+  const saved = await artifactApi.create(imageArtifact());
   t.after(clearArtifactEdits);
   const preview = {
     expectedRevision: saved.currentRevision,
@@ -2454,7 +2403,7 @@ test("abandoned previews expire, and a preview still reading on unload cannot re
 
 test("a group becoming read-only clears a failed revision's local preview and allows another editor to withdraw theirs", async (t) => {
   const host = await setup(t);
-  const saved = await artifactApi.create({ ...report(), libraryID: 2 });
+  const saved = await artifactApi.create({ ...imageArtifact(), libraryID: 2 });
   t.after(clearArtifactEdits);
   const initial = {
     expectedRevision: saved.currentRevision,
@@ -2476,7 +2425,7 @@ test("a group becoming read-only clears a failed revision's local preview and al
     artifactApi.addRevision(saved.ref, {
       expectedRevision: saved.currentRevision,
       source,
-      content: report().content,
+      content: imageArtifact().content,
     }),
     { code: "READ_ONLY" },
   );
@@ -2503,7 +2452,7 @@ test("a group becoming read-only clears a failed revision's local preview and al
 test("external manifest replacement withdraws the stale edit without dropping a concurrent preview on the new revision", async (t) => {
   const host = await setup(t);
   t.after(clearArtifactEdits);
-  const original = await artifactApi.create(report());
+  const original = await artifactApi.create(imageArtifact());
   const pathToManifest = path.join(
     host.directory(host.items.get(original.itemID)!),
     "artifact.json",
@@ -2512,11 +2461,7 @@ test("external manifest replacement withdraws the stale edit without dropping a 
   const remote = await artifactApi.addRevision(original.ref, {
     expectedRevision: original.currentRevision,
     source,
-    content: {
-      blocks: [
-        { id: "summary", type: "markdown", markdown: "Synced revision" },
-      ],
-    },
+    content: imageContent("Synced revision"),
   });
   const newManifest = await fs.readFile(pathToManifest);
   await fs.writeFile(pathToManifest, oldManifest);

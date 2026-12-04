@@ -1,7 +1,6 @@
 import {
   canvasArtifactIdentity,
   readCanvasArtifact,
-  readCanvasArtifactExcerpt,
   type CanvasArtifactAction,
 } from "../../../packages/whiteboard/src/model/artifact";
 import { withArtifactPinGuard } from "./artifact-revision-pins";
@@ -117,17 +116,12 @@ export async function handleCanvasArtifactAction(
       if (current()) await createSlidesFromCanvas(canvas, session.win, current);
       return;
     }
-    if (action.action === "open" || action.action === "open-excerpt") {
+    if (action.action === "open") {
       const node = shot.snapshot.nodes.find(
         (node) => node.id === action.nodeId,
       );
-      const card =
-        node && action.action === "open" ? readCanvasArtifact(node) : undefined;
-      const excerpt =
-        node && action.action === "open-excerpt"
-          ? readCanvasArtifactExcerpt(node)
-          : undefined;
-      const ref = card?.ref ?? excerpt?.ref;
+      const card = node && readCanvasArtifact(node);
+      const ref = card?.ref;
       if (!ref) return;
       if (!canvasAllowsArtifactRef(canvas.libraryID, ref)) {
         notify(getString("whiteboard-artifact-scope"));
@@ -141,12 +135,9 @@ export async function handleCanvasArtifactAction(
       if (!win || !current()) return;
       const previousTab =
         session.surface === "sidebar" ? win.Zotero_Tabs.selectedID : undefined;
-      const revisionId =
-        excerpt?.revisionId ??
-        (card?.pinned ? card.snapshot.revisionId : undefined);
+      const revisionId = card?.pinned ? card.snapshot.revisionId : undefined;
       await openArtifactView(ref, {
         revisionId,
-        anchor: excerpt?.anchor,
         win,
         shouldOpen: current,
         returnToCanvas: () => {
@@ -272,29 +263,25 @@ export async function handleCanvasArtifactAction(
     } else {
       itemIDs = pickZoteroItems(session.win);
       if (!itemIDs?.length) return;
-      const { isArtifactAttachment } = await import("../artifacts/repository");
-      itemIDs = [
-        ...new Set(
-          itemIDs.flatMap((id) => {
-            const item = Zotero.Items.get(id);
-            if (
-              !item ||
-              item.deleted ||
-              !item.isRegularItem() ||
-              item.itemType !== "report"
-            )
-              return [id];
-            const attachments = item
-              .getAttachments()
-              .map((id) => Zotero.Items.get(id))
-              .filter(
-                (attachment): attachment is Zotero.Item =>
-                  !!attachment && isArtifactAttachment(attachment),
-              );
-            return attachments.length ? attachments.map(({ id }) => id) : [id];
-          }),
-        ),
-      ];
+      const { isSupportedArtifactAttachment } =
+        await import("../artifacts/repository");
+      const groups = await Promise.all(
+        itemIDs.map(async (id) => {
+          const item = Zotero.Items.get(id);
+          if (!item || item.deleted || !item.isRegularItem()) return [id];
+          const attachments = await Promise.all(
+            item.getAttachments().map(async (childID) => {
+              const child = Zotero.Items.get(childID);
+              return child && (await isSupportedArtifactAttachment(child))
+                ? [childID]
+                : [];
+            }),
+          );
+          const supported = attachments.flat();
+          return supported.length ? supported : [id];
+        }),
+      );
+      itemIDs = [...new Set(groups.flat())];
     }
     const { randomID } = await import("../artifacts/repository");
     await placeCanvasArtifacts(
@@ -317,7 +304,7 @@ export async function handleCanvasArtifactAction(
             ? "whiteboard-artifact-import-placed-failed"
             : action.action === "ask"
               ? "whiteboard-artifact-question-failed"
-              : action.action === "open" || action.action === "open-excerpt"
+              : action.action === "open"
                 ? "whiteboard-artifact-open-failed"
                 : action.action === "pin"
                   ? "whiteboard-artifact-pin-failed"

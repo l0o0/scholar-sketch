@@ -7,78 +7,18 @@ export const MAX_PACKAGE_BYTES = 60 * 1024 * 1024;
 export const MAX_STORED_ASSET_BYTES = 120 * 1024 * 1024;
 export const MAX_JSON_BYTES = 5 * 1024 * 1024;
 export const MAX_ASSETS = 64;
-export const MAX_REPORT_ROWS = 2_000;
-export const MAX_CHART_POINTS = 300;
-export const MAX_REPORT_CHART_POINTS = 2_000;
-export const MAX_REPORT_BLOCKS = 128;
 export const MAX_REVISIONS = 200;
 export const MAX_FEEDBACK = 1_000;
 
 export type ArtifactRef = { library: ZoteroLibraryRef; key: string };
 export type ArtifactIdentifier = ArtifactRef | number;
-export type ArtifactKind = "report" | "image" | "file";
+export type ArtifactKind = "image" | "file";
 
 export interface ArtifactSource {
   agent: string;
   sessionId: string;
   model?: string;
   at: string;
-}
-
-export interface ArtifactCitation {
-  id: string;
-  ref: ArtifactRef;
-  title: string;
-  authors?: string;
-  year?: string;
-  page?: string;
-  pageIndex?: number;
-}
-
-interface Block {
-  id: string;
-  sourceIds?: string[];
-}
-
-export type ArtifactCell = string | number | boolean | null;
-
-export interface ChartPoint {
-  id: string;
-  label?: string;
-  x?: number;
-  y: number;
-}
-
-export interface ChartBlock extends Block {
-  type: "chart";
-  chartType: "bar" | "scatter";
-  caption?: string;
-  xLabel?: string;
-  yLabel?: string;
-  points: ChartPoint[];
-}
-
-export type ReportBlock =
-  | ChartBlock
-  | (Block &
-      (
-        | { type: "markdown"; markdown: string }
-        | {
-            type: "table";
-            columns: { id: string; label: string }[];
-            rows: {
-              id: string;
-              cells: Record<string, ArtifactCell>;
-              sourceIds?: string[];
-            }[];
-          }
-        | { type: "image"; assetId: string; caption?: string }
-        | { type: "mermaid"; text: string; caption?: string }
-      ));
-
-export interface ReportContent {
-  blocks: ReportBlock[];
-  sources?: ArtifactCitation[];
 }
 
 export interface FileContent {
@@ -119,10 +59,10 @@ export interface ArtifactRevisionInfo {
   source: ArtifactSource;
 }
 
-export type ArtifactBody =
-  | { kind: "report"; content: ReportContent }
-  | { kind: "image"; content: FileContent }
-  | { kind: "file"; content: FileContent };
+export interface ArtifactBody {
+  kind: ArtifactKind;
+  content: FileContent;
+}
 
 export type StoredRevision = ArtifactRevisionInfo &
   ArtifactBody & { assets: StoredAsset[] };
@@ -130,7 +70,6 @@ export type StoredRevision = ArtifactRevisionInfo &
 export type ArtifactRevision = ArtifactRevisionInfo &
   ArtifactBody & {
     assets: ArtifactAsset[];
-    issues: { blockId: string; message: string }[];
   };
 
 export interface ArtifactSummary {
@@ -148,12 +87,8 @@ export interface ArtifactSummary {
 
 export type ArtifactAnchor =
   | { type: "artifact" }
-  | { type: "block"; blockId: string }
-  | { type: "row"; blockId: string; rowId: string }
-  | { type: "point"; blockId: string; pointId: string }
   | {
       type: "region";
-      blockId?: string;
       x: number;
       y: number;
       width: number;
@@ -354,7 +289,7 @@ export function parseSource(value: unknown): ArtifactSource {
 }
 
 export function parseKind(value: unknown): ArtifactKind {
-  if (value === "report" || value === "image" || value === "file") return value;
+  if (value === "image" || value === "file") return value;
   invalid("artifact kind");
 }
 
@@ -395,273 +330,26 @@ export function parseStoredAsset(value: unknown): StoredAsset {
   };
 }
 
-function citation(value: unknown): ArtifactCitation {
-  const input = record(
-    value,
-    ["id", "ref", "title", "authors", "year", "page", "pageIndex"],
-    "source citation",
-  );
-  if (
-    input.pageIndex !== undefined &&
-    (typeof input.pageIndex !== "number" ||
-      !Number.isSafeInteger(input.pageIndex) ||
-      input.pageIndex < 0)
-  )
-    invalid("source page index");
-  return {
-    id: id(input.id, "source ID"),
-    ref: parseRef(input.ref),
-    title: text(input.title, "source title", 2_000),
-    authors: optionalText(input.authors, "source authors", 2_000),
-    year: optionalText(input.year, "source year", 100),
-    page: optionalText(input.page, "source page", 100),
-    pageIndex: input.pageIndex,
-  };
-}
-
-function sourceIds(value: unknown, sources: Set<string>) {
-  if (value === undefined) return undefined;
-  const ids = array(value, "source IDs", 64).map((entry) =>
-    id(entry, "source ID"),
-  );
-  if (ids.some((entry) => !sources.has(entry))) invalid("source reference");
-  return unique(ids, (entry) => entry, "duplicate source reference");
-}
-
-function cell(value: unknown): ArtifactCell {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "boolean" || value === null) return value;
-  return text(value, "table cell", 4_000, true);
-}
-
-function reportBlock(value: unknown, sources: Set<string>): ReportBlock {
-  if (!value || typeof value !== "object" || !("type" in value))
-    invalid("block");
-  const common = ["id", "type", "sourceIds"];
-  const base = (input: Record<string, unknown>): Block => ({
-    id: id(input.id, "block ID"),
-    sourceIds: sourceIds(input.sourceIds, sources),
-  });
-  switch (value.type) {
-    case "markdown": {
-      const input = record(value, [...common, "markdown"], "Markdown block");
-      return {
-        ...base(input),
-        type: value.type,
-        markdown: text(input.markdown, "Markdown text", 100_000),
-      };
-    }
-    case "table": {
-      const input = record(
-        value,
-        [...common, "columns", "rows"],
-        "table block",
-      );
-      const columns = unique(
-        array(input.columns, "table columns", 32).map((column) => {
-          const entry = record(column, ["id", "label"], "table column");
-          return {
-            id: id(entry.id, "table column ID"),
-            label: text(entry.label, "table column label", 200),
-          };
-        }),
-        (column) => column.id,
-        "duplicate column ID",
-      );
-      if (!columns.length) invalid("table columns");
-      const keys = columns.map((column) => column.id);
-      const rows = unique(
-        array(input.rows, "table rows", MAX_REPORT_ROWS).map((row) => {
-          const entry = record(row, ["id", "cells", "sourceIds"], "table row");
-          const cells = record(entry.cells, keys, "table row cells");
-          return {
-            id: id(entry.id, "table row ID"),
-            cells: Object.fromEntries(
-              keys.map((key) => [
-                key,
-                Object.hasOwn(cells, key) ? cell(cells[key]) : null,
-              ]),
-            ),
-            sourceIds: sourceIds(entry.sourceIds, sources),
-          };
-        }),
-        (row) => row.id,
-        "duplicate row ID",
-      );
-      return { ...base(input), type: value.type, columns, rows };
-    }
-    case "chart": {
-      const input = record(
-        value,
-        [...common, "chartType", "caption", "xLabel", "yLabel", "points"],
-        "chart block",
-      );
-      const chartType = input.chartType;
-      if (chartType !== "bar" && chartType !== "scatter") invalid("chart type");
-      const points = unique(
-        array(input.points, "chart points", MAX_CHART_POINTS).map(
-          (point): ChartPoint => {
-            const entry = record(
-              point,
-              chartType === "scatter"
-                ? ["id", "label", "x", "y"]
-                : ["id", "label", "y"],
-              "chart point",
-            );
-            const { x, y } = entry;
-            if (typeof y !== "number" || !Number.isFinite(y))
-              invalid("chart Y value");
-            if (
-              chartType === "scatter" &&
-              (typeof x !== "number" || !Number.isFinite(x))
-            )
-              invalid("chart X value");
-            return {
-              id: id(entry.id, "chart point ID"),
-              ...(entry.label === undefined
-                ? {}
-                : { label: text(entry.label, "chart point label", 200) }),
-              ...(typeof x === "number" ? { x } : {}),
-              y,
-            };
-          },
-        ),
-        (point) => point.id,
-        "duplicate chart point ID",
-      );
-      if (!points.length) invalid("chart points");
-      const { caption, xLabel, yLabel } = input;
-      return {
-        ...base(input),
-        type: value.type,
-        chartType,
-        ...(caption === undefined
-          ? {}
-          : { caption: text(caption, "chart caption", 4_000) }),
-        ...(xLabel === undefined
-          ? {}
-          : { xLabel: text(xLabel, "chart X label", 200) }),
-        ...(yLabel === undefined
-          ? {}
-          : { yLabel: text(yLabel, "chart Y label", 200) }),
-        points,
-      };
-    }
-    case "image": {
-      const input = record(
-        value,
-        [...common, "assetId", "caption"],
-        "image block",
-      );
-      return {
-        ...base(input),
-        type: value.type,
-        assetId: id(input.assetId, "image asset ID"),
-        caption: optionalText(input.caption, "image caption", 4_000),
-      };
-    }
-    case "mermaid": {
-      const input = record(
-        value,
-        [...common, "text", "caption"],
-        "Mermaid block",
-      );
-      return {
-        ...base(input),
-        type: value.type,
-        text: text(input.text, "Mermaid text", 20_000),
-        caption: optionalText(input.caption, "diagram caption", 4_000),
-      };
-    }
-    default:
-      invalid("block type");
-  }
-}
-
-function checkAsset(
-  assetId: string,
-  assets: readonly ArtifactAsset[],
-  image: boolean,
-): void {
-  const asset = assets.find((entry) => entry.id === assetId);
-  if (!asset || (image && ASSET_TYPES[asset.mimeType].preview !== "image"))
-    invalid("referenced asset");
-}
-
-type BlockIssue = ArtifactRevision["issues"][number];
-
-/** Only disk reads opt into per-block recovery. Write/import inputs fail intact. */
 export function parseBody(
   kind: ArtifactKind,
   value: unknown,
   assets: readonly ArtifactAsset[],
-  issues?: BlockIssue[],
 ): ArtifactBody {
-  if (kind === "image" || kind === "file") {
-    const input = record(value, ["assetId", "caption"], "file content");
-    const assetId = id(input.assetId, "primary asset ID");
-    checkAsset(assetId, assets, kind === "image");
-    return {
-      kind,
-      content: {
-        assetId,
-        caption: optionalText(input.caption, "caption", 4_000),
-      },
-    };
-  }
-
-  const input = record(value, ["blocks", "sources"], "report content");
-  const sources =
-    input.sources === undefined
-      ? undefined
-      : unique(
-          array(input.sources, "source citations", 200).map(citation),
-          (source) => source.id,
-          "duplicate source ID",
-        );
-  const known = new Set(sources?.map((source) => source.id));
-  const seen = new Set<string>();
-  const blocks: ReportBlock[] = [];
-  let rows = 0;
-  let chartPoints = 0;
-  for (const [index, block] of array(
-    input.blocks,
-    "report blocks",
-    MAX_REPORT_BLOCKS,
-  ).entries()) {
-    try {
-      const parsed = reportBlock(block, known);
-      if (seen.has(parsed.id)) invalid("duplicate block ID");
-      if (parsed.type === "image") checkAsset(parsed.assetId, assets, true);
-      if (parsed.type === "table") {
-        if (rows + parsed.rows.length > MAX_REPORT_ROWS)
-          throw new ArtifactError("LIMIT_EXCEEDED", "Report exceeds row limit");
-        rows += parsed.rows.length;
-      }
-      if (parsed.type === "chart") {
-        if (chartPoints + parsed.points.length > MAX_REPORT_CHART_POINTS)
-          throw new ArtifactError(
-            "LIMIT_EXCEEDED",
-            "Report exceeds chart point limit",
-          );
-        chartPoints += parsed.points.length;
-      }
-      seen.add(parsed.id);
-      blocks.push(parsed);
-    } catch (error) {
-      if (!issues || !(error instanceof ArtifactError)) throw error;
-      const blockId =
-        typeof block === "object" &&
-        block &&
-        "id" in block &&
-        typeof block.id === "string" &&
-        /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(block.id)
-          ? block.id
-          : String(index + 1);
-      issues.push({ blockId, message: error.message });
-    }
-  }
-  return { kind, content: { blocks, sources } };
+  const input = record(value, ["assetId", "caption"], "file content");
+  const assetId = id(input.assetId, "primary asset ID");
+  const asset = assets.find((entry) => entry.id === assetId);
+  if (
+    !asset ||
+    (kind === "image" && ASSET_TYPES[asset.mimeType].preview !== "image")
+  )
+    invalid("referenced asset");
+  return {
+    kind,
+    content: {
+      assetId,
+      caption: optionalText(input.caption, "caption", 4_000),
+    },
+  };
 }
 
 export function parseManifest(value: unknown): ArtifactManifest {
@@ -690,10 +378,7 @@ export function parseManifest(value: unknown): ArtifactManifest {
   };
 }
 
-export function parseRevision(
-  value: unknown,
-  issues?: BlockIssue[],
-): StoredRevision {
+export function parseRevision(value: unknown): StoredRevision {
   const input = record(
     value,
     ["revisionId", "createdAt", "source", "kind", "content", "assets"],
@@ -710,7 +395,7 @@ export function parseRevision(
       "Revision exceeds resource limit",
     );
   return {
-    ...parseBody(parseKind(input.kind), input.content, assets, issues),
+    ...parseBody(parseKind(input.kind), input.content, assets),
     revisionId: hashId(input.revisionId, "revision ID"),
     createdAt: date(input.createdAt, "revision timestamp"),
     source: parseSource(input.source),
@@ -725,34 +410,10 @@ export function parseAnchor(value: unknown): ArtifactAnchor {
     case "artifact":
       record(value, ["type"], "artifact anchor");
       return { type: "artifact" };
-    case "block": {
-      const input = record(value, ["type", "blockId"], "block anchor");
-      return { type: "block", blockId: id(input.blockId, "anchor block ID") };
-    }
-    case "row": {
-      const input = record(value, ["type", "blockId", "rowId"], "row anchor");
-      return {
-        type: "row",
-        blockId: id(input.blockId, "anchor block ID"),
-        rowId: id(input.rowId, "anchor row ID"),
-      };
-    }
-    case "point": {
-      const input = record(
-        value,
-        ["type", "blockId", "pointId"],
-        "chart point anchor",
-      );
-      return {
-        type: "point",
-        blockId: id(input.blockId, "anchor block ID"),
-        pointId: id(input.pointId, "anchor point ID"),
-      };
-    }
     case "region": {
       const input = record(
         value,
-        ["type", "x", "y", "width", "height", "blockId"],
+        ["type", "x", "y", "width", "height"],
         "region anchor",
       );
       const { x, y, width, height } = input;
@@ -776,10 +437,6 @@ export function parseAnchor(value: unknown): ArtifactAnchor {
         y,
         width,
         height,
-        blockId:
-          input.blockId === undefined
-            ? undefined
-            : id(input.blockId, "anchor block ID"),
       };
     }
     default:

@@ -1,3 +1,7 @@
+import {
+  canvasTextNodeTitle,
+  type CanvasArtifactPreviews,
+} from "../model/artifact";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { getNoteTitle, getNoteType, type CanvasNode } from "../model/academic";
 import { searchCanvasNodes } from "../whiteboard/selection";
@@ -32,7 +36,10 @@ export interface CanvasSearchLabels {
 const FILTERS = ["all", "literature", "quote", "note", "frame"] as const;
 type SearchFilter = (typeof FILTERS)[number];
 
-function resultText(node: CanvasNode): { title: string; summary: string } {
+function resultText(
+  node: CanvasNode,
+  artifactPreviews?: CanvasArtifactPreviews,
+): { title: string; summary: string } {
   switch (node.kind) {
     case "literature":
       return {
@@ -63,6 +70,11 @@ function resultText(node: CanvasNode): { title: string; summary: string } {
     }
     case "frame":
       return { title: node.title, summary: "" };
+    case "text":
+      return {
+        title: canvasTextNodeTitle(node, artifactPreviews),
+        summary: "",
+      };
     default:
       return {
         title: node.data.title,
@@ -108,12 +120,13 @@ function ResultIcon({ node }: { node: CanvasNode }) {
 export function CanvasSearch(props: {
   nodes: readonly CanvasNode[];
   query: string;
+  artifactPreviews?: CanvasArtifactPreviews;
   onQueryChange: (query: string) => void;
   onFocusNode: (id: string) => void;
   onClose: () => void;
   labels: CanvasSearchLabels;
 }) {
-  const { nodes, query, labels } = props;
+  const { nodes, query, labels, artifactPreviews } = props;
   const [filter, setFilter] = useState<SearchFilter>("all");
   const [cursor, setCursor] = useState<{
     query: string;
@@ -123,9 +136,9 @@ export function CanvasSearch(props: {
   const id = useId();
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const matches = useMemo(() => {
-    const ids = new Set(searchCanvasNodes(nodes, query));
+    const ids = new Set(searchCanvasNodes(nodes, query, artifactPreviews));
     return nodes.filter((node) => ids.has(node.id));
-  }, [nodes, query]);
+  }, [nodes, query, artifactPreviews]);
   const results = matches.filter(
     (node) => filter === "all" || node.kind === filter,
   );
@@ -231,7 +244,7 @@ export function CanvasSearch(props: {
         aria-label={labels.results}
       >
         {results.map((node, index) => {
-          const text = resultText(node);
+          const text = resultText(node, artifactPreviews);
           const kindLabel =
             node.kind === "literature" ||
             node.kind === "quote" ||

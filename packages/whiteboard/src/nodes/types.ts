@@ -4,7 +4,6 @@ import type { CanvasNode, CanvasNodeKind } from "../model/academic";
 
 export interface CanvasFlowData extends Record<string, unknown> {
   model: CanvasNode;
-  openArtifactExcerpt?: { title: string; open: () => void };
   artifact?: {
     preview: CanvasArtifactPreview;
     newRevision: boolean;

@@ -9,9 +9,10 @@ import {
   readArtifactPins,
   withArtifactPinGuard,
 } from "../src/modules/whiteboard/artifact-revision-pins.ts";
-import { readCanvasArtifactExcerpt } from "../packages/whiteboard/src/model/artifact.ts";
-import { canvasFileToDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
-import { parseBody } from "../src/modules/artifacts/schema.ts";
+import {
+  parseBody,
+  parseStoredAsset,
+} from "../src/modules/artifacts/schema.ts";
 import { canvasFileToDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
 import { canvasApi } from "../src/modules/whiteboard/api.ts";
 import { whiteboardRegistry } from "../src/modules/whiteboard/session-registry.ts";
@@ -522,7 +523,7 @@ test("public canvas API validates, creates, reads and protects replacement write
           id: 6,
           key: "REPORT01",
           loadDataType: async () => {},
-          getField: () => "Research Report",
+          getField: () => "Cohort Data",
           attachmentFilename: "artifact.json",
           attachmentContentType: ARTIFACT_MIME_TYPE,
           getFilePathAsync: async () => `${directory}/artifact.json`,
@@ -582,29 +583,24 @@ test("public canvas API validates, creates, reads and protects replacement write
         } as unknown as typeof Zotero.Attachments;
         try {
           const now = "2026-12-01T00:00:00.000Z";
+          const assets = [
+            parseStoredAsset({
+              id: "data",
+              filename: "data.csv",
+              mimeType: "text/csv",
+              size: 1,
+              hash: "a".repeat(64),
+            }),
+          ];
           const revision = {
             ...parseBody(
-              "report",
-              {
-                blocks: [
-                  {
-                    id: "intro",
-                    type: "markdown",
-                    markdown: "Filter results by cohort.",
-                  },
-                  {
-                    id: "results",
-                    type: "chart",
-                    chartType: "bar",
-                    points: [{ id: "cohortA", y: 41 }],
-                  },
-                ],
-              },
-              [],
+              "file",
+              { assetId: "data", caption: "Filter results by cohort." },
+              assets,
             ),
             createdAt: now,
             source: { agent: "human", sessionId: "test-session", at: now },
-            assets: [],
+            assets,
           };
           const revisionId = await digestJSON(revision);
           disk.set(
@@ -615,8 +611,8 @@ test("public canvas API validates, creates, reads and protects replacement write
             `${directory}/artifact.json`,
             JSON.stringify({
               schemaVersion: 1,
-              title: "Research Report",
-              kind: "report",
+              title: "Cohort Data",
+              kind: "file",
               currentRevision: revisionId,
               revisions: [revisionId],
             }),
@@ -764,30 +760,16 @@ test("public canvas API validates, creates, reads and protects replacement write
           assert.equal((await placement).status, "placed");
           assert.deepEqual((await scan).revisionIds, [revisionId]);
           const previous = await canvasApi.read(1);
-          const extract = {
-            noteType: "evidence" as const,
-            anchor: { type: "block" as const, blockId: "intro" },
-            quote: "Filter results by cohort.",
-            title: "Independent Note",
-          };
-          const extractOptions = {
-            idempotencyKey: "extract-note",
+          const retryOptions = {
+            idempotencyKey: "second-fixed-card",
             expectedRevision: previous.revision,
           };
+          const fixedCard = { target: ref, revisionId };
           await assert.rejects(
             canvasApi.addArtifacts(
               1,
-              [
-                {
-                  target: ref,
-                  revisionId,
-                  extract: {
-                    ...extract,
-                    anchor: { type: "block", blockId: "missing" },
-                  },
-                },
-              ],
-              extractOptions,
+              [{ ...fixedCard, extract: {} } as typeof fixedCard],
+              retryOptions,
             ),
             { code: "INVALID_ARGUMENT" },
           );
@@ -801,11 +783,7 @@ test("public canvas API validates, creates, reads and protects replacement write
           };
           try {
             await assert.rejects(
-              canvasApi.addArtifacts(
-                1,
-                [{ target: ref, revisionId, extract }],
-                extractOptions,
-              ),
+              canvasApi.addArtifacts(1, [fixedCard], retryOptions),
               { code: "READ_ONLY" },
             );
             assert.equal(disk.get("/board.canvas"), previous.revision);
@@ -820,11 +798,7 @@ test("public canvas API validates, creates, reads and protects replacement write
           };
           try {
             await assert.rejects(
-              canvasApi.addArtifacts(
-                1,
-                [{ target: ref, revisionId, extract }],
-                extractOptions,
-              ),
+              canvasApi.addArtifacts(1, [fixedCard], retryOptions),
               { code: "OPERATION_FAILED" },
             );
             assert.equal(board.attachmentSyncState, "in_sync");
@@ -832,76 +806,57 @@ test("public canvas API validates, creates, reads and protects replacement write
             board.saveTx = originalSave;
           }
           const writtenBeforeRetry = disk.get("/board.canvas");
-          const excerpt = await canvasApi.addArtifacts(
+          const retried = await canvasApi.addArtifacts(
             1,
-            [{ target: ref, revisionId, extract }],
-            extractOptions,
+            [fixedCard],
+            retryOptions,
           );
-          assert.equal(excerpt.status, "reused");
+          assert.equal(retried.status, "reused");
           assert.equal(disk.get("/board.canvas"), writtenBeforeRetry);
           assert.equal(board.attachmentSyncState, "to_upload");
-          const extractedFile = await canvasApi.read(1);
-          const extracted = canvasFileToDocument(
-            extractedFile.canvas,
+          const written = await canvasApi.read(1);
+          const pinnedNode = canvasFileToDocument(
+            written.canvas,
           ).document.nodes.at(-1)!;
-          assert.ok(extracted.kind === "note");
-          assert.equal(extracted.noteType, "evidence");
-          assert.equal(extracted.badge, "Independent Note");
-          assert.equal(extracted.content, "Filter results by cohort.");
-          assert.deepEqual(readCanvasArtifactExcerpt(extracted), {
-            ref,
-            revisionId,
-            anchor: extract.anchor,
-            quote: extract.quote,
-            title: "Research Report",
-          });
+          assert.equal(pinnedNode.id, retried.nodeIds[0]);
           assert.deepEqual(
-            await canvasApi.addArtifacts(
-              1,
-              [{ target: ref, revisionId, extract }],
-              extractOptions,
-            ),
-            { status: "reused", nodeIds: excerpt.nodeIds },
+            await canvasApi.addArtifacts(1, [fixedCard], retryOptions),
+            { status: "reused", nodeIds: retried.nodeIds },
           );
-          const point = {
-            ...extract,
-            anchor: {
-              type: "point" as const,
-              blockId: "results",
-              pointId: "cohortA",
-            },
-            quote: "Cohort A: 41",
-          };
-          await canvasApi.addArtifacts(
-            1,
-            [{ target: ref, revisionId, extract: point }],
-            {
-              expectedRevision: extractedFile.revision,
-              idempotencyKey: "extract-chart-point",
-            },
-          );
-          const chartFile = await canvasApi.read(1);
-          const chartNote = canvasFileToDocument(
-            chartFile.canvas,
-          ).document.nodes.at(-1)!;
-          assert.deepEqual(
-            readCanvasArtifactExcerpt(chartNote)?.anchor,
-            point.anchor,
-          );
-
           await canvasApi.update(
             1,
             {
-              ...chartFile.canvas,
-              nodes: chartFile.canvas.nodes.filter(
-                (node) => node.id === chartNote.id,
+              ...written.canvas,
+              nodes: written.canvas.nodes.filter(
+                (node) => node.id === pinnedNode.id,
               ),
             },
-            { expectedRevision: chartFile.revision },
+            { expectedRevision: written.revision },
           );
           assert.deepEqual((await readArtifactPins(ref)).revisionIds, [
             revisionId,
           ]);
+
+          // Pre-format-marker whiteboards stored a text fallback for every attachment.
+          const legacyCanvas = JSON.parse(disk.get("/board.canvas")!);
+          delete legacyCanvas.nodes[0].bamboo.extensions.artifact.snapshot.kind;
+          const archivedCanvas = JSON.stringify(legacyCanvas);
+          disk.set("/board.canvas", archivedCanvas);
+          assert.match(
+            (await canvasApi.outline(1)).markdown,
+            /Filter results by cohort/,
+          );
+          const manifestPath = `${directory}/artifact.json`;
+          const previousManifest = JSON.parse(disk.get(manifestPath)!);
+          disk.set(
+            manifestPath,
+            JSON.stringify({ ...previousManifest, kind: "report" }),
+          );
+          assert.doesNotMatch(
+            (await canvasApi.outline(1)).markdown,
+            /Cohort Data|Filter results by cohort/,
+          );
+          assert.equal(disk.get("/board.canvas"), archivedCanvas);
         } finally {
           items.delete(artifact.id);
           globals.IOUtils = originalGlobals.io;

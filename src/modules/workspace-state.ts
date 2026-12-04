@@ -300,13 +300,24 @@ async function restoreDocument(
     const { isArtifactAttachment } = await import("./artifacts/repository");
     if (!isArtifactAttachment(item)) return;
     const { openArtifactView } = await import("./artifacts/view");
-    return openArtifactView(item.id, {
-      win,
-      revisionId: entry.artifactRevision,
-      workspaceRestore: true,
-      select: false,
-      shouldOpen,
-    });
+    try {
+      return await openArtifactView(item.id, {
+        win,
+        revisionId: entry.artifactRevision,
+        workspaceRestore: true,
+        select: false,
+        shouldOpen,
+      });
+    } catch (error) {
+      const { ArtifactError } = await import("./artifacts/schema");
+      if (
+        !(error instanceof ArtifactError) ||
+        error.code !== "UNSUPPORTED_ATTACHMENT"
+      )
+        throw error;
+      forgetOpenDocument(entry.itemID);
+      return;
+    }
   }
   if (entry.kind === "markdown") {
     const { isMarkdownAttachment } = await import("./markdown/detect");

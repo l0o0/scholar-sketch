@@ -408,24 +408,16 @@ test("artifact append keeps a separate receipt and does not expose private entri
   await fs.mkdir(host.storage);
   const artifact = await artifactService.create({
     title: "Sample sizes",
-    kind: "report",
-    content: {
-      blocks: [
-        { type: "markdown", id: "summary", markdown: "Twelve samples." },
-        {
-          type: "table",
-          id: "samples",
-          columns: [
-            { id: "name", label: "Sample" },
-            { id: "total", label: "Total" },
-          ],
-          rows: [
-            { id: "one", cells: { name: "Control", total: 12 } },
-            { id: "two", cells: { name: "Other row", total: 18 } },
-          ],
-        },
-      ],
-    },
+    kind: "image",
+    content: { assetId: "figure", caption: "Twelve samples." },
+    assets: [
+      {
+        id: "figure",
+        mimeType: "image/png",
+        base64:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=",
+      },
+    ],
     source: sampleSource,
   });
   const target = { kind: "artifact", ref: artifact.ref } as const;
@@ -433,7 +425,13 @@ test("artifact append keeps a separate receipt and does not expose private entri
   t.after(() => setFeedbackConsumerLookup(() => []));
   const input = {
     baseRevision: artifact.currentRevision,
-    anchor: { type: "block", blockId: "summary" } as const,
+    anchor: {
+      type: "region",
+      x: 0.1,
+      y: 0.1,
+      width: 0.3,
+      height: 0.3,
+    } as const,
     kind: "comment" as const,
     message: "Clarify the number.",
   };
@@ -445,7 +443,6 @@ test("artifact append keeps a separate receipt and does not expose private entri
   await artifactService.submitFeedback(artifact.ref, original.feedbackId);
   const [before] = (await mcpFeedback.list("artifact-agent", target)).messages;
   assert.deepEqual(before.context, {
-    blockType: "markdown",
     text: "Twelve samples.",
   });
   await mcpFeedback.ack("artifact-agent", target, {
@@ -531,18 +528,4 @@ test("artifact append keeps a separate receipt and does not expose private entri
   );
   assert.equal(answer.inReplyTo, append.messageId);
   assert.equal(answer.threadId, before.threadId);
-
-  const row = await artifactService.saveDraft(artifact.ref, {
-    ...input,
-    anchor: { type: "row", blockId: "samples", rowId: "one" },
-    message: "Confirm the control count.",
-  });
-  await artifactService.submitFeedback(artifact.ref, row.feedbackId);
-  const projected = (
-    await mcpFeedback.list("artifact-agent", target)
-  ).messages.find(({ messageId }) => messageId === row.feedbackId);
-  assert.deepEqual(projected?.context, {
-    blockType: "table",
-    text: "Sample: Control\nTotal: 12",
-  });
 });

@@ -20,13 +20,13 @@ const revision = "a".repeat(64);
 const source = (example: string) =>
   readFileSync(new URL(`../examples/${example}`, import.meta.url), "utf8");
 
-test("artifact example creates a valid portable report and places that reference", async () => {
-  const ref = { library: { type: "user" }, key: "REPORT01" };
+test("artifact example creates a valid image and places that reference", async () => {
+  const ref = { library: { type: "user" }, key: "IMAGE001" };
   const calls: string[] = [];
   const api = {
     artifacts: {
       async create(input: {
-        kind: "report";
+        kind: "image";
         content: unknown;
         assets: AssetInput[];
         source: unknown;
@@ -42,12 +42,10 @@ test("artifact example creates a valid portable report and places that reference
             hash: createHash("sha256").update(bytes).digest("hex"),
           });
         });
-        const report = parseBody(input.kind, input.content, assets);
-        assert.equal(report.kind, "report");
-        assert.deepEqual(
-          report.content.blocks.map((block) => block.type),
-          ["markdown", "table", "image", "mermaid"],
-        );
+        const image = parseBody(input.kind, input.content, assets);
+        assert.equal(image.kind, "image");
+        assert.equal(image.content.assetId, assets[0].id);
+        assert.match(image.content.caption ?? "", /A \(120\)/);
         calls.push("create");
         return { ref };
       },

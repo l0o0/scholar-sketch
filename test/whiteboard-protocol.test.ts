@@ -1959,7 +1959,7 @@ test("artifact placement messages bind the batch to a request and document gener
     ),
     false,
   );
-  const extracted = (anchor: unknown) => ({
+  const legacy = {
     ...request,
     payload: {
       ...request.payload,
@@ -1973,7 +1973,7 @@ test("artifact placement messages bind the batch to a request and document gener
               excerpt: {
                 ref: item.ref,
                 revisionId: "a".repeat(64),
-                anchor,
+                anchor: { type: "point", blockId: "chart", pointId: "p1" },
                 title: "Report",
                 quote: "Selected point",
               },
@@ -1982,19 +1982,9 @@ test("artifact placement messages bind the batch to a request and document gener
         },
       },
     },
-  });
+  };
   assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      extracted({ type: "point", blockId: "chart", pointId: "p1" }),
-      envelope.channel,
-    ),
-    true,
-  );
-  assert.equal(
-    isParentToWhiteboardMessageForChannel(
-      extracted({ type: "point", blockId: "chart", rowId: "p1" }),
-      envelope.channel,
-    ),
+    isParentToWhiteboardMessageForChannel(legacy, envelope.channel),
     false,
   );
   const pin = {

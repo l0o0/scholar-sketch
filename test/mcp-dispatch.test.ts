@@ -25,14 +25,13 @@ import {
 test("an artifact grant can read and retain only published revision assets", async (t) => {
   const fixture = await setupSlides(t);
   await fs.mkdir(fixture.storage);
-  const content = {
-    blocks: [{ id: "intro", type: "markdown", markdown: "Saved report." }],
-  };
+  const content = { assetId: "intro" };
   const doc = await artifactService.create({
     title: "Research",
     source: sampleSource,
-    kind: "report",
+    kind: "file",
     content,
+    assets: [{ id: "intro", mimeType: "text/plain", base64: btoa("Research") }],
   });
   const tmp = await artifactService.putAsset(doc.ref, {
     mimeType: "text/csv",
@@ -70,7 +69,6 @@ test("an artifact grant can read and retain only published revision assets", asy
     source: sampleSource,
     sequence: 1,
     text: "Working passage",
-    blockId: "intro",
   };
   await assert.rejects(
     dispatchMcp(
@@ -108,17 +106,18 @@ test("an artifact grant can read and retain only published revision assets", asy
   );
 });
 
-test("a canvas question reveals a fixed report preview only to a separately authorized reader", async (t) => {
+test("a canvas question reveals a fixed file preview only to a separately authorized reader", async (t) => {
   const fixture = await setupSlides(t);
   await fs.mkdir(fixture.storage);
   Object.assign(Zotero.Items, { get: (id: number) => fixture.items.get(id) });
-  const report = await artifactService.create({
-    title: "Field report",
+  const file = await artifactService.create({
+    title: "Field notes",
     source: sampleSource,
-    kind: "report",
-    content: {
-      blocks: [{ type: "markdown", id: "intro", markdown: "Observation." }],
-    },
+    kind: "file",
+    content: { assetId: "intro", caption: "Private measurement" },
+    assets: [
+      { id: "intro", mimeType: "text/plain", base64: btoa("Observation.") },
+    ],
   });
   const board = new Zotero.Item("attachment");
   board.attachmentFilename = "Questions.canvas";
@@ -128,14 +127,14 @@ test("a canvas question reveals a fixed report preview only to a separately auth
   });
   const document = emptyCanvasDocument();
   const placement = applyCanvasArtifactPlacement(document, {
-    nodeIds: ["report-card"],
+    nodeIds: ["file-card"],
     items: [
       {
-        ref: report.ref,
+        ref: file.ref,
         pinned: true,
         snapshot: {
-          revisionId: report.currentRevision,
-          title: "Field report",
+          revisionId: file.currentRevision,
+          title: "Field notes",
           preview: "Private measurement",
           sourceCount: 0,
           unresolvedCount: 0,
@@ -145,17 +144,16 @@ test("a canvas question reveals a fixed report preview only to a separately auth
   });
   document.nodes = [
     ...placement.nodes!,
-    canvasQuestionNode(
-      "question",
-      "Compare the measurements",
-      ["report-card"],
-      { x: 0, y: 150 },
-    ),
+    canvasQuestionNode("question", "Compare the measurements", ["file-card"], {
+      x: 0,
+      y: 150,
+    }),
   ];
   await fs.mkdir(Zotero.Attachments.getStorageDirectory(board).path);
   const path = await board.getFilePathAsync();
   assert.ok(path);
-  await fs.writeFile(path, serializeCanvasDocument(document));
+  const boardBytes = serializeCanvasDocument(document);
+  await fs.writeFile(path, boardBytes);
   const target = {
     kind: "canvas",
     ref: { library: { type: "user" }, key: board.key },
@@ -177,14 +175,171 @@ test("a canvas question reveals a fixed report preview only to a separately auth
   const [question] = await read();
   assert.equal(question.id, "question");
   assert.deepEqual(question.cards, [
-    { id: "report-card", kind: "artifact", previewStatus: "unavailable" },
+    { id: "file-card", kind: "artifact", previewStatus: "unavailable" },
   ]);
-  grant.targets.push({ kind: "artifact", ref: report.ref });
+  grant.targets.push({ kind: "artifact", ref: file.ref });
   const [authorized] = await read();
   assert.equal(authorized.cards[0].text, "Private measurement");
-  assert.equal(authorized.cards[0].revision, report.currentRevision);
+  assert.equal(authorized.cards[0].revision, file.currentRevision);
   await assert.rejects(call("canvas_selection"), { code: "CANVAS_CHANGED" });
   await assert.rejects(call("research_finish_batch"), { code: "SCOPE_DENIED" });
+
+  // This older grant and its pinned card predate the retirement of reports.
+  const manifestPath = await fixture.item(file.itemID).getFilePathAsync();
+  const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+  const retired = JSON.stringify({ ...manifest, kind: "report" });
+  await fs.writeFile(manifestPath, retired);
+  const [hidden] = await read();
+  assert.deepEqual(hidden.cards, question.cards);
+  assert.equal(await fs.readFile(path, "utf8"), boardBytes);
+  const catalog = (await dispatchMcp(
+    grant,
+    { operation: "catalog" },
+    () => {},
+  )) as { resources: Array<{ uri: string }> };
+  assert.deepEqual(
+    catalog.resources.map(({ uri }) => uri),
+    [targetURI(target)],
+  );
+  const uri = targetURI({ kind: "artifact", ref: file.ref });
+  grant.scopes.push("write");
+  await assert.rejects(
+    dispatchMcp(grant, { operation: "resource", uri }, () => {}),
+    { code: "TARGET_UNAVAILABLE" },
+  );
+  for (const [name, args] of [
+    ["research_read", {}],
+    [
+      "artifact_revise",
+      {
+        expectedRevision: file.currentRevision,
+        source: sampleSource,
+        content: { assetId: "intro" },
+      },
+    ],
+    [
+      "artifact_preview",
+      {
+        expectedRevision: file.currentRevision,
+        source: sampleSource,
+        sequence: 1,
+        text: "new caption",
+      },
+    ],
+  ] as const) {
+    await assert.rejects(
+      dispatchMcp(
+        grant,
+        { operation: "tool", name, arguments: { uri, ...args } },
+        () => {},
+      ),
+      { code: "TARGET_UNAVAILABLE" },
+    );
+  }
+  assert.equal(await fs.readFile(manifestPath, "utf8"), retired);
+});
+
+test("an authorized article offers only image and file creation and lists supported attachments", async (t) => {
+  const fixture = await setupSlides(t);
+  await fs.mkdir(fixture.storage);
+  const paper = new Zotero.Item("journalArticle");
+  await Zotero.DB.executeTransaction(async () => {
+    await paper.save();
+  });
+  Object.defineProperty(Zotero.Item.prototype, "parentItemID", {
+    get() {
+      return this.parentID;
+    },
+  });
+  Object.assign(paper, {
+    itemType: "journalArticle",
+    getAttachments: () =>
+      [...fixture.items.values()]
+        .filter((item) => item.parentID === paper.id)
+        .map((item) => item.id),
+  });
+  Object.assign(Zotero.Items, {
+    getAsync: async (ids: number | number[]) =>
+      Array.isArray(ids)
+        ? ids.map((id) => fixture.item(id))
+        : fixture.item(ids),
+  });
+  const parent = {
+    kind: "container",
+    ref: { library: { type: "user" }, key: paper.key },
+  } as const;
+  const grant: McpGrant = {
+    id: "publisher",
+    name: "Researcher",
+    scopes: ["read", "write"],
+    targets: [parent],
+  };
+  const catalog = () =>
+    dispatchMcp(grant, { operation: "catalog" }, () => {}) as Promise<{
+      tools: {
+        name: string;
+        inputSchema: { properties: { kind: { enum: string[] } } };
+      }[];
+      resources: { uri: string }[];
+    }>;
+  const tools = (await catalog()).tools;
+  assert.deepEqual(
+    tools
+      .filter(({ name }) => name.endsWith("_create"))
+      .map(({ name }) => name),
+    ["artifact_create"],
+  );
+  const advertised = tools.find(({ name }) => name === "artifact_create");
+  assert.deepEqual(advertised?.inputSchema.properties.kind.enum, [
+    "image",
+    "file",
+  ]);
+  const create = (kind: string) =>
+    dispatchMcp(
+      grant,
+      {
+        operation: "tool",
+        name: "artifact_create",
+        arguments: {
+          uri: targetURI(parent),
+          title: "Evidence",
+          source: sampleSource,
+          idempotencyKey: "file-one",
+          kind,
+          content: { assetId: "text" },
+          assets: [
+            { id: "text", mimeType: "text/plain", base64: btoa("Observation") },
+          ],
+        },
+      },
+      () => {},
+    ) as Promise<{ uri: string }>;
+  await assert.rejects(create("report"), { code: "INVALID_ARGUMENT" });
+  assert.deepEqual(
+    (await catalog()).resources.map(({ uri }) => uri),
+    [targetURI(parent)],
+  );
+  const document = await create("file");
+  assert.deepEqual(
+    (await catalog()).resources.map(({ uri }) => uri),
+    [targetURI(parent), document.uri],
+  );
+  const attachment = [...fixture.items.values()].find(
+    (item) => item.parentID === paper.id,
+  )!;
+  const path = await attachment.getFilePathAsync();
+  const manifest = JSON.parse(await fs.readFile(path, "utf8"));
+  await fs.writeFile(path, JSON.stringify({ ...manifest, kind: "report" }));
+  const value = (await dispatchMcp(
+    grant,
+    { operation: "resource", uri: targetURI(parent) },
+    () => {},
+  )) as { resources: unknown[] };
+  assert.deepEqual(value.resources, []);
+  assert.deepEqual(
+    (await catalog()).resources.map(({ uri }) => uri),
+    [targetURI(parent)],
+  );
 });
 
 test("MCP read and whole-deck write round-trip a bound deck without sending or erasing its CSS", async (t) => {

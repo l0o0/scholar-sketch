@@ -1,5 +1,4 @@
 import { PatchHelper } from "zotero-plugin-toolkit";
-import { isArtifactAttachment } from "./artifacts/repository";
 import { isSlidesAttachment } from "./slides/detect";
 import { isMarkdownAttachment } from "./markdown/detect";
 import { isWhiteboardAttachment } from "./whiteboard/detect";
@@ -23,11 +22,6 @@ export function attachmentIconName(
     item.attachmentLinkMode === Zotero.Attachments.LINK_MODE_IMPORTED_FILE
   )
     return "presentation";
-  if (
-    isArtifactAttachment(item) &&
-    item.attachmentLinkMode === Zotero.Attachments.LINK_MODE_IMPORTED_FILE
-  )
-    return "report";
   const kind = isWhiteboardAttachment(item)
     ? "canvas"
     : isMarkdownAttachment(item)

@@ -2448,26 +2448,28 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       "shortcut updates preserve canvas undo history",
     );
     const placement: CanvasArtifactPlacement = {
-      nodeIds: ["artifact-report", "artifact-protocol"],
+      nodeIds: ["artifact-image", "artifact-protocol"],
       frameId: "export-group",
       items: [
         {
           ref: { library: { type: "user" }, key: "REPORT01" },
           snapshot: {
+            kind: "image",
             revisionId: "published-r1",
             title: "Evidence matrix",
             preview: "Compared four cohorts",
-            sourceCount: 4,
+            sourceCount: 0,
             unresolvedCount: 2,
           },
         },
         {
           ref: { library: { type: "group", groupID: 1 }, key: "REPORT02" },
           snapshot: {
+            kind: "file",
             revisionId: "published-r2",
             title: "Protocol notes",
             preview: "Original protocol",
-            sourceCount: 1,
+            sourceCount: 0,
             unresolvedCount: 0,
           },
           pinned: true,
@@ -2537,7 +2539,6 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     const reportCard = container.querySelector(`[data-id="${report.id}"]`)!;
     assert.match(reportCard.textContent!, /Evidence matrix/);
     assert.match(reportCard.textContent!, /Compared four cohorts/);
-    assert.match(reportCard.textContent!, /Sources · 4/);
     assert.match(reportCard.textContent!, /Open comments · 2/);
     const reportButton = reportCard.querySelector("button")!;
     await dispatch(reportButton, "click");
@@ -2950,43 +2951,29 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     await act(async () =>
       runtime!.loadSnapshot({ version: 2, nodes: [], connections: [] }),
     );
-    const excerptGeneration = runtime!.getArtifactState().generation;
+    // Old cards can have a saved report body but no format marker.
+    const legacyCard = added.nodes.find((node) => node.id === report.id)!;
+    const legacy = structuredClone(legacyCard);
+    delete legacy.frameId;
+    const snapshot = readCanvasArtifact(legacy)!.snapshot;
+    delete snapshot.kind;
+    const document = { version: 2 as const, nodes: [legacy], connections: [] };
+    await act(async () => runtime!.loadSnapshot(document));
+    const unavailable = container.querySelector(`[data-id="${legacy.id}"]`)!;
+    assert.doesNotMatch(
+      unavailable.textContent!,
+      /Evidence matrix|Compared four cohorts/,
+    );
+    assert.equal(unavailable.querySelector("button"), null);
+    assert.deepEqual(runtime!.getSnapshot().nodes, document.nodes);
     await act(async () => {
-      assert.deepEqual(
-        runtime!.applyArtifactCommand(excerptGeneration, {
-          command: "place",
-          placement: {
-            nodeIds: ["excerpt"],
-            items: [
-              {
-                noteType: "evidence",
-                excerpt: {
-                  ref: { library: { type: "user" }, key: "REPORT01" },
-                  revisionId: "1".repeat(64),
-                  quote: "Quoted evidence",
-                  title: "Source report",
-                  anchor: {
-                    type: "row",
-                    blockId: "observations",
-                    rowId: "cohortA",
-                  },
-                },
-              },
-            ],
-          },
-        }),
-        { status: "placed", nodeIds: ["excerpt"] },
-      );
+      runtime!.updateArtifactPreview({
+        generation: runtime!.getArtifactState().generation,
+        ref: placement.items[0].ref,
+        preview: placement.items[0].snapshot,
+      });
     });
-    const sourceButton = container.querySelector(
-      '[data-id="excerpt"] button[title="Source report"]',
-    )!;
-    await dispatch(sourceButton, "click");
-    assert.deepEqual(artifactActions.at(-1), {
-      action: "open-excerpt",
-      nodeId: "excerpt",
-      generation: excerptGeneration,
-    });
+    assert.match(unavailable.textContent!, /Compared four cohorts/);
     assert.deepEqual(errors, [], "workflow must render without React errors");
   } finally {
     console.error = previousConsoleError;

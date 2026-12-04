@@ -1,4 +1,8 @@
 import {
+  canvasTextNodeTitle,
+  type CanvasArtifactPreviews,
+} from "../model/artifact";
+import {
   useLayoutEffect,
   useRef,
   useState,
@@ -275,6 +279,7 @@ function formatFileSize(size: number | undefined): string | undefined {
 }
 
 type PropertiesPanelProps = {
+  artifactPreviews?: CanvasArtifactPreviews;
   labels: WhiteboardLabels;
   node: CanvasFlowNode | null;
   sourceState?: SourceResolutionState;
@@ -632,7 +637,11 @@ function PropertiesPanelView(
           </div>
           <div className="zmd-board-properties-details-body">
             <div className="zmd-board-properties-details-meta">
-              <strong>{flowNodeText(node) || kindLabel}</strong>
+              <strong>
+                {(model.kind === "text"
+                  ? canvasTextNodeTitle(model, props.artifactPreviews)
+                  : flowNodeText(node)) || kindLabel}
+              </strong>
               {props.groupTitle ? (
                 <p>
                   {labels.groupLabel ?? "Group"}: {props.groupTitle}

@@ -2,26 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getCapabilities, syncApi } from "../src/modules/collaboration-api";
 import { MCP_MAX_REQUEST_BYTES } from "../src/modules/mcp/contract";
-import { MAX_ARTIFACT_EXCERPT_CHARS } from "../packages/whiteboard/src/model/artifact";
 import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository";
 import { SLIDES_MIME_TYPE } from "../src/modules/slides/detect";
 
 test("capabilities advertise the current artifact, Canvas, review, slides and local MCP contracts", () => {
   const capabilities = getCapabilities();
-  assert.deepEqual(capabilities.canvas.extract, ["block", "row", "point"]);
-  assert.equal(
-    capabilities.canvas.limits.excerptChars,
-    MAX_ARTIFACT_EXCERPT_CHARS,
-  );
+  assert.deepEqual(capabilities.canvas.extract, []);
   assert.deepEqual(
-    capabilities.artifacts.formats.map((format) => format.kind),
-    ["report", "image", "file"],
+    capabilities.artifacts.formats.map(({ kind }) => kind),
+    ["image", "file"],
   );
-  const report = capabilities.artifacts.formats.find(
-    ({ kind }) => kind === "report",
+  assert.ok(
+    capabilities.artifacts.formats
+      .find(({ kind }) => kind === "image")
+      ?.annotate.includes("region"),
   );
-  assert.ok(report?.annotate.includes("row"));
-  assert.ok(report?.annotate.includes("point"));
   assert.deepEqual(capabilities.slides.annotate, ["slide", "block"]);
   assert.deepEqual(capabilities.markdown.collaboration.modes, [
     "human",

@@ -1,68 +1,15 @@
 {
   "schemaVersion": 1,
   "title": "Study design comparison",
-  "kind": "report",
+  "kind": "image",
   "source": {
     "agent": "Example author",
     "sessionId": "study-comparison-demo",
     "at": "2026-12-01T00:00:00Z"
   },
   "content": {
-    "blocks": [
-      {
-        "id": "intro",
-        "type": "markdown",
-        "markdown": "Three fictional protocols illustrate how to compare planned sample sizes. Select a row to leave feedback on that protocol."
-      },
-      {
-        "id": "protocols",
-        "type": "table",
-        "columns": [
-          {
-            "id": "protocol",
-            "label": "Protocol"
-          },
-          {
-            "id": "size",
-            "label": "Participants"
-          }
-        ],
-        "rows": [
-          {
-            "id": "protocol-a",
-            "cells": {
-              "protocol": "A",
-              "size": 120
-            }
-          },
-          {
-            "id": "protocol-b",
-            "cells": {
-              "protocol": "B",
-              "size": 80
-            }
-          },
-          {
-            "id": "protocol-c",
-            "cells": {
-              "protocol": "C",
-              "size": 60
-            }
-          }
-        ]
-      },
-      {
-        "id": "sizes",
-        "type": "image",
-        "assetId": "chart",
-        "caption": "Planned participants, from top to bottom: A (120), B (80), C (60)."
-      },
-      {
-        "id": "workflow",
-        "type": "mermaid",
-        "text": "flowchart LR\n  Plan --> Collect\n  Collect --> Review"
-      }
-    ]
+    "assetId": "chart",
+    "caption": "Planned participants in three study protocols: A (120), B (80), C (60)."
   },
   "assets": [
     {

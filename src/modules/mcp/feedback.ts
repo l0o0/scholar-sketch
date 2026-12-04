@@ -1,4 +1,3 @@
-import { chartPointText } from "../artifacts/chart";
 import { itemForRef } from "../artifacts/repository";
 import {
   ArtifactError,
@@ -128,16 +127,7 @@ function artifactMessages(feedback: ArtifactFeedback[]): PublicMessage[] {
       baseRevision: entry.baseRevision,
       kind: entry.kind,
       resolved: entry.state === "resolved",
-      anchor:
-        anchor.type === "region" && anchor.blockId === undefined
-          ? {
-              type: anchor.type,
-              x: anchor.x,
-              y: anchor.y,
-              width: anchor.width,
-              height: anchor.height,
-            }
-          : anchor,
+      anchor,
       ...(entry.quote === undefined ? {} : { quote: entry.quote }),
     };
     return [
@@ -208,57 +198,6 @@ async function publicMessages(target: McpTarget): Promise<PublicMessage[]> {
   }
 }
 
-function artifactContext(revision: ArtifactRevision, anchor: ArtifactAnchor) {
-  const limit = 2048;
-  if (anchor.type === "artifact") return;
-  if (revision.kind !== "report")
-    return anchor.type === "point"
-      ? { available: false }
-      : { text: revision.content.caption?.slice(0, limit) ?? "" };
-  const block = revision.content.blocks.find(({ id }) => id === anchor.blockId);
-  if (!block) return { available: false };
-  if (anchor.type === "point") {
-    const point =
-      block.type === "chart" &&
-      block.points.find(({ id }) => id === anchor.pointId);
-    return point && block.type === "chart"
-      ? {
-          blockType: block.type,
-          chartType: block.chartType,
-          point,
-          text: chartPointText(block, point),
-        }
-      : { available: false };
-  }
-  if (block.type === "chart")
-    return {
-      blockType: block.type,
-      chartType: block.chartType,
-      text: block.caption?.slice(0, limit) ?? "",
-    };
-  if (block.type === "markdown")
-    return { blockType: block.type, text: block.markdown.slice(0, limit) };
-  if (block.type === "image")
-    return {
-      blockType: block.type,
-      text: block.caption?.slice(0, limit) ?? "",
-    };
-  if (block.type === "mermaid")
-    return {
-      blockType: block.type,
-      text: (block.caption ?? block.text).slice(0, limit),
-    };
-  const row =
-    anchor.type === "row"
-      ? block.rows.find(({ id }) => id === anchor.rowId)
-      : undefined;
-  if (anchor.type === "row" && !row) return { available: false };
-  const text = block.columns
-    .map(({ id, label }) => (row ? `${label}: ${row.cells[id] ?? ""}` : label))
-    .join("\n");
-  return { blockType: block.type, text: text.slice(0, limit) };
-}
-
 async function readListSnapshot(target: McpTarget, sinceRevision?: string) {
   if (target.kind === "artifact") {
     const { revision, feedback } = await artifactService.readFeedbackSnapshot(
@@ -277,7 +216,9 @@ async function readListSnapshot(target: McpTarget, sinceRevision?: string) {
           revisions.set(baseRevision, historical);
         }
         try {
-          return artifactContext(await historical, anchor);
+          return {
+            text: (await historical).content.caption?.slice(0, 2048) ?? "",
+          };
         } catch (error) {
           if (
             error instanceof ArtifactError &&
@@ -455,7 +396,7 @@ export const mcpFeedback = {
       ...keys
     } = input;
     if (suggestedRevision !== undefined && target.kind !== "artifact")
-      invalid("suggested report revision");
+      invalid("suggested artifact revision");
     const expected = receipt(keys);
     const source = parseSource(submittedSource);
     if (expected.messageId.startsWith("~")) unavailable();

@@ -6,12 +6,18 @@ import {
   type CanvasNode,
   type NoteAttachment,
 } from "../model/academic";
-import { readCanvasArtifactExcerpt } from "../model/artifact";
+import {
+  canvasTextNodeTitle,
+  type CanvasArtifactPreviews,
+} from "../model/artifact";
 import type { CanvasDocument } from "../model/document";
 import { isSafeAttachmentDataUrl } from "../model/file-attachment";
 import { originalImagePreview } from "./file-import";
 
-export function canvasNodeText(node: CanvasNode): string {
+export function canvasNodeText(
+  node: CanvasNode,
+  artifactPreviews?: CanvasArtifactPreviews,
+): string {
   switch (node.kind) {
     case "literature":
       return node.snapshot.title;
@@ -27,10 +33,11 @@ export function canvasNodeText(node: CanvasNode): string {
       return node.content;
     case "frame":
       return node.title;
+    case "text":
+      return canvasTextNodeTitle(node, artifactPreviews);
     case "item":
     case "pdf":
     case "attachment":
-    case "text":
     case "rect":
     case "ellipse":
     case "line":
@@ -60,15 +67,6 @@ function inlineText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function compareNodes(a: CanvasNode, b: CanvasNode): number {
-  return (
-    compareStrings(
-      inlineText(canvasNodeText(a)),
-      inlineText(canvasNodeText(b)),
-    ) || compareStrings(a.id, b.id)
-  );
-}
-
 function basicKindLabel(kind: CanvasNode["kind"]): string {
   return `${kind.charAt(0).toUpperCase()}${kind.slice(1)}`;
 }
@@ -81,6 +79,7 @@ export interface CanvasMarkdownLabels {
 export interface CanvasMarkdownOptions {
   organization?: "type" | "group";
   outlineOnly?: boolean;
+  artifactPreviews?: CanvasArtifactPreviews;
   labels?: Partial<CanvasMarkdownLabels>;
 }
 
@@ -96,6 +95,15 @@ export function buildCanvasMarkdown(
   doc: CanvasDocument,
   options: CanvasMarkdownOptions = {},
 ): string {
+  const textForNode = (node: CanvasNode) =>
+    canvasNodeText(node, options.artifactPreviews);
+  function compareNodes(a: CanvasNode, b: CanvasNode): number {
+    return (
+      compareStrings(inlineText(textForNode(a)), inlineText(textForNode(b))) ||
+      compareStrings(a.id, b.id)
+    );
+  }
+
   const labels: CanvasMarkdownLabels = {
     source: "Source",
     ungrouped: "Ungrouped",
@@ -105,19 +113,19 @@ export function buildCanvasMarkdown(
   const byId = new Map(doc.nodes.map((node) => [node.id, node]));
   const textCounts = new Map<string, number>();
   for (const node of doc.nodes) {
-    const text = inlineText(canvasNodeText(node)) || node.kind;
+    const text = inlineText(textForNode(node)) || node.kind;
     textCounts.set(text, (textCounts.get(text) ?? 0) + 1);
   }
 
   const endpointText = (id: string): string => {
     const node = byId.get(id);
     if (!node) return `[missing: ${id}]`;
-    const text = inlineText(canvasNodeText(node)) || node.kind;
+    const text = inlineText(textForNode(node)) || node.kind;
     return (textCounts.get(text) ?? 0) > 1 ? `${text} [${node.id}]` : text;
   };
 
   const appendNode = (node: CanvasNode, level?: 2 | 3) => {
-    const text = inlineText(canvasNodeText(node)) || node.kind;
+    const text = inlineText(textForNode(node)) || node.kind;
     if (
       node.kind === "literature" ||
       node.kind === "quote" ||
@@ -174,29 +182,6 @@ export function buildCanvasMarkdown(
         );
       } else if (node.kind === "note" && /\r?\n/.test(node.content)) {
         lines.push(node.content, "");
-      }
-      const excerpt = readCanvasArtifactExcerpt(node);
-      if (excerpt) {
-        const { ref, revisionId, anchor, title } = excerpt;
-        const href = attachmentSourceHref({
-          library: ref.library,
-          attachmentKey: ref.key,
-        });
-        const ids = [
-          anchor.blockId,
-          anchor.type === "row"
-            ? anchor.rowId
-            : anchor.type === "point"
-              ? anchor.pointId
-              : undefined,
-        ]
-          .filter(Boolean)
-          .map((id) => `\`${id}\``)
-          .join(" / ");
-        lines.push(
-          `[${escapeMarkdownImageAlt(inlineText(title))}](${href}) · \`${revisionId}\` · ${ids}`,
-          "",
-        );
       }
       if (node.kind === "note" && node.references?.length) {
         lines.push(

@@ -45,9 +45,11 @@ const assets = list({
   ),
   oneOf: [{ required: ["base64"] }, { required: ["path"] }],
 });
+const artifactContent = fields({ assetId: str, caption: str }, ["assetId"]);
 const receipt = { threadId: str, messageId: str, publicationId: str };
 interface Spec {
   scope: McpScope;
+  parentType?: "presentation" | "manuscript";
   kinds: McpTargetKind[];
   description: string;
   inputSchema: ReturnType<typeof fields>;
@@ -59,9 +61,11 @@ function tool(
   description: string,
   properties: Record<string, object>,
   required: string[] = [],
+  parentType?: Spec["parentType"],
 ): Spec {
   return {
     scope,
+    parentType,
     kinds,
     description,
     inputSchema: fields({ uri, ...properties }, ["uri", ...required]),
@@ -101,7 +105,8 @@ export const mcpTools = {
       expectedRevision: rev,
       suggestedRevision: {
         ...rev,
-        description: "Optional published revision of the target report.",
+        description:
+          "Optional published revision of the target image or file artifact.",
       },
       body: str,
       source,
@@ -157,24 +162,23 @@ export const mcpTools = {
   artifact_preview: tool(
     "write",
     ["artifact"],
-    "Show the passage currently being edited in the open artifact reader. Send successive text snapshots as you work. Use null to withdraw the preview and artifact_revise to publish.",
+    "Show a draft caption in the open artifact reader. Send successive text snapshots as you work. Use null to withdraw the preview and artifact_revise to publish.",
     {
       expectedRevision: rev,
       source,
       sequence: { type: "integer", minimum: 1 },
       text: { type: ["string", "null"], maxLength: 16384 },
-      blockId: str,
     },
     ["expectedRevision", "source", "sequence", "text"],
   ),
   artifact_revise: tool(
     "write",
     ["artifact"],
-    "Submit a new immutable artifact revision. Use content.blocks for a report, with stable block and row IDs.",
+    "Submit a new revision of an image or file artifact. Reference the primary asset by its ID.",
     {
       expectedRevision: rev,
       source,
-      content: obj,
+      content: artifactContent,
       assets,
       assetIds: list(str),
     },
@@ -186,15 +190,16 @@ export const mcpTools = {
     "Create a saved Markdown draft with a recorded source under an authorized manuscript.",
     { title: str, content: str, source },
     ["title", "content", "source"],
+    "manuscript",
   ),
   artifact_create: tool(
     "write",
     ["container"],
-    "Create a research artifact under an authorized report parent. Use a stable idempotencyKey to retry.",
+    "Create an image or file under an authorized Zotero parent item. Use a stable idempotencyKey to retry.",
     {
       title: str,
-      kind: { enum: ["report", "image", "file"] },
-      content: obj,
+      kind: { enum: ["image", "file"] },
+      content: artifactContent,
       source,
       assets,
       idempotencyKey: str,
@@ -207,6 +212,7 @@ export const mcpTools = {
     "Create a versioned deck under an authorized presentation parent.",
     { deck: obj, source, assets },
     ["deck", "source"],
+    "presentation",
   ),
   slides_update: tool(
     "write",
@@ -228,7 +234,7 @@ export const mcpTools = {
   asset_read: tool(
     "read",
     ["artifact", "slides"],
-    "Read one asset belonging to the saved revision. Use its published asset ID (report) or assets/ image reference (slides).",
+    "Read one asset belonging to the saved revision. Use its published asset ID (image or file) or assets/ image reference (slides).",
     { asset: str, revision: str },
     ["asset"],
   ),
@@ -241,7 +247,7 @@ export const mcpTools = {
   canvas_selection: tool(
     "read",
     ["canvas"],
-    "Read the current selection on this open canvas and context from separately granted reports.",
+    "Read the current selection on this open canvas and context from separately granted images and files.",
     {},
   ),
   research_finish_batch: tool(

@@ -2,7 +2,10 @@ import { getSelectedLibraryIDs } from "../../compat/zotero-pane";
 import { artifactString as label } from "./i18n";
 import { openArtifactAttachment } from "./open";
 import { importArtifactPackage } from "./package";
-import { isArtifactAttachment } from "./repository";
+import {
+  isArtifactAttachment,
+  isSupportedArtifactAttachment,
+} from "./repository";
 import { artifactService } from "./service";
 import {
   notifyArtifact,
@@ -98,11 +101,7 @@ export function registerArtifactMenus(win: MainWindow) {
     const item = selected();
     const candidate = item?.isRegularItem() ? item : item?.parentItem;
     const parent =
-      candidate?.isRegularItem() &&
-      !candidate.deleted &&
-      candidate.itemType === "report"
-        ? candidate
-        : undefined;
+      candidate?.isRegularItem() && !candidate.deleted ? candidate : undefined;
     const libraryID = parent?.libraryID ?? librarySelection();
     return { libraryID, parentItemID: parent?.id };
   };
@@ -140,8 +139,25 @@ export function registerArtifactMenus(win: MainWindow) {
       if (item && alive()) void openArtifactAttachment(item, win, alive);
     });
     open.id = `${ref}-item-artifact-open`;
+    let generation = 0;
     const show = (event: Event) => {
-      if (event.target === itemPopup) open.hidden = !selectedArtifact();
+      if (event.target !== itemPopup) return;
+      const request = ++generation;
+      const item = selectedArtifact();
+      open.hidden = true;
+      if (!item) return;
+      void isSupportedArtifactAttachment(item)
+        .then((supported) => {
+          if (
+            alive() &&
+            request === generation &&
+            selectedArtifact()?.id === item.id
+          )
+            open.hidden = !supported;
+        })
+        .catch((error) =>
+          ztoolkit.log("Checking selected artifact failed", error),
+        );
     };
     open.hidden = true;
     itemPopup.append(open);

@@ -1,7 +1,7 @@
 import { CODE_FONT_FAMILY } from "../../ui/theme";
 import { DEFAULT_MARKDOWN_STYLE } from "./style-presets";
 
-/** Text rules shared by rendered notes and Markdown blocks in research reports. */
+/** Text rules for rendered Markdown. */
 export function markdownProseCss(scope: string): string {
   return `
 ${scope} h1,

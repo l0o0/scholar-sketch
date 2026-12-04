@@ -80,6 +80,18 @@ test("session files use the selected path opaquely and require current group and
   const select = async () => "/chosen/session record.json";
   const active = () => current;
   assert.equal(
+    await attachSessionRecord(
+      { parentItem: false } as Zotero.Item,
+      () =>
+        assert.fail(
+          "standalone attachments have no parent for the selected file",
+        ),
+      () => true,
+      active,
+    ),
+    false,
+  );
+  assert.equal(
     await attachSessionRecord(item, select, () => false, active),
     false,
   );

@@ -1,4 +1,3 @@
-import { MAX_ARTIFACT_EXCERPT_CHARS } from "../../../packages/whiteboard/src/model/artifact";
 import {
   createSessionRecordButton,
   mountSourceHistory,
@@ -7,7 +6,6 @@ import { getString } from "../../utils/locale";
 import { moveMenuFocus } from "../../utils/menu-keyboard";
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { mountArtifactEditPreview } from "./edit-preview";
-import { chooseExcerptTarget, type ExtractAnchor } from "./extract-dialog";
 import { mountReclaimDialog } from "./reclaim-dialog";
 import {
   bindAttachmentSyncButton,
@@ -31,7 +29,6 @@ import {
   button,
   element,
   mountArtifactContent,
-  transferReadingState,
   type ReadingState,
 } from "./ui-content";
 import { forgetOpenDocument, rememberDocument } from "../workspace-state";
@@ -54,8 +51,6 @@ type ReaderService = Pick<
   | "saveDraft"
   | "submitFeedback"
   | "resolveFeedback"
-  | "resolveCitation"
-  | "openCitation"
   | "subscribe"
 >;
 
@@ -67,13 +62,6 @@ interface ReaderPorts {
   onLeave?(): void;
   canReclaim?(): boolean;
   restoreRevision?: typeof artifactService.restoreRevision;
-  extract?(
-    host: HTMLElement,
-    revision: string,
-    anchor: ExtractAnchor,
-    quote: string,
-    onSaved: () => void,
-  ): void;
   exportPackage(revisionId: string): Promise<void>;
   exportFeedback(revisionId: string): Promise<void>;
   exportAsset(
@@ -81,7 +69,6 @@ interface ReaderPorts {
     asset: Pick<ArtifactAsset, "id" | "filename" | "mimeType">,
   ): Promise<void>;
   returnToCanvas?: () => boolean;
-  mountDiagram?: Parameters<typeof mountArtifactContent>[3]["mountDiagram"];
 }
 
 type Composer = {
@@ -129,7 +116,7 @@ function identity(ref: ArtifactRef) {
 
 function revisionView(): RevisionView {
   return {
-    reading: { scrollTop: 0, tables: new Map(), zoom: new Map() },
+    reading: { scrollTop: 0, zoom: 100 },
     reviewOpen: false,
   };
 }
@@ -209,7 +196,7 @@ export async function openArtifactView(
 ): Promise<string | undefined> {
   const win = options.win ?? Zotero.getMainWindow();
   if (!win || win.closed || options.shouldOpen?.() === false) return undefined;
-  // The reader is shared across windows, including while a report is loading.
+  // The reader is shared across windows, including while an attachment is loading.
   if (options.workspaceRestore && (active || opening)) return undefined;
   const request = { win };
   opening = request;
@@ -286,23 +273,6 @@ export async function openArtifactView(
           restoreRevision: artifactService.restoreRevision,
           item: Zotero.Items.get(summary.itemID) || undefined,
           isSelected: () => win.Zotero_Tabs.selectedID === tab.id,
-          extract: (host, revisionId, anchor, quote, onSaved) => {
-            const item = Zotero.Items.get(summary.itemID);
-            if (!item || item.deleted)
-              return notifyArtifact("extract-failed", "fail");
-            chooseExcerptTarget(
-              host,
-              {
-                target: summary.ref,
-                title: String(item.getField("title") || summary.title),
-                libraryID: item.libraryID,
-                revisionId,
-                anchor,
-                quote,
-              },
-              onSaved,
-            );
-          },
           canReclaim: () => {
             const item = Zotero.Items.get(summary.itemID);
             if (!item || item.deleted || !item.isEditable()) return false;
@@ -456,7 +426,7 @@ export function notifyArtifact(
     .show();
 }
 
-function mountReportCommands(
+function mountArtifactCommands(
   tools: HTMLElement,
   commands: HTMLButtonElement[],
 ) {
@@ -680,7 +650,6 @@ export function mountArtifactReader(
     ref,
     () => revision.revisionId,
     () => latestRevision,
-    (id) => content?.getBlockElement(id),
   );
 
   const back = button(doc, label("return"), () => {
@@ -746,7 +715,7 @@ export function mountArtifactReader(
   if (attachSession) commands.push(attachSession);
   if (ports.restoreRevision) commands.push(restoreAsNew);
   if (reclaim) commands.push(reclaim.trigger);
-  const disposeCommands = mountReportCommands(tools, commands);
+  const disposeCommands = mountArtifactCommands(tools, commands);
 
   function renderSourceHistory() {
     sourceHistory.render([
@@ -855,31 +824,7 @@ export function mountArtifactReader(
           .exportAsset(revision.revisionId, asset)
           .catch((error) => reportError("export-failed", error));
       },
-      canOpenSource: (citation) => service.resolveCitation(citation, ref),
-      openSource: (citation) => {
-        void service
-          .openCitation(citation, ref)
-          .catch((error) => reportError("source-failed", error));
-      },
-      extract:
-        ports.extract &&
-        ((anchor, quote) => {
-          if (!quote?.trim() || quote.length > MAX_ARTIFACT_EXCERPT_CHARS) {
-            status.textContent = label("extract-length");
-            return;
-          }
-          if (
-            anchor.type !== "block" &&
-            anchor.type !== "row" &&
-            anchor.type !== "point"
-          )
-            return;
-          ports.extract!(root, revision.revisionId, anchor, quote, () => {
-            if (!disposed) status.textContent = label("extract-saved");
-          });
-        }),
       addFeedback: startComposer,
-      mountDiagram: ports.mountDiagram,
     });
     editPreview.refresh();
     if (view.reading.location) content.locate(view.reading.location, false);
@@ -1233,12 +1178,10 @@ export function mountArtifactReader(
       const previous = view;
       const seen = state.revisions.has(next.revisionId);
       view = getView(next.revisionId);
-      if (!seen) view.reviewOpen = previous.reviewOpen;
-      if (
-        !seen &&
-        transferReadingState(revision, next, previous.reading, view.reading)
-      )
-        status.textContent = label("view-changed");
+      if (!seen) {
+        view.reviewOpen = previous.reviewOpen;
+        view.reading = { ...previous.reading };
+      }
       revision = next;
       ports.onRevisionSelected?.(revision.revisionId);
       reviewStatus.textContent = "";

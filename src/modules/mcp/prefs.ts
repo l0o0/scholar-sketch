@@ -2,7 +2,7 @@ import { getString } from "../../utils/locale";
 import { button, element } from "../artifacts/ui-content";
 import { pickZoteroItems } from "../item-picker";
 import {
-  mcpTargetForItem,
+  availableMcpTargetForItem,
   targetURI,
   type McpGrant,
   type McpScope,
@@ -177,7 +177,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
       const items = await Zotero.Items.getAsync(ids);
       for (const item of items) {
         if (item.deleted) continue;
-        const target = mcpTargetForItem(item);
+        const target = await availableMcpTargetForItem(item);
         if (!target) continue;
         const title = item.getField("title") || item.key;
         choices.set(targetURI(target), { target, title: String(title) });

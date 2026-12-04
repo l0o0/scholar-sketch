@@ -1,3 +1,4 @@
+import type { CanvasArtifactPreviews } from "../model/artifact";
 import { attachmentExportHref, canvasNodeText } from "./export-markdown";
 export {
   buildCanvasMarkdown,
@@ -247,6 +248,7 @@ export function buildCanvasSvg(
     fontFamily: string;
     backgroundColor: string;
     theme?: WhiteboardTheme;
+    artifactPreviews?: CanvasArtifactPreviews;
   },
 ): string {
   const theme = appearance?.theme ?? "light";
@@ -364,7 +366,15 @@ export function buildCanvasSvg(
             : undefined;
     const common = `${attribute("fill", fill)}${attribute("stroke", stroke)}${attribute("stroke-width", strokeWidth)}${attribute("stroke-opacity", style.strokeOpacity)}${attribute("stroke-dasharray", dash)}`;
     const clipId = `canvas-node-clip-${index}`;
-    let text = textElement(node, width, height, clipId);
+    let text = textElement(
+      node,
+      width,
+      height,
+      clipId,
+      undefined,
+      undefined,
+      canvasNodeText(node, appearance?.artifactPreviews),
+    );
     if (text) {
       const padding = textPadding(node, width, height);
       const clip =

@@ -1,7 +1,7 @@
 import { itemForRef } from "../artifacts/repository";
 import { pluginDataDirectory } from "../data-directory";
 import {
-  mcpTargetForItem,
+  availableMcpTargetForItem,
   parseMcpTarget,
   targetURI,
   type McpGrant,
@@ -247,7 +247,7 @@ export async function createMcpGrant(input: McpGrantInput) {
   );
   for (const target of fields.targets) {
     const item = await itemForRef(target.ref).catch(() => undefined);
-    const actual = item && mcpTargetForItem(item);
+    const actual = item && (await availableMcpTargetForItem(item));
     if (!actual || targetURI(target) !== targetURI(actual))
       throw new Error("The local MCP grant target is unavailable");
   }

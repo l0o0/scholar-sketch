@@ -1,3 +1,7 @@
+import {
+  canvasTextNodeTitle,
+  type CanvasArtifactPreviews,
+} from "../model/artifact";
 import type { CanvasDocument } from "../model/document";
 import type { CanvasNode } from "../model/academic";
 import { parseCanvasDocument } from "../model/document";
@@ -113,14 +117,16 @@ export function layoutSelection(nodes: CanvasFlowNode[]): CanvasFlowNode[] {
 export function searchCanvas(
   document: CanvasDocument,
   query: string,
+  artifactPreviews?: CanvasArtifactPreviews,
 ): string[] {
-  return searchCanvasNodes(document.nodes, query);
+  return searchCanvasNodes(document.nodes, query, artifactPreviews);
 }
 
 /** Search node text directly; geometry, edges and binary payloads are not text. */
 export function searchCanvasNodes(
   nodes: readonly CanvasNode[],
   query: string,
+  artifactPreviews?: CanvasArtifactPreviews,
 ): string[] {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return [];
@@ -135,9 +141,11 @@ export function searchCanvasNodes(
                 .map((key) => node.snapshot[key as keyof typeof node.snapshot])
             : node.kind === "frame"
               ? [node.title]
-              : Object.keys(node.data)
-                  .filter((key) => key !== "fileData" && key !== "image")
-                  .map((key) => node.data[key as keyof typeof node.data]);
+              : node.kind === "text"
+                ? [canvasTextNodeTitle(node, artifactPreviews)]
+                : Object.keys(node.data)
+                    .filter((key) => key !== "fileData" && key !== "image")
+                    .map((key) => node.data[key as keyof typeof node.data]);
       const text = data
         .filter((value) => typeof value === "string" || Array.isArray(value))
         .join(" ")

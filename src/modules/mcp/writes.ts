@@ -77,10 +77,6 @@ export async function writeResearchTool(
         source,
         sequence: input.sequence,
         text: input.text,
-        blockId:
-          input.blockId === undefined
-            ? undefined
-            : id(input.blockId, "block ID"),
       },
       assertTarget,
       consumer,
@@ -134,7 +130,6 @@ async function writeWithAssets(
 ) {
   switch (name) {
     case "markdown_create": {
-      if (item.itemType !== "manuscript") invalid("manuscript parent");
       const content = text(
         input.content,
         "manuscript content",
@@ -152,7 +147,6 @@ async function writeWithAssets(
       };
     }
     case "artifact_create": {
-      if (item.itemType !== "report") invalid("report parent");
       const result = await artifactService.create(
         {
           parentItemID: item.id,
@@ -180,7 +174,6 @@ async function writeWithAssets(
       };
     }
     case "slides_create": {
-      if (item.itemType !== "presentation") invalid("presentation parent");
       const result = await slidesService.create(
         {
           parentItemID: item.id,

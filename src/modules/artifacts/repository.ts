@@ -30,7 +30,6 @@ import {
   type ArtifactIdentifier,
   type ArtifactManifest,
   type ArtifactRef,
-  type ArtifactRevision,
   type AssetMimeType,
   type AssetInput,
   type StoredAsset,
@@ -391,11 +390,49 @@ export async function readManifest(path: string): Promise<{
   source: string;
 }> {
   const { value, source } = await readJSON(path);
+  if (
+    value &&
+    typeof value === "object" &&
+    "kind" in value &&
+    value.kind === "report"
+  )
+    throw new ArtifactError(
+      "UNSUPPORTED_ATTACHMENT",
+      "Report artifacts are no longer supported",
+    );
   try {
     return { manifest: parseManifest(value), source };
   } catch {
     incomplete("Artifact manifest is invalid or unsupported");
   }
+}
+
+/** Discovery checks the manifest because older formats share the same attachment MIME type. */
+export async function isSupportedArtifactAttachment(
+  item: Zotero.Item,
+): Promise<boolean> {
+  if (
+    !isArtifactAttachment(item) ||
+    item.attachmentLinkMode !== Zotero.Attachments.LINK_MODE_IMPORTED_FILE
+  )
+    return false;
+  try {
+    const { path } = await attachmentLocation(item);
+    await readManifest(path);
+    return true;
+  } catch (error) {
+    if (isUnavailableArtifact(error)) return false;
+    throw error;
+  }
+}
+
+export function isUnavailableArtifact(error: unknown): boolean {
+  return (
+    error instanceof ArtifactError &&
+    (error.code === "UNSUPPORTED_ATTACHMENT" ||
+      error.code === "INCOMPLETE_PACKAGE" ||
+      error.code === "LIMIT_EXCEEDED")
+  );
 }
 
 export function revisionPath(directory: string, revisionId: string) {
@@ -435,19 +472,18 @@ export async function readRevision(
     );
   await checkDirectory(PathUtils.join(directory, "revisions"));
   const { value, source } = await readJSON(revisionPath(directory, revisionId));
-  const issues: ArtifactRevision["issues"] = [];
   let revision: StoredRevision;
   try {
-    revision = parseRevision(value, issues);
+    revision = parseRevision(value);
   } catch {
     incomplete("Artifact revision is invalid or unsupported");
   }
   if (revision.revisionId !== revisionId || revision.kind !== manifest.kind)
     incomplete("Artifact revision does not match its manifest");
   const { revisionId: storedID, ...body } = revision;
-  if (!issues.length && storedID !== (await digestJSON(body)))
+  if (storedID !== (await digestJSON(body)))
     incomplete("Artifact revision contents have changed");
-  return { revision, issues, source };
+  return { revision, source };
 }
 
 function storageName(asset: StoredAsset) {
@@ -701,7 +737,6 @@ export interface CreateItemTarget {
   libraryID: number;
   attachmentKey: string;
   parentItem?: Zotero.Item;
-  parentKey?: string;
 }
 
 export async function createArtifactItem(
@@ -711,7 +746,7 @@ export async function createArtifactItem(
   assets: readonly PreparedAsset[],
   assertAtCommit?: () => void,
 ): Promise<Zotero.Item> {
-  const { libraryID, attachmentKey, parentItem, parentKey } = target;
+  const { libraryID, attachmentKey, parentItem } = target;
   const dest = Zotero.Attachments.getStorageDirectoryByLibraryAndKey(
     libraryID,
     attachmentKey,
@@ -754,28 +789,12 @@ export async function createArtifactItem(
           "IDEMPOTENCY_CONFLICT",
           "Reserved attachment key already exists",
         );
-      let parent = parentItem;
-      if (parent && (parent.deleted || !parent.isEditable()))
+      if (parentItem && (parentItem.deleted || !parentItem.isEditable()))
         throw new ArtifactError(
           "READ_ONLY",
           "Artifact parent is unavailable or read-only",
         );
-      if (!parent) {
-        parent = new Zotero.Item("report");
-        parent.libraryID = libraryID;
-        if (parentKey) {
-          parent.key = parentKey;
-          await parent.loadPrimaryData(false);
-          if (parent.id)
-            throw new ArtifactError(
-              "IDEMPOTENCY_CONFLICT",
-              "Reserved report key already exists",
-            );
-        }
-        parent.setField("title", manifest.title);
-        await parent.save(saveOptions);
-      }
-      item.parentID = parent.id;
+      if (parentItem) item.parentID = parentItem.id;
       item.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
       item.attachmentContentType = ARTIFACT_MIME_TYPE;
       item.attachmentFilename = ARTIFACT_FILENAME;

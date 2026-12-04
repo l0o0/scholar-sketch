@@ -8,7 +8,7 @@ import {
   canvasPlacementFrameId,
   findCanvasPlacementPositions,
   readCanvasArtifact,
-  readCanvasArtifactExcerpt,
+  displayedArtifactPreview,
   readCanvasArtifactPin,
   updateCanvasArtifact,
   type CanvasArtifactAction,
@@ -3354,29 +3354,22 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       );
       const card = node && readCanvasArtifact(node.data.model);
       if (!card) return;
+      const displayed = displayedArtifactPreview(
+        card,
+        artifactPreviews.get(canvasArtifactIdentity(card.ref)),
+      );
+      if (!displayed) return;
       propsRef.current.onArtifactAction?.({
         action: "open",
         nodeId,
         generation: sourceGenerationRef.current,
       });
-      const key = canvasArtifactIdentity(card.ref);
-      const displayed = card.pinned
-        ? card.snapshot
-        : (artifactPreviews.get(key) ?? card.snapshot);
       setSeenArtifactRevisions((current) =>
         new Map(current).set(nodeId, displayed.revisionId),
       );
     },
     [artifactPreviews, nodesRef],
   );
-
-  const openArtifactExcerpt = useCallback((nodeId: string) => {
-    propsRef.current.onArtifactAction?.({
-      action: "open-excerpt",
-      nodeId,
-      generation: sourceGenerationRef.current,
-    });
-  }, []);
 
   const openNode = useCallback(
     (node: CanvasFlowNode) => {
@@ -4208,6 +4201,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       if (format === "svg") {
         withExportAssets(doc, (prepared) => {
           const svg = buildCanvasSvg(prepared, labels, {
+            artifactPreviews,
             theme,
             fontFamily: APPEARANCE_FONT_FAMILY[appearance.fontFamily],
             backgroundColor:
@@ -4251,7 +4245,14 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           exportBusyRef.current = false;
         });
     },
-    [snapshotWithDraft, labels, appearance, theme, withExportAssets],
+    [
+      snapshotWithDraft,
+      labels,
+      appearance,
+      theme,
+      withExportAssets,
+      artifactPreviews,
+    ],
   );
 
   const onCanvasKeyDown = useCallback(
@@ -4891,37 +4892,29 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               : "",
           ].filter(Boolean);
           const artifact = readCanvasArtifact(node.data.model);
-          const excerpt =
-            props.onArtifactAction &&
-            readCanvasArtifactExcerpt(node.data.model);
           const latest =
             artifact &&
             artifactPreviews.get(canvasArtifactIdentity(artifact.ref));
-          const data = artifact
-            ? {
-                ...node.data,
-                artifact: {
-                  preview: (!artifact.pinned && latest) || artifact.snapshot,
-                  newRevision: Boolean(
-                    !artifact.pinned &&
-                    latest &&
-                    latest.revisionId !==
-                      (seenArtifactRevisions.get(node.id) ??
-                        artifact.snapshot.revisionId),
-                  ),
-                  open: () => openArtifactNode(node.id),
-                },
-              }
-            : excerpt
+          const preview =
+            artifact && displayedArtifactPreview(artifact, latest);
+          const data =
+            artifact && preview
               ? {
                   ...node.data,
-                  openArtifactExcerpt: {
-                    title: excerpt.title,
-                    open: () => openArtifactExcerpt(node.id),
+                  artifact: {
+                    preview,
+                    newRevision: Boolean(
+                      !artifact.pinned &&
+                      latest &&
+                      latest.revisionId !==
+                        (seenArtifactRevisions.get(node.id) ??
+                          artifact.snapshot.revisionId),
+                    ),
+                    open: () => openArtifactNode(node.id),
                   },
                 }
               : node.data;
-          return highlights.length || artifact || excerpt
+          return highlights.length || artifact
             ? {
                 ...node,
                 data,
@@ -4938,8 +4931,6 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       artifactPreviews,
       seenArtifactRevisions,
       openArtifactNode,
-      openArtifactExcerpt,
-      props.onArtifactAction,
       formatPainting,
       formatPainter?.sourceId,
       formatTargetId,
@@ -5007,6 +4998,12 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         )
       : undefined;
   const menuArtifact = menuNode && readCanvasArtifact(menuNode.data.model);
+  const menuArtifactPreview =
+    menuArtifact &&
+    displayedArtifactPreview(
+      menuArtifact,
+      artifactPreviews.get(canvasArtifactIdentity(menuArtifact.ref)),
+    );
   const toolbarNode =
     selectedNodes.length === 1 &&
     !selectedEdges.length &&
@@ -5354,6 +5351,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         />
         {searchOpen ? (
           <CanvasSearch
+            artifactPreviews={artifactPreviews}
             nodes={nodes.map((node) => node.data.model)}
             query={searchQuery}
             onQueryChange={setSearchQuery}
@@ -5421,6 +5419,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                   format: "md",
                   mimeType: "text/markdown",
                   text: buildCanvasMarkdown(prepared, {
+                    artifactPreviews,
                     organization,
                     labels: {
                       source: labels.openSource,
@@ -5515,6 +5514,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           </div>
         ) : null}
         <PropertiesPanel
+          artifactPreviews={artifactPreviews}
           labels={labels}
           node={propertyNode}
           position={propertyPosition}
@@ -6185,16 +6185,18 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             {menuNode ? (
               <>
                 {menuArtifact ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenu(null);
-                      openArtifactNode(menuNode.id);
-                    }}
-                  >
-                    <IconOpen />
-                    <span>{labels.artifactOpen ?? "Open artifact"}</span>
-                  </button>
+                  menuArtifactPreview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenu(null);
+                        openArtifactNode(menuNode.id);
+                      }}
+                    >
+                      <IconOpen />
+                      <span>{labels.artifactOpen ?? "Open artifact"}</span>
+                    </button>
+                  )
                 ) : (
                   <button
                     type="button"
@@ -6208,6 +6210,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                   </button>
                 )}
                 {menuArtifact &&
+                menuArtifactPreview &&
                 editable &&
                 artifactWritable &&
                 props.onArtifactAction ? (

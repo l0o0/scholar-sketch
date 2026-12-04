@@ -219,13 +219,11 @@ async function writeBackup(item: Zotero.Item, backup: Backup) {
 async function allStoredRevisions(snapshot: ReclaimSnapshot) {
   const rows = [];
   for (const revisionId of snapshot.manifest.revisions) {
-    const { revision, issues } = await storage.readRevision(
+    const { revision } = await storage.readRevision(
       snapshot.directory,
       snapshot.manifest,
       revisionId,
     );
-    if (issues.length)
-      incomplete("Damaged artifact history cannot be reclaimed");
     rows.push(revision);
   }
   return rows;
@@ -283,9 +281,8 @@ export async function buildReclaimPlan(
       revisionId,
     );
     if (
-      verified.issues.length ||
       new TextDecoder("utf-8", { fatal: true }).decode(bytes) !==
-        verified.source
+      verified.source
     )
       conflict(snapshot.manifest.currentRevision);
     backedUp.push({
@@ -691,11 +688,7 @@ export async function restoreArtifactBackup(
     currentRevision: revisionId,
     revisions: [revisionId],
   };
-  const { revision, issues } = await storage.readRevision(
-    root,
-    archivedManifest,
-  );
-  if (issues.length) incomplete("Reclaimed revision backup is damaged");
+  const { revision } = await storage.readRevision(root, archivedManifest);
   const prepared: storage.PreparedAsset[] = [];
   for (const descriptor of revision.assets)
     prepared.push(await storage.readAsset(root, descriptor));

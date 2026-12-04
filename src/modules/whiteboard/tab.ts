@@ -1210,7 +1210,6 @@ function mountWhiteboardUI(
       artifactPasteFailed: getString("whiteboard-artifact-paste-failed"),
       artifactFollow: getString("whiteboard-artifact-follow"),
       artifactNewRevision: getString("whiteboard-artifact-new"),
-      artifactSources: getString("whiteboard-artifact-sources"),
       artifactUnresolved: getString("whiteboard-artifact-unresolved"),
       artifactAi: getString("whiteboard-artifact-ai"),
       attachFile: getString("whiteboard-attach-file"),

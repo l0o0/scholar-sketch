@@ -7,25 +7,18 @@ import {
 import {
   applyCanvasArtifactPlacement,
   findCanvasPlacementPositions,
-  artifactExcerptAnchor,
+  displayedArtifactPreview,
   canvasArtifactIdentity,
   canvasContextNodes,
   MAX_ARTIFACTS_PER_PLACEMENT,
-  MAX_ARTIFACT_EXCERPT_CHARS,
   readCanvasArtifact,
-  readCanvasArtifactExcerpt,
   readCanvasArtifactPin,
   readCanvasQuestion,
-  type CanvasArtifactExcerptAnchor,
-  type CanvasArtifactPlacementItem,
+  type CanvasArtifactCard,
   type CanvasArtifactPreview,
   type CanvasPlacementResult,
 } from "../../../packages/whiteboard/src/model/artifact";
-import {
-  isNoteType,
-  type CanvasNode,
-  type NoteType,
-} from "../../../packages/whiteboard/src/model/academic";
+import type { CanvasNode } from "../../../packages/whiteboard/src/model/academic";
 import type { CanvasPoint } from "../../../packages/whiteboard/src/model/core";
 import { digestJSON, itemRef, readArtifactItem } from "../artifacts/repository";
 import {
@@ -182,12 +175,6 @@ function validated(value: unknown) {
 export interface CanvasArtifactInput {
   target: ArtifactRef | number;
   revisionId?: string;
-  extract?: {
-    noteType: NoteType;
-    anchor: CanvasArtifactExcerptAnchor;
-    quote: string;
-    title?: string;
-  };
 }
 
 export interface CanvasArtifactOptions {
@@ -313,9 +300,10 @@ export async function assertPinsNotReclaimed(
         if (
           error instanceof ArtifactError &&
           (error.code === "ITEM_NOT_FOUND" ||
+            error.code === "UNSUPPORTED_ATTACHMENT" ||
             error.code === "INCOMPLETE_PACKAGE")
         )
-          // Imported portable canvases can carry references that have yet to sync.
+          // Preserve existing pins to retired formats or attachments that have yet to sync.
           continue;
         throw error;
       }
@@ -325,48 +313,6 @@ export async function assertPinsNotReclaimed(
       );
     }
   }
-}
-
-function excerptInput(value: unknown, revisionId: string | undefined) {
-  if (value === undefined) return;
-  if (!revisionId || !/^[a-f0-9]{64}$/.test(revisionId))
-    invalid("Extracted notes require an exact artifact revisionId");
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).some(
-      (key) => !["noteType", "anchor", "quote", "title"].includes(key),
-    )
-  )
-    invalid("Expected an artifact excerpt");
-  const { noteType, quote, title, anchor } = value as Record<string, unknown>;
-  if (
-    !isNoteType(noteType) ||
-    !artifactExcerptAnchor(anchor) ||
-    typeof quote !== "string" ||
-    !quote.trim() ||
-    quote.length > MAX_ARTIFACT_EXCERPT_CHARS ||
-    (title !== undefined && (typeof title !== "string" || title.length > 512))
-  )
-    invalid("Invalid artifact excerpt or anchor");
-  // Normalize key order for the placement receipt across equivalent retries.
-  const normalized =
-    anchor.type === "row"
-      ? { type: anchor.type, blockId: anchor.blockId, rowId: anchor.rowId }
-      : anchor.type === "point"
-        ? {
-            type: anchor.type,
-            blockId: anchor.blockId,
-            pointId: anchor.pointId,
-          }
-        : { type: anchor.type, blockId: anchor.blockId };
-  return {
-    noteType,
-    quote,
-    anchor: normalized,
-    ...(title?.trim() ? { title: title.trim() } : {}),
-  };
 }
 
 function placementOptions(options: CanvasArtifactOptions) {
@@ -418,6 +364,7 @@ export function previewFromArtifact(
   summary: ArtifactSummary,
 ): CanvasArtifactPreview {
   return {
+    kind: summary.kind,
     revisionId: summary.currentRevision,
     title: summary.title.slice(0, 512),
     preview: summary.preview.slice(0, 800),
@@ -491,7 +438,7 @@ export async function placeCanvasArtifacts(
             (!validNodeId(input.revisionId) || input.revisionId.length > 200)
           )
             invalid("revisionId must be a non-empty string");
-          const extract = excerptInput(input.extract, input.revisionId);
+          if ("extract" in input) invalid("Artifact extraction is unsupported");
           const ref = await stableArtifactTarget(input.target);
           if (!canvasAllowsArtifactRef(item.libraryID, ref))
             throw new CanvasApiError(
@@ -503,7 +450,6 @@ export async function placeCanvasArtifacts(
             ...(input.revisionId !== undefined
               ? { revisionId: input.revisionId }
               : {}),
-            ...(extract ? { extract } : {}),
           };
         }),
       );
@@ -624,41 +570,13 @@ export async function placeCanvasArtifacts(
             ]
           : requestedNear;
 
-        const { artifactService, projectRevision, assertArtifactAnchor } =
+        const { artifactService, projectRevision } =
           await import("../artifacts/service");
         const cards = await Promise.all(
           requests.map(
-            async ({
-              ref,
-              revisionId,
-              extract,
-            }): Promise<CanvasArtifactPlacementItem> => {
+            async ({ ref, revisionId }): Promise<CanvasArtifactCard> => {
               try {
                 const summary = await artifactService.get(ref);
-                if (extract && revisionId) {
-                  const revision = await artifactService.getRevision(
-                    ref,
-                    revisionId,
-                  );
-                  try {
-                    assertArtifactAnchor(extract.anchor, revision);
-                  } catch {
-                    invalid(
-                      "The excerpt anchor is unavailable in this artifact revision",
-                    );
-                  }
-                  return {
-                    excerpt: {
-                      ref: summary.ref,
-                      revisionId,
-                      anchor: extract.anchor,
-                      quote: extract.quote,
-                      title: summary.title.slice(0, 512),
-                    },
-                    noteType: extract.noteType,
-                    noteTitle: extract.title ?? summary.title.slice(0, 512),
-                  };
-                }
                 let preview = previewFromArtifact(summary);
                 if (revisionId && revisionId !== summary.currentRevision) {
                   const revision = await artifactService.getRevision(
@@ -823,6 +741,12 @@ async function readSavedCanvas(item: Zotero.Item) {
 
 type MayReadArtifact = (ref: ArtifactRef) => Promise<boolean>;
 
+function latestArtifactPreview(ref: ArtifactRef) {
+  return import("../artifacts/service")
+    .then(({ artifactService }) => artifactService.get(ref))
+    .then(previewFromArtifact, () => undefined);
+}
+
 function canvasContextReader(libraryID: number, mayRead?: MayReadArtifact) {
   const previews = new Map<
     string,
@@ -838,18 +762,18 @@ function canvasContextReader(libraryID: number, mayRead?: MayReadArtifact) {
       )
         return { id: node.id, kind: "artifact", previewStatus: "unavailable" };
       let latest: CanvasArtifactPreview | undefined;
-      if (!artifact.pinned) {
+      if (!artifact.pinned || !artifact.snapshot.kind) {
         const key = canvasArtifactIdentity(artifact.ref);
         let pending = previews.get(key);
         if (!pending) {
-          pending = import("../artifacts/service")
-            .then(({ artifactService }) => artifactService.get(artifact.ref))
-            .then(previewFromArtifact, () => undefined);
+          pending = latestArtifactPreview(artifact.ref);
           previews.set(key, pending);
         }
         latest = await pending;
       }
-      const preview = latest ?? artifact.snapshot;
+      const preview = displayedArtifactPreview(artifact, latest);
+      if (!preview)
+        return { id: node.id, kind: "artifact", previewStatus: "unavailable" };
       return {
         id: node.id,
         kind: "artifact",
@@ -865,19 +789,12 @@ function canvasContextReader(libraryID: number, mayRead?: MayReadArtifact) {
       };
     }
     if (node.kind === "note") {
-      const excerpt = readCanvasArtifactExcerpt(node);
       return {
         id: node.id,
         kind: node.kind,
         text: node.content,
         noteType: node.noteType,
         source: node.source,
-        artifactExcerpt:
-          excerpt &&
-          canvasAllowsArtifactRef(libraryID, excerpt.ref) &&
-          (!mayRead || (await mayRead(excerpt.ref)))
-            ? excerpt
-            : undefined,
       };
     }
     if (node.kind === "literature")
@@ -903,7 +820,7 @@ function canvasContextReader(libraryID: number, mayRead?: MayReadArtifact) {
 }
 
 export const canvasApi = {
-  version: 1,
+  version: 2,
   /** No disk writes; normalized file includes Scholar Sketch extensions. */
   validate(value: unknown) {
     return apiCall(() => canvasDocumentToFile(validated(value)));
@@ -1020,9 +937,25 @@ export const canvasApi = {
           : (await readSavedCanvas(item)).document;
         const { buildCanvasMarkdown } =
           await import("../../../packages/whiteboard/src/whiteboard/export-markdown");
+        const legacyRefs = new Map<string, ArtifactRef>();
+        for (const node of document.nodes) {
+          const card = readCanvasArtifact(node);
+          if (
+            card &&
+            !card.snapshot.kind &&
+            canvasAllowsArtifactRef(item.libraryID, card.ref)
+          )
+            legacyRefs.set(canvasArtifactIdentity(card.ref), card.ref);
+        }
+        const artifactPreviews = new Map<string, CanvasArtifactPreview>();
+        for (const [key, ref] of legacyRefs) {
+          const latest = await latestArtifactPreview(ref);
+          if (latest) artifactPreviews.set(key, latest);
+        }
         let markdown = buildCanvasMarkdown(document, {
           organization: "group",
           outlineOnly: true,
+          artifactPreviews,
         });
         const { parseMarkdownImages } =
           await import("../markdown/images/model");

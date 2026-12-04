@@ -16,10 +16,9 @@ export interface ArtifactEditActivity {
   expectedRevision: string;
   phase: "editing" | "saving";
   text?: string;
-  blockId?: string;
 }
 
-type Excerpt = Pick<ArtifactEditActivity, "text" | "blockId">;
+type Excerpt = Pick<ArtifactEditActivity, "text">;
 type Listener = (activities: readonly ArtifactEditActivity[]) => void;
 
 interface Saving {
@@ -94,7 +93,6 @@ function snapshot(target: string) {
       if (save.excerpt) {
         const excerpt = save.excerpt();
         save.state.text = excerpt?.text;
-        save.state.blockId = excerpt?.blockId;
         save.excerpt = undefined;
       }
       edits.push({ ...save.state });
@@ -154,7 +152,6 @@ export function updateArtifactEdit(
   base: string,
   sequence: number,
   text: string | null,
-  blockId?: string,
 ) {
   const target = targetKey(ref);
   const { key, session: existing } = sessionFor(target, owner, source, base);
@@ -185,7 +182,6 @@ export function updateArtifactEdit(
           expectedRevision: base,
           phase: "editing",
           text,
-          ...(blockId && { blockId }),
         };
   sessions.set(key, session);
   expire(key, session);
@@ -275,71 +271,7 @@ export function clearArtifactEdits() {
   listeners.clear();
 }
 
-// Only send material from the validated new revision. For a partial edit in
-// a long Markdown block, center the excerpt on the first changed text.
-export function changedExcerpt(previous: StoredRevision, next: StoredRevision) {
-  if (next.kind !== "report") {
-    const text = next.content.caption ?? next.content.assetId;
-    return { text: text.slice(0, MAX_EDIT_TEXT) };
-  }
-  const oldBlocks = new Map(
-    (previous.kind === "report" ? previous.content.blocks : []).map((block) => [
-      block.id,
-      block,
-    ]),
-  );
-  for (const block of next.content.blocks) {
-    const before = oldBlocks.get(block.id);
-    if (before && JSON.stringify(block) === JSON.stringify(before)) continue;
-    let text: string;
-    switch (block.type) {
-      case "markdown": {
-        let offset = 0;
-        const old = before?.type === "markdown" ? before.markdown : "";
-        while (
-          offset < old.length &&
-          offset < block.markdown.length &&
-          old[offset] === block.markdown[offset]
-        )
-          offset++;
-        text = block.markdown.slice(Math.max(0, offset - 120));
-        break;
-      }
-      case "table": {
-        const oldRows =
-          before?.type === "table"
-            ? new Map(before.rows.map((r) => [r.id, r]))
-            : undefined;
-        const row = block.rows.find(
-          (r) => JSON.stringify(r) !== JSON.stringify(oldRows?.get(r.id)),
-        );
-        text = block.columns
-          .map((c) => (row ? String(row.cells[c.id] ?? "") : c.label))
-          .join(" · ");
-        break;
-      }
-      case "mermaid":
-        text = block.text;
-        break;
-      case "image":
-        text = block.caption ?? block.assetId;
-        break;
-      case "chart": {
-        const oldPoints =
-          before?.type === "chart"
-            ? new Map(before.points.map((p) => [p.id, p]))
-            : undefined;
-        const point = block.points.find(
-          (p) => JSON.stringify(p) !== JSON.stringify(oldPoints?.get(p.id)),
-        );
-        text = point
-          ? [point.label ?? point.id, point.x, point.y]
-              .filter((v) => v !== undefined)
-              .join(" · ")
-          : (block.caption ?? block.id);
-        break;
-      }
-    }
-    return { blockId: block.id, text: text.slice(0, MAX_EDIT_TEXT) };
-  }
+export function changedExcerpt(revision: StoredRevision) {
+  const text = revision.content.caption ?? revision.content.assetId;
+  return { text: text.slice(0, MAX_EDIT_TEXT) };
 }

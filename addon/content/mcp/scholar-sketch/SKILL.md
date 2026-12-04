@@ -1,6 +1,6 @@
 ---
 name: scholar-sketch
-description: Work with research manuscripts, annotated reports, slide decks and whiteboard questions through a user's authorized Scholar Sketch MCP connection to Zotero.
+description: Work with research manuscripts, slide decks, image and file artifacts and whiteboard questions through a user's authorized Scholar Sketch MCP connection to Zotero.
 ---
 
 # Scholar Sketch
@@ -9,20 +9,20 @@ Use `resources/list` to find the user's authorized objects and `tools/list` to d
 
 ## Review
 
-- At task start, on resume, and before submitting a feedback-related change, pull `feedback_list` for each relevant manuscript, report or deck. New comments do not wake an idle client.
+- At task start, on resume, and before submitting a feedback-related change, pull `feedback_list` for each relevant manuscript, deck, image or file. New comments do not wake an idle client.
 - Keep a completed `feedbackRevision` per target and connection. Reuse the same `sinceRevision` while following all `nextCursor` pages. If a cursor returns `WRITE_CONFLICT`, discard the incomplete pull and restart from the last completed baseline.
 - When `feedback_ack` is available, explicitly acknowledge received, submitted human messages using the returned `threadId`, `messageId` and `publicationId`. Skip receipts already acknowledged by this connection. Record the new baseline after finishing the pull and its receipts. A read-only connection can finish the pull without sending receipts. An acknowledgment means received. The researcher and agents can still divide the work.
 - Use `feedback_reply` for a response to a specific publication. Preserve the human author’s draft and the other reviewers’ replies. Researchers close threads in Zotero.
 
 ## Write and place research content
 
-Use `research_read` to read the current content and revision before changing it. Pass that revision as `expectedRevision`. After a conflict, read and reconcile the latest human edits. Keep existing block, row and slide IDs so annotations retain their anchors. Identify contributions with an honest `source` containing `agent`, `sessionId` and an ISO timestamp in `at`.
+Use `research_read` to read the current content and revision before changing it. Pass that revision as `expectedRevision`. After a conflict, read and reconcile the latest human edits. Keep existing slide and block IDs so annotations retain their anchors. Identify contributions with an honest `source` containing `agent`, `sessionId` and an ISO timestamp in `at`.
 
 - **Manuscript.** `markdown_edit` uses an exact quote and UTF-16 offsets in LF-normalized text. In human-authored mode the change becomes a suggestion. Reference an uploaded candidate image with `![Figure](review/fig-1)` where `fig-1` is the asset ID.
-- **Report.** Create under an authorized report parent with `artifact_create`. A report body can contain `{"blocks":[{"id":"intro","type":"markdown","markdown":"Findings"},{"id":"figure","type":"image","assetId":"fig-1"}]}`. Use stable IDs for table rows and chart data. Use `assetIds` when a revision retains published assets.
-- When editing an existing artifact, call `artifact_preview` as you compose. Send the current passage in `text` (up to 16,384 UTF-16 code units), the saved `expectedRevision`, the same `source.sessionId`, and a `sequence` starting at 1 and increasing with each snapshot. Include the stable `blockId` when editing a report block. Each update replaces the previous preview. Call `artifact_revise` once with the completed content to publish. If abandoning an edit, send the next sequence with `text: null`. Idle previews expire after two minutes.
+- **Images and files.** Use `artifact_create` under an authorized Zotero parent item. Set `kind` to `image` or `file` and upload the primary asset, for example `{"assetId":"fig-1","caption":"Sample distribution"}` as `content`. Use `assetIds` when a revision retains published assets.
+- To preview a caption as you edit it, call `artifact_preview` with the draft in `text` (up to 16,384 UTF-16 code units), the saved `expectedRevision`, the same `source.sessionId` and an increasing `sequence` starting at 1. Each update replaces the last preview. Publish with `artifact_revise` or withdraw the draft with `text: null`. Continue incrementing the sequence after withdrawal or a failed save under the same session and base revision. Idle previews expire after two minutes.
 - **Slide deck.** Create with `slides_create` under a presentation parent. A minimal deck is `{"schemaVersion":1,"title":"Findings","slides":[{"id":"summary","layout":"content","blocks":[{"id":"body","type":"text","text":"Summary"}]}]}`. With a PNG named by the default asset ID `fig-1`, an image block uses `{"id":"figure","type":"image","asset":"assets/fig-1.png"}`.
-- **Whiteboard.** Use `canvas_selection` for a live selection or `canvas_questions` for a stored question. Create the answer as an artifact, then pass its URI, the board revision and the question ID as `answerTo` to `canvas_place`. Read access to the artifact is required in addition to board write access.
+- **Whiteboard.** Use `canvas_selection` for a live selection or `canvas_questions` for a stored question. Create the answer as an image or file artifact, then pass its URI, the board revision and the question ID as `answerTo` to `canvas_place`. Read access to the artifact is required in addition to board write access.
 
 ## Files and completion
 

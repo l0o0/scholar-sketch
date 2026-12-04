@@ -1,4 +1,7 @@
-import { readCanvasArtifact } from "../model/artifact";
+import {
+  displayedArtifactPreview,
+  readCanvasArtifact,
+} from "../model/artifact";
 import type { NodeProps } from "@xyflow/react";
 import { useWhiteboardLabels } from "../chrome/labels";
 import {
@@ -36,7 +39,8 @@ export function TextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
   if (model.kind !== "text") return null;
   const artifact = readCanvasArtifact(model);
   if (artifact) {
-    const preview = data.artifact?.preview ?? artifact.snapshot;
+    const preview =
+      data.artifact?.preview ?? displayedArtifactPreview(artifact);
     const hasNewRevision = data.artifact?.newRevision;
     return (
       <CardShell
@@ -50,7 +54,7 @@ export function TextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
         <div className="zmd-board-artifact">
           <div className="zmd-board-artifact-header">
             <strong className="zmd-board-artifact-title">
-              {preview.title}
+              {preview?.title ?? labels.fileUnavailable}
             </strong>
             {hasNewRevision ? (
               <span
@@ -61,20 +65,17 @@ export function TextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
               />
             ) : null}
           </div>
-          {preview.preview ? (
+          {preview?.preview ? (
             <p className="zmd-board-artifact-preview">{preview.preview}</p>
           ) : null}
           <div className="zmd-board-artifact-footer">
-            <span>
-              {labels.artifactSources ?? "Sources"} · {preview.sourceCount}
-            </span>
-            {preview.unresolvedCount > 0 ? (
+            {preview && preview.unresolvedCount > 0 ? (
               <span>
                 {labels.artifactUnresolved ?? "Open comments"} ·{" "}
                 {preview.unresolvedCount}
               </span>
             ) : null}
-            {artifact.snapshot.ai ? (
+            {preview && artifact.snapshot.ai ? (
               <span>{labels.artifactAi ?? "AI"}</span>
             ) : null}
             {data.artifact ? (

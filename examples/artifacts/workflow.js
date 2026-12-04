@@ -7,47 +7,7 @@
  */
 // eslint-disable-next-line no-unused-vars -- the Run JavaScript caller supplies the final invocation.
 async function artifactWorkflow(options, api = Zotero.ScholarSketch.api) {
-  const { action, ref, canvasItemID, frameId, runKey, startedAt, citation } =
-    options;
-  const report = () => ({
-    blocks: [
-      {
-        id: "summary",
-        type: "markdown",
-        markdown:
-          "Three fictional protocols illustrate how to compare planned sample sizes.",
-        sourceIds: citation ? ["record"] : [],
-      },
-      {
-        id: "protocols",
-        type: "table",
-        columns: [
-          { id: "protocol", label: "Protocol" },
-          { id: "size", label: "Participants" },
-        ],
-        rows: [
-          { id: "protocol-a", cells: { protocol: "A", size: 120 } },
-          { id: "protocol-b", cells: { protocol: "B", size: 80 } },
-          { id: "protocol-c", cells: { protocol: "C", size: 60 } },
-        ],
-      },
-      {
-        id: "plot",
-        type: "image",
-        assetId: "example-image",
-        caption:
-          "Planned participants, from top to bottom: A (120), B (80), C (60).",
-      },
-      {
-        id: "method",
-        type: "mermaid",
-        text: "flowchart LR\nA[Collect data] --> B[Compare groups]",
-      },
-    ],
-    sources: citation
-      ? [{ id: "record", ref: citation.ref, title: citation.title }]
-      : [],
-  });
+  const { action, ref, canvasItemID, frameId, runKey, startedAt } = options;
   const referenceSource = (at) => ({
     agent: "artifact-reference-script",
     sessionId: runKey,
@@ -60,8 +20,11 @@ async function artifactWorkflow(options, api = Zotero.ScholarSketch.api) {
     case "save":
       return await api.artifacts.create({
         title: "Study comparison",
-        kind: "report",
-        content: report(),
+        kind: "image",
+        content: {
+          assetId: "example-image",
+          caption: "Planned participants: A (120), B (80), C (60).",
+        },
         source: referenceSource(startedAt),
         assets: [
           {
@@ -97,24 +60,17 @@ async function artifactWorkflow(options, api = Zotero.ScholarSketch.api) {
         feedback: await api.artifacts.feedback.list(ref),
       };
     case "revise": {
-      const { expectedRevision, feedbackId, revisedSummary, revisedAt } =
+      const { expectedRevision, feedbackId, revisedCaption, revisedAt } =
         options;
       const previous = await api.artifacts.getRevision(ref, expectedRevision);
-      if (previous.kind !== "report" || previous.issues.length)
-        throw new Error("A readable report revision is required");
+      if (previous.kind !== "image")
+        throw new Error("An image revision is required");
       const feedback = (await api.artifacts.feedback.list(ref)).find(
         (entry) => entry.feedbackId === feedbackId,
       );
       if (!feedback || feedback.state === "resolved")
         throw new Error("Open submitted feedback is required");
-      const content = {
-        ...previous.content,
-        blocks: previous.content.blocks.map((block) =>
-          block.id === "summary" && block.type === "markdown"
-            ? { ...block, markdown: revisedSummary }
-            : block,
-        ),
-      };
+      const content = { ...previous.content, caption: revisedCaption };
       return await api.artifacts.addRevision(ref, {
         expectedRevision,
         content,

@@ -1,5 +1,6 @@
 import { PatchHelper } from "zotero-plugin-toolkit";
 import { openSlidesAttachment } from "../slides/open";
+import { ArtifactError } from "./schema";
 import { isArtifactAttachment } from "./repository";
 import { notifyArtifact, openArtifactView } from "./view";
 
@@ -19,6 +20,13 @@ export async function openArtifactAttachment(
   try {
     await openArtifactView(item.id, { win, shouldOpen });
   } catch (error) {
+    if (
+      error instanceof ArtifactError &&
+      error.code === "UNSUPPORTED_ATTACHMENT"
+    ) {
+      if (shouldOpen()) notifyArtifact("unsupported");
+      return true;
+    }
     Zotero.logError(error instanceof Error ? error : new Error(String(error)));
     if (shouldOpen()) notifyArtifact("open-failed");
   }

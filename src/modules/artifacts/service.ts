@@ -3,7 +3,6 @@ import {
   artifactThreadIds,
   feedbackResolutionGuard,
 } from "../mcp/feedback-receipts";
-import { createWhiteboardSourceGateway } from "../whiteboard/source-file-open";
 import {
   withAttachmentWrite,
   markAttachmentForUpload,
@@ -60,7 +59,6 @@ import {
   type ArtifactAnchor,
   type ArtifactBody,
   type ArtifactAsset,
-  type ArtifactCitation,
   type ArtifactFeedback,
   type ArtifactIdentifier,
   type ArtifactKind,
@@ -105,7 +103,6 @@ export interface PreviewRevisionOptions {
   source: ArtifactSource;
   sequence: number;
   text: string | null;
-  blockId?: string;
 }
 
 export interface SaveDraftOptions {
@@ -193,26 +190,8 @@ function trimPreview(value: string): string {
 export function projectRevision(
   revision: Pick<StoredRevision, "kind" | "content">,
 ) {
-  if (revision.kind === "report" && "blocks" in revision.content) {
-    const block = revision.content.blocks.find(
-      (entry) => entry.type === "markdown",
-    );
-    const table = revision.content.blocks.find(
-      (entry) => entry.type === "table",
-    );
-    return {
-      preview: trimPreview(
-        block?.markdown ??
-          table?.columns.map((column) => column.label).join(" · ") ??
-          "",
-      ),
-      sourceCount: revision.content.sources?.length ?? 0,
-    };
-  }
   return {
-    preview: trimPreview(
-      "caption" in revision.content ? (revision.content.caption ?? "") : "",
-    ),
+    preview: trimPreview(revision.content.caption ?? ""),
     sourceCount: 0,
   };
 }
@@ -330,11 +309,11 @@ interface CreationEntry {
   fingerprint: string;
   attachmentKey: string;
   createdAt: string;
-  parentKey?: string;
   state: "pending" | "done";
 }
 
 function parseCreationEntry(value: unknown): CreationEntry {
+  // Older ledgers also reserved a key for the automatically created parent.
   const input = record(
     value,
     ["fingerprint", "attachmentKey", "parentKey", "createdAt", "state"],
@@ -347,7 +326,6 @@ function parseCreationEntry(value: unknown): CreationEntry {
   return {
     fingerprint: hashId(input.fingerprint, "creation fingerprint"),
     attachmentKey: key(input.attachmentKey),
-    parentKey: input.parentKey === undefined ? undefined : key(input.parentKey),
     createdAt: date(input.createdAt, "creation timestamp"),
     state: input.state,
   };
@@ -459,9 +437,6 @@ async function create(
       operation = {
         fingerprint,
         attachmentKey: await storage.reserveItemKey(libraryID),
-        parentKey: parentItem
-          ? undefined
-          : Zotero.Utilities.generateObjectKey(),
         createdAt: now(),
         state: "pending",
       };
@@ -519,11 +494,7 @@ async function list(options: ListArtifactsOptions = {}) {
       results.push(await currentSummary(await loadItem(item)));
     } catch (error) {
       // One not-yet-downloaded or damaged package cannot hide the remaining artifacts.
-      if (
-        !(error instanceof ArtifactError) ||
-        (error.code !== "INCOMPLETE_PACKAGE" && error.code !== "LIMIT_EXCEEDED")
-      )
-        throw error;
+      if (!storage.isUnavailableArtifact(error)) throw error;
     }
   }
   return results.sort(
@@ -543,7 +514,7 @@ async function getRevision(
   const snapshot = await load(ref);
   const selected =
     revisionId === undefined ? undefined : hashId(revisionId, "revision ID");
-  const { revision, issues } = await storage.readRevision(
+  const { revision } = await storage.readRevision(
     snapshot.directory,
     snapshot.manifest,
     selected,
@@ -551,7 +522,6 @@ async function getRevision(
   return {
     ...revision,
     assets: revision.assets.map(storage.publicAsset),
-    issues,
   };
 }
 
@@ -618,6 +588,7 @@ async function putAsset(
   storage.requireEditable(item.libraryID);
 
   return await withAttachmentWrite(item, async () => {
+    await loadItem(item);
     const directory = stagedDirectory(item);
     await storage.makeDirectory(directory);
     const path = stagedPath(item, assetId);
@@ -737,7 +708,7 @@ async function previewRevision(
 ) {
   const input = record(
     options,
-    ["expectedRevision", "source", "sequence", "text", "blockId"],
+    ["expectedRevision", "source", "sequence", "text"],
     "edit preview",
   );
   const base = hashId(input.expectedRevision, "expected revision");
@@ -747,8 +718,6 @@ async function previewRevision(
     input.text === null
       ? null
       : text(input.text, "edit excerpt", MAX_EDIT_TEXT, true);
-  const blockId =
-    input.blockId === undefined ? undefined : id(input.blockId, "block ID");
   const assertLifetime = guardArtifactEditLifetime();
   const item = await storage.readArtifactItem(ref);
   const target = storage.itemRef(item);
@@ -783,15 +752,7 @@ async function previewRevision(
       );
     }
     if (excerpt !== null) storage.requireEditable(item.libraryID);
-    return updateArtifactEdit(
-      target,
-      owner,
-      source,
-      base,
-      sequence,
-      excerpt,
-      blockId,
-    );
+    return updateArtifactEdit(target, owner, source, base, sequence, excerpt);
   } finally {
     pendingPreviewReads.delete(read);
   }
@@ -853,16 +814,10 @@ async function writeRevision(
   return await withAttachmentWrite(item, async () => {
     const snapshot = await loadItem(item);
     expected(snapshot, base);
-    const { revision: previous, issues } = await storage.readRevision(
+    const { revision: previous } = await storage.readRevision(
       snapshot.directory,
       snapshot.manifest,
     );
-    if (issues.length)
-      throw new ArtifactError(
-        "INCOMPLETE_PACKAGE",
-        "Current revision has damaged blocks",
-        true,
-      );
     const { feedback } = await readFeedback(snapshot);
     if (snapshot.manifest.revisions.length >= MAX_REVISIONS)
       throw new ArtifactError(
@@ -908,7 +863,7 @@ async function writeRevision(
       descriptors,
       now(),
     );
-    activity.update(() => changedExcerpt(previous, revision));
+    activity.update(() => changedExcerpt(revision));
     // Validate the package used as the caller's base before publishing a replacement.
     for (const descriptor of previous.assets)
       await storage.readAsset(snapshot.directory, descriptor);
@@ -1075,17 +1030,11 @@ async function restoreRevision(
           "Artifact revision history is full",
         );
 
-      const { revision, issues } = await storage.readRevision(
+      const { revision } = await storage.readRevision(
         snapshot.directory,
         snapshot.manifest,
         revisionId,
       );
-      if (issues.length)
-        throw new ArtifactError(
-          "INCOMPLETE_PACKAGE",
-          "Historical revision has damaged blocks",
-          true,
-        );
       const { feedback } = await readFeedback(snapshot);
       const restored = await makeRevision(
         snapshot.manifest.kind,
@@ -1108,28 +1057,8 @@ export function assertArtifactAnchor(
   anchor: ArtifactAnchor,
   revision: ArtifactBody,
 ) {
-  if (anchor.type === "artifact") return;
-  if (anchor.type === "region" && revision.kind === "image" && !anchor.blockId)
-    return;
-  if (revision.kind !== "report") invalid("anchor target");
-  const target = revision.content.blocks.find(
-    (block) => block.id === anchor.blockId,
-  );
-  if (!target) invalid("anchor block");
-  if (
-    anchor.type === "row" &&
-    (target.type !== "table" ||
-      !target.rows.some((row) => row.id === anchor.rowId))
-  )
-    invalid("anchor row");
-  if (
-    anchor.type === "point" &&
-    (target.type !== "chart" ||
-      !target.points.some(({ id }) => id === anchor.pointId))
-  )
-    invalid("anchor chart point");
-  if (anchor.type === "region" && target.type !== "image")
-    invalid("anchor image");
+  if (anchor.type === "region" && revision.kind !== "image")
+    invalid("anchor target");
 }
 
 function findFeedback(
@@ -1630,71 +1559,6 @@ async function reply(
   );
 }
 
-async function citationItem(citation: ArtifactCitation, artifact: ArtifactRef) {
-  // In a shared group, "user" would refer to each viewer's own library.
-  if (artifact.library.type === "group" && citation.ref.library.type === "user")
-    return;
-  const item = await storage.itemForRef(citation.ref);
-  return item && !item.deleted ? item : undefined;
-}
-
-async function resolveCitation(
-  citation: ArtifactCitation,
-  artifact: ArtifactRef,
-) {
-  return !!(await citationItem(citation, artifact));
-}
-
-async function openCitation(
-  citation: ArtifactCitation,
-  artifact: ArtifactRef,
-): Promise<void> {
-  const item = await citationItem(citation, artifact);
-  if (!item)
-    throw new ArtifactError("ITEM_NOT_FOUND", "Source item is unavailable");
-  const gateway = createWhiteboardSourceGateway();
-  const { library, key } = citation.ref;
-  if (item.isRegularItem()) {
-    await gateway.open({
-      kind: "literature",
-      source: { library, itemKey: key },
-    });
-    return;
-  }
-  if (item.isNote()) {
-    if (item.parentItemID) await Zotero.Items.getAsync(item.parentItemID);
-    await item.loadDataType("note");
-    await gateway.open({ kind: "note", source: { library, noteKey: key } });
-    return;
-  }
-  if (item.isAnnotation()) {
-    const attachment =
-      item.parentItemID && (await Zotero.Items.getAsync(item.parentItemID));
-    if (!attachment || attachment.deleted)
-      throw new ArtifactError(
-        "ITEM_NOT_FOUND",
-        "Source attachment is unavailable",
-      );
-    if (attachment.parentItemID)
-      await Zotero.Items.getAsync(attachment.parentItemID);
-    await item.loadAllData();
-    await attachment.loadDataType("itemData");
-    await gateway.open({
-      kind: "quote",
-      source: { library, annotationKey: key, attachmentKey: attachment.key },
-    });
-    return;
-  }
-  if (item.isPDFAttachment() && citation.pageIndex !== undefined) {
-    await Zotero.Reader.open(item.id, {
-      pageIndex: citation.pageIndex,
-    });
-    return;
-  }
-  // Source navigation must never execute arbitrary attachment formats.
-  await Zotero.getMainWindow().ZoteroPane.selectItem(item.id);
-}
-
 export const artifactService = {
   create: (options: CreateArtifactOptions, assertAtCommit?: () => void) =>
     artifactOperation(() => create(options, assertAtCommit)),
@@ -1748,18 +1612,13 @@ export const artifactService = {
   readPackageRevision: (ref: ArtifactIdentifier, revisionId?: string) =>
     artifactOperation(async () => {
       const snapshot = await load(ref);
-      const { revision, issues } = await storage.readRevision(
+      const { revision } = await storage.readRevision(
         snapshot.directory,
         snapshot.manifest,
         revisionId === undefined
           ? undefined
           : hashId(revisionId, "revision ID"),
       );
-      if (issues.length)
-        throw new ArtifactError(
-          "INCOMPLETE_PACKAGE",
-          "Cannot export a damaged revision",
-        );
       return {
         title: String(
           snapshot.item.getField("title") || snapshot.manifest.title,
@@ -1817,7 +1676,4 @@ export const artifactService = {
   reply: (ref: ArtifactIdentifier, feedbackId: string, options: ReplyOptions) =>
     artifactOperation(() => reply(ref, feedbackId, options)),
   subscribe,
-  resolveCitation,
-  openCitation: (citation: ArtifactCitation, artifact: ArtifactRef) =>
-    artifactOperation(() => openCitation(citation, artifact)),
 };

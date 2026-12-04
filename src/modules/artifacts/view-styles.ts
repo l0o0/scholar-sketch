@@ -1,6 +1,3 @@
-import { markdownProseCss } from "../markdown/prose-styles";
-import { PROSE_INSETS } from "../markdown/prose-layout";
-import { DEFAULT_MARKDOWN_STYLE } from "../markdown/style-presets";
 import { THEME_TOKENS, themeTokenCss } from "../markdown/theme-tokens";
 
 export const readerStyles = `
@@ -11,7 +8,6 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
 .sketch-artifact {
   --artifact-line: var(--zmd-border);
   --artifact-subtle: var(--zmd-surface-2);
-  --artifact-measure: calc(${DEFAULT_MARKDOWN_STYLE.contentWidth}px - ${PROSE_INSETS.left} - ${PROSE_INSETS.right});
   container-type: inline-size;
   display: flex;
   flex-direction: column;
@@ -28,7 +24,7 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
   font-size: 15px;
   margin: 0.65em 0;
 }
-.sketch-artifact-controls, .sketch-artifact-source-refs {
+.sketch-artifact-controls {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
@@ -195,7 +191,7 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
   }
   @keyframes sketch-artifact-caret { 50% { opacity: 0; } }
 }
-.sketch-artifact-extract, .sketch-artifact-reclaim {
+.sketch-artifact-reclaim {
   width: min(34rem, 88vw);
   max-height: 82vh;
   color: CanvasText;
@@ -204,10 +200,7 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
   border-radius: 9px;
   padding: 14px 18px;
 }
-.sketch-artifact-extract label { display: flex; margin: 8px 0; }
-.sketch-artifact-extract select { max-width: 76%; }
-.sketch-artifact-extract blockquote { max-height: 8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sketch-artifact-extract::backdrop, .sketch-artifact-reclaim::backdrop { background: #19243566; }
+.sketch-artifact-reclaim::backdrop { background: #19243566; }
 .sketch-artifact-reclaim h2, .sketch-artifact-reclaim h3 { margin-block: 0 8px; }
 .sketch-artifact-reclaim fieldset { border: 1px solid var(--artifact-line); min-width: 0; }
 .sketch-artifact-reclaim-list { display: grid; gap: 5px; max-height: 28vh; overflow: auto; }
@@ -235,11 +228,8 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
-.sketch-artifact-title,
-.sketch-artifact-edit-unanchored,
-.sketch-artifact-block[data-kind="markdown"],
-.sketch-artifact-sources {
-  max-width: var(--artifact-measure);
+.sketch-artifact-title, .sketch-artifact-edit-unanchored {
+  max-width: 78rem;
   margin-inline: auto;
 }
 .sketch-artifact h1.sketch-artifact-title {
@@ -250,72 +240,6 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
   letter-spacing: -.025em;
   overflow-wrap: anywhere;
 }
-.sketch-artifact-block { margin-block: 0 24px; }
-.sketch-artifact-prose {
-  font-size: ${DEFAULT_MARKDOWN_STYLE.fontSize}px;
-  line-height: ${DEFAULT_MARKDOWN_STYLE.lineHeight};
-  user-select: text;
-}
-.sketch-artifact-block-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin-block-start: 8px;
-}
-.sketch-artifact-block-actions { margin-inline-start: auto; }
-.sketch-artifact-block-actions button,
-.sketch-artifact-source-refs button,
-.sketch-artifact-sources button {
-  border: 0;
-  background: none;
-  color: var(--zmd-text-muted);
-  font-size: 12px;
-}
-.sketch-artifact-block-actions button { padding: 4px 6px; }
-@media (hover: hover) and (pointer: fine) {
-  .sketch-artifact-block:not(:hover):not(:focus-within) > .sketch-artifact-block-footer .sketch-artifact-block-actions {
-    opacity: 0;
-    pointer-events: none;
-  }
-}
-.sketch-artifact-source-refs { gap: 4px 10px; color: var(--zmd-text-muted); }
-.sketch-artifact-source-refs button,
-.sketch-artifact-sources button {
-  padding: 2px 0;
-  color: var(--zmd-accent);
-  text-align: start;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, currentColor 37%, transparent);
-  text-underline-offset: .18em;
-}
-.sketch-artifact-source-refs button {
-  min-height: 24px;
-  margin: 0;
-  padding: 1px 7px;
-  border-radius: 5px;
-  background: var(--zmd-accent-soft);
-  text-decoration: none;
-  font-variant-numeric: tabular-nums;
-}
-.sketch-artifact-source-refs button:enabled:hover { text-decoration: underline; }
-.sketch-artifact-sources {
-  margin-block: 28px;
-  padding-block-start: 12px;
-  border-block-start: 1px solid var(--artifact-line);
-}
-.sketch-artifact-sources summary {
-  width: fit-content;
-  padding-block: 4px;
-  color: var(--zmd-text-muted);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-}
-.sketch-artifact-sources ol { padding-inline-start: 1.6em; }
-.sketch-artifact-sources li { margin-block: .45em; }
-.sketch-artifact-sources li::marker { color: var(--zmd-text-muted); }
 .sketch-artifact-table {
   overflow: auto;
   margin: 8px 0 0;
@@ -328,91 +252,8 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
   border: 1px solid var(--artifact-line);
 }
 .sketch-artifact th { background: var(--artifact-subtle); }
-.sketch-artifact th[aria-sort="ascending"] button::after { content: " ↑"; }
-.sketch-artifact th[aria-sort="descending"] button::after { content: " ↓"; }
 .sketch-artifact figure { margin: 0; }
 .sketch-artifact figcaption { margin-top: 6px; }
-.sketch-artifact-chart {
-  position: relative;
-  min-height: 14rem;
-  height: clamp(14rem, 36vh, 26rem);
-  margin: 32px 22px 44px 5.5rem;
-  background: var(--artifact-subtle);
-  border: 1px solid var(--artifact-line);
-}
-.sketch-artifact-chart-marks { position: absolute; inset: 0; overflow: clip; }
-.sketch-artifact-chart-x, .sketch-artifact-chart-y,
-.sketch-artifact-chart-baseline {
-  position: absolute;
-  pointer-events: none;
-}
-.sketch-artifact-chart-x, .sketch-artifact-chart-y { font-size: .85em; }
-.sketch-artifact-chart-x {
-  inset: 100% 0 auto;
-  top: calc(100% + 6px);
-  text-align: center;
-}
-.sketch-artifact-chart-x[data-axis]::after {
-  content: attr(data-axis);
-  display: block;
-  margin-top: 18px;
-}
-.sketch-artifact-chart-y { inset: 0 calc(100% + 8px) 0 auto; }
-.sketch-artifact-chart-y[data-axis]::after {
-  content: attr(data-axis);
-  position: absolute;
-  bottom: calc(100% + 4px);
-  right: 0;
-  max-width: 7rem;
-  text-align: end;
-}
-.sketch-artifact-chart-x > span, .sketch-artifact-chart-y > span {
-  position: absolute;
-  white-space: nowrap;
-}
-.sketch-artifact-chart-x > span { transform: translateX(-50%); }
-.sketch-artifact-chart-x > .sketch-artifact-chart-category {
-  max-width: min(9ch, 12%);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sketch-artifact-chart-y > span { right: 0; transform: translateY(-50%); }
-.sketch-artifact-chart-baseline {
-  inset-inline: 0;
-  height: 1px;
-  background: currentColor;
-  opacity: .45;
-}
-.sketch-artifact .sketch-artifact-chart-mark {
-  appearance: none;
-  position: absolute;
-  box-sizing: border-box;
-  border: 1px solid Canvas;
-  padding: 0;
-  background: AccentColor;
-  cursor: pointer;
-}
-.sketch-artifact-chart-mark[data-shape="bar"] {
-  min-height: 5px;
-  transform: translate(-50%);
-}
-.sketch-artifact-chart-mark[data-shape="scatter"] {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-.sketch-artifact .sketch-artifact-chart-mark:enabled:hover {
-  background: AccentColor;
-}
-.sketch-artifact-chart-mark[aria-pressed="true"],
-.sketch-artifact-chart-mark:focus-visible, .sketch-artifact-chart-mark:hover {
-  outline: 2px solid CanvasText;
-  outline-offset: -2px;
-  z-index: 1;
-}
-.sketch-artifact-chart + output:empty { display: none; }
-.sketch-artifact-chart + output { display: block; margin-block: 0 4px; }
 .sketch-artifact-image-scroll { overflow: auto; margin-top: 6px; }
 .sketch-artifact-image-frame {
   position: relative;
@@ -452,7 +293,7 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
 }
 .sketch-artifact-feedback-list ul { padding-inline-start: 10px; }
 .sketch-artifact-review p { margin: 6px 0; white-space: pre-wrap; }
-.sketch-artifact-review blockquote, .sketch-artifact-extract blockquote {
+.sketch-artifact-review blockquote {
   margin: 6px 0;
   padding-inline-start: 8px;
   border-inline-start: 2px solid var(--artifact-line);
@@ -466,7 +307,6 @@ ${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
   resize: vertical;
 }
 .sketch-artifact pre { overflow: auto; }
-${markdownProseCss(".sketch-artifact-prose")}
 @container (max-width: 600px) {
   .sketch-artifact-layout { flex-direction: column; }
   .sketch-artifact-review {

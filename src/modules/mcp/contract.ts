@@ -1,4 +1,8 @@
-import { isArtifactAttachment, itemRef } from "../artifacts/repository";
+import {
+  isArtifactAttachment,
+  isSupportedArtifactAttachment,
+  itemRef,
+} from "../artifacts/repository";
 import {
   invalid,
   parseRef,
@@ -66,13 +70,11 @@ export function targetFromURI(uri: unknown): McpTarget {
   });
 }
 
-/** Local settings only offer native output containers and supported imported attachments. */
+/** Classify Zotero metadata synchronously for commit guards and receipt cleanup. */
 export function mcpTargetForItem(item: Zotero.Item): McpTarget | undefined {
   if (item.deleted || item.parentItem?.deleted) return;
   let kind: McpTargetKind;
   if (item.isRegularItem()) {
-    if (!["manuscript", "presentation", "report"].includes(item.itemType))
-      return;
     kind = "container";
   } else {
     if (
@@ -87,6 +89,17 @@ export function mcpTargetForItem(item: Zotero.Item): McpTarget | undefined {
     else return;
   }
   return { kind, ref: itemRef(item) };
+}
+
+/** A legacy package can share the artifact MIME type with an image or file. */
+export async function availableMcpTargetForItem(item: Zotero.Item) {
+  const target = mcpTargetForItem(item);
+  if (
+    target?.kind === "artifact" &&
+    !(await isSupportedArtifactAttachment(item))
+  )
+    return;
+  return target;
 }
 
 export function grantCoversItem(

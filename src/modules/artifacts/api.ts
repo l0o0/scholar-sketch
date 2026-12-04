@@ -1,17 +1,12 @@
-import { MAX_ARTIFACT_EXCERPT_CHARS } from "../../../packages/whiteboard/src/model/artifact";
 import { MAX_ATTACHMENT_BYTES } from "../../../packages/whiteboard/src/model/file-attachment";
 import {
   ARTIFACT_SCHEMA_VERSION,
   ASSET_TYPES,
   MAX_ASSETS,
   MAX_ASSET_BYTES,
-  MAX_CHART_POINTS,
   MAX_FEEDBACK,
   MAX_JSON_BYTES,
   MAX_PACKAGE_BYTES,
-  MAX_REPORT_BLOCKS,
-  MAX_REPORT_CHART_POINTS,
-  MAX_REPORT_ROWS,
   MAX_REVISIONS,
   MAX_STORED_ASSET_BYTES,
 } from "./schema";
@@ -26,25 +21,15 @@ import type { ArtifactIdentifier } from "./schema";
 export function getArtifactCapabilities() {
   return {
     canvas: {
-      extract: ["block", "row", "point"],
+      extract: [],
       limits: {
         localAssetBytes: MAX_ATTACHMENT_BYTES,
-        excerptChars: MAX_ARTIFACT_EXCERPT_CHARS,
       },
     },
     artifacts: {
       schemaVersion: ARTIFACT_SCHEMA_VERSION,
       liveEditPreview: true,
       formats: [
-        {
-          kind: "report",
-          store: true,
-          preview: true,
-          interact: true,
-          annotate: ["artifact", "block", "row", "region", "point"],
-          components: ["markdown", "table", "image", "mermaid", "chart"],
-          chartTypes: ["bar", "scatter"],
-        },
         {
           kind: "image",
           store: true,
@@ -75,10 +60,6 @@ export function getArtifactCapabilities() {
         storedAssetBytes: MAX_STORED_ASSET_BYTES,
         jsonBytes: MAX_JSON_BYTES,
         assetCount: MAX_ASSETS,
-        reportBlocks: MAX_REPORT_BLOCKS,
-        reportRows: MAX_REPORT_ROWS,
-        chartPoints: MAX_CHART_POINTS,
-        reportChartPoints: MAX_REPORT_CHART_POINTS,
         revisions: MAX_REVISIONS,
         recommendedRetainedRevisions: ARTIFACT_RECOMMENDED_KEEP,
         feedbackEntries: MAX_FEEDBACK,
@@ -89,7 +70,7 @@ export function getArtifactCapabilities() {
 
 /** Public JSON-friendly API. Draft state and resolution stay in the researcher UI. */
 export const artifactApi = {
-  version: 1,
+  version: 2,
   create: artifactService.create,
   list: artifactService.list,
   get: artifactService.get,

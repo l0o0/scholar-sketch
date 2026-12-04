@@ -1,10 +1,4 @@
-import {
-  isNoteType,
-  type CanvasNode,
-  type NoteNode,
-  type NoteType,
-  type ZoteroLibraryRef,
-} from "./academic";
+import type { CanvasNode, NoteNode, ZoteroLibraryRef } from "./academic";
 import type { TextNode } from "./basic";
 import type { CanvasPoint } from "./core";
 import type { CanvasDocument } from "./document";
@@ -15,6 +9,7 @@ export interface CanvasArtifactRef {
 }
 
 export interface CanvasArtifactPreview {
+  kind?: "image" | "file";
   revisionId: string;
   title: string;
   preview: string;
@@ -34,31 +29,9 @@ export interface CanvasArtifactCard {
   pinned?: true;
 }
 
-export const MAX_ARTIFACT_EXCERPT_CHARS = 4_000;
-
-export type CanvasArtifactExcerptAnchor =
-  | { type: "block"; blockId: string }
-  | { type: "row"; blockId: string; rowId: string }
-  | { type: "point"; blockId: string; pointId: string };
-
-export interface CanvasArtifactExcerpt extends CanvasArtifactPin {
-  anchor: CanvasArtifactExcerptAnchor;
-  quote: string;
-  title: string;
-}
-
-export interface CanvasArtifactExcerptItem {
-  excerpt: CanvasArtifactExcerpt;
-  noteType: NoteType;
-  noteTitle?: string;
-}
-
-export type CanvasArtifactPlacementItem =
-  CanvasArtifactCard | CanvasArtifactExcerptItem;
-
 export interface CanvasArtifactPlacement {
   nodeIds: string[];
-  items: CanvasArtifactPlacementItem[];
+  items: CanvasArtifactCard[];
   frameId?: string;
   nearNodeIds?: string[];
   position?: CanvasPoint;
@@ -78,7 +51,6 @@ export type CanvasPlacementResult =
 
 export type CanvasArtifactAction =
   | { action: "open"; nodeId: string; generation: number }
-  | { action: "open-excerpt"; nodeId: string; generation: number }
   | {
       action: "pin";
       nodeId: string;
@@ -148,6 +120,9 @@ export function artifactPreview(
     ["revisionId", "title", "preview", "sourceCount", "unresolvedCount"].every(
       (key) => Object.hasOwn(input, key),
     ) &&
+    (input.kind === undefined ||
+      input.kind === "image" ||
+      input.kind === "file") &&
     id(input.revisionId) &&
     text(input.title, 512) &&
     text(input.preview, 800) &&
@@ -183,64 +158,32 @@ export function readCanvasArtifact(
   if (artifactCard(value)) return value;
 }
 
-export function artifactExcerptAnchor(
-  value: unknown,
-): value is CanvasArtifactExcerptAnchor {
-  const anchor = record(value);
-  const blockId = anchor?.blockId;
-  const anchorId = (key: unknown) =>
-    typeof key === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(key);
-  if (
-    !anchor ||
-    !Object.hasOwn(anchor, "type") ||
-    !Object.hasOwn(anchor, "blockId") ||
-    !anchorId(blockId)
-  )
-    return false;
-  if (anchor.type === "block") return Object.keys(anchor).length === 2;
-  if (Object.keys(anchor).length !== 3) return false;
-  return (
-    (anchor.type === "row" &&
-      Object.hasOwn(anchor, "rowId") &&
-      anchorId(anchor.rowId)) ||
-    (anchor.type === "point" &&
-      Object.hasOwn(anchor, "pointId") &&
-      anchorId(anchor.pointId))
-  );
+/** Older snapshots lack a kind and need the attachment to identify their format. */
+export function displayedArtifactPreview(
+  card: CanvasArtifactCard,
+  latest?: CanvasArtifactPreview,
+) {
+  if (!latest && !card.snapshot.kind) return;
+  return (!card.pinned && latest) || card.snapshot;
 }
 
-export function artifactExcerpt(
-  value: unknown,
-): value is CanvasArtifactExcerpt {
-  const excerpt = record(value);
-  return (
-    !!excerpt &&
-    ["ref", "revisionId", "anchor", "quote", "title"].every((key) =>
-      Object.hasOwn(excerpt, key),
-    ) &&
-    artifactRef(excerpt.ref) &&
-    typeof excerpt.revisionId === "string" &&
-    /^[a-f0-9]{64}$/.test(excerpt.revisionId) &&
-    artifactExcerptAnchor(excerpt.anchor) &&
-    text(excerpt.quote, MAX_ARTIFACT_EXCERPT_CHARS) &&
-    Boolean(excerpt.quote.trim()) &&
-    text(excerpt.title, 512) &&
-    Boolean(excerpt.title.trim())
-  );
+export type CanvasArtifactPreviews = ReadonlyMap<string, CanvasArtifactPreview>;
+
+function artifactPreviewText(preview: CanvasArtifactPreview) {
+  return [preview.title, preview.preview].filter(Boolean).join("\n\n");
 }
 
-export function artifactExcerptItem(
-  value: unknown,
-): value is CanvasArtifactExcerptItem {
-  const input = record(value);
-  return (
-    !!input &&
-    Object.hasOwn(input, "excerpt") &&
-    artifactExcerpt(input.excerpt) &&
-    Object.hasOwn(input, "noteType") &&
-    isNoteType(input.noteType) &&
-    (input.noteTitle === undefined || text(input.noteTitle, 512))
+export function canvasTextNodeTitle(
+  node: TextNode,
+  previews?: CanvasArtifactPreviews,
+) {
+  const card = readCanvasArtifact(node);
+  if (!card) return node.data.title;
+  const display = displayedArtifactPreview(
+    card,
+    previews?.get(canvasArtifactIdentity(card.ref)),
   );
+  return display ? artifactPreviewText(display) : "";
 }
 
 function portableArtifactRef({
@@ -256,22 +199,9 @@ function portableArtifactRef({
   };
 }
 
-export function readCanvasArtifactExcerpt(
-  node: CanvasNode,
-): CanvasArtifactExcerpt | undefined {
-  if (node.kind !== "note") return;
-  const value = bamboo(node.extensions)?.artifactExcerpt;
-  if (artifactExcerpt(value)) {
-    const { ref, revisionId, anchor, quote, title } = value;
-    return { ref: portableArtifactRef(ref), revisionId, anchor, quote, title };
-  }
-}
-
 export function readCanvasArtifactPin(
   node: CanvasNode,
 ): CanvasArtifactPin | undefined {
-  const excerpt = readCanvasArtifactExcerpt(node);
-  if (excerpt) return { ref: excerpt.ref, revisionId: excerpt.revisionId };
   const card = readCanvasArtifact(node);
   if (card?.pinned)
     return {
@@ -286,9 +216,7 @@ export function hasUnrecognizedCanvasArtifactSource(node: CanvasNode): boolean {
   const extension = record(value);
   return (
     !extension ||
-    (Object.hasOwn(extension, "artifact") && !readCanvasArtifact(node)) ||
-    (Object.hasOwn(extension, "artifactExcerpt") &&
-      !readCanvasArtifactExcerpt(node))
+    (Object.hasOwn(extension, "artifact") && !readCanvasArtifact(node))
   );
 }
 
@@ -299,9 +227,7 @@ export function updateCanvasArtifact(
   return {
     ...node,
     data: {
-      title: [card.snapshot.title, card.snapshot.preview]
-        .filter(Boolean)
-        .join("\n\n"),
+      title: artifactPreviewText(card.snapshot),
     },
     extensions: {
       ...node.extensions,
@@ -490,7 +416,7 @@ export function findCanvasPlacementPositions(
 export function applyCanvasArtifactPlacement(
   document: CanvasDocument,
   input: CanvasArtifactPlacement,
-): { result: CanvasPlacementResult; nodes?: (TextNode | NoteNode)[] } {
+): { result: CanvasPlacementResult; nodes?: TextNode[] } {
   if (canvasContextNodes(document, input.nodeIds).length) {
     return { result: { status: "reused", nodeIds: input.nodeIds } };
   }
@@ -503,7 +429,7 @@ export function applyCanvasArtifactPlacement(
 
   const frameId =
     input.frameId ?? canvasPlacementFrameId(document, input.nearNodeIds);
-  const nodes = input.items.map((item, index): TextNode | NoteNode => {
+  const nodes = input.items.map((item, index): TextNode => {
     const base = {
       id: input.nodeIds[index],
       width: WIDTH,
@@ -511,17 +437,6 @@ export function applyCanvasArtifactPlacement(
       position: positions[index],
       ...(frameId ? { frameId } : {}),
     };
-    if ("excerpt" in item) {
-      const { excerpt, noteType, noteTitle } = item;
-      return {
-        ...base,
-        kind: "note",
-        content: excerpt.quote,
-        noteType,
-        ...(noteTitle ? { badge: noteTitle } : {}),
-        extensions: { bamboo: { artifactExcerpt: excerpt } },
-      };
-    }
     return updateCanvasArtifact(
       { ...base, kind: "text", data: { title: "" } },
       item,

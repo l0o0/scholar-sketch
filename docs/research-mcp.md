@@ -1,21 +1,21 @@
 # 用本机 MCP 客户端协作
 
-在 Zotero 设置的 Scholar Sketch 面板打开「本机 MCP 连接」。为每个客户端创建一份授权，选择允许访问的稿件、幻灯片、报告或白板。选择受支持的父条目时，也授权其现有及以后创建的受支持附件。每份授权默认可以读取，审阅或修改需要勾选相应权限。
+在 Zotero 设置的 Scholar Sketch 面板打开「本机 MCP 连接」。为每个客户端创建一份授权，选择允许访问的稿件、演示文稿、白板或图片与文件产物。选择受支持的父条目时，也授权其现有及以后创建的受支持附件。每份授权默认可以读取，审阅或修改需要勾选相应权限。
 
 复制该连接的 HTTP 配置到客户端的**用户级配置**。设置页提供通用 JSON 和 Codex TOML 两种格式，后者可粘贴到 `~/.codex/config.toml`。客户端需要支持 MCP `2026-07-28` Streamable HTTP。URL 使用 Zotero 当前实际监听的端口，通常为 `http://127.0.0.1:23119/scholar-sketch/mcp`。Zotero 须开启本机 HTTP 服务。每个配置名包含授权 ID，可在同一客户端使用多份授权。
 
-HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准，本轮在 macOS 上使用 Zotero 10.0.9。更改 Zotero 的监听端口并重启本机 HTTP 服务后，在插件设置页重新复制客户端配置。设置页还可以复制随插件提供的 Agent Skill，内含批注修订、报告图片、演示稿和白板提问的用法。[Agent Skill](../addon/content/mcp/scholar-sketch/SKILL.md)
+HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准，本轮在 macOS 上使用 Zotero 10.0.9。更改 Zotero 的监听端口并重启本机 HTTP 服务后，在插件设置页重新复制客户端配置。设置页还可以复制随插件提供的 Agent Skill，内含批注修订、图片或文件产物、演示稿和白板提问的用法。[Agent Skill](../addon/content/mcp/scholar-sketch/SKILL.md)
 
 **客户端兼容性。** 已实测官方 Go SDK 1.9.0 和 Python SDK 2.3.0。Codex CLI 0.142.2 能解析设置页生成的 TOML，但其 MCP 库最高支持 `2025-11-25`。使用 Codex 时需选择支持 `2026-07-28` 的客户端版本。[Codex 0.142.2 依赖](https://github.com/openai/codex/blob/rust-v0.142.2/codex-rs/Cargo.lock#L10824) · [该依赖支持的协议版本](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v1.7.0/crates/rmcp/src/model.rs#L146)
 
 ## 批注与写入
 
-1. 用 `resources/list` 选择授权目标，`tools/list` 查看本连接可用的操作。用 `research_read` 显式读取整份文稿、报告或演示稿，`resources/read` 读取审阅或容器摘要。
+1. 用 `resources/list` 选择授权目标，`tools/list` 查看本连接可用的操作。用 `research_read` 显式读取文稿、演示稿或图片与文件产物的已保存修订，`resources/read` 读取审阅或容器摘要。
 2. 在任务开始、恢复和提交反馈相关修改前，按目标调用 `feedback_list`。休眠期间新增意见将留到下次拉取。沿用上次完整读取的 `sinceRevision`，跟随 `nextCursor` 读完所有页。翻页期间目标变化时，从原基线重新拉取。
 3. 具备审阅权限的连接用 `feedback_ack` 确认收到已提交的人类意见，再保存新的 `feedbackRevision`。每条回执由 `threadId`、`messageId` 和 `publicationId` 标识。是否认领、修改、回复由各 Agent 决定。只读连接可以直接保存读完的版本。研究者可在已激活的审阅连接都确认收到后关闭线程。服务关闭或尚未激活的授权不会阻塞关闭。
-4. 写入时提供最近读取的修订和来源。报告创建、白板放置支持相同参数和幂等键重放。其他写入若回包丢失，先读回目标确认结果。使用 `research_finish_batch` 为已修改的附件申请原生同步，遵从 Zotero 的自动同步设置。
+4. 写入时提供最近读取的修订和来源。在已授权的 Zotero 父条目下创建图片或文件产物、在白板放置产物均支持相同参数和幂等键重放。其他写入若回包丢失，先读回目标确认结果。使用 `research_finish_batch` 为已修改的附件申请原生同步，遵从 Zotero 的自动同步设置。
 
-编辑已有产物时，通过 `artifact_preview` 把正在写的片段显示在阅读页，随后用 `artifact_revise` 提交完整修订。[实时预览参数与显示方式](artifacts.md#查看-agent-正在编辑的内容)
+编辑图片或文件产物的说明文字时，通过 `artifact_preview` 把草稿显示在阅读页，随后用 `artifact_revise` 提交完整修订。[实时预览参数与显示方式](artifacts.md#查看-agent-的修改)
 
 ## 工作目录与文件
 
@@ -23,7 +23,7 @@ HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准
 
 添加工作目录时，插件会先尝试列出其内容。若 macOS 拒绝读取「文稿」或外接磁盘，请到「系统设置 → 隐私与安全性 → 文件与文件夹」检查 Zotero 的访问权限，再重新选择目录。
 
-例如给同一张 PNG 指定 `id: "fig-1"`，报告图片块使用 `assetId: "fig-1"`，演示稿图片块可使用默认路径 `assets/fig-1.png`，文稿候选正文使用 `![图](review/fig-1)`。待审图片在接受建议后才进入文稿的正式资源目录。位图导入会校验文件头。文件类型、数量及总量受目标格式限制。报告单文件上限为 15 MiB，单个修订内的总上限为 60 MiB。HTTP 请求的整体预算是 24 MiB，base64 编码后的正文也计入预算。
+例如给同一张 PNG 指定 `id: "fig-1"`，图片产物使用 `assetId: "fig-1"`，演示稿图片块可使用默认路径 `assets/fig-1.png`，文稿候选正文使用 `![图](review/fig-1)`。待审图片在接受建议后才进入文稿的正式资源目录。位图导入会校验文件头。文件类型、数量及总量受目标格式限制。图片与文件产物的单文件上限为 15 MiB，单个修订内的总上限为 60 MiB。HTTP 请求的整体预算是 24 MiB，base64 编码后的正文也计入预算。
 
 ## 从旧版连接迁移
 

@@ -9,7 +9,6 @@ export function mountArtifactEditPreview(
   ref: ArtifactRef,
   viewedRevision: () => string,
   latestRevision: () => string,
-  blockElement: (id: string) => HTMLElement | undefined,
 ) {
   const doc = header.ownerDocument;
   const status = element(doc, "div");
@@ -68,8 +67,7 @@ export function mountArtifactEditPreview(
         preview.remove();
         continue;
       }
-      const parent = (edit.blockId && blockElement(edit.blockId)) || unanchored;
-      if (preview.parentElement !== parent) parent.append(preview);
+      if (preview.parentElement !== unanchored) unanchored.append(preview);
       preview.dataset.phase = edit.phase;
       const author = label("edit-draft", { agent: edit.agent });
       if (byline.textContent !== author) byline.textContent = author;
@@ -90,5 +88,13 @@ export function mountArtifactEditPreview(
     edits = snapshot;
     refresh();
   });
-  return { refresh, dispose: unsubscribe };
+  return {
+    refresh,
+    dispose() {
+      unsubscribe();
+      status.remove();
+      unanchored.remove();
+      rows.clear();
+    },
+  };
 }

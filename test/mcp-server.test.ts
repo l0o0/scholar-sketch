@@ -11,7 +11,6 @@ import {
 } from "../src/modules/artifacts/edit-activity.ts";
 import { workspaceHost } from "./helpers/mcp-workspace.ts";
 import { sampleSource } from "./helpers/slides-fixture.ts";
-import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
 import {
   getFeedbackConsumerIds,
   getLocalMcpHttpConfig,
@@ -38,8 +37,8 @@ type Endpoint = new () => {
   ): Promise<[number, Record<string, string>, string]>;
 };
 const target: McpTarget = {
-  kind: "artifact",
-  ref: { library: { type: "user" }, key: "REPORT01" },
+  kind: "markdown",
+  ref: { library: { type: "user" }, key: "NOTES001" },
 };
 
 function hostFile(target: string) {
@@ -134,7 +133,7 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
     key: target.ref.key,
     libraryID: 1,
     deleted: false,
-    attachmentContentType: ARTIFACT_MIME_TYPE,
+    attachmentContentType: "text/markdown",
     attachmentLinkMode: 0,
     isRegularItem: () => false,
     isAttachment: () => true,
@@ -489,32 +488,39 @@ async function artifactHttpHost(t: TestContext) {
   });
   Object.assign(Zotero.File, { pathToFile: hostFile });
   await fs.mkdir(path.join(host.root, "scholar-sketch"), { recursive: true });
-  const report = await artifactService.create({
-    title: "Research report",
-    kind: "report",
+  const image = await artifactService.create({
+    title: "Research figure",
+    kind: "image",
     source: sampleSource,
-    content: { blocks: [] },
+    content: { assetId: "initial" },
+    assets: [
+      {
+        id: "initial",
+        mimeType: "image/png",
+        base64: fixture.png.toString("base64"),
+      },
+    ],
   });
-  const target = { kind: "artifact", ref: report.ref } as const;
+  const target = { kind: "artifact", ref: image.ref } as const;
   await startLocalMcp();
   t.after(stopLocalMcp);
-  return { ...fixture, port, endpoints, target, report };
+  return { ...fixture, port, endpoints, target, image };
 }
 
 test("credential rotation, revocation and HTTP shutdown withdraw only the affected live previews", async (t) => {
-  const { port, endpoints, target, report } = await artifactHttpHost(t);
+  const { port, endpoints, target, image } = await artifactHttpHost(t);
   const create = (name: string) =>
     grantLocalMcp({ name, targets: [target], scopes: ["read", "write"] });
   const first = await create("First");
   const second = await create("Second");
   const input = {
-    expectedRevision: report.currentRevision,
+    expectedRevision: image.currentRevision,
     source: sampleSource,
     sequence: 1,
   };
   const seen = new Set<string>();
   t.after(
-    watchArtifactEdits(report.ref, (edits) => {
+    watchArtifactEdits(image.ref, (edits) => {
       seen.clear();
       for (const edit of edits) if (edit.text) seen.add(edit.text);
     }),
@@ -534,7 +540,7 @@ test("credential rotation, revocation and HTTP shutdown withdraw only the affect
     assert.equal(response.status, 200);
     assert.ok(!response.body.result.isError);
   }
-  await artifactService.previewRevision(report.ref, {
+  await artifactService.previewRevision(image.ref, {
     ...input,
     text: "Local",
   });
@@ -567,7 +573,7 @@ test(
       port,
       endpoints,
       target,
-      report,
+      image,
     } = await artifactHttpHost(t);
     const { clientConfig, grant } = await grantLocalMcp({
       name: "Import client",
@@ -581,7 +587,7 @@ test(
         name,
         arguments: { uri: targetURI(target), ...args },
       });
-    let revision = report.currentRevision;
+    let revision = image.currentRevision;
     for (const action of ["remove", "stop"]) {
       const entered = Promise.withResolvers<void>();
       const resume = Promise.withResolvers<void>();
@@ -595,7 +601,7 @@ test(
       const args = {
         expectedRevision: revision,
         source: sampleSource,
-        content: { blocks: [{ id: action, type: "image", assetId: "figure" }] },
+        content: { assetId: "figure", caption: action },
         assets: [{ id: "figure", path: figure, mimeType: "image/png" }],
       };
       const imported = call("artifact_revise", args);
@@ -638,10 +644,10 @@ test(
       revision = JSON.parse(response.body.result.content[0].text).revision;
       await drain;
       assert.deepEqual(await fs.readdir(staging), []);
-      const saved = await artifactService.getRevision(report.ref, revision);
-      assert.equal(saved.content.blocks[0].id, action);
+      const saved = await artifactService.getRevision(image.ref, revision);
+      assert.equal(saved.content.caption, action);
       const asset = await artifactService.getAsset(
-        report.ref,
+        image.ref,
         "figure",
         revision,
       );

@@ -25,17 +25,18 @@ const posixWorkspace = {
 };
 
 test(
-  "MCP imports workspace image and CSV into a saved report and cleans staging after a failed revision",
+  "MCP imports workspace image and CSV into a saved file artifact and cleans staging after a failed revision",
   posixWorkspace,
   async (t) => {
     const { host, staging, workspace, figure, png } = await workspaceHost(t);
     const original = await artifactService.create({
-      kind: "report",
+      kind: "file",
       title: "Observations",
       source: sampleSource,
-      content: {
-        blocks: [{ id: "intro", type: "markdown", markdown: "Observations" }],
-      },
+      content: { assetId: "intro" },
+      assets: [
+        { id: "intro", mimeType: "text/plain", base64: btoa("Observations") },
+      ],
     });
     const target = { kind: "artifact", ref: original.ref } as const;
     const grant: McpGrant = {
@@ -55,9 +56,7 @@ test(
         { operation: "tool", name, arguments: { uri, ...args } },
         () => {},
       );
-    const content = {
-      blocks: [{ id: "figure", type: "image", assetId: "fig-1" }],
-    };
+    const content = { assetId: "fig-1", caption: "Observations" };
     const args = {
       expectedRevision: original.currentRevision,
       source: sampleSource,
@@ -74,13 +73,7 @@ test(
       original.ref,
       updated.revision,
     );
-    assert.deepEqual(saved.content.blocks[0], {
-      id: "figure",
-      type: "image",
-      assetId: "fig-1",
-      caption: undefined,
-      sourceIds: undefined,
-    });
+    assert.deepEqual(saved.content, content);
     for (const [asset, expected] of [
       ["fig-1", png],
       ["table-1", csv],
@@ -405,10 +398,13 @@ test(
     const visibleRoot = path.join(links, "Research");
     await fs.symlink(workspace, visibleRoot, "dir");
     const original = await artifactService.create({
-      kind: "report",
+      kind: "file",
       title: "Alias",
       source: sampleSource,
-      content: { blocks: [] },
+      content: { assetId: "intro" },
+      assets: [
+        { id: "intro", mimeType: "text/plain", base64: btoa("Initial file") },
+      ],
     });
     const target = { kind: "artifact", ref: original.ref } as const;
     const uri = targetURI(target);
@@ -430,9 +426,7 @@ test(
             uri,
             expectedRevision: revision,
             source: sampleSource,
-            content: {
-              blocks: [{ type: "image", id: "figure", assetId: "display" }],
-            },
+            content: { assetId: "display" },
             assets: [
               {
                 id: "display",
