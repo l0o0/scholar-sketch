@@ -132,6 +132,8 @@ In note tabs and standalone windows, the toolbar floats at the top center of the
 
 The toolbar mode button shows the current mode. Click it to choose **Live**, **Source**, or **Read-only preview**. In Reading mode, formatting and undo controls are hidden. Switch back to Live Preview to edit. Wide tables and long equations scroll horizontally within the reading column.
 
+For Markdown attachments stored in Zotero, the status bar at the bottom right shows the document’s collaboration mode. In **Suggestions** mode, agent edits appear in **Review** for you to accept or reject. Click **Suggestions** and confirm to switch to **Auto-draft**. An agent can then update a passage directly when it proposes a single revision that does not conflict with your edits.
+
 The **More actions** button (the three dots at the right end of the editor toolbar) opens the **More** menu, where you can find exports, local history, and settings.
 
 Use arrow keys to choose a menu option, Enter to activate it, and Escape to return to the trigger.

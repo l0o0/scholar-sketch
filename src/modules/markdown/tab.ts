@@ -36,6 +36,7 @@ import {
   iconPanelLeft,
   iconPanelRight,
   iconRedo,
+  iconReview,
   iconSave,
   iconTable,
   iconTask,
@@ -1081,7 +1082,7 @@ function mountEditorUI(
                     ],
                     properties: {
                       type: "button",
-                      innerHTML: iconOnlyButtonHtml(iconAnnotation()),
+                      innerHTML: iconOnlyButtonHtml(iconReview()),
                     },
                     attributes: {
                       title: getString("markdown-review-title"),
@@ -1378,6 +1379,7 @@ function mountEditorUI(
     sourceID: session.sourceID,
     initialContent: content,
     root,
+    statusBar: root.querySelector<HTMLElement>(".zotero-markdown-statusbar")!,
     toggle: root.querySelector<HTMLButtonElement>(
       ".zotero-markdown-review-toggle",
     )!,

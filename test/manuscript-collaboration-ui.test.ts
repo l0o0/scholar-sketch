@@ -10,6 +10,7 @@ import {
 } from "../src/editor/suggestion-widgets.ts";
 import { mountCollaboration } from "../src/modules/markdown/collab-panel.ts";
 import { collabService } from "../src/modules/markdown/collab-service.ts";
+import { SaveCoordinator } from "../src/modules/markdown/save-coordinator.ts";
 import type { CollabState } from "../src/modules/markdown/collab-model.ts";
 import type { EditorSuggestionAction } from "../src/modules/markdown/editor-protocol.ts";
 import { getString } from "../src/utils/locale.ts";
@@ -104,12 +105,12 @@ test("review controls show the missing-citation warning, separate candidates, an
   const win = new Window();
   const doc = win.document as unknown as Document;
   const panel = doc.createElement("aside");
-  const toggle = doc.createElement("button");
+  const statusBar = doc.createElement("footer");
   const suggestions = doc.createElement("div");
   const history = doc.createElement("details");
   history.open = true;
   panel.append(suggestions, history);
-  doc.body.append(toggle, panel);
+  doc.body.append(panel, statusBar);
   const source = {
     agent: "Agent",
     sessionId: "session-42",
@@ -174,9 +175,27 @@ test("review controls show the missing-citation warning, separate candidates, an
     summaries: [{ source, body: "Reviewed this paragraph." }],
   };
   t.mock.method(collabService, "getState", async () => state);
-  Object.defineProperty(win, "confirm", { value: () => true });
+  let confirmed = false;
+  Object.defineProperty(win, "confirm", { value: () => confirmed });
+  const changedText = "Original, edited immediately before switching mode.";
+  const pendingChange = Promise.withResolvers<string>();
+  const editor = {
+    requestSnapshot: () => pendingChange.promise,
+    setSuggestionRanges() {},
+  };
+  let persisted = "Original";
+  const save = new SaveCoordinator({
+    getSnapshot: async () => {
+      const value = await editor.requestSnapshot();
+      return { value, rev: save.currentRev };
+    },
+    write: async (value) => {
+      persisted = value;
+    },
+  });
+  let checkpointContent: string | undefined;
   const mode = t.mock.method(collabService, "setMode", async () => {
-    assert.equal(saved, true);
+    checkpointContent = persisted;
     state.mode = "auto";
     state.checkpoint = { revision: "protected", at: source.at };
   });
@@ -195,7 +214,6 @@ test("review controls show the missing-citation warning, separate candidates, an
     "revertContribution",
     async () => {},
   );
-  let saved = false;
   const restore = t.mock.method(
     collabService,
     "restoreCheckpoint",
@@ -206,20 +224,19 @@ test("review controls show the missing-citation warning, separate candidates, an
     initialContent: "Original",
     sourceID: "tab:42",
     editable: true,
-    toggle,
+    statusBar,
     suggestions,
     history,
-    editor: () => undefined,
+    editor: () => editor,
     reveal: () => {},
-    save: async () => {
-      saved = true;
-    },
+    save: () => save.request(),
     open: () => {},
     isCurrent: () => true,
     isClosing: () => false,
   });
   t.after(async () => {
     ui.dispose();
+    assert.equal(statusBar.childElementCount, 0);
     await win.happyDOM.close();
   });
   await ui.refresh();
@@ -255,10 +272,25 @@ test("review controls show the missing-citation warning, separate candidates, an
   await flush();
   assert.deepEqual(reject.mock.calls[0].arguments, [42, "proposal", "two"]);
 
-  controls("markdown-collab-human")[0].click();
+  const [modeButton] = controls("markdown-collab-human", statusBar);
+  assert.equal(
+    modeButton.title,
+    getString("markdown-collab-human-description"),
+  );
+  modeButton.click();
+  assert.equal(persisted, "Original");
+  assert.equal(mode.mock.callCount(), 0);
+  confirmed = true;
+  modeButton.click();
   await flush();
+  // The iframe delivers its change after the click, before its snapshot reply.
+  save.markChanged();
+  pendingChange.resolve(changedText);
+  await ui.flush();
+  assert.equal(checkpointContent, changedText);
   assert.deepEqual(mode.mock.calls[0].arguments, [42, "auto"]);
-  assert.equal(controls("markdown-collab-auto").length, 1);
+  assert.deepEqual(controls("markdown-collab-auto", statusBar), [modeButton]);
+  assert.equal(modeButton.title, getString("markdown-collab-auto-description"));
   assert.equal(history.querySelector("code")?.textContent, "session-42");
   assert.ok(history.textContent?.includes("Reviewed this paragraph."));
   controls("markdown-collab-revert", history)[0].click();
