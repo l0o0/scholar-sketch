@@ -218,3 +218,69 @@ test("a reader can save a portable theme locally while a settings draft is open"
   saveLocalSlidePreset("Archive", BUILTIN_SLIDE_PRESETS[2].css);
   assert.equal(updates.length, 3);
 });
+
+test("the shared page renders display and inline equations, vector arrows and a navigable PDF excerpt", async (t) => {
+  const { renderWebSlide, slideCitationIds } =
+    await import("../src/modules/slides/page-render.ts");
+  const { sampleDeck } = await import("./helpers/slides-fixture.ts");
+  const docWindow = new Window();
+  t.after(() => docWindow.close());
+  const doc = docWindow.document as unknown as Document;
+  const href = "zotero://open-pdf/library/items/ABCDEFGH?page=2";
+  const key = "zotero-user-ABCDEFGH";
+  const slide: (typeof sampleDeck.slides)[number] = {
+    id: "result",
+    layout: "fact",
+    blocks: [
+      { type: "text", id: "math", text: "Score $x^2$.\n\n$$\ny=x+1\n$$" },
+    ],
+    overlays: [
+      {
+        type: "arrow",
+        id: "direction",
+        from: { x: 15, y: 12 },
+        to: { x: 130, y: 90 },
+        double: true,
+      },
+      {
+        type: "citation-card",
+        id: "paper",
+        x: 60,
+        y: 300,
+        width: 500,
+        excerpt: "Result",
+        citationKey: key,
+        href,
+      },
+    ],
+  };
+  assert.deepEqual(slideCitationIds(slide), [key]);
+  let opened = "";
+  const page = await renderWebSlide(
+    doc,
+    { ...sampleDeck, slides: [slide] },
+    slide,
+    {
+      imageUrl: () => "",
+      missingImage: "Missing",
+      missingCitation: "Missing",
+      citations: new Map([
+        [key, { id: key, exists: true, title: "Research paper" }],
+      ]),
+      openCitation: (value) => {
+        opened = value;
+      },
+    },
+  );
+  assert.equal(page.querySelectorAll(".katex .katex-html").length, 2);
+  assert.equal(
+    page.querySelectorAll("[data-overlay-id='direction'] path").length,
+    2,
+  );
+  const link = page.querySelector<HTMLAnchorElement>(
+    "[data-overlay-id='paper'] a",
+  )!;
+  assert.equal(link.textContent, "Research paper");
+  link.click();
+  assert.equal(opened, href);
+});

@@ -120,7 +120,20 @@ export const mcpTools = {
       body: str,
       from: integer,
       to: integer,
-      anchor: fields({ slideId: str, blockId: str }, ["slideId"]),
+      anchor: fields(
+        {
+          slideId: str,
+          blockId: str,
+          pin: fields(
+            {
+              x: { type: "number", minimum: 0, maximum: 1280 },
+              y: { type: "number", minimum: 0, maximum: 720 },
+            },
+            ["x", "y"],
+          ),
+        },
+        ["slideId"],
+      ),
     },
     ["expectedRevision", "body", "source"],
   ),

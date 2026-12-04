@@ -50,6 +50,7 @@ import {
   SLIDES_FILENAME,
   SLIDES_LIMITS,
   parseSlideAssetPath,
+  inheritSlideVisuals,
   parseSlideDeck,
   parseSlideDeckPreview,
   parseSlideDeckStyle,
@@ -206,11 +207,13 @@ function publicSnapshot(
     parentRevision,
     source,
     feedbackIds,
+    visualReviewSlideIds,
   }: SlidesRevision,
 ) {
   return {
     itemID: item.id,
     ref: itemRef(item),
+    ...(visualReviewSlideIds && { visualReviewSlideIds }),
     revision,
     deck,
     createdAt,
@@ -366,22 +369,31 @@ async function prepareResources(
   }
   const used = new Set<PreparedAsset>();
   const assets = new Map<string, StoredAsset>();
+  const resolveImage = (value: string) => {
+    const incoming = names.get(value.toLowerCase());
+    const asset = incoming?.descriptor ?? known.get(value);
+    if (!asset) incomplete("Slides image is missing from the revision");
+    if (incoming) used.add(incoming);
+    const path = slideAssetPath(asset);
+    assets.set(path, {
+      id: asset.hash,
+      mimeType: asset.mimeType,
+      size: asset.size,
+      hash: asset.hash,
+    });
+    return path;
+  };
   const slides = deck.slides.map((slide) => ({
     ...slide,
-    blocks: slide.blocks.map((block) => {
-      if (block.type !== "image") return block;
-      const incoming = names.get(block.asset.toLowerCase());
-      const asset = incoming?.descriptor ?? known.get(block.asset);
-      if (!asset) incomplete("Slides image is missing from the revision");
-      if (incoming) used.add(incoming);
-      const path = slideAssetPath(asset);
-      assets.set(path, {
-        id: asset.hash,
-        mimeType: asset.mimeType,
-        size: asset.size,
-        hash: asset.hash,
-      });
-      return { ...block, asset: path };
+    blocks: slide.blocks.map((block) =>
+      block.type === "image"
+        ? { ...block, asset: resolveImage(block.asset) }
+        : block,
+    ),
+    ...(slide.overlays && {
+      overlays: slide.overlays.map((o) =>
+        o.type === "image" ? { ...o, asset: resolveImage(o.asset) } : o,
+      ),
     }),
   }));
   if (used.size !== prepared.length) invalid("unreferenced slide image");
@@ -394,12 +406,14 @@ async function buildRevision(
   source?: ArtifactSource,
   parentRevision?: string,
   feedbackIds: string[] = [],
+  visualReviewSlideIds?: string[],
 ) {
   const body = {
     ...(parentRevision ? { parentRevision } : {}),
     createdAt: new Date().toISOString(),
     deck,
     ...(source ? { source } : {}),
+    ...(visualReviewSlideIds?.length && { visualReviewSlideIds }),
     feedbackIds,
     assets,
   };
@@ -603,10 +617,39 @@ async function updateSlides(
       if (options.deck === undefined)
         return patchSlideDeck(current, options.patch);
       const deck = parseSlideDeck(options.deck);
+      const old = new Map(current.slides.map((slide) => [slide.id, slide]));
+      deck.slides = deck.slides.map((slide) => {
+        const previous = old.get(slide.id);
+        return previous ? inheritSlideVisuals(previous, slide) : slide;
+      });
       if (deck.style === undefined && current.style) deck.style = current.style;
       return deck;
     },
     assertAtCommit,
+    "external",
+  );
+}
+
+function saveEdits(
+  identifier: ArtifactIdentifier,
+  options: {
+    deck: SlideDeck;
+    expectedRevision: string;
+    assets?: AssetWriteInput[];
+    source: ArtifactSource;
+  },
+  assertAtCommit?: () => void,
+) {
+  return publishSlideChange(
+    identifier,
+    { ...options, source: parseSource(options.source) },
+    (current) => {
+      const deck = parseSlideDeck(options.deck);
+      if (!deck.style && current.style) deck.style = current.style;
+      return deck;
+    },
+    assertAtCommit,
+    "local",
   );
 }
 
@@ -633,6 +676,7 @@ async function publishSlideChange(
   },
   change: (current: SlideDeck) => SlideDeck,
   assertAtCommit?: () => void,
+  author?: "local" | "external",
 ) {
   return safe(async () => {
     const expected = hashId(
@@ -666,12 +710,35 @@ async function publishSlideChange(
           options.assets,
           current.assets,
         );
+        const priorSlides = new Map(
+          current.deck.slides.map((slide) => [slide.id, slide]),
+        );
+        const visualReview = resources.deck.slides
+          .filter((slide) => {
+            const previous = priorSlides.get(slide.id);
+            if (
+              !previous ||
+              (slide.positioning !== "free" && !slide.overlays?.length)
+            )
+              return false;
+            if (
+              author === "external" &&
+              serialized(previous.blocks) !== serialized(slide.blocks)
+            )
+              return true;
+            return (
+              current.visualReviewSlideIds?.includes(slide.id) &&
+              (author !== "local" || serialized(previous) === serialized(slide))
+            );
+          })
+          .map((slide) => slide.id);
         const revision = await buildRevision(
           resources.deck,
           resources.assets,
           options.source,
           current.revision,
           feedbackIds,
+          visualReview,
         );
         const staging = await IOUtils.createUniqueDirectory(
           directory,
@@ -1030,6 +1097,7 @@ export const slidesService = {
   create: createSlides,
   read: getSnapshot,
   update: updateSlides,
+  saveEdits,
   setStyle: setSlideStyle,
   list: listSlides,
   listSourceRevisions,

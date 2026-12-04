@@ -11,8 +11,7 @@ import {
   readSlideStyleSettings,
   writeSlideStyleSettings,
 } from "../src/modules/slides/style-preferences.ts";
-import { mountSlidesView } from "../src/modules/slides/view.ts";
-import { getString } from "../src/utils/locale.ts";
+import { openTestWorkspace } from "./helpers/slides-workspace-client.ts";
 import {
   sampleDeck,
   sampleSource,
@@ -22,55 +21,27 @@ import {
 async function setupReader(t: TestContext) {
   const fixture = await setupSlides(t);
   const win = new Window();
-  const doc = win.document as unknown as Document;
-  const mounted: ReturnType<typeof mountSlidesView>[] = [];
+  const mounted: Awaited<ReturnType<typeof openTestWorkspace>>[] = [];
   t.after(async () => {
-    await Promise.all(mounted.map((view) => view.dispose()));
+    await Promise.all(mounted.map((tab) => tab.view.dispose()));
     await win.happyDOM.close();
   });
   async function open(snapshot: SlidesSnapshot) {
-    const host = doc.createElement("div");
-    doc.body.append(host);
-    const item = fixture.item(snapshot.itemID) as unknown as Zotero.Item;
-    const view = mountSlidesView(host, item, snapshot, undefined, () => {});
-    mounted.push(view);
-    await t.waitFor(() => assert.ok(host.querySelector(".zmd-slides-page")));
-    function action(id: Parameters<typeof getString>[0]) {
-      const label = getString(id);
-      const node = [...host.querySelectorAll("button")].find(
-        (button) =>
-          button.getAttribute("aria-label") === label ||
-          button.textContent === label,
-      );
-      assert.ok(node, label);
-      return node;
-    }
-    function preview(id: string) {
-      const select = host.querySelector<HTMLSelectElement>(
-        `select[aria-label="${getString("slides-reader-theme")}"]`,
-      )!;
-      select.closest("details")!.open = true;
-      select.value = id;
-      assert.equal(select.value, id);
-      select.dispatchEvent(
-        new win.Event("change", { bubbles: true }) as unknown as Event,
-      );
-    }
-    function background() {
-      return host
-        .querySelector<HTMLElement>(".zmd-slides-page")!
-        .style.getPropertyValue("--zmd-slide-background");
-    }
-    function key(target: Element, key: string) {
-      const event = new win.KeyboardEvent("keydown", {
-        key,
-        bubbles: true,
-        cancelable: true,
-      });
-      target.dispatchEvent(event as unknown as KeyboardEvent);
-      return event;
-    }
-    return { host, view, action, preview, background, key };
+    const client = await openTestWorkspace(
+      t,
+      win,
+      fixture.item(snapshot.itemID) as unknown as Zotero.Item,
+      snapshot,
+    );
+    mounted.push(client);
+    return {
+      ...client,
+      background: client.style,
+      preview: (id: string) =>
+        client.request("previewTheme", {
+          css: client.initial().themes.find((theme) => theme.id === id)!.css,
+        }),
+    };
   }
   return { fixture, win, open };
 }
@@ -82,11 +53,14 @@ test("theme preview is local to a reader; bound and unbound tabs respond to chan
     deck: { ...sampleDeck, title: "Related talk" },
   });
   const left = await open(first);
+  assert.equal(left.initial().railDock, "bottom");
+  await left.request("setRailDock", { dock: "left" });
   const right = await open(second);
+  assert.equal(right.initial().railDock, "left");
   const original = right.background();
   assert.ok(original);
   assert.equal(left.background(), original);
-  left.preview("slate");
+  await left.preview("slate");
   const preview = left.background();
   assert.notEqual(preview, original);
   assert.equal(right.background(), original);
@@ -97,8 +71,8 @@ test("theme preview is local to a reader; bound and unbound tabs respond to chan
     selectedId: "editorial",
   });
   assert.equal(left.background(), preview);
-  assert.notEqual(right.background(), original);
-  left.action("slides-reader-apply").click();
+  await t.waitFor(() => assert.notEqual(right.background(), original));
+  await left.request("theme", { action: "apply", presetId: "slate" });
   await left.view.flush();
   assert.equal(
     (await slidesService.read(first.ref)).deck.style?.presetId,
@@ -110,7 +84,7 @@ test("theme preview is local to a reader; bound and unbound tabs respond to chan
   });
   assert.equal(left.background(), preview);
   assert.notEqual(right.background(), preview);
-  left.action("slides-reader-follow-default").click();
+  await left.request("theme", { action: "unbind" });
   await left.view.flush();
   assert.equal((await slidesService.read(first.ref)).deck.style, undefined);
   assert.equal(left.background(), right.background());
@@ -134,15 +108,19 @@ test("a read-only shared theme can be previewed or saved locally without writing
   });
   fixture.group.filesEditable = false;
   const tab = await open(original);
-  assert.equal(tab.action("slides-reader-apply").hidden, true);
-  assert.equal(tab.action("slides-reader-follow-default").hidden, true);
+  assert.equal(tab.initial().editable, false);
+  await assert.rejects(
+    tab.request("theme", { action: "apply", presetId: "slate" }),
+    { code: "READ_ONLY" },
+  );
+  await assert.rejects(tab.request("theme", { action: "unbind" }), {
+    code: "READ_ONLY",
+  });
   const background = tab.background();
-  tab.preview("slate");
+  await tab.preview("slate");
   assert.notEqual(tab.background(), background);
   Object.defineProperty(win, "prompt", { value: () => "Seminar copy" });
-  const save = tab.action("slides-reader-save-preset");
-  assert.equal(save.hidden, false);
-  save.click();
+  await tab.request("theme", { action: "saveLocal" });
   const local = readSlideStyleSettings().presets.find(
     (preset) => preset.name === "Seminar copy",
   );
@@ -159,26 +137,21 @@ test("a damaged external theme shows the fallback notice and keeps readable slid
   const healthy = await open(initial);
   const scholarly = healthy.background();
   writeSlideStyleSettings({ ...readSlideStyleSettings(), selectedId: "slate" });
-  assert.notEqual(healthy.background(), scholarly);
+  await t.waitFor(() => assert.notEqual(healthy.background(), scholarly));
   const path = await fixture.item(initial.itemID).getFilePathAsync();
   const manifest = JSON.parse(await fs.readFile(path, "utf8"));
   manifest.style = { css: ":root { not-a-slide-property: 1; }" };
   await fs.writeFile(path, JSON.stringify(manifest));
   const degraded = await open(await slidesService.read(initial.ref));
   assert.match(
-    degraded.host.querySelector(".zmd-slides-stage")!.textContent!,
+    JSON.stringify(degraded.initial().deck.slides),
     /Twelve samples were processed/,
   );
-  assert.ok(
-    degraded.host.textContent!.includes(
-      getString("slides-reader-invalid-style"),
-    ),
-  );
+  assert.equal(degraded.initial().styleIssue, true);
   assert.equal(degraded.background(), scholarly);
-  assert.equal(degraded.action("slides-reader-apply").hidden, true);
 });
 
-test("overview navigation carries unresolved review counts and leaves typing in the review composer alone", async (t) => {
+test("the workspace shares unresolved review anchors and isolates host composer input from slide navigation", async (t) => {
   const { open } = await setupReader(t);
   const saved = await slidesService.create({
     deck: {
@@ -199,48 +172,44 @@ test("overview navigation carries unresolved review counts and leaves typing in 
     source: sampleSource,
     body: "Check this result",
   });
-  const { host, view, key, action } = await open(saved);
-  const stage = host.querySelector<HTMLElement>(".zmd-slides-stage")!;
-  const grid = host.querySelector<HTMLElement>(
-    `nav[aria-label="${getString("slides-reader-overview")}"]`,
-  )!;
-  assert.equal(key(stage, "o").defaultPrevented, true);
-  assert.equal(grid.hidden, false);
-  const [first, second] = grid.querySelectorAll("button");
-  assert.equal(first.getAttribute("aria-current"), "page");
-  assert.match(second.textContent!, /Conclusions/);
+  const tab = await open(saved);
+  await tab.request("review", { open: true, slideId: "conclusions" });
   await t.waitFor(() =>
-    assert.equal(
-      second.querySelector<HTMLElement>("[aria-label]")?.textContent,
-      "1",
+    assert.ok(
+      [...tab.events].some(
+        (event) =>
+          event.type === "pins" &&
+          event.pins.some(
+            (p) =>
+              !p.resolved &&
+              p.slideId === "conclusions" &&
+              p.blockId === "finding",
+          ),
+      ) ||
+        tab
+          .initial()
+          .pins.some((p) => !p.resolved && p.slideId === "conclusions"),
     ),
   );
-  second.click();
-  await t.waitFor(() =>
-    assert.equal(
-      stage.querySelector("[data-slide-id]")?.getAttribute("data-slide-id"),
-      "conclusions",
-    ),
+  await tab.request("review", {
+    open: true,
+    slideId: "conclusions",
+    blockId: "finding",
+    compose: true,
+  });
+  const field = tab.host.querySelector("textarea")!;
+  assert.ok(field);
+  const count = tab.events.length;
+  field.dispatchEvent(
+    new field.ownerDocument.defaultView!.KeyboardEvent("keydown", {
+      key: "g",
+      bubbles: true,
+    }),
   );
-  assert.equal(grid.hidden, true);
-  assert.equal(key(stage, "g").defaultPrevented, true);
-  assert.equal(second.getAttribute("aria-current"), "page");
-  assert.equal(key(second, "Escape").defaultPrevented, true);
-  assert.equal(grid.hidden, true);
-  key(stage, "g");
-  view.goTo(saved.deck.slides[0].id);
-  await t.waitFor(() =>
-    assert.equal(
-      stage.querySelector<HTMLElement>("[data-slide-id]")?.dataset.slideId,
-      saved.deck.slides[0].id,
-    ),
+  assert.equal(
+    tab.events.slice(count).some((e) => e.type === "goTo"),
+    false,
   );
-  assert.equal(stage.hidden, false);
-  assert.equal(grid.hidden, true);
-  action("markdown-review-title").click();
-  action("slides-view-comment-block").click();
-  const field = host.querySelector("textarea")!;
-  assert.equal(field.ownerDocument.activeElement, field);
-  assert.equal(key(field, "g").defaultPrevented, false);
-  assert.equal(grid.hidden, true);
+  tab.view.goTo(saved.deck.slides[0].id);
+  await t.waitFor(() => assert.equal(tab.events.at(-1)?.type, "goTo"));
 });

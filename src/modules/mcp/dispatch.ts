@@ -15,6 +15,7 @@ import { reviewRevision } from "../markdown/review-model";
 import { parseCollabSource } from "../markdown/collab-model";
 import { reviewService } from "../markdown/review";
 import { assertCleanEditors } from "../markdown/live-editors";
+import { parseSlidePoint } from "../slides/schema";
 import { slidesReview } from "../slides/review";
 import { slidesApi } from "../slides/api";
 import { canvasApi } from "../whiteboard/api";
@@ -284,13 +285,18 @@ async function invokeTool(
       }
       if (input.from !== undefined || input.to !== undefined)
         invalid("slide question range");
-      const a = record(input.anchor, ["slideId", "blockId"], "slide anchor");
+      const a = record(
+        input.anchor,
+        ["slideId", "blockId", "pin"],
+        "slide anchor",
+      );
       const thread = await slidesReview.postQuestion(
         target.ref,
         {
           ...shared,
           anchor: {
             slideId: id(a.slideId, "slide"),
+            ...(a.pin === undefined ? {} : { pin: parseSlidePoint(a.pin) }),
             blockId: optionalString(a.blockId, "block"),
           },
         },

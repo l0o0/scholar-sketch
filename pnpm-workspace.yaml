@@ -2,6 +2,7 @@
 packages:
   - "."
   - "packages/whiteboard"
+  - "packages/slides"
   - "packages/fake-zotero"
 
 # Settings (pnpm 10+)

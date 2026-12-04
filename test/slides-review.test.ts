@@ -23,7 +23,11 @@ test("slide review is private until submitted, follows specific feedback, and ke
     (entry) => entry.type === "text" || entry.type === "heading",
   );
   assert.ok(block);
-  const anchor = { slideId: slide.id, blockId: block.id };
+  const anchor = {
+    slideId: slide.id,
+    blockId: block.id,
+    pin: { x: 725, y: 217 },
+  };
   const page = await slidesReview.saveDraft(target, {
     expectedRevision: initial.revision,
     anchor: { slideId: slide.id },
@@ -44,6 +48,10 @@ test("slide review is private until submitted, follows specific feedback, and ke
     source: sampleSource,
   });
   assert.equal(question.anchor.snapshot.text, block.text);
+  assert.deepEqual(
+    (await slidesApi.getReviewBundle(target)).threads[0].anchor.pin,
+    anchor.pin,
+  );
   const questionId = question.messages[0].id;
   fixture.setUser(43);
   assert.equal(

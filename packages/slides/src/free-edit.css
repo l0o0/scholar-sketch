@@ -1,0 +1,241 @@
+.ss-paper > .ss-page-mount {
+  isolation: isolate;
+}
+.slides-free-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  outline: 0;
+  color: #283236;
+  font:
+    22px/1.3 system-ui,
+    sans-serif;
+}
+.slides-free-selection {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #337697;
+  pointer-events: none;
+  min-width: 1px;
+  min-height: 1px;
+}
+.slides-handle {
+  position: absolute;
+  display: block;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 2px solid #337697;
+  background: white;
+  border-radius: 3px;
+  pointer-events: auto;
+  touch-action: none;
+}
+.slides-handle.n,
+.slides-handle.nw,
+.slides-handle.ne {
+  top: -6px;
+}
+.slides-handle.s,
+.slides-handle.sw,
+.slides-handle.se {
+  bottom: -6px;
+}
+.slides-handle.nw,
+.slides-handle.w,
+.slides-handle.sw {
+  left: -6px;
+}
+.slides-handle.ne,
+.slides-handle.e,
+.slides-handle.se {
+  right: -6px;
+}
+.slides-handle.n,
+.slides-handle.s {
+  left: calc(50% - 6px);
+  cursor: ns-resize;
+}
+.slides-handle.w,
+.slides-handle.e {
+  top: calc(50% - 6px);
+  cursor: ew-resize;
+}
+.slides-handle.nw,
+.slides-handle.se {
+  cursor: nwse-resize;
+}
+.slides-handle.ne,
+.slides-handle.sw {
+  cursor: nesw-resize;
+}
+.slides-free-guide-x,
+.slides-free-guide-y {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+.slides-free-guide-x {
+  top: 0;
+  bottom: 0;
+  border-left: 2px dashed #af4a99;
+}
+.slides-free-guide-y {
+  left: 0;
+  right: 0;
+  border-top: 2px dashed #af4a99;
+}
+.slides-free-tools,
+.slides-free-editor,
+.slides-free-error {
+  position: absolute;
+  pointer-events: auto;
+}
+.slides-free-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  background: #fff;
+  color: #263338;
+  padding: 5px;
+  border: 1px solid #c5cdd1;
+  box-shadow: 0 2px 12px #152b381a;
+  border-radius: 8px;
+}
+.slides-free-tools :is(button, select) {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  height: 34px;
+  min-width: 32px;
+  padding: 0 5px;
+  font: inherit;
+  font-size: 19px;
+}
+.slides-free-tools
+  :is(button:hover, button[aria-pressed="true"], select:hover) {
+  background: #e1eff2;
+}
+.slides-free-swatch input {
+  border: 0;
+  background: transparent;
+  width: 31px;
+  height: 31px;
+  padding: 2px;
+  cursor: pointer;
+}
+.slides-free-panel {
+  font: inherit;
+  padding: 12px;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+.slides-free-panel > label {
+  display: grid;
+  gap: 6px;
+  font-weight: 550;
+}
+.slides-free-panel select,
+.slides-free-switch {
+  color: inherit;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: transparent;
+}
+.slides-free-panel select {
+  font: inherit;
+  padding: 6px;
+}
+.slides-free-switch {
+  display: flex;
+  padding: 2px;
+}
+.slides-free-switch button,
+.slides-free-layers button,
+.slides-free-insert button {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.slides-free-switch button {
+  flex: 1;
+  text-align: center;
+}
+.slides-free-switch button[aria-pressed="true"],
+.slides-free-layers button[aria-pressed="true"] {
+  background: color-mix(in srgb, #54849e 22%, transparent);
+}
+.slides-free-panel h3 {
+  font-size: 1em;
+  margin: 0;
+}
+.slides-free-layers {
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+}
+.slides-free-layers button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slides-free-layers button span {
+  opacity: 0.55;
+}
+.slides-free-insert {
+  position: relative;
+  color: inherit;
+}
+.slides-free-insert summary {
+  cursor: pointer;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.slides-free-insert > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  position: absolute;
+  top: calc(100% + 4px);
+  min-width: 196px;
+  z-index: 30;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 8px;
+  padding: 4px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 5px 20px #152b381c;
+}
+.slides-free-insert button:hover,
+.slides-free-layers button:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.slides-free-editor {
+  box-sizing: border-box;
+  outline: 2px solid #337697;
+  resize: none;
+  border: 0;
+  padding: 8px;
+  background: #fffefb;
+  color: #1f292f;
+  font: inherit;
+}
+.slides-free-error {
+  left: 8px;
+  bottom: 8px;
+  background: #fff1eb;
+  color: #8a3222;
+  padding: 6px 10px;
+  border-radius: 4px;
+}

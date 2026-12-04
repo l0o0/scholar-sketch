@@ -7,6 +7,7 @@
     "src",
     "typings",
     "packages/whiteboard/src",
+    "packages/slides/src",
     "test/whiteboard-public-api.typecheck.ts"
   ],
   "exclude": ["build", "addon"]

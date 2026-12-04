@@ -1,10 +1,22 @@
 # Slide decks
 
-Choose **New slide deck** or **Import slide deck** from the Zotero creation menu. Scholar Sketch creates a stored attachment under a presentation item. Selecting an existing presentation lets you add the deck to that item. Double-click the attachment in the library to open its slides. The creation menu also lists recent and pending research outputs.
+Choose **New slide deck** or **Import slide deck** from the Zotero creation menu. Scholar Sketch creates a stored attachment under a presentation item. Selecting an existing presentation lets you add the deck to that item. Double-click the attachment in the library to open its workspace in a Zotero tab.
 
 In a whiteboard's insert menu, **Create slides from outline** uses the current canvas, including edits still open in its editor. Frame headings become slides in reading order. A canvas outline carries text, captions and portable source links. **Add slide deck** adds a link to the selected slide attachment. A shared board can reference slides from the same group. Removing the card leaves the presentation in Zotero.
 
+Choose **Select** to edit a writable deck. Click a heading, paragraph, table cell, figure caption or speaker note to change its contents. **Insert** adds a semantic block. Use the thumbnail strip to switch pages or drag a thumbnail to reorder it. Section slides start new thumbnail groups. The grid shows the full deck.
+
+Open **Adjust layout** to change the page composition or arrange layers. Dragging or resizing a block switches that page to free placement. Use the arrow keys to move the selection by one logical pixel or hold Shift for eight. Choose **Layout** to restore the automatic layout. Undo and redo also cover this switch. Use the annotation tools to add shapes, arrows, text, images, literature cards or linked PDF excerpts.
+
+Edits save to a new revision automatically. If another session publishes first, the editor keeps your local draft and shows a conflict. Export the draft before choosing **Reload** to replace it with the latest revision. Read-only libraries can open, review the displayed content and export decks.
+
 Open **Revision history** in the slide viewer to read a previous version. Choose **Restore as new revision…** to publish that version’s slides and images as a new latest revision. Existing versions and review threads remain in history. If the latest revision changes before the restore finishes, review the update and try again. Restore is a reader action confirmed by the researcher. Plugins continue to publish changes through `slides.update` with their own source metadata.
+
+## Browser workbench
+
+Run `pnpm --dir packages/slides run dev` and open the local URL printed by Vite. The standalone workbench opens an editable _Attention Is All You Need_ sample using the same slide editor and renderer as the Zotero tab. Changes and imported images are stored by this browser at that origin, subject to its site storage quota. Reopen the same URL to resume. A concurrent save in another tab displays a revision conflict and allows the current draft to be downloaded before reloading.
+
+Use the Zotero tab for library citation and PDF excerpt selection, review threads, native sync, revision history, and PDF, PNG or portable package export.
 
 ## Open file format
 
@@ -38,13 +50,17 @@ A portable deck uses UTF-8 JSON. Its image files travel beside it under `assets/
 }
 ```
 
-The reader supports `title`, `section`, `content`, `two-column` and `blank` layouts. Text uses controlled Markdown and portable Zotero citations. Import validates the deck and the referenced raster files. Files in a managed deck use content hashes, so a later revision can change a figure while an older revision still displays the original.
+The reader supports `title`, `section`, `statement`, `fact`, `content`, `two-column`, `image-left`, `image-right`, `quote` and `blank`. Text uses controlled Markdown, portable Zotero citations, and offline KaTeX for inline and display equations. Import validates the deck and the referenced raster files. Files in a managed deck use content hashes, so a later revision can change a figure while an older revision still displays the original.
 
-An optional top-level `style` binds the presentation to a theme. It contains a validated, normalized `css` snapshot of up to 16 KiB and optional `presetId` and `name` metadata. The name can contain up to 80 characters. The snapshot travels with each revision and its exported package. The reader shows a warning and uses Scholarly if an external theme is damaged, so the slide content and referenced images remain readable. Package import and revision writes require valid styles.
+Each page uses automatic layout by default. On a split layout, `columnRatio` sets the width of the left column (0.28–0.72). In `positioning: "free"` mode, `placements` maps stable block IDs to `{x,y,width,height?}` on the 1280 × 720 canvas. An optional `overlays` array holds editable `rect`, `ellipse`, `line`, `arrow`, `text`, `image` and `citation-card` elements. Overlay images use the same asset paths as block images. A citation card records its portable citation key and may include a PDF excerpt with a Zotero page or annotation link.
+
+External whole-deck updates and page patches inherit omitted layout fields by stable slide and block ID. A block patch retains the page’s existing placements and overlays. When an external update changes the text under manual positions or annotations, `visualReviewSlideIds` on the saved snapshot identifies the pages to check.
+
+An optional top-level `style` binds the presentation to a theme. It contains a validated, normalized `css` snapshot of up to 16 KiB and 32 decoration rules (the `:root` variable declarations are counted separately) and optional `presetId` and `name` metadata. The name can contain up to 80 characters. The snapshot travels with each revision and its exported package. The reader shows a warning and uses Scholarly if an external theme is damaged, so the slide content and referenced images remain readable. Package import and revision writes require valid styles.
 
 ## Reader themes
 
-Open **Scholar Sketch settings → Slides** to choose a default or make a local preset. Duplicate a built-in theme to edit its CSS. The cover and results previews update together. Invalid values show their line numbers and the preview keeps its last valid appearance. **Copy AI prompt** includes the supported variables and decoration rules.
+Open **Scholar Sketch settings → Slides** to choose a default or make a local preset. Duplicate a built-in theme to edit its CSS. The cover, section and results previews update together. Invalid values show their line numbers and the preview keeps its last valid appearance. **Copy AI prompt** includes the supported variables and decoration rules.
 
 In the reader, open **Theme** and select a preset to preview it in the current tab. Full-screen playback and PDF export use the visible theme. For example, select a light preset to export a handout from a dark presentation. A preview lasts until you change it, switch revisions or close the tab.
 
@@ -82,10 +98,10 @@ When updating a complete deck, omitting `style` preserves the current binding. A
 
 ## Review and export
 
-Open **Overview** with `O` or `G` to browse the deck. Select a page to jump there or press Escape to return to the current page. Page badges show unresolved review threads. Open the review panel to comment on a page or a block. A draft belongs to its author on this device. Submitting it makes it available to external tools and native file sync. Later replies have their own draft and submission. Threads retain their original text when an update removes their target.
+Open **Overview** with `O` or `G` to browse the deck. Select a page to jump there or press Escape to return to the current page. Page badges show unresolved review threads. In comment mode, click a point on the page to pin a comment or use the review panel to comment on a page or block. The optional review anchor `pin` stores `{x,y}` in logical slide coordinates. A draft belongs to its author on this device. Submitting it makes it available to external tools and native file sync. Later replies have their own draft and submission. Threads retain their original text when an update removes their target.
 
-In **Export**, choose **Export PDF…** to save a file or **Save PDF to presentation** to attach it in Zotero. Both use the visible theme and produce one 16:9 landscape page per slide with its figures. If a page overflows, the reader identifies it so you can split or shorten its content before exporting. The print job times out after 60 seconds and supports PDFs up to 128 MiB, including an existing PDF being replaced. **Export slide package…** includes the saved deck, its bound theme and the referenced images.
+In **Export**, choose **Export PDF…** to save a file or **Save PDF to presentation** to attach it in Zotero. Both use the visible theme and produce one 16:9 landscape page per slide with its figures. If a page overflows, the reader identifies it so you can split or shorten its content before exporting. The print job times out after 60 seconds and supports PDFs up to 128 MiB, including an existing PDF being replaced. **Export slides as PNG images…** saves numbered 2560 × 1440 images in a new `<title> - PNG` folder inside the selected directory. A conflicting folder or an overflowing page stops the export. **Export slide package…** includes the saved deck, bound theme, free placements, overlays and all referenced images.
 
-Choose **Present** for full-screen playback. The arrow keys and Page Up/Page Down change slides. Home and End jump to the first and last slide. Speaker notes start collapsed. Escape returns to the reader on the current slide and restores the reader’s notes setting.
+Choose **Present** for full-screen playback. The arrow keys and Page Up/Page Down change slides. Home and End jump to the first and last slide. The temporary pen annotates the current presentation session. **Presenter view** shows the current slide, the next slide, speaker notes and a timer. Escape returns to the reader on the current slide.
 
 The review panel groups revisions and submitted messages by tool and session ID. You can copy an ID or attach a session file to the parent presentation. A group library asks for confirmation before importing the file. **Export submitted feedback** saves feedback for the displayed revision as JSON. Review history can be saved as a separate local file. The sync control at the top shows the attachment’s status and can request an earlier sync.
