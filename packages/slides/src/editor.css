@@ -305,16 +305,21 @@ body,
   resize: vertical;
   padding: 4px;
 }
+.ss-rail-dock {
+  display: flex;
+  flex: none;
+  background: var(--surface);
+  border-block-start: 1px solid var(--line);
+}
 .ss-rail {
   display: flex;
   gap: 22px;
   align-items: flex-end;
   overflow: auto;
   scrollbar-width: thin;
-  background: var(--surface);
-  border-block-start: 1px solid var(--line);
-  padding: 8px 24px 6px;
-  flex: none;
+  padding: 8px 12px 6px;
+  flex: 1;
+  min-width: 0;
   box-sizing: border-box;
   max-height: 140px;
   min-height: 110px;
@@ -459,33 +464,21 @@ body,
   font-size: 12px;
   margin-block-start: 3px;
 }
-.ss-rail-toggle {
-  position: absolute;
-  inset-inline-start: 8px;
-  inset-block-end: 6px;
-  z-index: 3;
-  background: var(--surface);
-  color: var(--secondary);
-  border: 1px solid var(--line);
-  min-width: 25px;
-  min-height: 24px;
-  padding: 3px;
-}
-.with-rail:not(.overview) .ss-rail {
-  padding-inline-start: 42px;
-}
 .ss-app[data-dock="left"] .ss-workspace:not(.overview) {
   flex-direction: row-reverse;
+}
+.ss-app[data-dock="left"] .ss-rail-dock:not(.is-collapsed) {
+  flex-direction: column-reverse;
+  width: 154px;
+  border-block-start: 0;
+  border-inline-end: 1px solid var(--line);
 }
 .ss-app[data-dock="left"] .ss-rail {
   flex-direction: column;
   align-items: stretch;
-  width: 154px;
   max-height: none;
   min-height: 0;
-  border-block-start: 0;
-  border-inline-end: 1px solid var(--line);
-  padding: 14px 12px 38px;
+  padding: 14px 12px 6px;
 }
 .ss-app[data-dock="left"] .ss-rail .ss-pages-group + .ss-pages-group {
   border: 0;
@@ -712,35 +705,31 @@ body,
     transition: none;
   }
 }
-.ss-rail-tools {
+.ss-rail-dock.is-collapsed {
   position: absolute;
-  inset-inline-start: 8px;
-  inset-block-end: 6px;
+  inset-inline-start: 0;
+  inset-block-end: 0;
   z-index: 3;
-  display: flex;
-  gap: 2px;
+  width: auto;
+  background: transparent;
+  border: 0;
 }
-.ss-rail-tools .ss-rail-toggle {
-  position: static;
-}
-.ss-rail-tools .zmd-editor-tool {
+.ss-dock {
+  flex: none;
+  align-self: flex-end;
   width: 28px;
   height: 28px;
-  min-width: 0;
-  min-height: 0;
+  margin: 6px 0 6px 8px;
   padding: 0;
   border: 1px solid var(--line);
   background: var(--surface);
 }
-.ss-rail-tools .zmd-editor-tool:hover {
-  background: var(--hover);
+.ss-app[data-dock="left"] .ss-dock {
+  align-self: flex-start;
 }
-.ss-rail-tools .zmd-editor-tool > svg {
+.ss-dock > svg {
   width: 15px;
   height: 15px;
-}
-.ss-app[data-dock="bottom"] .with-rail:not(.overview) .ss-rail {
-  padding-inline-start: 66px;
 }
 .ss-stage .zmd-slides-block[data-located]:focus {
   outline: 2px solid var(--selected);
