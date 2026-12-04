@@ -620,6 +620,90 @@ test("refocusing after an external revision replaces outdated Agent status with 
   assert.equal(reader.querySelector(".sketch-artifact-edit-preview"), null);
 });
 
+test("short citations retain their exact source target and expand to full references", async (t) => {
+  const host = await openFixture(t);
+  const citedPage = {
+    ...citation,
+    authors: "Lee",
+    year: "2024",
+    page: "第 6 页（表 1）",
+    pageIndex: 11,
+  };
+  const byline = { ...citation, id: "review", authors: "Chen", year: "2025" };
+  const figure = { ...citedPage, id: "figure", page: "第 6 页（图 2）" };
+  const otherPaper = { ...citedPage, id: "comparison", authors: "Liu" };
+  const companion = { ...byline, id: "companion", title: "Companion study" };
+  const edition = { ...byline, id: "edition" };
+  const url = "https://example.org/paper.pdf#page=12";
+  await host.seed("report", {
+    blocks: [
+      {
+        type: "markdown",
+        id: "results",
+        markdown: `[Publisher PDF](${url})`,
+        sourceIds: [citedPage.id, byline.id],
+      },
+      {
+        type: "markdown",
+        id: "figures",
+        markdown: "Tables and figures",
+        sourceIds: [citedPage.id, figure.id],
+      },
+      {
+        type: "table",
+        id: "comparison-table",
+        columns: [{ id: "name", label: "Study" }],
+        rows: [
+          {
+            id: "pair",
+            cells: { name: "Page 6" },
+            sourceIds: [citedPage.id, otherPaper.id],
+          },
+        ],
+      },
+      {
+        type: "markdown",
+        id: "discussion",
+        markdown: "Reviews",
+        sourceIds: [byline.id, companion.id, edition.id],
+      },
+    ],
+    sources: [citedPage, byline, figure, otherPaper, companion, edition],
+  });
+  const open = t.mock.method(artifactService, "openCitation", async () => {});
+  await openArtifactView(host.item.id, { win: host.win });
+  const reader = host.reader;
+  // The external link in the authored report and the Zotero source have distinct targets.
+  assert.equal(reader.querySelector("article a")?.getAttribute("href"), url);
+  const sources = reader.querySelector("article")!.querySelector("details")!;
+  assert.equal(sources.open, false);
+  await waitFor(() => sources.querySelectorAll("button").length === 6);
+  const groups = [...reader.querySelectorAll(".sketch-artifact-source-refs")];
+  const links = groups[0].querySelectorAll("button");
+  assert.deepEqual(
+    [...links].map((node) => node.textContent),
+    ["第 6 页", "Chen · 2025"],
+  );
+  assert.deepEqual(
+    groups
+      .slice(1)
+      .map((group) =>
+        [...group.querySelectorAll("button")].map((node) => node.textContent),
+      ),
+    [
+      ["第 6 页（表 1）", "第 6 页（图 2）"],
+      ["Lee · 2024 · 第 6 页（表 1）", "Liu · 2024 · 第 6 页（表 1）"],
+      ["[2] Chen · 2025", "Companion study · Chen · 2025", "[6] Chen · 2025"],
+    ],
+  );
+  const full = "A Zotero paper · Lee · 2024 · 第 6 页（表 1）";
+  assert.equal(links[0].getAttribute("aria-label"), full);
+  (links[0] as HTMLButtonElement).click();
+  assert.deepEqual(open.mock.calls[0].arguments[0], citedPage);
+  sources.open = true;
+  assert.equal(sources.querySelector("button")?.textContent, full);
+});
+
 test("opening an imported artifact sorts and filters the actual report and keeps feedback with the original revision", async (t) => {
   const host = await openFixture(t);
   const first = await host.seed("report", report(), [picture]);
@@ -1271,12 +1355,30 @@ test("the report revision chooser restores a selected older version as a new cur
     win: host.win,
     revisionId: early,
   });
-  const action = [...host.reader.querySelectorAll("header button")].find(
+  const more = host.reader.querySelector<HTMLButtonElement>(
+    'header [aria-haspopup="menu"]',
+  )!;
+  const menu = host.reader.querySelector<HTMLElement>('header [role="menu"]')!;
+  assert.equal(menu.hidden, true);
+  const key = (target: Element, key: string) =>
+    target.dispatchEvent(
+      new host.win.KeyboardEvent("keydown", { key, bubbles: true }),
+    );
+  more.focus();
+  key(more, "ArrowUp");
+  assert.equal(menu.hidden, false);
+  assert.ok(menu.contains(host.win.document.activeElement));
+  key(host.win.document.activeElement!, "Escape");
+  assert.equal(menu.hidden, true);
+  assert.equal(host.win.document.activeElement, more);
+  more.click();
+  const action = [...menu.querySelectorAll("button")].find(
     (button) => button.textContent === getString("revision-history-restore"),
   );
   assert.ok(action && !action.hidden);
   Object.defineProperty(host.win, "confirm", { value: () => true });
   action.click();
+  assert.equal(menu.hidden, true);
   await waitFor(
     () => action.hidden && host.reader.querySelector("select")?.value !== early,
   );

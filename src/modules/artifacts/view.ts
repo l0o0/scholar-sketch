@@ -4,6 +4,7 @@ import {
   mountSourceHistory,
 } from "../source-history";
 import { getString } from "../../utils/locale";
+import { moveMenuFocus } from "../../utils/menu-keyboard";
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { mountArtifactEditPreview } from "./edit-preview";
 import { chooseExcerptTarget, type ExtractAnchor } from "./extract-dialog";
@@ -455,6 +456,86 @@ export function notifyArtifact(
     .show();
 }
 
+function mountReportCommands(
+  tools: HTMLElement,
+  commands: HTMLButtonElement[],
+) {
+  const doc = tools.ownerDocument;
+  const more = element(doc, "div");
+  more.className = "sketch-artifact-more";
+  const moreLabel = getString("tab-more");
+  const moreTrigger = button(doc, "⋯", () => setMoreOpen(!!morePanel.hidden));
+  moreTrigger.className = "sketch-artifact-more-trigger";
+  moreTrigger.title = moreLabel;
+  moreTrigger.setAttribute("aria-label", moreLabel);
+  moreTrigger.setAttribute("aria-haspopup", "menu");
+  moreTrigger.setAttribute("aria-expanded", "false");
+  const morePanel = element(doc, "div");
+  morePanel.className = "sketch-artifact-more-panel";
+  morePanel.id = "sketch-artifact-more-actions";
+  morePanel.hidden = true;
+  morePanel.setAttribute("role", "menu");
+  morePanel.setAttribute("aria-label", moreLabel);
+  moreTrigger.setAttribute("aria-controls", morePanel.id);
+  for (const command of commands) {
+    command.setAttribute("role", "menuitem");
+    command.tabIndex = -1;
+  }
+  morePanel.append(...commands);
+  more.append(moreTrigger, morePanel);
+  tools.append(more);
+
+  const enabled = () =>
+    commands.filter((command) => !command.hidden && !command.disabled);
+  function setMoreOpen(open: boolean, last = false) {
+    morePanel.hidden = !open;
+    moreTrigger.setAttribute("aria-expanded", String(open));
+    if (open)
+      enabled()
+        .at(last ? -1 : 0)
+        ?.focus();
+  }
+  more.addEventListener("keydown", (event) => {
+    if (
+      event.target === moreTrigger &&
+      ["ArrowDown", "ArrowUp"].includes(event.key)
+    ) {
+      event.preventDefault();
+      setMoreOpen(true, event.key === "ArrowUp");
+    } else if (!morePanel.hidden) {
+      if (event.key === "Escape" || event.key === "Tab") {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        setMoreOpen(false);
+        moreTrigger.focus();
+      } else {
+        moveMenuFocus(event, enabled());
+      }
+    }
+  });
+  morePanel.addEventListener(
+    "click",
+    (event) => {
+      if (!(event.target as Element).closest("button")) return;
+      // Restore the menu anchor before an action opens its native dialog or picker.
+      setMoreOpen(false);
+      moreTrigger.focus();
+    },
+    true,
+  );
+  more.addEventListener("focusout", (event) => {
+    if (!more.contains(event.relatedTarget as Node | null)) setMoreOpen(false);
+  });
+  const dismissMore = (event: PointerEvent) => {
+    if (!morePanel.hidden && !more.contains(event.target as Node))
+      setMoreOpen(false);
+  };
+  doc.addEventListener("pointerdown", dismissMore, true);
+  return () => doc.removeEventListener("pointerdown", dismissMore, true);
+}
+
 export function mountArtifactReader(
   host: HTMLElement,
   summary: ArtifactSummary,
@@ -470,11 +551,14 @@ export function mountArtifactReader(
   root.className = "sketch-artifact";
   const style = element(doc, "style", readerStyles);
   const header = element(doc, "header");
+  header.className = "sketch-artifact-toolbar";
   const title = element(doc, "h1", summary.title);
+  title.className = "sketch-artifact-title";
   title.tabIndex = -1;
   const tools = element(doc, "div");
   tools.className = "sketch-artifact-controls";
   const revisionLabel = element(doc, "label", label("revision"));
+  revisionLabel.className = "sketch-artifact-revision";
   const revisionSelect = element(doc, "select");
   revisionLabel.append(revisionSelect);
   const status = element(doc, "div");
@@ -542,16 +626,16 @@ export function mountArtifactReader(
   }
   review.append(reviewTools, reviewStatus, editor, feedback);
   const sourceHistory = mountSourceHistory(review, reviewStatus);
-  scroller.append(article);
+  scroller.append(title, article);
   layout.append(scroller, review);
   const syncButton = element(doc, "button");
+  syncButton.className = "sketch-artifact-sync";
   const unbindSync = reviewItem
     ? bindAttachmentSyncButton(syncButton, reviewItem, { showSaved: true })
     : undefined;
-  header.append(title, tools, status);
+  header.append(tools, status);
   root.append(style, header, layout);
   host.append(root);
-  if (unbindSync) title.after(syncButton);
 
   const service = ports.service;
   const ref = summary.ref;
@@ -645,10 +729,10 @@ export function mountArtifactReader(
       })
     : undefined;
   feedbackButton.setAttribute("aria-controls", review.id);
-  tools.append(back, revisionLabel);
-  if (reclaim) tools.append(reclaim.trigger);
-  if (ports.restoreRevision) tools.append(restoreAsNew);
-  tools.append(update, feedbackButton, exportButton);
+  feedbackButton.className = "sketch-artifact-feedback-toggle";
+  tools.append(back, revisionLabel, update);
+  if (unbindSync) tools.append(syncButton);
+  tools.append(feedbackButton);
 
   const attachSession =
     reviewItem &&
@@ -658,7 +742,11 @@ export function mountArtifactReader(
       status,
       () => !disposed && ports.isSelected?.() !== false,
     );
-  if (attachSession) tools.append(attachSession);
+  const commands = [exportButton];
+  if (attachSession) commands.push(attachSession);
+  if (ports.restoreRevision) commands.push(restoreAsNew);
+  if (reclaim) commands.push(reclaim.trigger);
+  const disposeCommands = mountReportCommands(tools, commands);
 
   function renderSourceHistory() {
     sourceHistory.render([
@@ -1252,7 +1340,7 @@ export function mountArtifactReader(
   return {
     focus() {
       if (sourceFocus?.isConnected) sourceFocus.focus({ preventScroll: true });
-      else title.focus();
+      else title.focus({ preventScroll: true });
       refreshSummary();
     },
     showAnchor(anchor: ArtifactAnchor) {
@@ -1281,6 +1369,7 @@ export function mountArtifactReader(
     dispose() {
       if (disposal) return disposal;
       disposed = true;
+      disposeCommands();
       unsubscribe();
       editPreview.dispose();
       if (observer !== undefined) Zotero.Notifier.unregisterObserver(observer);

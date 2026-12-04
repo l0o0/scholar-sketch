@@ -1,27 +1,29 @@
+import { markdownProseCss } from "../markdown/prose-styles";
+import { PROSE_INSETS } from "../markdown/prose-layout";
+import { DEFAULT_MARKDOWN_STYLE } from "../markdown/style-presets";
+import { THEME_TOKENS, themeTokenCss } from "../markdown/theme-tokens";
+
 export const readerStyles = `
+${themeTokenCss(".sketch-artifact", THEME_TOKENS.light)}
+@media (prefers-color-scheme: dark) {
+  ${themeTokenCss(".sketch-artifact", THEME_TOKENS.dark)}
+}
 .sketch-artifact {
-  --artifact-line: color-mix(in srgb, CanvasText 20%, transparent);
-  --artifact-subtle: color-mix(in srgb, CanvasText 6%, Canvas);
+  --artifact-line: var(--zmd-border);
+  --artifact-subtle: var(--zmd-surface-2);
+  --artifact-measure: calc(${DEFAULT_MARKDOWN_STYLE.contentWidth}px - ${PROSE_INSETS.left} - ${PROSE_INSETS.right});
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  color: CanvasText;
-  background: Canvas;
+  color: var(--zmd-text);
+  background: var(--zmd-surface);
   color-scheme: light dark;
-  font: menu;
+  font: 13px/1.5 var(--zmd-font-ui);
 }
 .sketch-artifact [hidden] { display: none !important; }
-.sketch-artifact header {
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--artifact-line);
-}
-.sketch-artifact h1 {
-  font-size: 17px;
-  margin: 0 0 8px;
-  overflow-wrap: anywhere;
-}
 .sketch-artifact h2 {
   font-size: 15px;
   margin: 0.65em 0;
@@ -43,25 +45,91 @@ export const readerStyles = `
 .sketch-artifact textarea {
   color: inherit;
   font: inherit;
+  box-sizing: border-box;
   border: 1px solid var(--artifact-line);
   border-radius: 5px;
-  background: Canvas;
-  padding: 4px 7px;
+  background: var(--zmd-surface);
+  padding: 4px 8px;
 }
 .sketch-artifact button {
+  appearance: none;
   background: var(--artifact-subtle);
   overflow-wrap: anywhere;
 }
 .sketch-artifact button:enabled:hover {
-  background: color-mix(in srgb, CanvasText 12%, Canvas);
+  background: color-mix(in srgb, var(--zmd-text) 8%, var(--zmd-surface));
+  cursor: pointer;
 }
 .sketch-artifact button:disabled,
 .sketch-artifact select:disabled { opacity: .6; }
 .sketch-artifact :focus-visible {
-  outline: 2px solid AccentColor;
-  outline-offset: 1px;
+  outline: 2px solid var(--zmd-accent);
+  outline-offset: 2px;
 }
-.sketch-artifact header select { max-width: min(40vw, 30rem); }
+.sketch-artifact-toolbar {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  padding: 8px clamp(12px, 2.5%, 28px);
+  border-block-end: 1px solid var(--artifact-line);
+}
+.sketch-artifact-toolbar > .sketch-artifact-controls { gap: 4px 8px; }
+.sketch-artifact-toolbar :is(button, select) {
+  min-height: 30px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+}
+.sketch-artifact-revision { position: relative; min-width: 0; color: var(--zmd-text-muted); }
+.sketch-artifact-revision select {
+  appearance: none;
+  width: auto;
+  max-width: min(38vw, 28em);
+  padding-inline-end: 24px;
+  color: var(--zmd-text);
+  background: var(--artifact-subtle);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+.sketch-artifact-revision::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 10px;
+  top: calc(50% - 4px);
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.sketch-artifact-toolbar .sketch-artifact-sync {
+  margin-inline-start: auto;
+  color: var(--zmd-text-muted);
+  font-size: 12px;
+}
+.sketch-artifact-toolbar .sketch-artifact-sync:disabled { opacity: 1; }
+.sketch-artifact-toolbar:not(:has(.sketch-artifact-sync:not([hidden]))) .sketch-artifact-feedback-toggle { margin-inline-start: auto; }
+.sketch-artifact-feedback-toggle[aria-expanded="true"],
+.sketch-artifact-more-trigger[aria-expanded="true"] { background: var(--artifact-subtle); }
+.sketch-artifact-more { position: relative; }
+.sketch-artifact-toolbar .sketch-artifact-more-trigger { min-width: 32px; font-size: 18px; line-height: 1; }
+.sketch-artifact-more-panel {
+  position: absolute;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-end: 0;
+  z-index: 2;
+  display: grid;
+  min-width: min(14rem, 82cqw);
+  max-width: calc(100cqw - 24px);
+  padding: 4px;
+  background: var(--zmd-surface);
+  border: 1px solid var(--artifact-line);
+  border-radius: 8px;
+  box-shadow: var(--zmd-menu-shadow);
+}
+.sketch-artifact-more-panel button { text-align: start; padding-inline: 10px; }
+.sketch-artifact-more-panel button:focus-visible { outline-offset: -2px; }
 .sketch-artifact-status:not(:empty) { margin-top: 6px; }
 .sketch-artifact-edit-status:not(:empty) {
   display: flex;
@@ -91,7 +159,7 @@ export const readerStyles = `
   text-decoration: underline;
   cursor: pointer;
 }
-.sketch-artifact-edit-unanchored { max-width: 78rem; margin: auto; }
+
 .sketch-artifact-edit-preview {
   margin-block: .75em;
   padding: .4em .8em;
@@ -159,20 +227,95 @@ export const readerStyles = `
   overflow: auto;
   flex: 1;
   min-width: 0;
-  padding: 18px min(4vw, 38px);
+  padding: clamp(28px, 5vh, 52px) clamp(16px, 4%, 38px) 64px;
 }
 .sketch-artifact article {
+  min-width: 0;
   max-width: 78rem;
-  margin: auto;
-  line-height: 1.48;
+  margin-inline: auto;
   overflow-wrap: anywhere;
 }
-.sketch-artifact-block {
-  padding: 0 0 14px;
-  margin: 0 0 18px;
-  border-bottom: 1px solid var(--artifact-line);
+.sketch-artifact-title,
+.sketch-artifact-edit-unanchored,
+.sketch-artifact-block[data-kind="markdown"],
+.sketch-artifact-sources {
+  max-width: var(--artifact-measure);
+  margin-inline: auto;
 }
-.sketch-artifact-block > .sketch-artifact-controls { margin-top: 8px; }
+.sketch-artifact h1.sketch-artifact-title {
+  margin-block: 0 1em;
+  font-size: clamp(24px, 3cqw, 30px);
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+.sketch-artifact-block { margin-block: 0 24px; }
+.sketch-artifact-prose {
+  font-size: ${DEFAULT_MARKDOWN_STYLE.fontSize}px;
+  line-height: ${DEFAULT_MARKDOWN_STYLE.lineHeight};
+  user-select: text;
+}
+.sketch-artifact-block-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-block-start: 8px;
+}
+.sketch-artifact-block-actions { margin-inline-start: auto; }
+.sketch-artifact-block-actions button,
+.sketch-artifact-source-refs button,
+.sketch-artifact-sources button {
+  border: 0;
+  background: none;
+  color: var(--zmd-text-muted);
+  font-size: 12px;
+}
+.sketch-artifact-block-actions button { padding: 4px 6px; }
+@media (hover: hover) and (pointer: fine) {
+  .sketch-artifact-block:not(:hover):not(:focus-within) > .sketch-artifact-block-footer .sketch-artifact-block-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.sketch-artifact-source-refs { gap: 4px 10px; color: var(--zmd-text-muted); }
+.sketch-artifact-source-refs button,
+.sketch-artifact-sources button {
+  padding: 2px 0;
+  color: var(--zmd-accent);
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 37%, transparent);
+  text-underline-offset: .18em;
+}
+.sketch-artifact-source-refs button {
+  min-height: 24px;
+  margin: 0;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--zmd-accent-soft);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+.sketch-artifact-source-refs button:enabled:hover { text-decoration: underline; }
+.sketch-artifact-sources {
+  margin-block: 28px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--artifact-line);
+}
+.sketch-artifact-sources summary {
+  width: fit-content;
+  padding-block: 4px;
+  color: var(--zmd-text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.sketch-artifact-sources ol { padding-inline-start: 1.6em; }
+.sketch-artifact-sources li { margin-block: .45em; }
+.sketch-artifact-sources li::marker { color: var(--zmd-text-muted); }
 .sketch-artifact-table {
   overflow: auto;
   margin: 8px 0 0;
@@ -309,7 +452,7 @@ export const readerStyles = `
 }
 .sketch-artifact-feedback-list ul { padding-inline-start: 10px; }
 .sketch-artifact-review p { margin: 6px 0; white-space: pre-wrap; }
-.sketch-artifact blockquote {
+.sketch-artifact-review blockquote, .sketch-artifact-extract blockquote {
   margin: 6px 0;
   padding-inline-start: 8px;
   border-inline-start: 2px solid var(--artifact-line);
@@ -323,4 +466,16 @@ export const readerStyles = `
   resize: vertical;
 }
 .sketch-artifact pre { overflow: auto; }
+${markdownProseCss(".sketch-artifact-prose")}
+@container (max-width: 600px) {
+  .sketch-artifact-layout { flex-direction: column; }
+  .sketch-artifact-review {
+    width: 100%;
+    min-width: 0;
+    max-height: 45%;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--artifact-line);
+  }
+  .sketch-artifact-toolbar > .sketch-artifact-controls { gap: 2px 3px; }
+}
 `;

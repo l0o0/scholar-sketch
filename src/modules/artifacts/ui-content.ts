@@ -1,4 +1,5 @@
 import MarkdownIt from "markdown-it";
+import { getString } from "../../utils/locale";
 import { mountMermaidBlock } from "../markdown/mermaid-view";
 import { mountRenderedMarkdown } from "../markdown/preview-dom";
 import { chartGeometry, chartPointText } from "./chart";
@@ -808,6 +809,67 @@ function fileView(
   return section;
 }
 
+interface ReaderCitation {
+  citation: ArtifactCitation;
+  facts: string;
+  labels: string[];
+}
+
+function describeCitation(
+  citation: ArtifactCitation,
+  index: number,
+): ReaderCitation {
+  // A display page can differ from the physical PDF index and can include
+  // a figure/table note. Keep the complete locator in the bibliography.
+  const page = citation.page?.trim();
+  const locator =
+    page?.replace(/\s*[（(][^()（）]*[)）]\s*$/u, "").trim() || page;
+  const pageNumber =
+    locator ??
+    (citation.pageIndex !== undefined
+      ? String(citation.pageIndex + 1)
+      : undefined);
+  const shortPage =
+    pageNumber && /^\d+(?:\s*[-–—]\s*\d+)?$/u.test(pageNumber)
+      ? getString("markdown-annotation-citation-page", {
+          args: { page: pageNumber },
+        })
+      : pageNumber;
+  const fullPage = page && page !== locator ? page : shortPage;
+  const facts = [citation.title, citation.authors, citation.year, fullPage]
+    .filter(Boolean)
+    .join(" · ");
+  const byline = [citation.authors || citation.title, citation.year]
+    .filter(Boolean)
+    .join(" · ");
+  const short = shortPage || byline;
+  return {
+    citation,
+    facts,
+    labels: [
+      short,
+      fullPage || byline,
+      fullPage ? `${byline} · ${fullPage}` : facts,
+      facts,
+      `[${index + 1}] ${short}`,
+    ],
+  };
+}
+
+/** Use more detail only where adjacent source links would have identical labels. */
+function distinctCitationLabels(group: ReaderCitation[]) {
+  let labels = group.map((source) => source.labels[0]);
+  for (let detail = 1; detail < group[0].labels.length; detail++) {
+    const counts = new Map<string, number>();
+    for (const text of labels) counts.set(text, (counts.get(text) ?? 0) + 1);
+    if (counts.size === labels.length) break;
+    labels = labels.map((text, i) =>
+      counts.get(text)! > 1 ? group[i].labels[detail] : text,
+    );
+  }
+  return labels;
+}
+
 export function mountArtifactContent(
   article: HTMLElement,
   revision: ArtifactRevision,
@@ -831,22 +893,20 @@ export function mountArtifactContent(
 
   if (revision.kind === "report") {
     const sources = new Map(
-      (revision.content.sources ?? []).map((citation) => [
+      (revision.content.sources ?? []).map((citation, index) => [
         citation.id,
-        citation,
+        describeCitation(citation, index),
       ]),
     );
     const availability = new Map<string, Promise<boolean>>();
-    function sourceControl(citation: ArtifactCitation) {
-      const facts = [
-        citation.title,
-        citation.authors,
-        citation.year,
-        citation.page,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      const span = element(doc, "span", facts);
+    function sourceControl(
+      { citation, facts }: ReaderCitation,
+      short?: string,
+    ) {
+      const text = short ?? facts;
+      const span = element(doc, "span", text);
+      span.className = "sketch-artifact-citation";
+      if (short) span.title = facts;
       let available = availability.get(citation.id);
       if (!available) {
         available = actions.canOpenSource(citation).catch(() => false);
@@ -854,11 +914,19 @@ export function mountArtifactContent(
       }
       void available.then((resolved) => {
         if (!isMounted()) return;
-        if (resolved)
-          span.replaceChildren(
-            button(doc, facts, () => actions.openSource(citation)),
-          );
-        else span.textContent = `${facts} · ${label("source-missing")}`;
+        if (resolved) {
+          const open = button(doc, text, () => actions.openSource(citation));
+          if (short)
+            open.setAttribute(
+              "aria-label",
+              facts.includes(short) ? facts : `${short} · ${facts}`,
+            );
+          span.replaceChildren(open);
+        } else {
+          const missing = label("source-missing");
+          span.textContent = `${text} · ${missing}`;
+          if (short) span.title = `${facts} · ${missing}`;
+        }
       });
       return span;
     }
@@ -866,23 +934,23 @@ export function mountArtifactContent(
       if (!ids?.length) return undefined;
       const links = element(doc, "div");
       links.className = "sketch-artifact-source-refs";
-      for (const id of ids) {
-        const citation = sources.get(id);
-        links.append(
-          citation
-            ? sourceControl(citation)
-            : element(doc, "span", label("source-missing")),
-        );
-      }
+      // Report validation resolves each ID against this revision's sources.
+      const group = ids.map((id) => sources.get(id)!);
+      const texts = distinctCitationLabels(group);
+      group.forEach((source, i) =>
+        links.append(sourceControl(source, texts[i])),
+      );
       return links;
     };
     for (const block of revision.content.blocks) {
       const section = element(doc, "section");
       section.className = "sketch-artifact-block";
+      section.dataset.kind = block.type;
       section.tabIndex = -1;
       const body = element(doc, "div");
       section.append(body);
       if (block.type === "markdown") {
+        body.className = "sketch-artifact-prose";
         mountRenderedMarkdown(body, markdown.render(block.markdown));
         const openLink = (event: MouseEvent) => {
           if (event.defaultPrevented) return;
@@ -941,7 +1009,8 @@ export function mountArtifactContent(
         );
       }
       const controls = element(doc, "div");
-      controls.className = "sketch-artifact-controls";
+      controls.className =
+        "sketch-artifact-controls sketch-artifact-block-actions";
       const annotate = button(doc, label("feedback-add"), () =>
         actions.addFeedback(
           { type: "block", blockId: block.id },
@@ -971,9 +1040,12 @@ export function mountArtifactContent(
         );
         controls.append(excerpt);
       }
+      const footer = element(doc, "div");
+      footer.className = "sketch-artifact-block-footer";
       const links = sourceLinks(block.sourceIds);
-      if (links) controls.append(links);
-      section.append(controls);
+      if (links) footer.append(links);
+      footer.append(controls);
+      section.append(footer);
       blocks.set(block.id, section);
       article.append(section);
     }
@@ -982,9 +1054,10 @@ export function mountArtifactContent(
       block.append(element(doc, "p", label("block-unavailable")));
     }
     if (sources.size) {
-      const section = element(doc, "section");
-      section.append(element(doc, "h2", label("sources")));
-      const list = element(doc, "ul");
+      const section = element(doc, "details");
+      section.className = "sketch-artifact-sources";
+      section.append(element(doc, "summary", label("sources")));
+      const list = element(doc, "ol");
       for (const source of sources.values()) {
         const item = element(doc, "li");
         item.append(sourceControl(source));
