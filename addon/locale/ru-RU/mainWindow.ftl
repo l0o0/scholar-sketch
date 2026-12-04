@@ -152,7 +152,6 @@ sidebar-more-planned = Дополнительные функции боково�
 ## Read-only preview page
 
 preview-title = Предпросмотр (только чтение)
-preview-hint = Режим чтения; также используется как источник для экспорта в HTML / PDF
 preview-back = Вернуться к редактированию
 preview-image-missing = Изображение отсутствует или ещё не синхронизировано
 preview-loading = Отрисовка предпросмотра…

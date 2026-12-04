@@ -97,11 +97,11 @@ The palette uses cool neutral surfaces and one blue accent reserved for links, f
 
 **Label Font:** The body stack, at 12px and medium weight for toolbar controls and status details.
 
-**Character:** Reading-oriented system sans typography. Live Preview uses 1.7 line height and a centered 48rem maximum text column. Source mode may use a monospace stack without changing the surrounding shell.
+**Character:** The default pairs a 15px system sans with a 1.75 line height. Reading and Live Preview share a centered column so a note keeps its line breaks when switching modes. Source mode uses the full editor width.
 
 ### Hierarchy
 
-- **Document body** (14px, 400, 1.7): primary writing and reading content.
+- **Document body** (15px, 400, 1.75): primary writing and reading content.
 - **Toolbar label** (12px, 500, 1): tooltip and control label context only; buttons themselves are icon-first.
 - **Status detail** (11px, 500): word and line counts, save status, and time. Use tabular numbers where time or counts appear.
 
@@ -136,7 +136,7 @@ The top toolbar setting offers Always show, Auto-hide, and Always hide. Auto-hid
 
 ### Editor Column
 
-- **Live Preview:** 48rem maximum width, centered, with 28px inline and 20px top padding.
+- **Reading and Live Preview** share the selected preset’s column width. The default 744px column gives prose 680px after reserving 34px on the left and 30px on the right for editing controls. The first block starts 24px below the toolbar inset. The item-pane editor reserves 20px on the left.
 - **Source:** unconstrained document width and monospace text, while retaining the same surrounding shell.
 - **List markers:** use an explicit high-contrast marker treatment in dark mode; do not rely on muted syntax opacity for list labels.
 
@@ -158,7 +158,7 @@ both labels. Display platform-specific bindings and label table-only actions.
 
 ### Do:
 
-- **Do** align the toolbar and rendered tables to the Live text boundaries inside the centered 48rem reading column.
+- **Do** align the toolbar and rendered tables to the Live text boundaries inside the centered reading column.
 - **Do** use icon-first controls with 36px targets and visible tooltips.
 - **Do** keep interaction states restrained: a muted surface hover is enough for ordinary toolbar actions.
 - **Do** preserve a clear, semantic save state in the status bar.

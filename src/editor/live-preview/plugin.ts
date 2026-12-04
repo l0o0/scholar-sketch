@@ -938,6 +938,19 @@ export function buildBlockDecorations(
           Decoration.line({ class: "zmd-lp-paragraph-start" }).range(line.from),
         );
       }
+    } else if (
+      !line.length &&
+      lineNumber > 1 &&
+      lineNumber < state.doc.lines &&
+      state.doc.line(lineNumber - 1).text.trim() &&
+      state.doc.line(lineNumber + 1).text.trim() &&
+      syntaxTree(state).resolveInner(line.from, 1).name === "Document"
+    ) {
+      // A single Markdown block separator supplies the visual gap. Preserve
+      // deliberate extra blank lines and whitespace inside nested blocks.
+      ranges.push(
+        Decoration.line({ class: "zmd-lp-prose-break" }).range(line.from),
+      );
     }
   }
   return Decoration.set(ranges, true);

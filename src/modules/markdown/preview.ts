@@ -1,5 +1,6 @@
 import { resolvedMarkdownDecorations } from "./style-decoration";
 import { DEFAULT_MARKDOWN_STYLE, type MarkdownStyle } from "./style-presets";
+import { PROSE_INSETS } from "./prose-layout";
 import { appearanceFontFamily } from "./preferences";
 import { CODE_FONT_FAMILY } from "../../ui/theme";
 import {
@@ -194,21 +195,22 @@ ${mermaidStyles()}
   color: var(--zmd-text);
   font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  font-size: 15px;
-  line-height: 1.7;
+  font-size: ${DEFAULT_MARKDOWN_STYLE.fontSize}px;
+  line-height: ${DEFAULT_MARKDOWN_STYLE.lineHeight};
 }
 .zotero-markdown-preview-inner {
   box-sizing: border-box;
   user-select: text;
-  max-width: var(--zmd-style-width, 760px);
+  max-width: var(--zmd-style-width, ${DEFAULT_MARKDOWN_STYLE.contentWidth}px);
   margin: 0 auto;
-  padding: 28px 32px;
+  width: 100%;
+  padding: ${PROSE_INSETS.top} ${PROSE_INSETS.right} 48px ${PROSE_INSETS.left};
+  overflow-wrap: anywhere;
   background: var(--zmd-style-background, var(--zmd-surface));
   color: var(--zmd-style-text, var(--zmd-text));
   font-family: var(--zmd-style-font, inherit);
-  font-size: var(--zmd-style-size, 15px);
-  line-height: var(--zmd-style-line-height, 1.7);
-
+  font-size: var(--zmd-style-size, inherit);
+  line-height: var(--zmd-style-line-height, ${DEFAULT_MARKDOWN_STYLE.lineHeight});
 }
 .zotero-markdown-preview-empty {
   opacity: 0.55;
@@ -228,41 +230,34 @@ ${mermaidStyles()}
   letter-spacing: -0.01em;
   color: var(--zmd-style-heading, var(--zmd-text));
 }
-.zotero-markdown-preview-inner h1 {
-  font-size: 1.75em;
-  padding-bottom: 0.35em;
-  border-bottom: 1px solid var(--zmd-border);
-}
-.zotero-markdown-preview-inner h2 {
-  font-size: 1.35em;
-  padding-bottom: 0.25em;
-  border-bottom: 1px solid var(--zmd-border);
-}
-.zotero-markdown-preview-inner h3 { font-size: 1.15em; }
-${[1, 2, 3, 4, 5, 6]
-  .map(
-    (level) => `
+${DEFAULT_MARKDOWN_STYLE.headings
+  .map((heading, index) => {
+    const level = index + 1;
+    return `
 .zotero-markdown-preview-inner h${level} {
-  font-size: var(--zmd-style-h${level}-size, ${[1.75, 1.35, 1.15, 1.05, 1, 1][level - 1]}em);
-  font-weight: var(--zmd-style-h${level}-weight, 700);
-  margin-top: var(--zmd-style-h${level}-before, 1.4em);
-  margin-bottom: var(--zmd-style-h${level}-after, 0.45em);
-}
-`,
-  )
-  .join("")}
-.zotero-markdown-preview-inner p { margin: var(--zmd-style-paragraph-spacing, 0.75em) 0; }
+  font-size: var(--zmd-style-h${level}-size, ${heading.size}em);
+  font-weight: var(--zmd-style-h${level}-weight, ${heading.weight});
+  margin-top: var(--zmd-style-h${level}-before, ${heading.before}em);
+  margin-bottom: var(--zmd-style-h${level}-after, ${heading.after}em);
+}`;
+  })
+  .join("\n")}
+.zotero-markdown-preview-inner p { margin: 0 0 var(--zmd-style-paragraph-spacing, 1em); }
 .zotero-markdown-preview-inner a,
 .zotero-markdown-preview-inner .zmd-wikilink {
   color: var(--zmd-style-link, var(--zmd-accent));
-  text-decoration: none;
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
 }
-.zotero-markdown-preview-inner a:hover { text-decoration: underline; }
+.zotero-markdown-preview-inner a:hover { text-decoration-color: currentColor; }
 .zotero-markdown-preview-inner ul,
 .zotero-markdown-preview-inner ol {
-  padding-left: 1.4em;
-  margin: 0.6em 0;
+  padding-inline-start: 1.55em;
+  margin: 0 0 var(--zmd-style-paragraph-spacing, 1em);
 }
+.zotero-markdown-preview-inner :is(ul, ol) :is(ul, ol) { margin-block: 0.25em; }
 .zotero-markdown-preview-inner li { margin: 0.25em 0; }
 .zotero-markdown-preview-inner pre {
   color: var(--zmd-style-code-text, inherit);
@@ -286,7 +281,7 @@ ${[1, 2, 3, 4, 5, 6]
 .zotero-markdown-preview-inner :not(pre) > code {
   background: var(--zmd-style-code-background, var(--zmd-accent-soft));
   color: var(--zmd-style-code-text, var(--zmd-accent-hover));
-  padding: 0.12em 0.4em;
+  padding: 0.1em 0.32em;
   border-radius: 4px;
 }
 .zotero-markdown-preview-inner sup,
@@ -343,13 +338,14 @@ ${[1, 2, 3, 4, 5, 6]
   color: var(--zmd-code-invalid);
 }
 .zotero-markdown-preview-inner blockquote {
-  margin: 1em 0;
-  padding: 0.2em 0 0.2em 1em;
+  margin: var(--zmd-style-paragraph-spacing, 1em) 0;
+  padding: 0.45em 0.85em;
   border-left: 3px solid var(--zmd-style-quote-border, var(--zmd-accent));
   color: var(--zmd-style-text, var(--zmd-text-muted));
   background: var(--zmd-style-quote-background, var(--zmd-accent-soft));
   border-radius: 0 6px 6px 0;
 }
+.zotero-markdown-preview-inner blockquote > :last-child { margin-bottom: 0; }
 .zotero-markdown-preview-inner hr {
   border: none;
   border-top: 1px solid var(--zmd-border);
@@ -357,16 +353,19 @@ ${[1, 2, 3, 4, 5, 6]
 }
 .zotero-markdown-preview-inner table {
   border-collapse: collapse;
-  margin: 1em 0;
+  margin: 1.35em 0;
   width: 100%;
-  font-size: 0.95em;
+  font-size: 0.94em;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
 }
 .zotero-markdown-preview-inner th,
 .zotero-markdown-preview-inner td {
   border: 1px solid var(--zmd-style-table-border, var(--zmd-border));
-  padding: 8px 12px;
+  padding: 0.52em 0.75em;
 }
 .zotero-markdown-preview-inner th {
+  text-align: start;
   background: var(--zmd-style-table-header, var(--zmd-surface-2));
   font-weight: 600;
 }
@@ -376,6 +375,8 @@ ${[1, 2, 3, 4, 5, 6]
   object-fit: contain;
   border-radius: 8px;
 }
+.zotero-markdown-preview-inner > :first-child { margin-block-start: 0; }
+.zotero-markdown-preview-inner > :last-child { margin-block-end: 0; }
 @media print {
   .zotero-markdown-preview-page { background: var(--zmd-style-background, #fff); }
   .zotero-markdown-preview-inner {
@@ -414,6 +415,7 @@ export function buildStandaloneDocumentFromRendered(options: {
 }): ReadOnlyDocument {
   const title = options.title || "Markdown";
   const bodyHtml = applyAssetsToHtml(options.bodyHtml, options.assets || {});
+  const style = options.style ?? DEFAULT_MARKDOWN_STYLE;
   const tokens =
     options.theme === "dark" ? THEME_TOKENS.dark : THEME_TOKENS.light;
   const standaloneHtml = `<!DOCTYPE html>
@@ -425,10 +427,11 @@ export function buildStandaloneDocumentFromRendered(options: {
 <style>
 ${themeTokenCss(":root", tokens)}
 ${previewDocumentCss()}
-${options.style ? `.zotero-markdown-preview-page { ${previewStyleCss(options.style, options.theme ?? "light")} }` : ""}
-${options.style ? `@media screen { ${previewDecorationCss(options.style, options.theme ?? "light", ".zotero-markdown-preview-inner")} }` : ""}
-${options.style ? `@media print { .zotero-markdown-preview-page { ${previewStyleCss(options.style, "light")} } ${previewDecorationCss(options.style, "light", ".zotero-markdown-preview-inner")} }` : ""}
-body { padding: 28px 32px 48px; }
+.zotero-markdown-preview-page { ${previewStyleCss(style, options.theme ?? "light")} }
+@media screen { ${previewDecorationCss(style, options.theme ?? "light", ".zotero-markdown-preview-inner")} }
+@media print { .zotero-markdown-preview-page { ${previewStyleCss(style, "light")} }
+  ${previewDecorationCss(style, "light", ".zotero-markdown-preview-inner")}
+}
 </style>
 </head>
 <body class="zotero-markdown-preview-page">
@@ -456,6 +459,7 @@ export function mountPreviewHtml(
   host.replaceChildren();
   host.setAttribute("aria-readonly", "true");
   host.setAttribute("role", "document");
+  host.setAttribute("aria-label", getString("preview-title"));
   host.contentEditable = "false";
 
   const page = doc.createElement("div");
@@ -463,19 +467,12 @@ export function mountPreviewHtml(
 
   const bar = doc.createElement("header");
   bar.className = "zotero-markdown-preview-bar";
-  const label = doc.createElement("div");
-  label.className = "zotero-markdown-preview-bar-copy";
-  const title = doc.createElement("strong");
-  title.textContent = getString("preview-title");
-  const hint = doc.createElement("span");
-  hint.textContent = getString("preview-hint");
-  label.append(title, hint);
   const back = doc.createElement("button");
   back.type = "button";
   back.className = "zotero-markdown-preview-back";
   back.dataset.action = "preview-back";
   back.textContent = getString("preview-back");
-  bar.append(label, back);
+  bar.append(back);
 
   const article = doc.createElement("article");
   article.className = "zotero-markdown-preview-inner";

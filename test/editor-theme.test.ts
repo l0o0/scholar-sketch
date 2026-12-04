@@ -13,7 +13,7 @@ import { THEME_TOKENS } from "../src/modules/markdown/theme-tokens.ts";
 
 test("live editor puts horizontal spacing on lines for aligned selections", () => {
   assert.deepEqual(liveEditorGeometry(), {
-    contentPadding: "4px 0 8px",
+    contentPadding: "24px 0 8px",
     linePadding: "0 30px 0 34px",
     tableMargin: "0 30px 0 34px",
     tablePadding: "0",
@@ -24,7 +24,7 @@ test("live editor puts horizontal spacing on lines for aligned selections", () =
 
 test("sidebar live editor uses a narrower safe left inset", () => {
   assert.deepEqual(liveEditorGeometry("sidebar"), {
-    contentPadding: "4px 0 8px",
+    contentPadding: "24px 0 8px",
     linePadding: "0 30px 0 20px",
     tableMargin: "0 30px 0 20px",
     tablePadding: "0",
@@ -120,7 +120,7 @@ test("the real iframe keeps text and navigation clear of a floating toolbar", as
         .facet(EditorView.scrollMargins)
         .map((margin) => margin(view)?.top ?? 0),
     );
-  assert.equal(style().paddingTop, "calc(4px + 66px)");
+  assert.equal(style().paddingTop, "calc(24px + 66px)");
   assert.equal(topMargin(), 66);
 
   send("setMode", { mode: "source" });
@@ -143,7 +143,7 @@ test("the real iframe keeps text and navigation clear of a floating toolbar", as
 
   send("setTopInset", { topInset: 54 });
   send("setMode", { mode: "live" });
-  assert.equal(style().paddingTop, "calc(4px + 54px)");
+  assert.equal(style().paddingTop, "calc(24px + 54px)");
   assert.equal(topMargin(), 54);
   send("command", { command: "undo" });
   assert.equal(view.state.doc.toString(), "# Heading\n\nBody");
