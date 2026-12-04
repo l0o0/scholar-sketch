@@ -1,3 +1,4 @@
+import { whiteboardCss } from "./helpers/whiteboard-css";
 import { defaultWhiteboardShortcuts } from "../packages/whiteboard/src/model/shortcuts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -80,7 +81,7 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
   const style = window.document.createElement("style");
   style.textContent =
     readFileSync("node_modules/@xyflow/react/dist/style.css", "utf8") +
-    readFileSync("packages/whiteboard/src/whiteboard/board.css", "utf8");
+    whiteboardCss;
   window.document.head.append(style);
   const previous = new Map<PropertyKey, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({

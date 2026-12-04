@@ -28,7 +28,7 @@ import {
   readSelection,
   layoutSelection,
 } from "./selection";
-import { THEME_TOKENS, UI_METRICS } from "../../../../src/ui/theme";
+import { editorControlTokens, THEME_TOKENS } from "../../../../src/ui/theme";
 import { flushSync } from "react-dom";
 import {
   FullCanvasRenderContext,
@@ -4969,25 +4969,12 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         ref={canvasHostRef}
         style={
           {
+            ...editorControlTokens(theme),
             "--zmd-board-bg":
               appearance.backgroundColor || THEME_TOKENS[theme].bg,
             "--zmd-board-font-family":
               APPEARANCE_FONT_FAMILY[appearance.fontFamily] ??
               APPEARANCE_FONT_FAMILY.system,
-            "--zmd-board-surface": THEME_TOKENS[theme].surface,
-            "--zmd-board-hover": THEME_TOKENS[theme].surface2,
-            "--zmd-board-border":
-              theme === "dark"
-                ? THEME_TOKENS.dark.borderStrong
-                : THEME_TOKENS.light.border,
-            "--zmd-board-text": THEME_TOKENS[theme].text,
-            "--zmd-board-muted": THEME_TOKENS[theme].textMuted,
-            "--zmd-board-accent": THEME_TOKENS[theme].accent,
-            "--zmd-board-accent-soft": THEME_TOKENS[theme].accentSoft,
-            "--zmd-control-size": `${UI_METRICS.control}px`,
-            "--zmd-compact-control-size": `${UI_METRICS.compactControl}px`,
-            "--zmd-icon-size": `${UI_METRICS.icon}px`,
-            "--zmd-menu-shadow": `${UI_METRICS.menuShadow} ${THEME_TOKENS[theme].menuShadow}`,
           } as CSSProperties
         }
         className={`zmd-board-host${eraser ? " is-eraser" : ""}${activeTool === "hand" ? " is-hand" : ""}${isDrawTool(activeTool) ? " is-draw" : ""}${fileDropTargetId ? " is-file-drop-target" : ""}${formatPainting ? " is-format-painter" : ""}`}

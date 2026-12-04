@@ -1,5 +1,5 @@
+import { whiteboardCss } from "./helpers/whiteboard-css";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
 import { act, createElement, Fragment, useState } from "react";
@@ -103,10 +103,7 @@ function menuItem(window: Window, name: string) {
 
 function sidebarGeometry(window: Window, initialWidth: number) {
   const style = window.document.createElement("style");
-  style.textContent = readFileSync(
-    new URL("../packages/whiteboard/src/whiteboard/board.css", import.meta.url),
-    "utf8",
-  );
+  style.textContent = whiteboardCss;
   window.document.head.append(style);
   let width = initialWidth;
   let measure = () => {};

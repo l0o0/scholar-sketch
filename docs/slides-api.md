@@ -6,7 +6,7 @@ In a whiteboard's insert menu, **Create slides from outline** uses the current c
 
 Choose **Select** to edit a writable deck. Click a heading, paragraph, table cell, figure caption or speaker note to change its contents. **Insert** adds a semantic block. Use the thumbnail strip to switch pages or drag a thumbnail to reorder it. Section slides start new thumbnail groups. The grid shows the full deck.
 
-Open **Adjust layout** to change the page composition or arrange layers. Dragging or resizing a block switches that page to free placement. Use the arrow keys to move the selection by one logical pixel or hold Shift for eight. Choose **Layout** to restore the automatic layout. Undo and redo also cover this switch. Use the annotation tools to add shapes, arrows, text, images, literature cards or linked PDF excerpts.
+Open **Adjust layout** to change the page composition or arrange layers. Dragging or resizing a block switches that page to free placement. Use the arrow keys to move the selection by one logical pixel or hold Shift for eight. Choose **Layout** to restore the automatic layout. Undo and redo also cover this switch. Choose **Canvas elements** to add shapes, arrows, text, images, literature cards or linked PDF excerpts. Select an element to open its whiteboard-style toolbar. Text has font size, bold and color controls. Shapes have stroke and fill controls. Use the arrow keys to navigate open menus and Escape to return to the trigger.
 
 Edits save to a new revision automatically. If another session publishes first, the editor keeps your local draft and shows a conflict. Export the draft before choosing **Reload** to replace it with the latest revision. Read-only libraries can open, review the displayed content and export decks.
 

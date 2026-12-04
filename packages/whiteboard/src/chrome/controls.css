@@ -1,0 +1,625 @@
+@import "../../../../addon/content/editor-control-dialog.css";
+
+.zmd-editor-tool,
+.zmd-editor-menu button,
+.zmd-board-top-island button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--zmd-control-size, 36px);
+  height: var(--zmd-control-size, 36px);
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--zmd-board-muted, #6b7280);
+  cursor: pointer;
+}
+
+.zmd-editor-tool:hover:not(:disabled),
+.zmd-editor-menu button:hover:not(:disabled),
+.zmd-board-top-island button:hover,
+.zmd-board-properties-actions button:hover {
+  color: var(--zmd-board-text, #111827);
+  background: var(--zmd-board-hover, #f3f4f6);
+}
+
+.zmd-editor-tool:is([aria-pressed="true"], [aria-expanded="true"]),
+.zmd-board-top-island button.is-active {
+  background: var(--zmd-board-accent-soft, rgba(37, 99, 235, 0.12));
+  color: var(--zmd-board-accent, #2563eb);
+}
+
+.zmd-editor-menu,
+.zmd-board-template-menu,
+.zmd-board-more-menu,
+.zmd-board-draw-menu {
+  padding: 4px;
+  background: var(--zmd-board-surface, #fff);
+  border: 1px solid var(--zmd-board-border, #e5e7eb);
+  border-radius: 8px;
+  box-shadow: var(--zmd-menu-shadow, 0 8px 20px rgba(16, 24, 40, 0.16));
+}
+
+.zmd-editor-menu button,
+.zmd-board-template-menu button,
+.zmd-board-more-menu button,
+.zmd-board-draw-menu button {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  justify-content: flex-start;
+  font-size: 12px;
+}
+
+.zmd-board-menu-section + .zmd-board-menu-section {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--zmd-board-border, #e5e7eb);
+}
+
+.zmd-board-menu-section-label {
+  display: block;
+  padding: 5px 10px 3px;
+  color: var(--zmd-board-muted, #6b7280);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.zmd-editor-menu button,
+.zmd-board-more-menu button,
+.zmd-board-draw-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.zmd-editor-menu button svg,
+.zmd-board-more-menu button svg,
+.zmd-board-draw-menu button svg {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.zmd-editor-menu button:is([aria-checked="true"], [aria-pressed="true"]),
+.zmd-board-draw-menu button[aria-checked="true"],
+.zmd-board-template-menu button[aria-checked="true"] {
+  background: var(--zmd-board-accent-soft, rgba(37, 99, 235, 0.12));
+  color: var(--zmd-board-accent, #2563eb);
+}
+
+.zmd-board-template-menu button svg {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.zmd-board-style-bar {
+  box-sizing: border-box;
+  position: absolute;
+  z-index: 25;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92vw, 640px);
+  padding: 6px 10px;
+  border: 1px solid var(--zmd-board-border, #e5e7eb);
+  border-radius: 10px;
+  background: var(--zmd-board-surface, #fff);
+  box-shadow: var(--zmd-menu-shadow, 0 8px 20px rgba(16, 24, 40, 0.16));
+  color: var(--zmd-board-text, #111827);
+  font-size: 12px;
+}
+
+.zmd-board-style-bar.is-selection {
+  width: max-content;
+  max-width: min(840px, calc(100% - 16px));
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.zmd-board-style-bar.is-edge {
+  width: max-content;
+  max-width: min(560px, calc(100% - 16px));
+  flex-wrap: nowrap;
+}
+
+.zmd-board-style-controls {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.zmd-board-style-bar > .zmd-board-selection-edit,
+.zmd-board-style-bar > .zmd-board-selection-annotations,
+.zmd-board-style-bar > .zmd-board-format-paint,
+.zmd-board-style-bar > .zmd-board-selection-details {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.zmd-board-style-bar > .zmd-board-selection-edit,
+.zmd-board-style-bar > .zmd-board-selection-annotations {
+  width: 28px;
+  justify-content: center;
+  padding: 0;
+}
+
+.zmd-board-selection-edit + .zmd-board-style-controls,
+.zmd-board-selection-annotations + .zmd-board-style-controls,
+.zmd-board-format-paint + .zmd-board-style-controls {
+  padding-inline: 8px;
+  border-inline: 1px solid var(--zmd-board-border, #e5e7eb);
+}
+
+.zmd-board-style-bar.is-edge .zmd-board-style-controls {
+  flex-wrap: nowrap;
+}
+
+.zmd-board-style-bar.is-edge .zmd-board-popover.is-color {
+  max-width: min(252px, calc(100vw - 16px));
+  overflow-y: auto;
+}
+
+.zmd-board-style-bar.is-edge
+  .zmd-board-popover.is-color[data-placement="above"] {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.zmd-board-selection-details svg {
+  width: 12px;
+  height: 12px;
+}
+
+.zmd-board-style-bar button:focus-visible,
+.zmd-board-properties button:focus-visible {
+  outline: 2px solid var(--zmd-board-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.zmd-board-style-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.zmd-board-style-group span {
+  color: var(--zmd-board-muted, #6b7280);
+}
+
+.zmd-board-style-group select,
+.zmd-board-style-group input,
+.zmd-board-style-group > button {
+  height: 26px;
+  border: 1px solid var(--zmd-board-border, #e5e7eb);
+  border-radius: 6px;
+  background: var(--zmd-board-surface, #fff);
+  color: inherit;
+  font: inherit;
+}
+
+.zmd-board-style-group input {
+  box-sizing: border-box;
+  width: 56px;
+  padding: 0 6px;
+}
+
+.zmd-board-style-group > button {
+  padding: 0 8px;
+}
+
+.zmd-board-style-group > button.is-active,
+.zmd-board-style-bar > button.is-active,
+.zmd-board-flyout > button.is-active {
+  border-color: var(--zmd-board-accent, #2563eb);
+  color: var(--zmd-board-accent, #2563eb);
+}
+
+.zmd-board-style-bar > button,
+.zmd-board-flyout > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--zmd-board-border, #e5e7eb);
+  border-radius: 6px;
+  background: var(--zmd-board-surface, #fff);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.zmd-board-swatches {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.zmd-board-swatches button {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  border-radius: 999px;
+}
+
+.zmd-board-swatches button.is-active {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 4px var(--zmd-board-accent, #2563eb);
+}
+
+/* Popovers must not participate in the style toolbar's flex layout. */
+.zmd-board-flyout {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.zmd-board-popover {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 8px);
+  left: 0;
+  box-sizing: border-box;
+  width: 252px;
+  padding: 12px;
+  border: 1px solid var(--zmd-board-border, #e5e7eb);
+  border-radius: 8px;
+  background: var(--zmd-board-surface, #fff);
+  box-shadow: var(--zmd-menu-shadow, 0 8px 20px rgba(16, 24, 40, 0.16));
+  color: var(--zmd-board-text, #111827);
+}
+
+.zmd-board-popover.is-mini {
+  display: flex;
+  gap: 4px;
+  width: max-content;
+  padding: 6px;
+}
+
+.zmd-board-popover.is-align {
+  width: 164px;
+}
+
+.zmd-board-popover button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--zmd-board-border, #e5e7eb);
+  border-radius: 5px;
+  background: var(--zmd-board-surface, #fff);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.zmd-board-popover button:hover {
+  background: var(--zmd-board-hover, #f3f4f6);
+}
+
+.zmd-board-popover button.is-active {
+  border-color: var(--zmd-board-accent, #2563eb);
+}
+
+.zmd-board-popover button:focus-visible,
+.zmd-board-flyout > button:focus-visible {
+  outline: 2px solid var(--zmd-board-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.zmd-board-popover svg {
+  width: 16px;
+  height: 16px;
+}
+
+.zmd-board-color-swatch {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border: 1px solid var(--zmd-board-border, #e5e7eb);
+  border-radius: 3px;
+}
+
+.zmd-board-color-swatch.is-transparent,
+.zmd-board-swatches button.is-transparent {
+  background-image: conic-gradient(
+    var(--zmd-board-border, #e5e7eb) 25%,
+    transparent 0 50%,
+    var(--zmd-board-border, #e5e7eb) 0 75%,
+    transparent 0
+  );
+  background-size: 8px 8px;
+}
+
+.zmd-board-color-picker {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.zmd-board-color-picker > * {
+  min-width: 0;
+}
+
+.zmd-board-color-picker header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.zmd-board-swatches.is-palette {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  padding: 3px;
+}
+
+.zmd-board-swatches.is-palette button {
+  width: 100%;
+  height: 28px;
+  min-width: 0;
+  padding: 0;
+}
+
+.zmd-board-color-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.zmd-board-color-actions button {
+  flex: 0 0 auto;
+  min-height: 30px;
+}
+
+.zmd-board-color-actions .zmd-board-custom-color-toggle {
+  margin-left: auto;
+}
+
+.zmd-board-custom-color-body[hidden] {
+  display: none;
+}
+
+.zmd-board-custom-color-body {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0 2px;
+}
+
+.zmd-board-custom-color-body .react-colorful {
+  width: 100%;
+  height: 144px;
+}
+
+.zmd-board-custom-color-body .react-colorful__saturation {
+  border-radius: 5px 5px 0 0;
+}
+
+.zmd-board-custom-color-body .react-colorful__hue {
+  height: 16px;
+  border-radius: 0 0 5px 5px;
+}
+
+.zmd-board-custom-color-body .react-colorful__pointer {
+  width: 16px;
+  height: 16px;
+}
+
+.zmd-board-color-opacity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.zmd-board-color-opacity input {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  accent-color: var(--zmd-board-accent, #2563eb);
+}
+
+.zmd-board-color-opacity output {
+  min-width: 4ch;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.zmd-board-popover.is-align p {
+  margin: 0;
+  color: var(--zmd-board-muted, #6b7280);
+  font-size: 11px;
+}
+
+.zmd-board-color-hex {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.zmd-board-color-hex input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--zmd-board-border, #e5e7eb);
+  border-radius: 5px;
+  background: var(--zmd-board-surface, #fff);
+  color: inherit;
+  font: inherit;
+}
+
+.zmd-board-align-row {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.zmd-board-popover.is-align .zmd-board-align-row + p {
+  margin-top: 10px;
+}
+
+.zmd-board-align-row button {
+  flex: 1;
+}
+
+/* Compact visual controls: labels live in native hover hints and accessible names. */
+.zmd-board-style-bar.is-selection,
+.zmd-board-style-bar.is-edge {
+  gap: 6px;
+  padding: 5px 6px;
+  align-items: center;
+}
+.zmd-board-style-bar:is(.is-selection, .is-edge) .zmd-board-style-controls {
+  gap: 4px;
+  padding-inline: 6px;
+}
+.zmd-board-style-bar:is(.is-selection, .is-edge) > button,
+.zmd-board-style-bar:is(.is-selection, .is-edge) .zmd-board-flyout > button {
+  width: var(--zmd-compact-control-size, 32px);
+  height: var(--zmd-compact-control-size, 32px);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+}
+.zmd-board-style-bar:is(.is-selection, .is-edge) button:hover {
+  background: var(--zmd-board-hover, rgba(128, 148, 176, 0.14));
+}
+.zmd-board-style-bar:is(.is-selection, .is-edge)
+  .zmd-board-flyout
+  > button.is-active,
+.zmd-board-style-bar:is(.is-selection, .is-edge) > button.is-active {
+  color: var(--zmd-board-accent, #2563eb);
+  background: var(--zmd-board-active-bg, rgba(96, 165, 250, 0.14));
+  border-color: var(--zmd-board-accent, #2563eb);
+}
+.zmd-board-style-bar .zmd-board-selection-details svg {
+  width: 20px;
+  height: 20px;
+  transform: none;
+}
+.zmd-board-style-bar
+  .zmd-board-color-swatch:is(.is-stroke, .is-fill, .is-edge-color) {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+}
+.zmd-board-color-swatch.is-stroke {
+  background: transparent;
+  border-width: 2px;
+}
+.zmd-board-style-bar .zmd-board-color-swatch.is-edge-color {
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px var(--zmd-board-surface, #fff),
+    0 0 0 3px currentColor;
+  width: 14px;
+  height: 14px;
+}
+.zmd-board-style-popup {
+  overflow-y: auto;
+  max-width: calc(100vw - 16px);
+}
+.zmd-board-style-popup[data-placement="above"] {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.zmd-board-style-popup.is-options {
+  width: 108px;
+  padding: 4px;
+  display: grid;
+  gap: 3px;
+}
+.zmd-board-style-popup.is-options button {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.zmd-board-style-popup.is-options button.is-active {
+  color: var(--zmd-board-accent, #2563eb);
+  background: var(--zmd-board-active-bg, rgba(96, 165, 250, 0.14));
+}
+.zmd-board-style-popup.is-options button > svg {
+  width: 42px;
+  height: 24px;
+}
+.zmd-board-option-check {
+  display: inline-flex;
+  width: 14px;
+}
+.zmd-board-option-check svg {
+  width: 14px;
+  height: 14px;
+}
+
+.zmd-board-color-picker.is-compact .zmd-board-color-actions button {
+  justify-content: center;
+  width: auto;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+}
+
+.zmd-editor-tool > svg,
+.zmd-board-top-island button svg {
+  width: var(--zmd-icon-size, 18px);
+  height: var(--zmd-icon-size, 18px);
+}
+.zmd-editor-tool:disabled,
+.zmd-editor-menu button:disabled,
+.zmd-board-top-island button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: transparent;
+}
+
+.zmd-board-text-options.is-mini {
+  display: flex;
+  gap: 4px;
+}
+.zmd-board-text-options.is-align .zmd-board-align-row {
+  display: flex;
+  gap: 4px;
+}
+.zmd-board-text-options p {
+  margin: 0 0 6px;
+  color: var(--zmd-board-muted, #6b7280);
+  font-size: 11px;
+}
+.zmd-board-text-options .zmd-board-align-row + p {
+  margin-top: 10px;
+}
+.zmd-board-style-bar.is-text .zmd-board-style-popup.is-options {
+  width: max-content;
+}
+
+.zmd-board-style-bar.is-text .zmd-board-text-options button {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 6px;
+  justify-content: center;
+}

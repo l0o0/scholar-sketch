@@ -7,7 +7,7 @@
   z-index: 2;
   pointer-events: none;
   outline: 0;
-  color: #283236;
+  color: var(--zmd-board-text);
   font:
     22px/1.3 system-ui,
     sans-serif;
@@ -15,7 +15,7 @@
 .slides-free-selection {
   position: absolute;
   box-sizing: border-box;
-  border: 2px solid #337697;
+  border: 2px solid var(--zmd-board-accent);
   pointer-events: none;
   min-width: 1px;
   min-height: 1px;
@@ -26,8 +26,8 @@
   width: 12px;
   height: 12px;
   box-sizing: border-box;
-  border: 2px solid #337697;
-  background: white;
+  border: 2px solid var(--zmd-board-accent);
+  background: var(--zmd-board-surface);
   border-radius: 3px;
   pointer-events: auto;
   touch-action: none;
@@ -79,58 +79,26 @@
 .slides-free-guide-x {
   top: 0;
   bottom: 0;
-  border-left: 2px dashed #af4a99;
+  border-left: 2px dashed var(--zmd-board-accent);
 }
 .slides-free-guide-y {
   left: 0;
   right: 0;
-  border-top: 2px dashed #af4a99;
+  border-top: 2px dashed var(--zmd-board-accent);
 }
-.slides-free-tools,
 .slides-free-editor,
 .slides-free-error {
   position: absolute;
   pointer-events: auto;
 }
-.slides-free-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  box-sizing: border-box;
-  background: #fff;
-  color: #263338;
-  padding: 5px;
-  border: 1px solid #c5cdd1;
-  box-shadow: 0 2px 12px #152b381a;
-  border-radius: 8px;
-}
-.slides-free-tools :is(button, select) {
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-  height: 34px;
-  min-width: 32px;
-  padding: 0 5px;
-  font: inherit;
-  font-size: 19px;
-}
-.slides-free-tools
-  :is(button:hover, button[aria-pressed="true"], select:hover) {
-  background: #e1eff2;
-}
-.slides-free-swatch input {
-  border: 0;
-  background: transparent;
-  width: 31px;
-  height: 31px;
-  padding: 2px;
-  cursor: pointer;
+.slides-free-tools.zmd-board-style-bar {
+  flex-wrap: wrap;
 }
 .slides-free-panel {
   font: inherit;
   padding: 12px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 14px;
 }
@@ -143,10 +111,11 @@
 .slides-free-switch {
   color: inherit;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border: 1px solid var(--zmd-board-border);
   background: transparent;
 }
 .slides-free-panel select {
+  background-color: var(--zmd-board-surface);
   font: inherit;
   padding: 6px;
 }
@@ -155,8 +124,7 @@
   padding: 2px;
 }
 .slides-free-switch button,
-.slides-free-layers button,
-.slides-free-insert button {
+.slides-free-layers button {
   border: 0;
   font: inherit;
   color: inherit;
@@ -171,7 +139,8 @@
 }
 .slides-free-switch button[aria-pressed="true"],
 .slides-free-layers button[aria-pressed="true"] {
-  background: color-mix(in srgb, #54849e 22%, transparent);
+  background: var(--zmd-board-accent-soft);
+  color: var(--zmd-board-accent);
 }
 .slides-free-panel h3 {
   font-size: 1em;
@@ -180,6 +149,7 @@
 .slides-free-layers {
   list-style: none;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   padding: 0;
   margin: 0;
@@ -194,48 +164,35 @@
 .slides-free-layers button span {
   opacity: 0.55;
 }
-.slides-free-insert {
-  position: relative;
-  color: inherit;
-}
-.slides-free-insert summary {
-  cursor: pointer;
-  padding: 4px 8px;
-  white-space: nowrap;
-}
-.slides-free-insert > div {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  position: absolute;
-  top: calc(100% + 4px);
-  min-width: 196px;
-  z-index: 30;
-  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  border-radius: 8px;
-  padding: 4px;
-  background: Canvas;
-  color: CanvasText;
-  box-shadow: 0 5px 20px #152b381c;
-}
-.slides-free-insert button:hover,
 .slides-free-layers button:hover {
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  background: var(--zmd-board-hover);
 }
 .slides-free-editor {
   box-sizing: border-box;
-  outline: 2px solid #337697;
+  outline: 2px solid var(--zmd-board-accent);
   resize: none;
   border: 0;
   padding: 8px;
-  background: #fffefb;
-  color: #1f292f;
+  background: var(--zmd-board-surface);
+  color: var(--zmd-board-text);
   font: inherit;
 }
 .slides-free-error {
   left: 8px;
   bottom: 8px;
-  background: #fff1eb;
-  color: #8a3222;
+  background: var(--zmd-board-surface);
+  color: var(--zmd-board-text);
+  border-inline-start: 3px solid #c25328;
   padding: 6px 10px;
   border-radius: 4px;
+}
+.slides-free-panel-color summary {
+  list-style: none;
+  width: 100%;
+  gap: 8px;
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.slides-free-panel-color[open] .zmd-board-color-picker {
+  margin-top: 6px;
 }

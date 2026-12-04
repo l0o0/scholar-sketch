@@ -103,6 +103,13 @@ export const reviewStyle = `
 .zmd-slides-workspace :is(button, select, summary, textarea):focus-visible { outline:2px solid Highlight; outline-offset:2px; }
 .zmd-slides-workspace button { cursor:pointer; font:inherit; }
 .zmd-slides-workspace button:disabled { cursor:default; }
+.zmd-slides-history { width:min(420px,calc(100vw - 32px)); max-height:calc(100vh - 32px); }
+.zmd-slides-history h2 { margin:0 0 16px; font-size:15px; }
+.zmd-slides-history select { display:block; margin:0; box-sizing:border-box; width:100%; padding:6px; border:1px solid var(--zmd-board-border); border-radius:6px; background:var(--zmd-board-surface); color:inherit; font:inherit; }
+.zmd-slides-history button { appearance:none; display:inline-flex; align-items:center; justify-content:center; margin:0; height:auto; min-height:32px; line-height:1.4; }
+.zmd-slides-history-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.zmd-slides-history p:empty { display:none; }
+.zmd-slides-history footer { margin-top:16px; }
 .zmd-slides-review { width:min(30vw,300px); box-sizing:border-box; flex-shrink:0; min-width:155px; overflow:auto; border-inline-start:1px solid var(--chrome-line); padding:10px; }
 .zmd-slides-review article footer { display:flex;gap:6px;align-items:center;flex-wrap:wrap; }
 .zmd-slides-review h2, .zmd-slides-review h3 { font-size:1em; margin:0 0 .55em; }

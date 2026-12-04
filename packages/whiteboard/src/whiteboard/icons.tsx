@@ -262,6 +262,30 @@ export const IconArrow = () => (
   </Icon>
 );
 
+export const IconBringToFront = () => (
+  <Icon>
+    <rect x="3" y="3" width="12" height="12" rx="2" fill="currentColor" />
+    <path d="M18 9h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-1" />
+  </Icon>
+);
+
+export const IconSendToBack = () => (
+  <Icon>
+    <rect x="9" y="9" width="12" height="12" rx="2" />
+    <path
+      d="M13 3a2 2 0 0 1 2 2v1H8a2 2 0 0 0-2 2v7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"
+      fill="currentColor"
+    />
+  </Icon>
+);
+
+export const IconOpacity = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 3.5a8.5 8.5 0 0 0 0 17Z" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
 export const IconEraser = () => (
   <Icon>
     <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
