@@ -76,8 +76,10 @@ body,
 }
 .ss-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 4px 8px;
   box-sizing: border-box;
   padding: 8px clamp(8px, 1.3vw, 22px);
   background: var(--surface);
@@ -97,8 +99,7 @@ body,
   gap: 2px;
   flex: none;
 }
-.ss-tool-group + .ss-tool-group,
-.ss-pager {
+.ss-toolbar > :not(:first-child) {
   border-inline-start: 1px solid var(--line);
   padding-inline-start: 8px;
 }
@@ -113,8 +114,10 @@ body,
 .ss-toolbar .zmd-editor-tool > svg {
   flex: none;
 }
-.ss-actions {
-  margin-inline-start: auto;
+.ss-toolbar .ss-tool-label {
+  max-inline-size: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ss-toolbar .ss-primary {
   background: var(--selected);
@@ -613,31 +616,68 @@ body,
   touch-action: none;
   z-index: 110;
 }
-@media (max-width: 1080px) {
+@media (max-width: 1200px) {
+  .ss-actions .ss-menu .ss-tool-label {
+    display: none;
+  }
+}
+@media (max-width: 1024px) {
   .ss-toolbar {
     gap: 3px;
   }
   .ss-toolbar .ss-tool-label {
     display: none;
   }
-  .ss-tool-group + .ss-tool-group,
-  .ss-pager {
+  .ss-toolbar > :not(:first-child) {
     padding-inline-start: 4px;
   }
-  .ss-actions {
-    gap: 0;
-  }
 }
-@media (max-width: 650px) {
+@media (max-width: 768px) {
   .ss-toolbar {
     padding: 5px 4px;
-    gap: 1px;
-    overflow-x: auto;
   }
   .ss-toolbar .zmd-editor-tool {
     min-width: 32px;
     height: 32px;
-    padding-inline: 5px;
+    padding-inline: 4px;
+    gap: 2px;
+  }
+  .ss-toolbar .ss-caret svg {
+    width: 10px;
+    height: 10px;
+  }
+  .ss-pager .zmd-editor-tool {
+    min-width: 26px;
+  }
+}
+@media (320px <= width <= 650px) {
+  .ss-toolbar {
+    display: grid;
+    grid-template-columns: auto auto;
+  }
+}
+@media (max-width: 650px) {
+  .ss-toolbar {
+    gap: 2px;
+  }
+  .ss-toolbar .ss-tool-group,
+  .ss-toolbar .ss-pager {
+    gap: 1px;
+  }
+  .ss-toolbar .ss-menu .zmd-editor-tool {
+    gap: 1px;
+    padding-inline: 3px;
+  }
+  .ss-pager span {
+    min-width: 5ch;
+  }
+  .ss-view-tools,
+  .ss-pager {
+    justify-self: end;
+  }
+  .ss-toolbar > .ss-pager {
+    padding-inline-start: 0;
+    border-inline-start: 0;
   }
   .ss-stage-area {
     padding: 10px;

@@ -563,12 +563,27 @@ export function slideOverflows(page: HTMLElement, reviewOpen = false) {
     )
       return true;
     if (
-      element instanceof page.ownerDocument.defaultView!.HTMLElement &&
-      element.clientHeight &&
-      (element.scrollHeight > element.clientHeight + 1 ||
-        element.scrollWidth > element.clientWidth + 1)
+      !(element instanceof page.ownerDocument.defaultView!.HTMLElement) ||
+      !element.clientHeight
+    )
+      continue;
+    if (element.scrollWidth > element.clientWidth + 1) return true;
+    if (element.scrollHeight <= element.clientHeight + 1) continue;
+    if (
+      !element.matches(
+        '[data-block-type="heading"], [data-block-type="text"], [data-overlay-type="text"]',
+      )
     )
       return true;
+    // Gecko includes font ink outside the line box in scrollHeight. The
+    // positioned frame contains the rendered heading or Markdown flow boxes.
+    for (const child of element.children) {
+      if (
+        child instanceof page.ownerDocument.defaultView!.HTMLElement &&
+        child.offsetTop + child.offsetHeight > element.clientHeight + 1
+      )
+        return true;
+    }
   }
   if (blocks.scrollHeight > blocks.clientHeight + 1) return true;
   const wide = blocks.scrollWidth > blocks.clientWidth + 1;
