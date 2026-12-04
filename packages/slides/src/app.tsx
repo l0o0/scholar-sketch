@@ -199,7 +199,7 @@ export function SlidesApp({
     [adjust, setAdjust] = useState(false),
     [review, setReview] = useState(false);
   const [show, setShow] = useState<ShowMode | null>(null),
-    [rail, setRail] = useState<boolean | null>(null),
+    [railExpanded, setRailExpanded] = useState(false),
     [narrow, setNarrow] = useState(false);
   const [dock, setDock] = useState<"bottom" | "left">(
     initial.railDock ?? "bottom",
@@ -515,6 +515,7 @@ export function SlidesApp({
   useEffect(() => {
     const node = workspace.current;
     if (!node) return;
+    // Docking changes the stage dimensions, but not the available workspace.
     const o = new ResizeObserver(([e]) =>
       setNarrow(
         e.contentRect.width < (notes ? 820 : 700) || e.contentRect.height < 320,
@@ -591,7 +592,7 @@ export function SlidesApp({
   });
   useEffect(() => {
     if (!located || grid || show) return;
-    const mount = workspace.current?.querySelector(".ss-page-mount");
+    const mount = workspace.current?.querySelector(".ss-stage .ss-page-mount");
     if (!mount) return;
     function locate() {
       const row = mount?.querySelector<HTMLElement>(
@@ -620,17 +621,42 @@ export function SlidesApp({
         } as const
       )[editor.status]
     : msg.readOnly;
-  const railVisible = rail ?? !narrow,
-    currentReview =
-      (editor.changedPages.includes(slide.id) ||
-        info.visualReviewSlideIds?.includes(slide.id)) &&
-      (slide.positioning === "free" || !!slide.overlays?.length);
-  function setDockSide() {
-    const value = dock === "bottom" ? "left" : "bottom";
+  const railVisible = !narrow || railExpanded;
+  const currentReview =
+    (editor.changedPages.includes(slide.id) ||
+      info.visualReviewSlideIds?.includes(slide.id)) &&
+    (slide.positioning === "free" || !!slide.overlays?.length);
+  const otherDock = dock === "bottom" ? "left" : "bottom";
+  const targetDock = railVisible ? otherDock : dock;
+  const dockLabel = railVisible
+    ? targetDock === "left"
+      ? t("Dock slides left", "缩略图停靠左侧", "Миниатюры слева")
+      : t("Dock slides below", "缩略图停靠底部", "Миниатюры снизу")
+    : t("Show thumbnails", "展开缩略图", "Показать миниатюры");
+  function switchRail() {
+    if (!railVisible) {
+      setRailExpanded(true);
+      return;
+    }
     run(
-      port.request("setRailDock", { dock: value }).then(() => setDock(value)),
+      port
+        .request("setRailDock", { dock: targetDock })
+        .then(() => setDock(targetDock)),
     );
   }
+  const navigation = (
+    <Navigation
+      deck={deck}
+      active={slide.id}
+      counts={counts}
+      grid={grid}
+      locale={info.locale}
+      editable={editable}
+      onSelect={(id) => select(id)}
+      onReorder={reorder}
+      onAction={pageOp}
+    />
+  );
   return (
     <PageContext.Provider value={options}>
       <main
@@ -1084,10 +1110,11 @@ export function SlidesApp({
               </div>
             )}
             <div
+              ref={workspace}
               inert={editor.locked}
-              className={`ss-workspace ${grid ? "overview" : ""} ${railVisible ? "with-rail" : ""}`}
+              className={`ss-workspace ${grid ? "overview" : ""}`}
             >
-              <div className="ss-work" ref={workspace} hidden={grid}>
+              <div className="ss-work" hidden={grid}>
                 <div className="ss-stage-row">
                   <div
                     className={`ss-stage-area ${overflow && editable ? "ss-overflow" : ""}`}
@@ -1215,62 +1242,24 @@ export function SlidesApp({
                   </label>
                 )}
               </div>
-              {(grid || railVisible) && (
-                <Navigation
-                  deck={deck}
-                  active={slide.id}
-                  counts={counts}
-                  grid={grid}
-                  locale={info.locale}
-                  editable={editable}
-                  onSelect={(id) => select(id)}
-                  onReorder={reorder}
-                  onAction={pageOp}
-                />
-              )}
-              {!grid && (
-                <div className="ss-rail-tools">
+              {grid ? (
+                navigation
+              ) : (
+                <div
+                  className={`ss-rail-dock${railVisible ? "" : " is-collapsed"}`}
+                >
                   <button
-                    title={msg.pages}
-                    aria-label={msg.pages}
-                    aria-expanded={railVisible}
-                    className="ss-rail-toggle zmd-editor-tool"
-                    onClick={() => setRail((v) => !(v ?? !narrow))}
-                  >
-                    <SlideIcon name="rail" />
-                  </button>
-                  <button
+                    type="button"
                     className="ss-dock zmd-editor-tool"
-                    onClick={setDockSide}
-                    title={
-                      dock === "bottom"
-                        ? t(
-                            "Dock slides left",
-                            "缩略图停靠左侧",
-                            "Миниатюры слева",
-                          )
-                        : t(
-                            "Dock slides below",
-                            "缩略图停靠底部",
-                            "Миниатюры снизу",
-                          )
-                    }
-                    aria-label={
-                      dock === "bottom"
-                        ? t(
-                            "Dock slides left",
-                            "缩略图停靠左侧",
-                            "Миниатюры слева",
-                          )
-                        : t(
-                            "Dock slides below",
-                            "缩略图停靠底部",
-                            "Миниатюры снизу",
-                          )
-                    }
+                    onClick={switchRail}
+                    title={dockLabel}
+                    aria-label={dockLabel}
                   >
-                    <SlideIcon name="panel" />
+                    <SlideIcon
+                      name={targetDock === "left" ? "panel" : "rail"}
+                    />
                   </button>
+                  {railVisible && navigation}
                 </div>
               )}
             </div>

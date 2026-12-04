@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Window } from "happy-dom";
+import {
+  renderWebSlide,
+  slideOverflows,
+} from "../src/modules/slides/page-render";
 import {
   dragBox,
   moveElement,
@@ -70,4 +75,45 @@ test("moving a double-headed reversed arrow retains its orientation and automati
     ["b", "arrow", "a"],
   );
   assert.deepEqual(moved.overlays?.[0].zIndex, undefined);
+});
+
+test("a positioned cover heading fits when its line fits, even if Gecko reports taller font ink", async (t) => {
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const doc = win.document as unknown as Document;
+  const cover: Slide = {
+    id: "cover",
+    layout: "title",
+    positioning: "free",
+    blocks: [{ id: "heading", type: "heading", text: "test" }],
+    placements: {
+      heading: { x: 116, y: 319, width: 1088, height: 83, fontWeight: 400 },
+    },
+  };
+  const page = await renderWebSlide(
+    doc,
+    { schemaVersion: 1, title: "test", slides: [cover] },
+    cover,
+    {
+      imageUrl: async () => "",
+      missingCitation: "",
+      missingImage: "",
+    },
+  );
+  doc.body.append(page);
+  const blocks = page.querySelector<HTMLElement>(".zmd-slides-blocks")!;
+  const row = page.querySelector<HTMLElement>("[data-placed]")!;
+  const heading = row.querySelector("h2")!;
+  // happy-dom has no layout engine. Use the measurements from the Zotero cover.
+  Object.defineProperties(blocks, {
+    clientWidth: { value: 1128 },
+    clientHeight: { value: 624 },
+  });
+  Object.defineProperty(row, "clientHeight", { value: 83 });
+  let headingHeight = 83;
+  Object.defineProperty(heading, "offsetHeight", { get: () => headingHeight });
+  Object.defineProperty(row, "scrollHeight", { get: () => headingHeight + 9 });
+  assert.equal(slideOverflows(page), false);
+  headingHeight *= 2;
+  assert.equal(slideOverflows(page), true);
 });
