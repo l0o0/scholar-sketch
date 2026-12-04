@@ -143,7 +143,6 @@ sidebar-more-planned = More sidebar features are planned
 
 ## Read-only preview page
 preview-title = Read-only preview
-preview-hint = Reading view; also the HTML / PDF export source
 preview-back = Back to editing
 preview-image-missing = Image missing or not synced yet
 preview-loading = Rendering preview…

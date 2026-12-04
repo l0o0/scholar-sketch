@@ -98,12 +98,22 @@ md.block.ruler.before(
   { alt: ["paragraph", "reference"] },
 );
 
+const readingTableStart = '<div class="zmd-reading-table">';
+md.renderer.rules.table_open = (tokens, index, options, env, self) =>
+  (env?.readingTables ? readingTableStart : "") +
+  self.renderToken(tokens, index, options);
+md.renderer.rules.table_close = (tokens, index, options, env, self) =>
+  self.renderToken(tokens, index, options) +
+  (env?.readingTables ? "</div>" : "");
 md.renderer.rules.zmd_html_table = (tokens, index, _options, env) => {
   const { table, source } = tokens[index].meta as {
     table: HtmlTable;
     source: string;
   };
-  return `${renderHtmlTableCore(table, source, env)}\n`;
+  const html = renderHtmlTableCore(table, source, env);
+  return env?.readingTables
+    ? `${readingTableStart}${html}</div>\n`
+    : `${html}\n`;
 };
 
 // Keep unsupported HTML comment source intact so a table within it cannot
@@ -390,13 +400,13 @@ md.core.ruler.push("review_source_lines", (state) => {
 export function renderMarkdownCore(
   source: string,
   docId?: string,
-  reviewSourceLines = false,
+  options: { readingTables?: boolean; reviewSourceLines?: boolean } = {},
 ): string {
   try {
     const { body } = stripFrontmatter(source || "");
     const html = md.render(body, {
       docId: docId ? encodeURIComponent(docId) : undefined,
-      reviewSourceLines,
+      ...options,
     });
     if (!html || !html.trim()) {
       return `<p class="zotero-markdown-preview-empty"><em>(empty)</em></p>`;

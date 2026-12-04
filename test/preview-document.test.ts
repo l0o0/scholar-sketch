@@ -333,6 +333,37 @@ test("inline HTML ranges retain source offsets and use Markdown code and escape 
   }
 });
 
+test("reading and printing keep native, aligned tables with their captions, formulae and links", (t) => {
+  const source = [
+    "| 项目 | 结果 |",
+    "| :--- | ---: |",
+    "| [文献](https://example.org/paper) | $g_1$ |",
+    "",
+    "<table><caption>汇总</caption><tr><th colspan='2'>组别</th></tr><tr><td>A</td><td>$x$</td></tr></table>",
+  ].join("\n");
+  const { standaloneHtml } = buildStandaloneDocument({ source });
+  for (const mediaType of ["screen", "print"] as const) {
+    const win = new Window({ settings: { device: { mediaType } } });
+    t.after(() => win.happyDOM.close());
+    win.document.write(standaloneHtml);
+    const tables = win.document.querySelectorAll("article table");
+    assert.equal(tables.length, 2);
+    for (const table of tables) {
+      const overflow = win.getComputedStyle(table.parentElement!).overflowX;
+      if (mediaType === "screen") assert.equal(overflow, "auto");
+      else assert.notEqual(overflow, "auto");
+      assert.equal(table.querySelectorAll("math").length, 1);
+    }
+    assert.equal(
+      tables[0].querySelector("td:last-child")?.style.textAlign,
+      "right",
+    );
+    assert.equal(tables[0].querySelector("a")?.textContent, "文献");
+    assert.equal(tables[1].querySelector("caption")?.textContent, "汇总");
+    assert.equal(tables[1].querySelector("th")?.colSpan, 2);
+  }
+});
+
 test("renders the imported five-by-five HTML table with a formula in every cell", (t) => {
   const source =
     "<table>" +

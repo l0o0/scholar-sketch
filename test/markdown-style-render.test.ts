@@ -133,27 +133,29 @@ test("live paragraph spacing marks paragraph starts, not soft wraps or list cont
   const { livePreviewPlugin, livePreviewBlockDecorations } =
     await import("../src/editor/live-preview/plugin.ts");
   let state = EditorState.create({
-    doc: "First line\nsoft wrap\n\nSecond paragraph\n\n- list item\n  continuation\n\n> quote\n\n```\ncode\n```",
+    doc: "First line\nsoft wrap\n\nSecond paragraph\n\n- list item\n\n  continuation\n\n> quote\n\n\n```\ncode\n\nmore code\n```",
     extensions: [markdown(), livePreviewPlugin()],
   });
   assert.ok(ensureSyntaxTree(state, state.doc.length, 5000));
   state = state.update({}).state;
-  const starts = (current: EditorState) => {
+  const markedLines = (current: EditorState, className: string) => {
     const lines: number[] = [];
     current
       .field(livePreviewBlockDecorations)
       .between(0, current.doc.length, (from, _to, decoration) => {
-        if (decoration.spec.class === "zmd-lp-paragraph-start")
+        if (decoration.spec.class === className)
           lines.push(current.doc.lineAt(from).number);
       });
     return lines;
   };
-  assert.deepEqual(starts(state), [1, 4]);
+  assert.deepEqual(markedLines(state, "zmd-lp-paragraph-start"), [1, 4]);
+  assert.deepEqual(markedLines(state, "zmd-lp-prose-break"), [3, 5, 9]);
   const blank = state.doc.line(3);
   state = state.update({
     changes: { from: blank.from, to: blank.to + 1, insert: "" },
   }).state;
-  assert.deepEqual(starts(state), [1]);
+  assert.deepEqual(markedLines(state, "zmd-lp-paragraph-start"), [1]);
+  assert.deepEqual(markedLines(state, "zmd-lp-prose-break"), [4, 8]);
 });
 
 test("code remains readable when its background differs from the surrounding document", async (t) => {

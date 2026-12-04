@@ -130,7 +130,7 @@ The text after `|` is the displayed label. Markdown note links inserted from the
 
 In note tabs and standalone windows, the toolbar floats at the top center of the editor while the document scrolls beneath it, without reserving a separate row. Narrow windows group the controls into menus. Choose whether the toolbar stays visible, hides automatically, or stays hidden in [settings](#customize-appearance-and-shortcuts).
 
-The toolbar mode button shows the current mode. Click it to choose **Live**, **Source**, or **Read-only preview**.
+The toolbar mode button shows the current mode. Click it to choose **Live**, **Source**, or **Read-only preview**. In Reading mode, formatting and undo controls are hidden. Switch back to Live Preview to edit. Wide tables and long equations scroll horizontally within the reading column.
 
 The **More actions** button (the three dots at the right end of the editor toolbar) opens the **More** menu, where you can find exports, local history, and settings.
 

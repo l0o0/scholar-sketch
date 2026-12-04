@@ -20,32 +20,30 @@ import type {
   EditorTheme,
 } from "../modules/markdown/editor-protocol";
 import { THEME_TOKENS } from "../modules/markdown/theme-tokens";
+import {
+  proseSideInsets,
+  PROSE_TOP_INSET,
+} from "../modules/markdown/prose-layout";
 
 import { CODE_FONT_FAMILY as FONT_MONO } from "../ui/theme";
 
 const FONT_PROSE =
   'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
-// Shared horizontal insets of the live reading column (see DESIGN.md): a
-// 44rem usable track inside the centered 48rem column. The asymmetry is
-// deliberate — 34px left reserves room for table row handles, 30px right
-// matches the add-column rail width (tableEdgeSize).
-const LIVE_INSET_LEFT = "34px";
-const SIDEBAR_LIVE_INSET_LEFT = "20px";
-const LIVE_INSET_RIGHT = "30px";
+const editorInsets = proseSideInsets("vw");
 
 function createLiveEditorGeometry(leftInset: string) {
   return {
-    contentPadding: "4px 0 8px",
-    linePadding: `0 ${LIVE_INSET_RIGHT} 0 ${leftInset}`,
-    tableMargin: `0 ${LIVE_INSET_RIGHT} 0 ${leftInset}`,
+    contentPadding: `${PROSE_TOP_INSET} 0 8px`,
+    linePadding: `0 ${editorInsets.right} 0 ${leftInset}`,
+    tableMargin: `0 ${editorInsets.right} 0 ${leftInset}`,
     tablePadding: "0",
-    tableEdgeSize: LIVE_INSET_RIGHT,
+    tableEdgeSize: editorInsets.right,
     tableCellMinHeight: "1.7em",
   } as const;
 }
 
-const LIVE_EDITOR_GEOMETRY = createLiveEditorGeometry(LIVE_INSET_LEFT);
+const LIVE_EDITOR_GEOMETRY = createLiveEditorGeometry(editorInsets.left);
 
 function createLivePreviewStyles(
   liveGeometry: ReturnType<typeof createLiveEditorGeometry>,
@@ -84,8 +82,7 @@ function createLivePreviewStyles(
       opacity: "0.45",
       fontWeight: "400",
     },
-    // IMPORTANT: no margin on .cm-line — vertical margins break CM posAtCoords
-    // (clicks land on the next/previous line). Use padding only.
+    // Vertical margins on .cm-line break CM's click-to-position mapping.
     ".cm-line.zmd-lp-h1": {
       fontSize: "1.75em",
       fontWeight: "700",
@@ -123,9 +120,8 @@ function createLivePreviewStyles(
     },
     ".cm-line.zmd-lp-quote": {
       borderLeft: "3px solid",
-      // Keep the prose left inset; the extra 0.75em is the quote indent.
-      paddingLeft: `calc(${LIVE_INSET_LEFT} + 0.75em)`,
-      opacity: "0.92",
+      margin: liveGeometry.tableMargin,
+      padding: "0 1em",
     },
     ".zmd-lp-strong": {
       fontWeight: "700",
@@ -162,10 +158,12 @@ function createLivePreviewStyles(
       fontFamily: FONT_MONO,
       fontSize: "0.9em",
       borderRadius: "4px",
-      padding: "0.1em 0.3em",
+      padding: "0.1em 0.32em",
+      boxDecorationBreak: "clone",
     },
     ".zmd-lp-link": {
       textDecoration: "underline",
+      textUnderlineOffset: "0.15em",
       cursor: "pointer",
     },
     // Borders live on cells, not the CM line. Line borders sit outside the
@@ -543,7 +541,7 @@ const tableContextMenuStyles = {
 
 export function liveEditorGeometry(surface: EditorSurface = "default") {
   return surface === "sidebar"
-    ? createLiveEditorGeometry(SIDEBAR_LIVE_INSET_LEFT)
+    ? createLiveEditorGeometry("20px")
     : LIVE_EDITOR_GEOMETRY;
 }
 
@@ -733,6 +731,7 @@ function baseEditorThemeExtension(
         ...livePreviewStyles,
         ...tableContextMenuStyles,
         ".cm-line.zmd-lp-quote": {
+          ...livePreviewStyles[".cm-line.zmd-lp-quote"],
           borderLeftColor: tokens.borderStrong,
           color: "#c5cad3",
         },
@@ -832,6 +831,7 @@ function baseEditorThemeExtension(
     ...livePreviewStyles,
     ...tableContextMenuStyles,
     ".cm-line.zmd-lp-quote": {
+      ...livePreviewStyles[".cm-line.zmd-lp-quote"],
       borderLeftColor: tokens.borderStrong,
       color: "#4b5563",
     },
@@ -892,8 +892,10 @@ function markdownStyleTheme(
       {
         fontSize: `${heading.size}em`,
         fontWeight: String(heading.weight),
-        paddingTop: `${heading.before}em`,
-        paddingBottom: `${heading.after}em`,
+        letterSpacing: "-0.01em",
+        lineHeight: "1.3",
+        paddingTop: `max(0px, calc(${heading.before}em - var(--zmd-gap-before, 0px)))`,
+        paddingBottom: `max(0px, calc(${heading.after}em - var(--zmd-gap-after, 0px)))`,
         color: colors.heading,
       },
     ]),
@@ -910,7 +912,13 @@ function markdownStyleTheme(
     },
     ".cm-content": {
       caretColor: colors.accent,
-      ...(live ? { maxWidth: `${style.contentWidth}px` } : {}),
+      ...(live
+        ? {
+            maxWidth: `${style.contentWidth}px`,
+            // Even a zero-spacing preset must leave an editable line target.
+            "--zmd-prose-gap": `${Math.max(8, style.fontSize * style.paragraphSpacing)}px`,
+          }
+        : {}),
       "--zmd-code-block-bg": colors.codeBackground,
       "--zmd-code-border": colors.codeBorder,
       "--zmd-table-bg": colors.background,
@@ -925,8 +933,21 @@ function markdownStyleTheme(
     ...(live
       ? {
           ...headings,
+          ".cm-line.zmd-lp-prose-break": {
+            fontSize: "min(1em, var(--zmd-prose-gap))",
+            lineHeight: "var(--zmd-prose-gap)",
+          },
+          ".zmd-lp-prose-break + .cm-line": {
+            "--zmd-gap-before": "var(--zmd-prose-gap)",
+          },
+          ".cm-line:has(+ .zmd-lp-prose-break)": {
+            "--zmd-gap-after": "var(--zmd-prose-gap)",
+          },
           ".cm-line.zmd-lp-paragraph-start": {
-            paddingTop: `${style.paragraphSpacing}em`,
+            paddingTop: `max(0px, calc(${style.paragraphSpacing}em - var(--zmd-gap-before, 0px)))`,
+          },
+          ".cm-content > .cm-line:first-child": {
+            paddingTop: "0",
           },
           ".cm-line.zmd-lp-quote": {
             color: colors.text,

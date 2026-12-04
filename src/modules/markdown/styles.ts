@@ -2001,6 +2001,15 @@ ${toolbarWidthAlignmentCSS()}
   tab-size: 4;
 }
 
+/* Reading keeps navigation, save, review and display controls in the toolbar. */
+.mode-preview .zotero-markdown-fmt,
+.mode-preview .zotero-markdown-toolbar-inner > .zotero-markdown-sep,
+.mode-preview .zotero-markdown-toolbar-inner > [data-action="undo"],
+.mode-preview .zotero-markdown-toolbar-inner > [data-action="redo"],
+.mode-preview .zotero-markdown-toolbar-inner > [data-action="save"]:disabled {
+  display: none;
+}
+
 /* ========== preview (read-only export surface) ========== */
 .zotero-markdown-preview-host {
   display: none;
@@ -2012,31 +2021,19 @@ ${toolbarWidthAlignmentCSS()}
 
 .zotero-markdown-preview-page {
   min-height: 100%;
-  padding: calc(16px + var(--zmd-toolbar-inset, 0px)) 24px 40px;
+  padding-block-start: var(--zmd-toolbar-inset, 0px);
   box-sizing: border-box;
 }
 
 .zotero-markdown-preview-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  max-width: 46em;
-  margin: 0 auto 16px;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  max-width: var(--zmd-style-width);
+  margin: 0 auto;
+  padding: 12px 30px 0;
 }
-
-.zotero-markdown-preview-bar-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  color: var(--zmd-text-muted);
-  font-size: 12px;
-}
-
-.zotero-markdown-preview-bar-copy strong {
-  color: var(--zmd-text);
-  font-size: 13px;
-}
+.zotero-markdown-workspace:has(> .zotero-markdown-toolbar:is([data-toolbar-mode="auto"], [data-toolbar-mode="always"])) .zotero-markdown-preview-bar { display: none; }
 
 .zotero-markdown-preview-back {
   appearance: none;
@@ -2087,13 +2084,6 @@ ${toolbarWidthAlignmentCSS()}
 
 .zotero-markdown-preview-error-state button:hover {
   background: var(--zmd-surface-2);
-}
-
-.zotero-markdown-root.mode-preview .zotero-markdown-fmt button,
-.zotero-markdown-root.mode-preview [data-action="undo"],
-.zotero-markdown-root.mode-preview [data-action="redo"] {
-  opacity: 0.38;
-  pointer-events: none;
 }
 
 ${previewDocumentCss()}
