@@ -5,7 +5,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { MenuItem, SlideMenu } from "../packages/slides/src/menu";
 
-test("slide menu opens from the keyboard, skips disabled commands and returns focus on Escape", async () => {
+test("slide menus navigate enabled commands and restore focus when leaving a submenu", async () => {
   const win = new Window();
   const globals = Object.entries({
     window: win,
@@ -66,6 +66,39 @@ test("slide menu opens from the keyboard, skips disabled commands and returns fo
     await act(() => (win.document.activeElement as typeof trigger).click());
     assert.deepEqual(calls, ["Last"]);
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    await act(() =>
+      root.render(
+        createElement(SlideMenu, {
+          icon: null,
+          label: "More",
+          sections: [{ id: "export", icon: null, label: "Export", children }],
+          children: null,
+        }),
+      ),
+    );
+    trigger.focus();
+    await key("ArrowDown");
+    const exportItem = win.document.activeElement!;
+    assert.equal(exportItem.textContent, "Export");
+    await key("ArrowRight");
+    assert.equal(
+      app.querySelector('[role="menu"]')?.getAttribute("aria-label"),
+      "Export",
+    );
+    await key("ArrowDown");
+    assert.equal(win.document.activeElement?.textContent, "First");
+    await key("Escape");
+    assert.equal(
+      app.querySelector('[role="menu"]')?.getAttribute("aria-label"),
+      "More",
+    );
+    assert.equal(win.document.activeElement?.textContent, "Export");
+    await act(() => (win.document.activeElement as typeof trigger).click());
+    await key("End");
+    await act(() => (win.document.activeElement as typeof trigger).click());
+    assert.deepEqual(calls, ["Last", "Last"]);
+    assert.equal(app.querySelector('[role="menu"]'), null);
+    assert.equal(win.document.activeElement, trigger);
   } finally {
     await act(() => root.unmount());
     for (const [key, descriptor] of previous) {

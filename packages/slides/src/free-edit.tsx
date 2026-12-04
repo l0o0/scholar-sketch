@@ -1,31 +1,23 @@
 import {
   useEffect,
   useLayoutEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { useFloatingStyleBar } from "../../whiteboard/src/chrome/FloatingStyleBar";
 import { ElementFormat } from "./element-format";
 import { ElementGeometry } from "./element-geometry";
 import {
-  IconArrow,
   IconBringToFront,
-  IconEllipse,
-  IconImage,
-  IconItem,
-  IconLine,
-  IconQuote,
-  IconRect,
   IconSendToBack,
-  IconStrokePreview,
-  IconText,
   IconTrash,
 } from "../../whiteboard/src/whiteboard/icons";
-import { MenuItem, SlideMenu } from "./menu";
+import { elementNames } from "./insert-menu";
 import { SlideIcon } from "./slide-icons";
-import { sid } from "./editor-state";
 import { slideTextColors } from "./stage";
 import type {
   Slide,
@@ -56,42 +48,13 @@ export interface FreeEditProps {
   locale: string;
   panelHost?: HTMLElement | null;
   onClosePanel(): void;
-  insertHost?: HTMLElement | null;
-  pickImage(): Promise<{ asset: string; caption?: string } | null>;
-  pickCitation(
-    kind: "citation-card" | "excerpt-card",
-  ): Promise<{ citationKey: string; excerpt?: string; href?: string } | null>;
+  insertOverlayRef: Ref<(overlay: SlideOverlay) => void>;
 }
 
 const selector = "[data-block-id],[data-overlay-id]";
 const nameOf = (el: Element) =>
   el.getAttribute("data-overlay-id") ?? el.getAttribute("data-block-id");
-type Tool = SlideOverlay["type"] | "double-arrow" | "excerpt-card";
-type ItemType = Tool | Slide["blocks"][number]["type"];
 type Labels = readonly [string, string, string];
-const types: Record<ItemType, Labels> = {
-  rect: ["Rectangle", "矩形", "Прямоугольник"],
-  ellipse: ["Ellipse", "椭圆", "Эллипс"],
-  line: ["Line", "直线", "Линия"],
-  arrow: ["Arrow", "箭头", "Стрелка"],
-  "double-arrow": ["Double arrow", "双向箭头", "Двойная стрелка"],
-  text: ["Text", "文本", "Текст"],
-  image: ["Image", "图片", "Изображение"],
-  "citation-card": ["Citation", "文献卡", "Карточка источника"],
-  "excerpt-card": ["PDF excerpt", "PDF 摘录卡", "Цитата из PDF"],
-  heading: ["Heading", "标题", "Заголовок"],
-};
-const insertTools = [
-  ["text", <IconText />],
-  ["rect", <IconRect />],
-  ["ellipse", <IconEllipse />],
-  ["line", <IconLine />],
-  ["arrow", <IconArrow />],
-  ["double-arrow", <IconStrokePreview start end />],
-  ["image", <IconImage />],
-  ["citation-card", <IconItem />],
-  ["excerpt-card", <IconQuote />],
-] as const;
 
 function FloatingElementToolbar(props: {
   getAnchor: () => DOMRect | undefined;
@@ -264,7 +227,7 @@ export function FreeEditLayer(props: FreeEditProps) {
   const [textEditor, setTextEditor] = useState<string>();
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [error, setError] = useState("");
-  const { slide, onChange, panelHost, insertHost, locale } = props;
+  const { slide, onChange, panelHost, locale } = props;
   const t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
   const selectedOverlay = slide.overlays?.find((o) => o.id === selected);
   const selectedBlock = slide.blocks.find((o) => o.id === selected);
@@ -349,86 +312,20 @@ export function FreeEditLayer(props: FreeEditProps) {
     ids.splice(at, 0, id);
     commit(reorder(slide, ids, boxes()));
   }
-  async function insert(tool: Tool) {
-    setError("");
-    const id = sid();
-    const owner = layer.current;
-    let data: SlideOverlay;
-    const at = {
-      x: Math.min(330, 174 + ((slide.overlays?.length ?? 0) % 8) * 18),
-      y: Math.min(270, 132 + ((slide.overlays?.length ?? 0) % 8) * 18),
-    };
-    try {
-      if (tool === "image") {
-        const value = await props.pickImage();
-        if (!value) return;
-        data = {
-          id,
-          type: "image",
-          ...at,
-          width: 400,
-          height: 256,
-          asset: value.asset,
-          ...(value.caption ? { caption: value.caption } : {}),
-        };
-      } else if (tool === "citation-card" || tool === "excerpt-card") {
-        const value = await props.pickCitation(tool);
-        if (!value) return;
-        data = { id, type: "citation-card", ...at, width: 420, ...value };
-      } else if (tool === "text") {
-        data = {
-          id,
-          type: tool,
-          ...at,
-          width: 320,
-          text: t("Text", "文本", "Текст"),
-        };
-      } else if (
-        tool === "line" ||
-        tool === "arrow" ||
-        tool === "double-arrow"
-      ) {
-        data = {
-          id,
-          type: tool === "double-arrow" ? "arrow" : tool,
-          from: at,
-          to: { x: at.x + 180, y: at.y + 60 },
-          ...(tool === "double-arrow" ? { double: true } : {}),
-          style: { stroke: "#b73e35", strokeWidth: 3 },
-        };
-      } else {
-        data = {
-          id,
-          type: tool,
-          ...at,
-          width: 240,
-          height: 130,
-          style: { fill: "transparent", stroke: "#b73e35", strokeWidth: 3 },
-        };
-      }
-      if (
-        !owner ||
-        layer.current !== owner ||
-        latest.current.slide.id !== slide.id
-      )
-        return;
+  useImperativeHandle(
+    props.insertOverlayRef,
+    () => (overlay: SlideOverlay) => {
       const current = latest.current;
       current.onChange({
         ...current.slide,
-        overlays: [...(current.slide.overlays ?? []), data],
+        overlays: [...(current.slide.overlays ?? []), overlay],
       });
-      setSelected(id);
-      if (tool === "text") setTextEditor(id);
-    } catch (e) {
-      if (owner === layer.current && latest.current.slide.id === slide.id)
-        setError(String(e));
-    }
-  }
-  useEffect(() => {
-    setSelected(undefined);
-    setTextEditor(undefined);
-    setError("");
-  }, [slide.id]);
+      setError("");
+      setSelected(overlay.id);
+      if (overlay.type === "text") setTextEditor(overlay.id);
+    },
+    [],
+  );
   useLayoutEffect(() => {
     const root = layer.current?.parentElement;
     if (!root || !selected) {
@@ -713,19 +610,6 @@ export function FreeEditLayer(props: FreeEditProps) {
     placement?.fontSize ??
     style?.fontSize ??
     (textSurface ? Math.round(textSurface.fontSize * 10) / 10 : 28);
-  const insertion = (
-    <SlideMenu
-      key={slide.id}
-      icon={<IconRect />}
-      label={t("Canvas elements", "画布元素", "Элементы холста")}
-    >
-      {insertTools.map(([type, icon]) => (
-        <MenuItem key={type} icon={icon} onClick={() => void insert(type)}>
-          {t(...types[type])}
-        </MenuItem>
-      ))}
-    </SlideMenu>
-  );
   const stage = layer.current?.closest<HTMLElement>(".ss-stage-area");
   const page =
     selected &&
@@ -775,7 +659,7 @@ export function FreeEditLayer(props: FreeEditProps) {
               {slideLabel}
             </button>
             <span aria-hidden="true">/</span>
-            <h3>{t(...types[formatProps.kind])}</h3>
+            <h3>{t(...elementNames[formatProps.kind])}</h3>
           </>
         ) : (
           <h3>{slideLabel}</h3>
@@ -859,7 +743,6 @@ export function FreeEditLayer(props: FreeEditProps) {
           </div>
         </>
       )}
-      {!insertHost && insertion}
       <h3>{t("Layers", "图层", "Слои")}</h3>
       <ol className="slides-free-layers">
         {layers
@@ -890,7 +773,8 @@ export function FreeEditLayer(props: FreeEditProps) {
                   layer.current?.focus({ preventScroll: true });
                 }}
               >
-                <span aria-hidden="true">⠿</span> {t(...types[entry.type])}
+                <span aria-hidden="true">⠿</span>{" "}
+                {t(...elementNames[entry.type])}
                 {entry.text && " · " + entry.text.slice(0, 48)}
               </button>
             </li>
@@ -942,7 +826,6 @@ export function FreeEditLayer(props: FreeEditProps) {
       className="slides-free-layer"
       data-layer="edit"
     >
-      {insertHost && createPortal(insertion, insertHost)}
       {panelHost && createPortal(panel, panelHost)}
       {selected && bounds && (
         <>

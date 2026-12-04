@@ -79,34 +79,39 @@ body,
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 4px 8px;
+  gap: 4px clamp(6px, 1vw, 14px);
   box-sizing: border-box;
-  padding: 8px clamp(8px, 1.3vw, 22px);
+  padding: 6px clamp(8px, 1.5vw, 20px);
   background: var(--surface);
   border-block-end: 1px solid var(--line);
   position: relative;
   z-index: 15;
-  min-height: 49px;
+  min-height: 52px;
   flex: none;
   white-space: nowrap;
   box-shadow: 0 1px 4px #0c201207;
 }
 .ss-tool-group,
-.ss-free-tools,
 .ss-pager {
   display: flex;
   align-items: center;
-  gap: 2px;
-  flex: none;
+  gap: 3px;
 }
-.ss-toolbar > :not(:first-child) {
+.ss-edit-tools {
+  padding-inline-start: clamp(6px, 1vw, 14px);
   border-inline-start: 1px solid var(--line);
-  padding-inline-start: 8px;
+}
+.ss-edit-tools:empty {
+  display: none;
+}
+.ss-actions {
+  margin-inline-start: clamp(4px, 3.5vw, 46px);
 }
 .ss-toolbar .zmd-editor-tool {
   box-sizing: border-box;
   width: auto;
-  min-width: var(--zmd-control-size);
+  min-width: 32px;
+  min-height: 32px;
   padding-inline: 7px;
   gap: 5px;
   white-space: nowrap;
@@ -119,27 +124,43 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.ss-toolbar
+  .zmd-editor-tool:not(
+    .ss-primary,
+    [aria-pressed="true"],
+    [aria-expanded="true"]
+  )
+  .ss-tool-label {
+  color: var(--ink);
+}
 .ss-toolbar .ss-primary {
   background: var(--selected);
   color: var(--surface-solid);
-  padding-inline: 10px;
+  padding-inline: 13px;
   font-weight: 650;
 }
 .ss-toolbar .ss-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--selected) 88%, var(--ink));
 }
+.ss-toolbar .ss-save-status .ss-tool-label {
+  font-size: 12px;
+}
+.ss-toolbar .ss-actions .ss-caret {
+  display: none;
+}
 .ss-pager {
+  gap: 1px;
   color: var(--secondary);
-  font-feature-settings: "tnum";
-  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
 }
 .ss-pager span {
-  min-width: 42px;
+  min-width: 5ch;
   text-align: center;
 }
-.ss-pager button {
-  min-width: 24px;
-  padding: 3px;
+.ss-toolbar .ss-pager button {
+  min-width: 26px;
+  padding-inline: 4px;
 }
 .ss-menu,
 .ss-caret {
@@ -166,6 +187,20 @@ body,
   font-size: 12px;
   color: var(--secondary);
   overflow-wrap: anywhere;
+}
+@media (min-width: 440px) {
+  .ss-dropdown:has(> .ss-insert-group) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: min(420px, calc(100vw - 12px));
+    align-items: start;
+  }
+  .ss-insert-group + .ss-insert-group {
+    margin: 0;
+    padding: 0 0 0 4px;
+    border: 0;
+    border-inline-start: 1px solid var(--line);
+  }
 }
 .zmd-editor-menu hr {
   border: 0;
@@ -656,69 +691,92 @@ body,
   touch-action: none;
   z-index: 110;
 }
-@media (max-width: 1200px) {
-  .ss-actions .ss-menu .ss-tool-label {
-    display: none;
-  }
+.ss-toolbar:not([data-size="wide"]) {
+  padding-inline: 8px;
+  gap: 3px 6px;
 }
-@media (max-width: 1024px) {
+.ss-toolbar:not([data-size="wide"]) .ss-actions {
+  margin-inline-start: 8px;
+}
+.ss-toolbar[data-size="tight"] {
+  justify-content: flex-start;
+}
+.ss-toolbar[data-size="tight"] .ss-actions {
+  margin-inline-start: auto;
+}
+.ss-toolbar[data-size="tight"] .ss-tool-group {
+  gap: 2px;
+}
+.ss-toolbar[data-size="tight"] .zmd-editor-tool {
+  min-width: 28px;
+  padding-inline: 5px;
+  gap: 4px;
+}
+.ss-toolbar[data-size="tight"] .ss-pager .zmd-editor-tool {
+  min-width: 22px;
+}
+.ss-toolbar[data-size="tight"] .ss-primary {
+  padding-inline: 9px;
+}
+.ss-toolbar[data-size="tight"]
+  .ss-save-status:not(.ss-status-issue)
+  .ss-tool-label {
+  display: none;
+}
+@media (min-width: 450px) {
   .ss-toolbar {
-    gap: 3px;
+    flex-wrap: nowrap;
   }
+  .ss-tool-group,
+  .ss-toolbar .ss-menu,
   .ss-toolbar .ss-tool-label {
-    display: none;
+    min-width: 0;
   }
-  .ss-toolbar > :not(:first-child) {
-    padding-inline-start: 4px;
+  .ss-toolbar .ss-menu > button {
+    max-width: 100%;
+  }
+  .ss-nav-tools,
+  .ss-insert-menu,
+  .ss-actions > :has(.ss-primary) {
+    flex-shrink: 0;
   }
 }
-@media (max-width: 768px) {
+@media (min-width: 601px) and (max-width: 900px) {
   .ss-toolbar {
-    padding: 5px 4px;
+    padding-inline: 6px;
+    gap: 5px;
   }
   .ss-toolbar .zmd-editor-tool {
-    min-width: 32px;
-    height: 32px;
-    padding-inline: 4px;
-    gap: 2px;
+    padding-inline: 5px;
+    gap: 4px;
   }
-  .ss-toolbar .ss-caret svg {
-    width: 10px;
-    height: 10px;
+  .ss-toolbar .ss-actions {
+    margin-inline-start: 4px;
   }
-  .ss-pager .zmd-editor-tool {
-    min-width: 26px;
+  .ss-save-status:not(.ss-status-issue) .ss-tool-label {
+    display: none;
   }
 }
-@media (320px <= width <= 650px) {
-  .ss-toolbar {
-    display: grid;
-    grid-template-columns: auto auto;
+@media (max-width: 449px) {
+  .ss-toolbar[data-size="tight"] {
+    padding: 4px;
+    gap: 2px;
+  }
+  .ss-toolbar[data-size="tight"] .zmd-editor-tool {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  .ss-toolbar[data-size="tight"] .ss-pager button {
+    padding-inline: 0;
+  }
+  .ss-toolbar .ss-edit-tools {
+    padding-inline-start: 4px;
+  }
+  .ss-toolbar .ss-caret {
+    display: none;
   }
 }
 @media (max-width: 650px) {
-  .ss-toolbar {
-    gap: 2px;
-  }
-  .ss-toolbar .ss-tool-group,
-  .ss-toolbar .ss-pager {
-    gap: 1px;
-  }
-  .ss-toolbar .ss-menu .zmd-editor-tool {
-    gap: 1px;
-    padding-inline: 3px;
-  }
-  .ss-pager span {
-    min-width: 5ch;
-  }
-  .ss-view-tools,
-  .ss-pager {
-    justify-self: end;
-  }
-  .ss-toolbar > .ss-pager {
-    padding-inline-start: 0;
-    border-inline-start: 0;
-  }
   .ss-stage-area {
     padding: 10px;
   }

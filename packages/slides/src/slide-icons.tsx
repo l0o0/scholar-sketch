@@ -17,6 +17,7 @@ const paths = {
   earlier: "m6 10 6-6 6 6 M12 4v16",
   later: "m6 14 6 6 6-6 M12 4v16",
   close: "m6 6 12 12M18 6 6 18",
+  warning: "m12 3 10 18H2L12 3z M12 9v5 M12 17h.01",
 };
 
 export function SlideIcon({ name }: { name: keyof typeof paths }) {

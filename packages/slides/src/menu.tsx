@@ -11,11 +11,13 @@ import {
   IconCheck,
   IconChevronDown,
 } from "../../whiteboard/src/whiteboard/icons";
+import { SlideIcon } from "./slide-icons";
 
 export interface MenuAnchor {
   trigger: HTMLButtonElement;
   point?: { x: number; y: number };
   last?: boolean;
+  focusId?: string;
 }
 
 function enabledItems(menu: HTMLElement) {
@@ -30,6 +32,7 @@ export function MenuPanel({
   className,
   id,
   label,
+  onBack,
   onClose,
 }: {
   anchor: MenuAnchor;
@@ -37,6 +40,7 @@ export function MenuPanel({
   className: string;
   id: string;
   label: string;
+  onBack?: () => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -65,7 +69,11 @@ export function MenuPanel({
     }
     place();
     const items = enabledItems(menu);
-    (items.at(anchor.last ? -1 : 0) ?? menu).focus({ preventScroll: true });
+    const focusTarget =
+      items.find((item) => item.id === anchor.focusId) ??
+      items.at(anchor.last ? -1 : 0) ??
+      menu;
+    focusTarget.focus({ preventScroll: true });
     const observer = new ResizeObserver(place);
     observer.observe(menu);
     window.addEventListener("resize", place);
@@ -106,6 +114,11 @@ export function MenuPanel({
       onKeyDown={(event) => {
         if (event.ctrlKey || event.metaKey) return;
         event.stopPropagation();
+        if (onBack && (event.key === "ArrowLeft" || event.key === "Escape")) {
+          event.preventDefault();
+          onBack();
+          return;
+        }
         if (event.key === "Escape" || event.key === "Tab") {
           if (event.key === "Escape") event.preventDefault();
           anchor.trigger.focus({ preventScroll: true });
@@ -149,16 +162,33 @@ export function SlideMenu({
   iconOnly = false,
   label,
   children,
+  sections,
   className = "",
 }: {
   icon: ReactNode;
   iconOnly?: boolean;
   label: string;
   children: ReactNode;
+  sections?: ReadonlyArray<{
+    id: string;
+    icon: ReactNode;
+    label: string;
+    children: ReactNode;
+  }>;
   className?: string;
 }) {
   const id = useId();
-  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
+  const [anchor, setAnchor] = useState<
+    (MenuAnchor & { section?: string }) | null
+  >(null);
+  const section = sections?.find((entry) => entry.id === anchor?.section);
+  if (anchor?.section && !section) {
+    setAnchor({ trigger: anchor.trigger });
+  }
+  const back =
+    anchor && section
+      ? () => setAnchor({ trigger: anchor.trigger, focusId: id + section.id })
+      : undefined;
   return (
     <div className={`ss-menu ${className}`.trimEnd()}>
       <button
@@ -197,10 +227,61 @@ export function SlideMenu({
           anchor={anchor}
           className="ss-dropdown"
           id={id}
-          label={label}
+          label={section?.label ?? label}
+          onBack={back}
           onClose={() => setAnchor(null)}
         >
-          {children}
+          {section ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  back?.();
+                }}
+              >
+                <SlideIcon name="previous" />
+                <span>{label}</span>
+              </button>
+              <hr />
+              {section.children}
+            </>
+          ) : (
+            <>
+              {sections?.map((entry) => {
+                const open = () =>
+                  setAnchor({ trigger: anchor.trigger, section: entry.id });
+                return (
+                  <button
+                    key={entry.id}
+                    id={id + entry.id}
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    tabIndex={-1}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      open();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "ArrowRight") {
+                        event.preventDefault();
+                        open();
+                      }
+                    }}
+                  >
+                    {entry.icon}
+                    <span>{entry.label}</span>
+                    <SlideIcon name="next" />
+                  </button>
+                );
+              })}
+              {!!sections?.length && <hr />}
+              {children}
+            </>
+          )}
         </MenuPanel>
       )}
     </div>
