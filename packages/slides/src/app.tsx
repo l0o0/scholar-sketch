@@ -515,6 +515,7 @@ export function SlidesApp({
   useEffect(() => {
     const node = workspace.current;
     if (!node) return;
+    // Docking changes the stage dimensions, but not the available workspace.
     const o = new ResizeObserver(([e]) =>
       setNarrow(
         e.contentRect.width < (notes ? 820 : 700) || e.contentRect.height < 320,
@@ -591,7 +592,7 @@ export function SlidesApp({
   });
   useEffect(() => {
     if (!located || grid || show) return;
-    const mount = workspace.current?.querySelector(".ss-page-mount");
+    const mount = workspace.current?.querySelector(".ss-stage .ss-page-mount");
     if (!mount) return;
     function locate() {
       const row = mount?.querySelector<HTMLElement>(
@@ -1109,10 +1110,11 @@ export function SlidesApp({
               </div>
             )}
             <div
+              ref={workspace}
               inert={editor.locked}
               className={`ss-workspace ${grid ? "overview" : ""}`}
             >
-              <div className="ss-work" ref={workspace} hidden={grid}>
+              <div className="ss-work" hidden={grid}>
                 <div className="ss-stage-row">
                   <div
                     className={`ss-stage-area ${overflow && editable ? "ss-overflow" : ""}`}
