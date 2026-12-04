@@ -146,11 +146,13 @@ export function MenuPanel({
 
 export function SlideMenu({
   icon,
+  iconOnly = false,
   label,
   children,
   className = "",
 }: {
   icon: ReactNode;
+  iconOnly?: boolean;
   label: string;
   children: ReactNode;
   className?: string;
@@ -181,10 +183,14 @@ export function SlideMenu({
         }}
       >
         {icon}
-        <span className="ss-tool-label">{label}</span>
-        <span className="ss-caret">
-          <IconChevronDown />
-        </span>
+        {!iconOnly && (
+          <>
+            <span className="ss-tool-label">{label}</span>
+            <span className="ss-caret">
+              <IconChevronDown />
+            </span>
+          </>
+        )}
       </button>
       {anchor && (
         <MenuPanel
@@ -205,19 +211,21 @@ export function MenuItem({
   icon,
   children,
   checked,
+  checkRole = "menuitemradio",
   disabled,
   onClick,
 }: {
   icon: ReactNode;
   children: ReactNode;
   checked?: boolean;
+  checkRole?: "menuitemradio" | "menuitemcheckbox";
   disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      role={checked === undefined ? "menuitem" : "menuitemradio"}
+      role={checked === undefined ? "menuitem" : checkRole}
       tabIndex={-1}
       aria-checked={checked}
       disabled={disabled}

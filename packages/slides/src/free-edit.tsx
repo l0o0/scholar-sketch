@@ -6,24 +6,20 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ColorPicker } from "../../whiteboard/src/chrome/ColorPicker";
-import { colorPalette } from "../../whiteboard/src/chrome/color";
 import { useFloatingStyleBar } from "../../whiteboard/src/chrome/FloatingStyleBar";
-import { StyleMenu, StyleOption } from "../../whiteboard/src/chrome/StyleMenu";
+import { ElementFormat } from "./element-format";
+import { ElementGeometry } from "./element-geometry";
 import {
   IconArrow,
-  IconBold,
   IconBringToFront,
   IconEllipse,
   IconImage,
   IconItem,
   IconLine,
-  IconOpacity,
   IconQuote,
   IconRect,
   IconSendToBack,
   IconStrokePreview,
-  IconStrokeWeight,
   IconText,
   IconTrash,
 } from "../../whiteboard/src/whiteboard/icons";
@@ -169,99 +165,6 @@ function FloatingElementToolbar(props: {
   );
 }
 
-function ElementColorControl(props: {
-  target: "color" | "stroke" | "fill";
-  inline?: boolean;
-  value?: string;
-  defaultColor: string;
-  t: (...labels: Labels) => string;
-  onChange: (color?: string, group?: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const colorGesture = useRef<string | undefined>(undefined);
-  const { target, t } = props;
-  const value = props.value ?? props.defaultColor;
-  const title =
-    target === "fill"
-      ? t("Fill", "填充", "Заливка")
-      : target === "stroke"
-        ? t("Stroke color", "线条颜色", "Цвет линии")
-        : t("Text color", "文字颜色", "Цвет текста");
-  const swatch = (
-    <span
-      aria-hidden="true"
-      className={`zmd-board-color-swatch slides-free-color-sample is-${target}${value === "transparent" ? " is-transparent" : ""}`}
-      style={
-        target === "stroke"
-          ? { borderColor: value }
-          : { backgroundColor: value }
-      }
-    />
-  );
-  const icon =
-    target === "color" ? (
-      <span aria-hidden="true" className="slides-free-color-letter">
-        A{swatch}
-      </span>
-    ) : (
-      swatch
-    );
-  const picker = (
-    <ColorPicker
-      compact
-      title={title}
-      labels={{
-        commonColors: t("Common colors", "常用颜色", "Основные цвета"),
-        transparent: t("Transparent", "透明", "Прозрачно"),
-        resetColor: t("Reset color", "恢复默认颜色", "Сбросить цвет"),
-        customColor: t("Custom color", "自定义颜色", "Свой цвет"),
-        opacity: t("Opacity", "不透明度", "Непрозрачность"),
-      }}
-      color={value}
-      defaultColor={props.defaultColor}
-      presets={colorPalette(target === "fill")}
-      allowTransparent={target === "fill"}
-      onChange={(color) => {
-        colorGesture.current ??= sid();
-        props.onChange(color, colorGesture.current);
-      }}
-      onChangeEnd={() => {
-        colorGesture.current = undefined;
-      }}
-      onReset={() => props.onChange(undefined)}
-    />
-  );
-  if (props.inline)
-    return (
-      <details
-        className="slides-free-panel-color"
-        onToggle={() => {
-          colorGesture.current = undefined;
-        }}
-      >
-        <summary className="zmd-editor-tool">
-          {icon}
-          {title}
-        </summary>
-        {picker}
-      </details>
-    );
-  return (
-    <StyleMenu
-      label={title}
-      kind="color"
-      colorTarget={target}
-      open={open}
-      onOpenChange={(next) => {
-        colorGesture.current = undefined;
-        setOpen(next);
-      }}
-      icon={icon}
-    >
-      {picker}
-    </StyleMenu>
-  );
-}
 const layoutNames: Record<SlideLayout, Labels> = {
   title: ["Title", "封面", "Титульный"],
   section: ["Section", "章节", "Раздел"],
@@ -349,12 +252,16 @@ export function FreeEditLayer(props: FreeEditProps) {
   const selection = useRef(selected);
   selection.current = selected;
   const [bounds, setBounds] = useState<Box>();
-  const [textSurface, setTextSurface] =
-    useState<ReturnType<typeof slideTextColors>>();
+  const [textSurface, setTextSurface] = useState<
+    ReturnType<typeof slideTextColors> & {
+      fontSize: number;
+      fontWeight: number;
+      fontFamily: string;
+    }
+  >();
   const [textEditor, setTextEditor] = useState<string>();
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [error, setError] = useState("");
-  const [strokeMenu, setStrokeMenu] = useState(false);
   const { slide, onChange, panelHost, insertHost, locale } = props;
   const t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
   const selectedOverlay = slide.overlays?.find((o) => o.id === selected);
@@ -536,8 +443,20 @@ export function FreeEditLayer(props: FreeEditProps) {
             )
           ? element.firstElementChild
           : null;
-      const surface = text ? slideTextColors(text) : undefined;
+      const computed = text && getComputedStyle(text);
+      const surface =
+        text && computed
+          ? {
+              ...slideTextColors(text),
+              fontSize: parseFloat(computed.fontSize) || 28,
+              fontWeight: Number(computed.fontWeight) || 400,
+              fontFamily: computed.fontFamily,
+            }
+          : undefined;
       setTextSurface((previous) =>
+        previous?.fontSize === surface?.fontSize &&
+        previous?.fontWeight === surface?.fontWeight &&
+        previous?.fontFamily === surface?.fontFamily &&
         previous?.color === surface?.color &&
         previous?.backgroundColor === surface?.backgroundColor
           ? previous
@@ -770,12 +689,6 @@ export function FreeEditLayer(props: FreeEditProps) {
       root.removeEventListener("keydown", key, true);
     };
   }, [slide.id]);
-  const hasText =
-    selectedOverlay?.type === "text" ||
-    (selectedBlock && selectedBlock.type !== "image");
-  const hasStroke =
-    selectedOverlay &&
-    ["rect", "ellipse", "line", "arrow"].includes(selectedOverlay.type);
   function flipArrow(axis: "x" | "y") {
     if (!selectedOverlay || !("from" in selectedOverlay)) return;
     const arrow = selectedOverlay;
@@ -794,7 +707,10 @@ export function FreeEditLayer(props: FreeEditProps) {
   }
   const isTextEditing =
     selectedOverlay?.type === "text" && textEditor === selected;
-  const editFont = placement?.fontSize ?? style?.fontSize ?? 28;
+  const editFont =
+    placement?.fontSize ??
+    style?.fontSize ??
+    (textSurface ? Math.round(textSurface.fontSize * 10) / 10 : 28);
   const insertion = (
     <SlideMenu
       key={slide.id}
@@ -808,74 +724,119 @@ export function FreeEditLayer(props: FreeEditProps) {
       ))}
     </SlideMenu>
   );
+  const stage = layer.current?.closest<HTMLElement>(".ss-stage-area");
+  const page =
+    selected &&
+    layer.current?.parentElement?.querySelector<HTMLElement>(
+      ".zmd-slides-page",
+    );
+  const pageStyle = page ? getComputedStyle(page) : undefined;
+  const kind = selectedOverlay?.type ?? selectedBlock?.type;
+  const formatProps = kind && {
+    kind,
+    textBox: selectedOverlay?.type === "text",
+    style: placement ?? style ?? {},
+    editFont,
+    bold:
+      (placement?.fontWeight ??
+        style?.fontWeight ??
+        textSurface?.fontWeight ??
+        400) >= 600,
+    textColor: textSurface?.color,
+    ink: pageStyle?.getPropertyValue("--ink").trim() || "#242a35",
+    accent: pageStyle?.getPropertyValue("--accent").trim() || "#25549a",
+    updateStyle,
+    t,
+  };
   const panel = (
     <aside
       className="slides-free-panel"
       aria-label={t("Adjust", "调整", "Настроить")}
     >
-      <label>
-        {t("Layout", "版式", "Макет")}
-        <select
-          value={slide.layout}
-          onChange={(e) =>
-            commit({
-              ...toLayout(slide),
-              layout: e.target.value as SlideLayout,
-            })
-          }
-        >
-          {Object.entries(layoutNames).map(([id, label]) => (
-            <option key={id} value={id}>
-              {t(...label)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div
-        role="group"
-        className="slides-free-switch"
-        aria-label={t("Positioning", "摆放", "Размещение")}
-      >
-        <button
-          aria-pressed={slide.positioning !== "free"}
-          onClick={() => {
-            if (slide.positioning === "free") commit(toLayout(slide));
-          }}
-        >
-          {t("Automatic", "版式", "Авто")}
-        </button>
-        <button
-          aria-pressed={slide.positioning === "free"}
-          onClick={() => {
-            if (slide.positioning !== "free") commit(toFree(slide, boxes()));
-          }}
-        >
-          {t("Free", "自由", "Свободно")}
-        </button>
-      </div>
+      {selected && formatProps ? (
+        <section className="slides-properties" key={selected}>
+          <header>
+            <button
+              type="button"
+              className="slides-property-back"
+              onClick={() => {
+                setSelected(undefined);
+                setTextEditor(undefined);
+              }}
+            >
+              {t("Slide", "幻灯片", "Слайд")}
+            </button>
+            <span aria-hidden="true">/</span>
+            <h3>{t(...types[formatProps.kind])}</h3>
+          </header>
+          <ElementFormat {...formatProps} panel />
+          {selectedOverlay && "from" in selectedOverlay && (
+            <div className="slides-free-switch">
+              <button onClick={() => flipArrow("x")}>
+                {t("Flip horizontally", "水平翻转", "По горизонтали")}
+              </button>
+              <button onClick={() => flipArrow("y")}>
+                {t("Flip vertically", "垂直翻转", "По вертикали")}
+              </button>
+            </div>
+          )}
+          {bounds && (
+            <ElementGeometry
+              box={bounds}
+              line={Boolean(selectedOverlay && "from" in selectedOverlay)}
+              t={t}
+              onChange={(box) =>
+                commit(moveElement(slide, selected, box, boxes()))
+              }
+            />
+          )}
+        </section>
+      ) : (
+        <>
+          <label>
+            {t("Layout", "版式", "Макет")}
+            <select
+              value={slide.layout}
+              onChange={(e) =>
+                commit({
+                  ...toLayout(slide),
+                  layout: e.target.value as SlideLayout,
+                })
+              }
+            >
+              {Object.entries(layoutNames).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {t(...label)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div
+            role="group"
+            className="slides-free-switch"
+            aria-label={t("Positioning", "摆放", "Размещение")}
+          >
+            <button
+              aria-pressed={slide.positioning !== "free"}
+              onClick={() => {
+                if (slide.positioning === "free") commit(toLayout(slide));
+              }}
+            >
+              {t("Automatic", "版式", "Авто")}
+            </button>
+            <button
+              aria-pressed={slide.positioning === "free"}
+              onClick={() => {
+                if (slide.positioning !== "free")
+                  commit(toFree(slide, boxes()));
+              }}
+            >
+              {t("Free", "自由", "Свободно")}
+            </button>
+          </div>
+        </>
+      )}
       {!insertHost && insertion}
-      {selectedOverlay && "from" in selectedOverlay && (
-        <div className="slides-free-switch">
-          <button onClick={() => flipArrow("x")}>
-            {t("Flip horizontally", "水平翻转", "По горизонтали")}
-          </button>
-          <button onClick={() => flipArrow("y")}>
-            {t("Flip vertically", "垂直翻转", "По вертикали")}
-          </button>
-        </div>
-      )}
-      {(selectedOverlay?.type === "rect" ||
-        selectedOverlay?.type === "ellipse") && (
-        <ElementColorControl
-          key={selected}
-          inline
-          target="fill"
-          value={style?.fill}
-          defaultColor="transparent"
-          t={t}
-          onChange={(fill, group) => updateStyle({ fill }, group)}
-        />
-      )}
       <h3>{t("Layers", "图层", "Слои")}</h3>
       <ol className="slides-free-layers">
         {layers
@@ -914,16 +875,7 @@ export function FreeEditLayer(props: FreeEditProps) {
       </ol>
     </aside>
   );
-  const stage = layer.current?.closest<HTMLElement>(".ss-stage-area");
-  const page =
-    selected &&
-    layer.current?.parentElement?.querySelector<HTMLElement>(
-      ".zmd-slides-page",
-    );
-  const pageStyle = page && getComputedStyle(page);
-  const bold = (placement?.fontWeight ?? style?.fontWeight) === 700;
-  const muted = (placement?.opacity ?? style?.opacity) === 0.5;
-  const toolbar = selected && bounds && (selectedOverlay || selectedBlock) && (
+  const toolbar = selected && bounds && formatProps && (
     <FloatingElementToolbar
       key={selected}
       getAnchor={() => outline.current?.getBoundingClientRect()}
@@ -931,101 +883,7 @@ export function FreeEditLayer(props: FreeEditProps) {
       focusSelection={() => layer.current?.focus({ preventScroll: true })}
       label={t("Element format", "元素格式", "Формат элемента")}
     >
-      {hasText && (
-        <>
-          <label className="zmd-board-style-group">
-            <select
-              value={editFont}
-              title={t("Font size", "字号", "Размер шрифта")}
-              aria-label={t("Font size", "字号", "Размер шрифта")}
-              onChange={(e) => updateStyle({ fontSize: +e.target.value })}
-            >
-              {[...new Set([16, 20, 24, 28, 32, 40, 48, 64, 80, editFont])]
-                .sort((a, b) => a - b)
-                .map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            title={t("Bold", "粗体", "Полужирный")}
-            aria-label={t("Bold", "粗体", "Полужирный")}
-            aria-pressed={bold}
-            className={bold ? "is-active" : undefined}
-            onClick={() => updateStyle({ fontWeight: bold ? 400 : 700 })}
-          >
-            <IconBold />
-          </button>
-        </>
-      )}
-      {(hasText || hasStroke) && (
-        <>
-          <ElementColorControl
-            key={hasStroke ? "stroke" : "color"}
-            target={hasStroke ? "stroke" : "color"}
-            value={
-              hasStroke
-                ? style?.stroke
-                : (style?.color ?? placement?.color ?? textSurface?.color)
-            }
-            defaultColor={
-              (pageStyle &&
-                pageStyle
-                  .getPropertyValue(hasStroke ? "--accent" : "--ink")
-                  .trim()) ||
-              (hasStroke ? "#25549a" : "#242a35")
-            }
-            t={t}
-            onChange={(value, group) =>
-              updateStyle(
-                hasStroke ? { stroke: value } : { color: value },
-                group,
-              )
-            }
-          />
-          {hasStroke && (
-            <StyleMenu
-              label={t("Stroke width", "线宽", "Толщина линии")}
-              icon={<IconStrokeWeight />}
-              open={strokeMenu}
-              onOpenChange={setStrokeMenu}
-            >
-              {([1, 2, 3, 4, 6, 8] as const).map((width) => (
-                <StyleOption
-                  key={width}
-                  label={`${width} px`}
-                  selected={(style?.strokeWidth ?? 3) === width}
-                  onClick={() => updateStyle({ strokeWidth: width })}
-                >
-                  <IconStrokePreview width={width} />
-                  {width} px
-                </StyleOption>
-              ))}
-            </StyleMenu>
-          )}
-          {(selectedOverlay?.type === "rect" ||
-            selectedOverlay?.type === "ellipse") && (
-            <ElementColorControl
-              target="fill"
-              value={style?.fill}
-              defaultColor="transparent"
-              t={t}
-              onChange={(fill, group) => updateStyle({ fill }, group)}
-            />
-          )}
-          <button
-            type="button"
-            title={t("Mute", "弱化", "Приглушить")}
-            aria-label={t("Mute", "弱化", "Приглушить")}
-            aria-pressed={muted}
-            className={muted ? "is-active" : undefined}
-            onClick={() => updateStyle({ opacity: muted ? 1 : 0.5 })}
-          >
-            <IconOpacity />
-          </button>
-        </>
-      )}
+      <ElementFormat {...formatProps} />
       <button
         type="button"
         title={t("Bring to front", "置于顶层", "На передний план")}
@@ -1092,8 +950,8 @@ export function FreeEditLayer(props: FreeEditProps) {
                 top: bounds.y,
                 width: bounds.width,
                 height: Math.max(50, bounds.height),
-                fontSize: editFont,
                 ...(textSurface ?? slideTextColors(page)),
+                fontSize: editFont,
               }}
               value={selectedOverlay.text}
               onFocus={(e) => e.target.select()}

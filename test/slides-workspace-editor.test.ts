@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Window } from "happy-dom";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { Page, PageContext } from "../packages/slides/src/stage";
+import type { Slide, SlideDeck } from "../src/modules/slides/schema";
 import {
   SlideEditorState,
   splitSlide,
@@ -206,4 +211,88 @@ test("a revision operation freezes edits through its flush and host reply; rejec
   );
   assert.equal(editor.deck.title, "Original");
   assert.equal(editor.dirty, false);
+});
+
+test("inserting and saving a slide updates the page numbers without remounting existing thumbnail content", async (t) => {
+  const win = new Window();
+  const globals = {
+    window: win,
+    document: win.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const app = win.document.createElement("main");
+  win.document.body.append(app);
+  const root = createRoot(app as unknown as HTMLElement);
+  const slide: Slide = {
+    ...initial.deck.slides[0],
+    blocks: [{ id: "heading", type: "heading", text: "Original page" }],
+  };
+  const writes: SlideDeck[] = [];
+  const editor = client(async ({ deck }) => {
+    writes.push(deck);
+    return { revision: "saved" };
+  });
+  const options = {
+    locale: "en-US",
+    styleCss: "",
+    citations: new Map(),
+    imageUrl: async () => "",
+    openLink() {},
+  };
+  const render = () =>
+    root.render(
+      createElement(PageContext.Provider, {
+        value: options,
+        children: createElement(Page, {
+          deck: editor.deck,
+          slide,
+          thumbnail: true,
+        }),
+      }),
+    );
+  try {
+    editor.commit({ ...initial.deck, slides: [slide] });
+    editor.subscribe(render);
+    await act(render);
+    const page = app.querySelector(".zmd-slides-page")!;
+    const heading = page.querySelector("h2")!;
+    assert.equal(heading.textContent, "Original page");
+    assert.equal(
+      page.querySelector("footer span:last-child")?.textContent,
+      "01 / 01",
+    );
+
+    await act(async () => {
+      editor.commit({
+        ...editor.deck,
+        slides: [{ id: "added", layout: "blank", blocks: [] }, slide],
+      });
+      await editor.flush();
+    });
+    assert.equal(writes.at(-1)?.slides.length, 2);
+    assert.ok(
+      heading.isConnected,
+      "existing thumbnail content must stay mounted",
+    );
+    assert.equal(
+      page.querySelector("footer span:last-child")?.textContent,
+      "02 / 02",
+    );
+    assert.equal(
+      page.querySelector<HTMLElement>(".zmd-slides-progress")?.style.width,
+      "100%",
+    );
+  } finally {
+    editor.dispose();
+    await act(() => root.unmount());
+    await win.happyDOM.close();
+  }
 });

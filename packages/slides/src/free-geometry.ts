@@ -47,8 +47,18 @@ export function overlayBox(overlay: SlideOverlay): Box {
   };
 }
 
-export function moveOverlay(overlay: SlideOverlay, box: Box): SlideOverlay {
-  if (!("from" in overlay)) return { ...overlay, ...box };
+function moveOverlay(
+  overlay: SlideOverlay,
+  box: Box,
+  measured?: Box,
+): SlideOverlay {
+  if (!("from" in overlay)) {
+    if (overlay.height === undefined && box.height === measured?.height) {
+      const { height: _height, ...positionAndWidth } = box;
+      return { ...overlay, ...positionAndWidth };
+    }
+    return { ...overlay, ...box };
+  }
   const toRight = overlay.from.x <= overlay.to.x,
     toBottom = overlay.from.y <= overlay.to.y;
   return {
@@ -185,7 +195,7 @@ export function moveElement(
     return {
       ...slide,
       overlays: slide.overlays.map((el) =>
-        el.id === id ? moveOverlay(el, box) : el,
+        el.id === id ? moveOverlay(el, box, boxes[id]) : el,
       ),
     };
   const next = toFree(slide, boxes);

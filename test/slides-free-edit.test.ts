@@ -48,6 +48,37 @@ test("west resize snaps to a sibling edge, preserves the opposite edge and bound
   });
   assert.equal(dragBox(original, "nw", -999, -999, [], 0).box.x, 0);
 });
+test("changing an auto-height text box's width keeps text flowing until the height itself is edited", () => {
+  const label = {
+    id: "label",
+    type: "text" as const,
+    x: 20,
+    y: 30,
+    width: 180,
+    text: "Text wraps here",
+  };
+  const slideWithLabel = { ...slide, overlays: [label] };
+  const measured = { x: 20, y: 30, width: 180, height: 34 };
+  const resized = parseSlide(
+    moveElement(
+      slideWithLabel,
+      label.id,
+      { ...measured, width: 90 },
+      { label: measured },
+    ),
+  );
+  assert.deepEqual(resized.overlays, [{ ...label, width: 90 }]);
+  const fixed = parseSlide(
+    moveElement(
+      slideWithLabel,
+      label.id,
+      { ...measured, height: 120 },
+      { label: measured },
+    ),
+  );
+  assert.deepEqual(fixed.overlays, [{ ...label, height: 120 }]);
+});
+
 test("moving a double-headed reversed arrow retains its orientation and automatic text layout", () => {
   const arrow = {
     id: "arrow",
@@ -116,4 +147,54 @@ test("a positioned cover heading fits when its line fits, even if Gecko reports 
   assert.equal(slideOverflows(page), false);
   headingHeight *= 2;
   assert.equal(slideOverflows(page), true);
+});
+
+test("portable font families survive a deck round trip and reach both block and overlay text in the page renderer", async (t) => {
+  const draft = {
+    ...slide,
+    positioning: "free",
+    placements: { a: { ...boxes.a, fontFamily: "serif" } },
+    overlays: [
+      {
+        id: "label",
+        type: "text",
+        x: 100,
+        y: 200,
+        width: 300,
+        text: "Annotation",
+        style: { fontFamily: "monospace", fill: "#ffcc88" },
+      },
+    ],
+  };
+  const stored = parseSlide(JSON.parse(JSON.stringify(parseSlide(draft))));
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const page = await renderWebSlide(
+    win.document as unknown as Document,
+    { schemaVersion: 1, title: "Test", slides: [stored] },
+    stored,
+    { imageUrl: async () => "", missingCitation: "", missingImage: "" },
+  );
+  assert.equal(
+    page.querySelector<HTMLElement>('[data-block-id="a"] h2')!.style.fontFamily,
+    "serif",
+  );
+  assert.equal(
+    page.querySelector<HTMLElement>('[data-overlay-id="label"]')!.style
+      .fontFamily,
+    "monospace",
+  );
+  assert.equal(
+    page.querySelector<HTMLElement>('[data-block-id="b"] > div')!.style
+      .fontFamily,
+    "",
+  );
+  assert.throws(
+    () =>
+      parseSlide({
+        ...draft,
+        placements: { a: { ...boxes.a, fontFamily: "Unknown Font" } },
+      }),
+    /font family/,
+  );
 });

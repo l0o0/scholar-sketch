@@ -1,4 +1,5 @@
 const paths = {
+  plus: "M12 5v14 M5 12h14",
   comment: "M4 4h16v12H9l-5 4z",
   panel: "M3 4h18v16H3z M9 4v16",
   rail: "M3 4h18v16H3z M3 15h18",

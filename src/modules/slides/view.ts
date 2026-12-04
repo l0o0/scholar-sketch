@@ -182,9 +182,10 @@ export async function openSlidesView(
   }
   if (!entries) windows.set(win, (entries = new Map()));
   const location: SlidesTabData = { itemID, slideId: options.slideId };
+  let tabTitle = snapshot.deck.title;
   const tab = win.Zotero_Tabs.add({
     type: tabType,
-    title: snapshot.deck.title,
+    title: tabTitle,
     data: location,
     index: options.tabIndex,
     select: false,
@@ -204,7 +205,10 @@ export async function openSlidesView(
       (slideId, title) => {
         location.slideId = slideId;
         rememberDocument(itemID, { slideId });
-        win.Zotero_Tabs.rename(tab.id, title);
+        if (tabTitle !== title) {
+          tabTitle = title;
+          win.Zotero_Tabs.rename(tab.id, title);
+        }
       },
       () => win.Zotero_Tabs.selectedID === tab.id,
     );

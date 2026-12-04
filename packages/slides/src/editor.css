@@ -309,9 +309,17 @@ body,
   background: var(--surface);
   border-block-start: 1px solid var(--line);
 }
+.ss-rail-tools,
+.ss-rail-window {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.ss-rail-tools {
+  flex: 1;
+}
 .ss-rail {
   display: flex;
-  gap: 22px;
   align-items: flex-end;
   overflow: auto;
   scrollbar-width: thin;
@@ -322,6 +330,35 @@ body,
   max-height: 140px;
   min-height: 110px;
   overscroll-behavior: contain;
+}
+.ss-rail-list {
+  display: flex;
+  align-items: flex-end;
+  gap: 22px;
+  flex: none;
+}
+.ss-rail-arrow,
+.ss-rail-add {
+  flex: none;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.ss-rail-arrow[aria-disabled="true"],
+.ss-rail-arrow[aria-disabled="true"]:hover {
+  opacity: 0.45;
+  cursor: default;
+  background: transparent;
+  color: var(--secondary);
+}
+.ss-rail-add {
+  margin-inline: 5px 10px;
+  border: 1px solid var(--line);
+}
+.ss-grid > .ss-rail-add {
+  align-self: flex-start;
+  margin: 0;
 }
 .ss-pages-group {
   min-width: 0;
@@ -477,6 +514,18 @@ body,
   max-height: none;
   min-height: 0;
   padding: 14px 12px 6px;
+}
+.ss-app[data-dock="left"] :is(.ss-rail-tools, .ss-rail-window, .ss-rail-list) {
+  flex-direction: column;
+}
+.ss-app[data-dock="left"] .ss-rail-list {
+  align-items: stretch;
+}
+.ss-app[data-dock="left"] .ss-rail-arrow svg {
+  transform: rotate(90deg);
+}
+.ss-app[data-dock="left"] .ss-rail-add {
+  margin: 5px;
 }
 .ss-app[data-dock="left"] .ss-rail .ss-pages-group + .ss-pages-group {
   border: 0;

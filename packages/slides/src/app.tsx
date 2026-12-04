@@ -27,6 +27,7 @@ import {
   IconFile,
   IconImage,
   IconLayout,
+  IconMore,
   IconPalette,
   IconPdf,
   IconProperties,
@@ -47,6 +48,7 @@ import "./editor.css";
 const slideControlTheme = editorControlThemeCss(":root");
 
 function Tool({
+  ref,
   icon,
   label,
   pressed,
@@ -55,6 +57,7 @@ function Tool({
   disabled,
   className,
 }: {
+  ref?: React.Ref<HTMLButtonElement>;
   icon: ReactNode;
   label: string;
   pressed?: boolean;
@@ -65,6 +68,7 @@ function Tool({
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       title={label}
       aria-label={label}
@@ -227,6 +231,7 @@ export function SlidesApp({
   }, [confirm]);
   const root = useRef<HTMLElement>(null),
     workspace = useRef<HTMLDivElement>(null),
+    adjustButton = useRef<HTMLButtonElement>(null),
     showButton = useRef<HTMLDivElement>(null),
     images = useRef(new Map<string, Promise<string>>());
   const activeRef = useRef(active);
@@ -532,7 +537,8 @@ export function SlidesApp({
     const keys = (e: KeyboardEvent) => {
       if (editor.locked || confirm || show || e.defaultPrevented || e.altKey)
         return;
-      const typing = (e.target as Element)?.closest(
+      const target = e.target instanceof Element ? e.target : null;
+      const typing = target?.closest(
         "input,textarea,[contenteditable=true],select",
       );
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
@@ -552,12 +558,20 @@ export function SlidesApp({
         else editor.undo();
         return;
       }
+      if (target && panelHost?.contains(target)) {
+        if (e.key === "Escape" && !typing) {
+          e.preventDefault();
+          setAdjust(false);
+          adjustButton.current?.focus({ preventScroll: true });
+        }
+        return;
+      }
       if (
         e.ctrlKey ||
         e.metaKey ||
         typing ||
-        ((e.target as Element)?.closest("button,summary,[role=menuitem]") &&
-          e.key === " ")
+        target?.closest(".ss-rail-arrow") ||
+        (target?.closest("button,summary,[role=menuitem]") && e.key === " ")
       )
         return;
       if (e.key === "Escape") {
@@ -646,6 +660,7 @@ export function SlidesApp({
   }
   const navigation = (
     <Navigation
+      dock={dock}
       deck={deck}
       active={slide.id}
       counts={counts}
@@ -776,8 +791,9 @@ export function SlidesApp({
                     </SlideMenu>
                     <div className="ss-free-tools" ref={setInsertHost} />
                     <Tool
+                      ref={adjustButton}
                       icon={<IconProperties />}
-                      label={t("Adjust layout", "调整", "Настройка")}
+                      label={t("Adjust", "调整", "Настройка")}
                       pressed={adjust}
                       onClick={() => {
                         if (review) toggleReview(false);
@@ -787,15 +803,6 @@ export function SlidesApp({
                     />
                   </>
                 )}
-                <Tool
-                  icon={<IconTextFile />}
-                  label={msg.notes}
-                  pressed={notes}
-                  onClick={() => {
-                    setGrid(false);
-                    setNotes((v) => !v);
-                  }}
-                />
               </div>
               <div className="ss-pager">
                 <Tool
@@ -905,15 +912,6 @@ export function SlidesApp({
                     )}
                   </MenuItem>
                 </SlideMenu>
-                <Tool
-                  icon={<SlideIcon name="history" />}
-                  label={t("Revision history", "修订历史", "История версий")}
-                  onClick={() =>
-                    run(
-                      editor.revisionAction(() => port.request("history", {})),
-                    )
-                  }
-                />
                 <SlideMenu
                   icon={<IconExport />}
                   label={t("Export", "导出", "Экспорт")}
@@ -1025,11 +1023,42 @@ export function SlidesApp({
                     </>
                   )}
                 </SlideMenu>
-                <Tool
-                  icon={<SlideIcon name="speaker" />}
-                  label={t("Presenter view", "演讲者模式", "Режим докладчика")}
-                  onClick={() => startShow("presenter")}
-                />
+                <SlideMenu
+                  icon={<IconMore />}
+                  iconOnly
+                  label={t("More", "更多", "Ещё")}
+                >
+                  <MenuItem
+                    icon={<IconTextFile />}
+                    checked={notes}
+                    checkRole="menuitemcheckbox"
+                    onClick={() => {
+                      setGrid(false);
+                      setNotes((v) => !v);
+                    }}
+                  >
+                    {msg.notes}
+                  </MenuItem>
+                  <MenuItem
+                    icon={<SlideIcon name="speaker" />}
+                    onClick={() => startShow("presenter")}
+                  >
+                    {t("Presenter view", "演讲者模式", "Режим докладчика")}
+                  </MenuItem>
+                  <hr />
+                  <MenuItem
+                    icon={<SlideIcon name="history" />}
+                    onClick={() =>
+                      run(
+                        editor.revisionAction(() =>
+                          port.request("history", {}),
+                        ),
+                      )
+                    }
+                  >
+                    {t("Revision history", "修订历史", "История версий")}
+                  </MenuItem>
+                </SlideMenu>
                 <div ref={showButton}>
                   <Tool
                     icon={<SlideIcon name="present" />}

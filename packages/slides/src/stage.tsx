@@ -10,6 +10,7 @@ import React, {
 import {
   renderWebSlide,
   slideOverflows,
+  updateSlideFooter,
 } from "../../../src/modules/slides/page-render";
 import type {
   Slide,
@@ -52,7 +53,8 @@ export function Page({
     let active = true;
     const msg = slidesWebMessages(opts.locale);
     const paint = () => {
-      void renderWebSlide(document, currentDeck.current, slide, {
+      const source = currentDeck.current;
+      void renderWebSlide(document, source, slide, {
         imageUrl: opts.imageUrl,
         citations: opts.citations,
         styleCss: opts.styleCss,
@@ -64,6 +66,8 @@ export function Page({
       }).then(
         (page) => {
           if (!active || !mount.current) return;
+          if (source !== currentDeck.current)
+            updateSlideFooter(page, currentDeck.current);
           setFailed(false);
           mount.current.replaceChildren(page);
           notify.current?.(page);
@@ -79,7 +83,12 @@ export function Page({
       active = false;
       clearTimeout(timeout);
     };
-  }, [slide, index, deck.title, deck.slides.length, opts, delay, thumbnail]);
+  }, [slide, opts, delay, thumbnail]);
+  useLayoutEffect(() => {
+    const page = mount.current?.firstElementChild as HTMLElement | null;
+    if (page?.dataset.slideId === slide.id)
+      updateSlideFooter(page, currentDeck.current);
+  }, [slide.id, index, deck.title, deck.slides.length]);
   return (
     <div ref={mount} className="ss-page-mount">
       {failed && slidesWebMessages(opts.locale).renderFailed}
@@ -115,6 +124,8 @@ export interface EditField {
   width: number;
   height: number;
   fontSize: number;
+  fontFamily: string;
+  fontWeight: string;
   colors: ReturnType<typeof slideTextColors>;
 }
 function tableFields(line: string) {
@@ -330,6 +341,7 @@ export function Stage({
             if (!block) return;
             const field = sourceField(block, target, row),
               rect = field.anchor.getBoundingClientRect();
+            const textStyle = getComputedStyle(field.anchor);
             onField({
               ...field,
               block,
@@ -338,8 +350,9 @@ export function Stage({
               y: (rect.top - base.top) / scale,
               width: Math.max(80, rect.width / scale),
               height: Math.max(36, rect.height / scale),
-              fontSize:
-                parseFloat(getComputedStyle(field.anchor).fontSize) || 24,
+              fontSize: parseFloat(textStyle.fontSize) || 24,
+              fontFamily: textStyle.fontFamily,
+              fontWeight: textStyle.fontWeight,
             });
           }}
         >
@@ -385,6 +398,8 @@ export function InlineInput({
           Math.max(field.height, field.fontSize * 1.7),
         ),
         fontSize: field.fontSize,
+        fontFamily: field.fontFamily,
+        fontWeight: field.fontWeight,
         ...field.colors,
       }}
       onChange={(e) => onChange(e.target.value)}
