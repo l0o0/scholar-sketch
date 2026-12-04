@@ -7,9 +7,8 @@ import { suspendFeatureUpdates } from "./feature-updates";
 
 export interface WorkspaceDocument {
   itemID: number;
-  kind: "markdown" | "canvas" | "artifact" | "slides";
+  kind: "markdown" | "canvas" | "slides";
   slideId?: string;
-  artifactRevision?: string;
   surface: "tab" | "window";
   open: boolean;
   mode?: "live" | "source" | "preview";
@@ -21,7 +20,6 @@ const SELECTED_TAB_KEY = `${config.prefsPrefix}.workspaceSelectedTab`;
 const workspaceTabTypes = new Map<string, WorkspaceDocument["kind"]>([
   ["markdown", "markdown"],
   ["whiteboard", "canvas"],
-  ["artifact", "artifact"],
   ["slides", "slides"],
 ]);
 
@@ -40,7 +38,7 @@ export function parseWorkspace(value: unknown): WorkspaceDocument[] {
           entry &&
           Number.isSafeInteger(entry.itemID) &&
           entry.itemID > 0 &&
-          ["markdown", "canvas", "artifact", "slides"].includes(entry.kind) &&
+          ["markdown", "canvas", "slides"].includes(entry.kind) &&
           ["tab", "window"].includes(entry.surface) &&
           typeof entry.open === "boolean",
       )
@@ -52,11 +50,6 @@ export function parseWorkspace(value: unknown): WorkspaceDocument[] {
         open: entry.open,
         ...(["live", "source", "preview"].includes(entry.mode)
           ? { mode: entry.mode }
-          : {}),
-        ...(entry.kind === "artifact" &&
-        typeof entry.artifactRevision === "string" &&
-        /^[a-f0-9]{64}$/.test(entry.artifactRevision)
-          ? { artifactRevision: entry.artifactRevision }
           : {}),
         ...(entry.kind === "slides" &&
         typeof entry.slideId === "string" &&
@@ -140,7 +133,7 @@ function readSelectedWorkspaceTab(): WorkspaceTabSelection | undefined {
       tab &&
       Number.isSafeInteger(tab.itemID) &&
       tab.itemID > 0 &&
-      ["markdown", "canvas", "artifact", "slides"].includes(tab.kind)
+      ["markdown", "canvas", "slides"].includes(tab.kind)
     )
       return { itemID: tab.itemID, kind: tab.kind };
   } catch {
@@ -235,13 +228,7 @@ export async function restoreWorkspace(
     for (const entry of records) {
       if (win.closed) return;
       try {
-        const shouldOpen = () => {
-          if (win.closed) return false;
-          if (entry.kind !== "artifact") return true;
-          // Restoring would replace the single live reader even when its tab is in the background.
-          return !tabs.getState().some((tab) => tab.type === "artifact");
-        };
-        const tabID = await openDocument(win, entry, shouldOpen);
+        const tabID = await openDocument(win, entry, () => !win.closed);
         if (
           tabID &&
           entry.surface === "tab" &&
@@ -292,18 +279,6 @@ async function restoreDocument(
     return openSlidesView(item.id, {
       win,
       slideId: entry.slideId,
-      select: false,
-      shouldOpen,
-    });
-  }
-  if (entry.kind === "artifact") {
-    const { isArtifactAttachment } = await import("./artifacts/repository");
-    if (!isArtifactAttachment(item)) return;
-    const { openArtifactView } = await import("./artifacts/view");
-    return openArtifactView(item.id, {
-      win,
-      revisionId: entry.artifactRevision,
-      workspaceRestore: true,
       select: false,
       shouldOpen,
     });

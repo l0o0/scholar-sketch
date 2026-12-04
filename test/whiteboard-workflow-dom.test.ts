@@ -4,12 +4,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Window } from "happy-dom";
 import {
-  readCanvasArtifact,
   readCanvasQuestion,
-  updateCanvasArtifact,
-  type CanvasArtifactAction,
-  type CanvasArtifactPlacement,
-} from "../packages/whiteboard/src/model/artifact.ts";
+  type CanvasCardAction,
+} from "../packages/whiteboard/src/model/questions.ts";
 import { act, createElement } from "react";
 import type { StoreCanvasFile } from "../packages/whiteboard/src/whiteboard/file-import";
 import { createServer } from "../packages/whiteboard/node_modules/vite/dist/node/index.js";
@@ -136,12 +133,12 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     const exportedFiles: { format: string; text?: string }[] = [];
     const openedItems: unknown[] = [];
     const openedFiles: unknown[] = [];
-    const artifactActions: CanvasArtifactAction[] = [];
+    const cardActions: CanvasCardAction[] = [];
     const openedSources: unknown[] = [];
     const pickedSources: [string, string][] = [];
-    let pinnedPaste:
+    let selectionPaste:
       | {
-          request: import("../packages/whiteboard/src/model/protocol.ts").CanvasPinnedPaste;
+          request: import("../packages/whiteboard/src/model/protocol.ts").CanvasSelectionPaste;
           resolve(ok: boolean): void;
         }
       | undefined;
@@ -181,15 +178,15 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
           onChange: (revision) => revisions.push(revision),
           onSave: noop,
           getFileStore: () => fileImports.store,
-          onPastePins: (request) =>
+          onPasteSelection: (request) =>
             new Promise((resolve) => {
-              pinnedPaste = { request, resolve };
+              selectionPaste = { request, resolve };
             }),
           onPickAcademicSource: (requestId, nodeId) =>
             pickedSources.push([requestId, nodeId]),
           onOpenItem: (payload) => openedItems.push(payload),
           onOpenFile: (payload) => openedFiles.push(payload),
-          onArtifactAction: (payload) => artifactActions.push(payload),
+          onCardAction: (payload) => cardActions.push(payload),
           onOpenAcademicSource: (_requestId, _nodeId, source) =>
             openedSources.push(source),
           onDropAcademicSources: noop,
@@ -2447,41 +2444,15 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       beforeNudge,
       "shortcut updates preserve canvas undo history",
     );
-    const placement: CanvasArtifactPlacement = {
-      nodeIds: ["artifact-report", "artifact-protocol"],
-      frameId: "export-group",
-      items: [
-        {
-          ref: { library: { type: "user" }, key: "REPORT01" },
-          snapshot: {
-            revisionId: "published-r1",
-            title: "Evidence matrix",
-            preview: "Compared four cohorts",
-            sourceCount: 4,
-            unresolvedCount: 2,
-          },
-        },
-        {
-          ref: { library: { type: "group", groupID: 1 }, key: "REPORT02" },
-          snapshot: {
-            revisionId: "published-r2",
-            title: "Protocol notes",
-            preview: "Original protocol",
-            sourceCount: 1,
-            unresolvedCount: 0,
-          },
-          pinned: true,
-        },
-      ],
-    };
-    const oldGeneration = runtime!.getArtifactState().generation;
+    const oldGeneration = runtime!.getSelectionState().generation;
     await act(async () => runtime!.loadSnapshot(runtime!.getSnapshot()));
-    const generation = runtime!.getArtifactState().generation;
+    const generation = runtime!.getSelectionState().generation;
     assert.notEqual(generation, oldGeneration);
     assert.deepEqual(
-      runtime!.applyArtifactCommand(oldGeneration, {
-        command: "place",
-        placement,
+      runtime!.applyCardCommand(oldGeneration, {
+        command: "ask",
+        question: "Expired question",
+        nodeIds: ["export-a"],
       }),
       { status: "failed", code: "CANVAS_CHANGED" },
     );
@@ -2509,152 +2480,27 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     const beforePlacement = runtime!.getSnapshot();
     const edited = beforePlacement.nodes.find((node) => node.id === "export-a");
     assert.equal(edited?.kind === "note" && edited.content, newText);
-    const countBeforePlacement = revisions.length;
-    let placed:
-      ReturnType<WhiteboardRuntime["applyArtifactCommand"]> | undefined;
-    await act(async () => {
-      placed = runtime!.applyArtifactCommand(generation, {
-        command: "place",
-        placement,
-      });
-    });
-    assert.ok(placed?.status === "placed");
-    assert.equal(revisions.length, countBeforePlacement + 1);
-    assert.equal(
-      container.querySelector(".zmd-board-editor textarea"),
-      inProgress,
-      "placing cards does not remount the current editor",
-    );
+    await act(async () => inProgress.dispatchEvent(new window.KeyboardEvent("keydown",{key:"Enter", ctrlKey: true,bubbles:true})));
     const added = runtime!.getSnapshot();
-    assert.deepEqual(
-      added.nodes.slice(0, beforePlacement.nodes.length),
-      beforePlacement.nodes,
-    );
-    const [report, protocol] = added.nodes.slice(-2);
-    assert.equal(report.frameId, "export-group");
-    assert.equal(protocol.frameId, "export-group");
-    assert.deepEqual(readCanvasArtifact(report), placement.items[0]);
-    const reportCard = container.querySelector(`[data-id="${report.id}"]`)!;
-    assert.match(reportCard.textContent!, /Evidence matrix/);
-    assert.match(reportCard.textContent!, /Compared four cohorts/);
-    assert.match(reportCard.textContent!, /Sources · 4/);
-    assert.match(reportCard.textContent!, /Open comments · 2/);
-    const reportButton = reportCard.querySelector("button")!;
-    await dispatch(reportButton, "click");
-    assert.deepEqual(artifactActions.at(-1), {
-      action: "open",
-      nodeId: report.id,
-      generation,
-    });
-
-    await act(async () => {
-      for (const card of placement.items) {
-        runtime!.updateArtifactPreview({
-          generation,
-          ref: card.ref,
-          preview: {
-            ...card.snapshot,
-            revisionId: "latest",
-            preview: "New preview",
-          },
-        });
-      }
-    });
-    assert.match(reportCard.textContent!, /New preview/);
-    assert.ok(reportCard.querySelector('[aria-label="New revision"]'));
-    const pinnedCard = container.querySelector(`[data-id="${protocol.id}"]`)!;
-    assert.match(pinnedCard.textContent!, /Original protocol/);
-    assert.ok(!pinnedCard.querySelector('[aria-label="New revision"]'));
-    assert.deepEqual(
-      runtime!.getSnapshot(),
-      added,
-      "preview updates preserve persisted geometry and references",
-    );
-
-    await dispatch(reportCard, "contextmenu");
-    const pinButton = [
-      ...container.querySelectorAll(".zmd-board-context-menu button"),
-    ].find(
-      (button) => button.textContent?.trim() === "Pin displayed revision",
-    )!;
-    await dispatch(pinButton, "click");
-    const pin = artifactActions.at(-1);
-    assert.ok(pin?.action === "pin");
-    assert.equal(pin.preview.revisionId, "latest");
-    assert.deepEqual(runtime!.getSnapshot(), added);
-    await act(async () => {
-      assert.deepEqual(
-        runtime!.applyArtifactCommand(pin.generation, {
-          command: "pin",
-          nodeId: pin.nodeId,
-          ref: pin.ref,
-          preview: pin.preview,
-        }),
-        { status: "placed", nodeIds: [report.id] },
-      );
-    });
-    const pinnedReport = () =>
-      readCanvasArtifact(
-        runtime!.getSnapshot().nodes.find(({ id }) => id === report.id)!,
-      );
-    assert.equal(pinnedReport()?.pinned, true);
-    assert.equal(pinnedReport()?.snapshot.revisionId, "latest");
-    await act(async () => runtime!.undo());
-    assert.equal(pinnedReport()?.pinned, undefined);
-    assert.equal(runtime!.getArtifactState().restorablePins, undefined);
-    assert.ok(
-      runtime!
-        .getArtifactState(true)
-        .restorablePins?.some(
-          ({ ref, revisionId }) =>
-            ref.key === pin.ref.key && revisionId === pin.preview.revisionId,
-        ),
-    );
-    await act(async () => runtime!.redo());
-    assert.equal(pinnedReport()?.snapshot.revisionId, "latest");
-    await act(async () => runtime!.undo());
-
-    const serialized = canvasDocumentToFile(added);
-    assert.equal(serialized.nodes.at(-1)?.bamboo?.node?.kind, "text");
-    assert.equal(serialized.bamboo.extensions?.artifactPlacements, undefined);
-    const reopened = canvasFileToDocument(serialized);
-    assert.deepEqual(reopened.issues, []);
-    assert.deepEqual(
-      readCanvasArtifact(reopened.document.nodes.at(-1)!),
-      placement.items[1],
-    );
-
-    await act(async () => runtime!.undo());
-    assert.deepEqual(runtime!.getSnapshot().nodes, beforePlacement.nodes);
-    const reused = runtime!.applyArtifactCommand(generation, {
-      command: "place",
-      placement,
-    });
-    assert.deepEqual(reused, { status: "reused", nodeIds: placed.nodeIds });
-    assert.equal(
-      runtime!.getSnapshot().nodes.length,
-      beforePlacement.nodes.length,
-    );
-    await act(async () => runtime!.redo());
-    assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
-
     const selectedCard = container.querySelector(
       '[data-id="export-a"].react-flow__node',
     )!;
     await dispatch(selectedCard, "click");
-    assert.deepEqual(runtime!.getArtifactState().selectedNodeIds, ["export-a"]);
+    assert.deepEqual(runtime!.getSelectionState().selectedNodeIds, [
+      "export-a",
+    ]);
     await dispatch(selectedCard, "contextmenu");
     const askButton = [
       ...container.querySelectorAll(".zmd-board-context-menu button"),
     ].find((button) => button.textContent?.trim() === "Ask about cards")!;
     await dispatch(askButton, "click");
-    assert.deepEqual(artifactActions.at(-1), {
+    assert.deepEqual(cardActions.at(-1), {
       action: "ask",
       generation,
       nodeIds: ["export-a"],
     });
     await act(async () => {
-      runtime!.applyArtifactCommand(generation, {
+      runtime!.applyCardCommand(generation, {
         command: "ask",
         question: "Which cohort was largest?",
         nodeIds: ["export-a"],
@@ -2669,67 +2515,6 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     });
     await act(async () => runtime!.undo());
     assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
-    assert.equal(protocol.kind, "text");
-    const fixedRevision = "a".repeat(64);
-    const fixedNode = updateCanvasArtifact(
-      { ...protocol, frameId: undefined },
-      {
-        ...placement.items[1],
-        snapshot: { ...placement.items[1].snapshot, revisionId: fixedRevision },
-      },
-    );
-    const fixedClipping = new window.Event("paste", {
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(fixedClipping, "clipboardData", {
-      value: {
-        items: [],
-        getData: () =>
-          JSON.stringify({
-            type: "scholar-canvas-selection",
-            document: { version: 2, nodes: [fixedNode], connections: [] },
-          }),
-      },
-    });
-    await act(async () => boardHost.dispatchEvent(fixedClipping));
-    assert.equal(fixedClipping.defaultPrevented, true);
-    assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
-    assert.equal(pinnedPaste?.request.pins[0].revisionId, fixedRevision);
-    await act(async () => pinnedPaste!.resolve(false));
-    assert.deepEqual(
-      runtime!.getSnapshot().nodes,
-      added.nodes,
-      "the rejected clipboard revision never enters the active document",
-    );
-    await act(async () => boardHost.dispatchEvent(fixedClipping));
-    const { requestId, generation: pasteGeneration } = pinnedPaste!.request;
-    await act(async () => {
-      assert.deepEqual(
-        runtime!.applyArtifactCommand(pasteGeneration, {
-          command: "paste",
-          pasteId: requestId,
-          expiresAt: 0,
-        }),
-        { status: "failed", code: "CANVAS_CHANGED" },
-      );
-      assert.equal(
-        runtime!.applyArtifactCommand(pasteGeneration, {
-          command: "paste",
-          pasteId: requestId,
-          expiresAt: Date.now() + 1000,
-        }).status,
-        "placed",
-      );
-      assert.equal(runtime!.getSnapshot().nodes.length, added.nodes.length + 1);
-      pinnedPaste!.resolve(true);
-    });
-    await act(async () => runtime!.undo());
-    assert.deepEqual(
-      runtime!.getSnapshot().nodes,
-      added.nodes,
-      "a guarded paste is one ordinary undo step",
-    );
     const attachment = {
       id: "copied-file",
       kind: "attachment",
@@ -2755,29 +2540,32 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
             assetToken: "mixed-board",
             document: {
               version: 2,
-              nodes: [fixedNode, attachment],
+              nodes: [
+                added.nodes.find((node) => node.id === "export-outside"),
+                attachment,
+              ],
               connections: [],
             },
           }),
       },
     });
     await act(async () => boardHost.dispatchEvent(mixed));
-    assert.deepEqual(pinnedPaste?.request.assets, {
+    assert.deepEqual(selectionPaste?.request.assets, {
       token: "mixed-board",
       paths: [attachment.data.fileAsset],
     });
     assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
     await act(async () => {
       assert.equal(
-        runtime!.applyArtifactCommand(pinnedPaste!.request.generation, {
+        runtime!.applyCardCommand(selectionPaste!.request.generation, {
           command: "paste",
-          pasteId: pinnedPaste!.request.requestId,
+          pasteId: selectionPaste!.request.requestId,
           expiresAt: Date.now() + 1000,
         }).status,
         "placed",
       );
       assert.equal(runtime!.getSnapshot().nodes.length, added.nodes.length + 2);
-      pinnedPaste!.resolve(true);
+      selectionPaste!.resolve(true);
     });
     await act(async () => runtime!.undo());
     assert.deepEqual(runtime!.getSnapshot().nodes, added.nodes);
@@ -2800,19 +2588,19 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     await act(async () => boardHost.dispatchEvent(paste));
     assert.equal(paste.defaultPrevented, true);
     assert.deepEqual(runtime!.getSnapshot().nodes, beforePaste.nodes);
-    assert.deepEqual(pinnedPaste?.request.assets, {
+    assert.deepEqual(selectionPaste?.request.assets, {
       token: "from-another-board",
       paths: [attachment.data.fileAsset],
     });
-    const applyPaste = (request: NonNullable<typeof pinnedPaste>) =>
-      runtime!.applyArtifactCommand(request.request.generation, {
+    const applyPaste = (request: NonNullable<typeof selectionPaste>) =>
+      runtime!.applyCardCommand(request.request.generation, {
         command: "paste",
         pasteId: request.request.requestId,
         expiresAt: Date.now() + 1000,
       });
     await act(async () => {
-      assert.equal(applyPaste(pinnedPaste!).status, "placed");
-      pinnedPaste!.resolve(true);
+      assert.equal(applyPaste(selectionPaste!).status, "placed");
+      selectionPaste!.resolve(true);
     });
     const pastedFile = runtime!.getSnapshot().nodes.at(-1)!;
     assert.ok(
@@ -2826,11 +2614,11 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       runtime!.loadSnapshot({ version: 2, nodes: [], connections: [] }),
     );
     await act(async () => {
-      assert.deepEqual(applyPaste(pinnedPaste!), {
+      assert.deepEqual(applyPaste(selectionPaste!), {
         status: "failed",
         code: "CANVAS_CHANGED",
       });
-      pinnedPaste!.resolve(false);
+      selectionPaste!.resolve(false);
     });
     assert.deepEqual(
       runtime!.getSnapshot().nodes,
@@ -2947,46 +2735,6 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       complete.kind === "note" &&
         complete.attachments?.at(-1)?.source?.attachmentKey === "PAPER123",
     );
-    await act(async () =>
-      runtime!.loadSnapshot({ version: 2, nodes: [], connections: [] }),
-    );
-    const excerptGeneration = runtime!.getArtifactState().generation;
-    await act(async () => {
-      assert.deepEqual(
-        runtime!.applyArtifactCommand(excerptGeneration, {
-          command: "place",
-          placement: {
-            nodeIds: ["excerpt"],
-            items: [
-              {
-                noteType: "evidence",
-                excerpt: {
-                  ref: { library: { type: "user" }, key: "REPORT01" },
-                  revisionId: "1".repeat(64),
-                  quote: "Quoted evidence",
-                  title: "Source report",
-                  anchor: {
-                    type: "row",
-                    blockId: "observations",
-                    rowId: "cohortA",
-                  },
-                },
-              },
-            ],
-          },
-        }),
-        { status: "placed", nodeIds: ["excerpt"] },
-      );
-    });
-    const sourceButton = container.querySelector(
-      '[data-id="excerpt"] button[title="Source report"]',
-    )!;
-    await dispatch(sourceButton, "click");
-    assert.deepEqual(artifactActions.at(-1), {
-      action: "open-excerpt",
-      nodeId: "excerpt",
-      generation: excerptGeneration,
-    });
     assert.deepEqual(errors, [], "workflow must render without React errors");
   } finally {
     console.error = previousConsoleError;

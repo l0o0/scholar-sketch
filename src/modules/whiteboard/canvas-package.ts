@@ -13,8 +13,6 @@ import {
   readWhiteboardAssetFromDirectory,
 } from "./asset-files";
 import { readCanvasFile } from "./file-io";
-import { assertPinsNotReclaimed, pinsByTarget } from "./api";
-import { withArtifactPinGuards } from "./artifact-revision-pins";
 import { whiteboardRegistry } from "./session-registry";
 
 async function stageCanvasPackage(
@@ -95,61 +93,49 @@ export async function importCanvasPackage(
   )
     throw new Error("Choose a regular .canvas file");
   const source = await readCanvasFile(sourcePath);
-  const pins = [...pinsByTarget(source.document, target.libraryID).values()];
-  return withArtifactPinGuards(
-    pins.map(({ ref }) => ref),
-    async () => {
-      await assertPinsNotReclaimed(pins);
-      const filename = PathUtils.filename(sourcePath);
-      const staging = await IOUtils.createUniqueDirectory(
-        Zotero.getTempDirectory().path,
-        "canvas-import",
-      );
-      try {
-        const file = await stageCanvasPackage(
-          staging,
-          filename,
-          source,
-          (ref) => readWhiteboardAssetFromDirectory(root, ref),
-        );
+  const filename = PathUtils.filename(sourcePath);
+  const staging = await IOUtils.createUniqueDirectory(
+    Zotero.getTempDirectory().path,
+    "canvas-import",
+  );
+  try {
+    const file = await stageCanvasPackage(staging, filename, source, (ref) =>
+      readWhiteboardAssetFromDirectory(root, ref),
+    );
+    assertTransferContinues(shouldContinue);
+    assertMarkdownImportTarget(target);
+    const importSnapshot = Zotero.Attachments.importSnapshotFromFile;
+    if (typeof importSnapshot !== "function")
+      throw new Error("This Zotero host cannot import canvas packages");
+    const item = await importSnapshot.call(Zotero.Attachments, {
+      file,
+      url: "",
+      title: filename,
+      contentType: "application/json",
+      charset: "utf-8",
+      parentItemID: target.parent?.id,
+      libraryID: target.parent ? undefined : target.libraryID,
+      singleFile: false,
+      saveOptions: { skipSelect: true },
+    });
+    if (!item?.id) throw new Error("Canvas package import returned no item");
+    try {
+      await withAttachmentWrite(item, async () => {
         assertTransferContinues(shouldContinue);
         assertMarkdownImportTarget(target);
-        const importSnapshot = Zotero.Attachments.importSnapshotFromFile;
-        if (typeof importSnapshot !== "function")
-          throw new Error("This Zotero host cannot import canvas packages");
-        const item = await importSnapshot.call(Zotero.Attachments, {
-          file,
-          url: "",
-          title: filename,
-          contentType: "application/json",
-          charset: "utf-8",
-          parentItemID: target.parent?.id,
-          libraryID: target.parent ? undefined : target.libraryID,
-          singleFile: false,
-          saveOptions: { skipSelect: true },
-        });
-        if (!item?.id)
-          throw new Error("Canvas package import returned no item");
-        try {
-          await withAttachmentWrite(item, async () => {
-            assertTransferContinues(shouldContinue);
-            assertMarkdownImportTarget(target);
-            item.attachmentLinkMode =
-              Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
-            if (!target.parent && target.collectionID)
-              item.setCollections([target.collectionID]);
-            await item.saveTx({ skipSelect: true });
-            await markAttachmentForUpload(item, { packageChanged: true });
-          });
-          assertTransferContinues(shouldContinue);
-        } catch (error) {
-          await item.eraseTx();
-          throw error;
-        }
-        return item;
-      } finally {
-        await IOUtils.remove(staging, { recursive: true });
-      }
-    },
-  );
+        item.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
+        if (!target.parent && target.collectionID)
+          item.setCollections([target.collectionID]);
+        await item.saveTx({ skipSelect: true });
+        await markAttachmentForUpload(item, { packageChanged: true });
+      });
+      assertTransferContinues(shouldContinue);
+    } catch (error) {
+      await item.eraseTx();
+      throw error;
+    }
+    return item;
+  } finally {
+    await IOUtils.remove(staging, { recursive: true });
+  }
 }

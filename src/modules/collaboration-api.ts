@@ -1,8 +1,8 @@
 import { MCP_HTTP_VERSION, MCP_MAX_REQUEST_BYTES } from "./mcp/contract";
 import { supportsWorkspaceFileImport } from "./mcp/workspace-assets";
 import { SLIDES_LIMITS } from "./slides/schema";
-import { getArtifactCapabilities } from "./artifacts/api";
-import { positiveID, invalid } from "./artifacts/schema";
+import { MAX_ATTACHMENT_BYTES } from "../../packages/whiteboard/src/model/file-attachment";
+import { positiveID, invalid } from "./research-package/schema";
 import { requestAttachmentSync, SYNC_DELAY_SECONDS } from "./attachment-sync";
 import { isManagedDocumentAttachment } from "./attachment-zip-compat";
 import {
@@ -20,7 +20,7 @@ import {
 } from "./markdown/collab-model";
 export function getCapabilities() {
   return {
-    ...getArtifactCapabilities(),
+    canvas: { limits: { localAssetBytes: MAX_ATTACHMENT_BYTES } },
     mcp: {
       transport: "http",
       protocolVersions: [MCP_HTTP_VERSION],

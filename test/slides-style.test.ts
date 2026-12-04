@@ -22,11 +22,11 @@ test("the four built-in slide themes are complete portable snapshots with legibl
   for (const preset of BUILTIN_SLIDE_PRESETS) {
     const result = compileSlideStyleCss(preset.css);
     assert.ok(result.ok);
-    assert.equal(Object.keys(result.style.tokens).length, 18);
     assert.ok(slideTextContrast(result.style) >= 7, preset.name);
     assert.equal(canonicalSlideStyleCss(preset.css), preset.css);
   }
   const partial = canonicalSlideStyleCss(":root { --zmd-slide-text:#ABC; }");
+  assert.doesNotMatch(partial, /--zmd-slide-cover-text:/);
   assert.match(partial, /--zmd-slide-section-text: #aabbcc;/);
   assert.equal(
     compileSlideStyleCss(":root { --zmd-slide-size: 31px; }").ok,
@@ -84,7 +84,7 @@ test("updating one slide replaces its decorations without changing another slide
   assert.equal(heading(b), bColor);
 });
 
-test("slide settings edit a copy, preview both slide layouts and preserve the last valid decoration when CSS is invalid", async (t) => {
+test("slide settings preview the cover, section and results, and preserve the last valid style", async (t) => {
   const win = new Window();
   t.after(() => win.close());
   const doc = win.document as unknown as Document;
@@ -92,7 +92,12 @@ test("slide settings edit a copy, preview both slide layouts and preserve the la
   const panel = createSlideStyleSettingsUI(doc, settings);
   doc.body.append(panel);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(panel.querySelectorAll(".zmd-slides-page").length, 2);
+  assert.deepEqual(
+    [...panel.querySelectorAll<HTMLElement>(".zmd-slides-page")].map(
+      (page) => page.dataset.layout,
+    ),
+    ["title", "section", "two-column"],
+  );
   assert.ok(panel.querySelector("figure img"));
   assert.ok(panel.querySelector("table"));
   assert.ok(panel.querySelector(".zmd-slides-citation"));

@@ -1,5 +1,5 @@
 import { getString } from "../utils/locale";
-import { readBounded } from "./artifacts/repository";
+import { readBounded } from "./research-package/repository";
 
 export const MAX_PRINT_PDF_BYTES = 128 * 1024 * 1024;
 const printJobs = new Map<AbortController, Window>();

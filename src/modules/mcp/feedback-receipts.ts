@@ -4,13 +4,8 @@ import {
   itemForRef,
   serialized,
   tryReadJSON,
-} from "../artifacts/repository";
-import {
-  ArtifactError,
-  date,
-  record,
-  type ArtifactFeedback,
-} from "../artifacts/schema";
+} from "../research-package/repository";
+import { ArtifactError, date, record } from "../research-package/schema";
 import { pluginDataDirectory } from "../data-directory";
 import type { ReviewMessage, ReviewThread } from "../markdown/review-model";
 import {
@@ -68,40 +63,6 @@ export function reviewReceipt(
     threadId,
     messageId: message.id,
     publicationId: publicationId(message),
-  };
-}
-
-export function artifactThreadIds(entries: readonly ArtifactFeedback[]) {
-  const parents = new Map(
-    entries.map((candidate) => [
-      candidate.feedbackId,
-      candidate.parentFeedbackId,
-    ]),
-  );
-  return (entry: ArtifactFeedback): string => {
-    let root = entry.feedbackId;
-    const visited = new Set<string>();
-    while (!visited.has(root)) {
-      visited.add(root);
-      const parent = parents.get(root);
-      if (!parent || !parents.has(parent)) return root;
-      root = parent;
-    }
-    throw new ArtifactError(
-      "INCOMPLETE_PACKAGE",
-      "Artifact review has a cyclic parent reference",
-    );
-  };
-}
-
-export function artifactReceipt(
-  threadId: string,
-  entry: ArtifactFeedback,
-): FeedbackReceipt {
-  return {
-    threadId,
-    messageId: entry.feedbackId,
-    publicationId: publicationId(entry),
   };
 }
 

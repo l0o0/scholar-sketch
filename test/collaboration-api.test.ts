@@ -2,26 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getCapabilities, syncApi } from "../src/modules/collaboration-api";
 import { MCP_MAX_REQUEST_BYTES } from "../src/modules/mcp/contract";
-import { MAX_ARTIFACT_EXCERPT_CHARS } from "../packages/whiteboard/src/model/artifact";
-import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository";
+import { MAX_ATTACHMENT_BYTES } from "../packages/whiteboard/src/model/file-attachment";
 import { SLIDES_MIME_TYPE } from "../src/modules/slides/detect";
 
-test("capabilities advertise the current artifact, Canvas, review, slides and local MCP contracts", () => {
+test("capabilities advertise the current Canvas, review, slides and local MCP contracts", () => {
   const capabilities = getCapabilities();
-  assert.deepEqual(capabilities.canvas.extract, ["block", "row", "point"]);
   assert.equal(
-    capabilities.canvas.limits.excerptChars,
-    MAX_ARTIFACT_EXCERPT_CHARS,
+    capabilities.canvas.limits.localAssetBytes,
+    MAX_ATTACHMENT_BYTES,
   );
-  assert.deepEqual(
-    capabilities.artifacts.formats.map((format) => format.kind),
-    ["report", "image", "file"],
-  );
-  const report = capabilities.artifacts.formats.find(
-    ({ kind }) => kind === "report",
-  );
-  assert.ok(report?.annotate.includes("row"));
-  assert.ok(report?.annotate.includes("point"));
+  assert.equal("artifacts" in capabilities, false);
   assert.deepEqual(capabilities.slides.annotate, ["slide", "block"]);
   assert.deepEqual(capabilities.markdown.collaboration.modes, [
     "human",
@@ -53,7 +43,7 @@ test("finishBatch expedites native sync only for a valid batch of managed attach
   });
   const items = new Map([
     [1, attachment(1, SLIDES_MIME_TYPE, "deck.slides.json", 2)],
-    [2, attachment(2, ARTIFACT_MIME_TYPE, "artifact.json", 0)],
+    [2, attachment(2, "text/markdown", "draft.md", 0)],
     [3, attachment(3, "application/pdf", "article.pdf", 0)],
   ]);
   const previous = Object.getOwnPropertyDescriptor(globalThis, "Zotero");

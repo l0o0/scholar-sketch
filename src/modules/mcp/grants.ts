@@ -1,4 +1,4 @@
-import { itemForRef } from "../artifacts/repository";
+import { itemForRef } from "../research-package/repository";
 import { pluginDataDirectory } from "../data-directory";
 import {
   mcpTargetForItem,
@@ -158,7 +158,7 @@ export function validMcpGrantId(id: unknown): id is string {
   return typeof id === "string" && UUID.test(id);
 }
 
-function parseGrantInput(value: unknown): McpGrantInput {
+function parseGrantInput(value: unknown, stored = false): McpGrantInput {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw invalidGrant();
   const { name, scopes, targets, workspaceRoots } = value as Record<
@@ -178,11 +178,15 @@ function parseGrantInput(value: unknown): McpGrantInput {
     ![...scopes].every((scope) => SCOPES.has(scope)) ||
     new Set(scopes).size !== scopes.length ||
     !Array.isArray(targets) ||
-    !targets.length ||
+    (!targets.length && !stored) ||
     targets.length > MAX_TARGETS
   )
     throw invalidGrant();
-  const parsedTargets = Array.from(targets, parseMcpTarget);
+  // Keep old connections revocable, without replacing a retired target with any new access.
+  const activeTargets = stored
+    ? targets.filter((target) => target?.kind !== "artifact")
+    : targets;
+  const parsedTargets = Array.from(activeTargets, parseMcpTarget);
   if (new Set(parsedTargets.map(targetURI)).size !== parsedTargets.length)
     throw invalidGrant();
   return {
@@ -233,7 +237,7 @@ export function parseMcpBearer(header: string | undefined) {
 export function publicGrant(grant: McpGrantRecord): McpGrant {
   return {
     id: grant.id,
-    ...parseGrantInput(grant),
+    ...parseGrantInput(grant, true),
     workspaceAliases: { ...grant.workspaceAliases },
     httpActivated: grant.httpActivated === true,
   };
@@ -321,10 +325,13 @@ function parseRegistry(content: string): McpGrantRegistry {
           accountID <= 0))
     )
       throw storageError();
-    const fields = parseGrantInput({
-      ...value,
-      workspaceRoots: version === 1 ? [] : workspaceRoots,
-    });
+    const fields = parseGrantInput(
+      {
+        ...value,
+        workspaceRoots: version === 1 ? [] : workspaceRoots,
+      },
+      true,
+    );
     return {
       id,
       digest,

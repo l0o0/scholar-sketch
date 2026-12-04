@@ -1,3 +1,4 @@
+import { PatchHelper } from "zotero-plugin-toolkit";
 import { getString } from "../../utils/locale";
 import { isSlidesAttachment } from "./detect";
 import { openSlidesView } from "./view";
@@ -21,4 +22,32 @@ export async function openSlidesAttachment(
       .show();
   }
   return true;
+}
+
+let patch: PatchHelper | undefined;
+
+export function registerSlidesFileOpenInterceptor() {
+  if (patch) return;
+  patch = new PatchHelper();
+  patch.setData({
+    target: Zotero.FileHandlers,
+    funcSign: "open",
+    enabled: true,
+    patcher: (original) => {
+      return async function patchedOpen(
+        this: typeof Zotero.FileHandlers,
+        item: Zotero.Item,
+        params?: unknown,
+      ) {
+        if (await openSlidesAttachment(item)) return true;
+        return original.apply(this, [item, params] as never);
+      } as typeof Zotero.FileHandlers.open;
+    },
+  });
+  patch.enable();
+}
+
+export function unregisterSlidesFileOpenInterceptor() {
+  patch?.disable();
+  patch = undefined;
 }

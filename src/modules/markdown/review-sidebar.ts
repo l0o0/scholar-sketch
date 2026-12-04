@@ -1,7 +1,7 @@
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { mountCollaboration } from "./collab-panel";
 import { ChangeSet } from "@codemirror/state";
-import { writeExclusive } from "../artifacts/repository";
+import { writeExclusive } from "../research-package/repository";
 import { getString } from "../../utils/locale";
 import type { MarkdownEditorHandle } from "./editor";
 import type {

@@ -13,9 +13,9 @@ import {
   unique,
   type ArtifactSource,
   type StoredAsset,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import type { ManuscriptCitation } from "./paper/citations";
-import type { AssetWriteInput } from "../artifacts/repository";
+import type { AssetWriteInput } from "../research-package/repository";
 import {
   createReviewAnchor,
   locateReviewAnchor,

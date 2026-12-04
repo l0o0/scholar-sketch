@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Window } from "happy-dom";
-import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository";
+import { SLIDES_MIME_TYPE } from "../src/modules/slides/detect";
 import { bindMcpPreferencePane } from "../src/modules/mcp/prefs";
 import {
   listLocalMcpGrants,
@@ -36,25 +36,25 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   const panel = document.createElement("div");
   panel.id = "zotero-scholar-sketch-mcp";
   document.body.append(panel);
-  const report = {
+  const deck = {
     id: 1,
-    key: "REPORT01",
+    key: "SLIDE001",
     libraryID: 1,
     isAttachment: () => true,
     isRegularItem: () => false,
     attachmentLinkMode: 0,
-    attachmentContentType: ARTIFACT_MIME_TYPE,
-    getField: () => "Evidence report",
+    attachmentContentType: SLIDES_MIME_TYPE,
+    getField: () => "Evidence deck",
   };
   const article = {
-    ...report,
+    ...deck,
     id: 2,
     key: "ARTICLE1",
     isRegularItem: () => true,
     itemType: "journalArticle",
   };
-  const otherReport = { ...report, id: 3, key: "REPORT02" };
-  let selection = [report, article];
+  const otherDeck = { ...deck, id: 3, key: "SLIDE002" };
+  let selection = [deck, article];
   let serial = 0;
   let clipboard = "";
   let confirm = false;
@@ -80,7 +80,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
       Items: {
         getAsync: async () => selection,
         getByLibraryAndKeyAsync: async (_library: number, key: string) =>
-          [report, otherReport].find((item) => item.key === key),
+          [deck, otherDeck].find((item) => item.key === key),
       },
       File: {
         getContentsFromURLAsync: async (url: string) => {
@@ -223,7 +223,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   const [registered] = await listLocalMcpGrants();
   assert.deepEqual(registered.scopes, ["read", "review"]);
   assert.equal(registered.targets.length, 1);
-  assert.equal(registered.targets[0].ref.key, report.key);
+  assert.equal(registered.targets[0].ref.key, deck.key);
   assert.deepEqual(registered.workspaceRoots, [realpathSync(workspace)]);
   assert.deepEqual(registered.workspaceAliases, {
     [selectedAlias]: realpathSync(workspace),
@@ -252,7 +252,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
       `http_headers = { Authorization = "${oldCredential}" }`,
     ].join("\n"),
   );
-  selection = [otherReport];
+  selection = [otherDeck];
   name.value = "Second connection";
   review.checked = false;
   button("mcp-prefs-pick").click();
@@ -263,7 +263,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   await until(() => panel.querySelectorAll(".zmd-mcp-connection").length === 2);
   const [, second] = await listLocalMcpGrants();
   assert.deepEqual(second.scopes, ["read"]);
-  assert.equal(second.targets[0].ref.key, otherReport.key);
+  assert.equal(second.targets[0].ref.key, otherDeck.key);
   const secondRow = panel.querySelector(`[data-connection-id="${second.id}"]`)!;
   const secondCopy = [...secondRow.querySelectorAll("button")].find(
     (b) => b.textContent === getString("mcp-prefs-copy-http"),

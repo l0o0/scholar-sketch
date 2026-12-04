@@ -1,4 +1,4 @@
-import { button, element } from "../artifacts/ui-content";
+import { button, element } from "../research-package/ui-content";
 import { getString } from "../../utils/locale";
 import type { SlideDeckStyle } from "./schema";
 import type { SlidesSnapshot } from "./service";
@@ -19,6 +19,7 @@ export function mountReaderTheme(
   options: {
     snapshot(): SlidesSnapshot;
     writable(): boolean;
+    busy(): boolean;
     commit(style: SlideDeckStyle | null): void;
     repaint(css: string): void;
     report(message: string): void;
@@ -61,7 +62,7 @@ export function mountReaderTheme(
     if (!bound) return;
     const name = doc.defaultView!.prompt(
       getString("slides-reader-preset-name"),
-      bound.name || options.snapshot().deck.title,
+      (bound.name || options.snapshot().deck.title).slice(0, 80),
     );
     if (!name) return;
     try {
@@ -103,8 +104,8 @@ export function mountReaderTheme(
     }
     select.value = preview?.presetId || "";
     apply.hidden = unbind.hidden = !options.writable();
-    apply.disabled = deck.style?.css === current().css;
-    unbind.disabled = !deck.style;
+    apply.disabled = options.busy() || deck.style?.css === current().css;
+    unbind.disabled = options.busy() || !deck.style;
     save.hidden = !deck.style;
   }
   select.addEventListener("change", () => {

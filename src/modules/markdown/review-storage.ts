@@ -11,7 +11,7 @@ import {
   record,
   text,
   unique,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import {
   makeDirectory,
   requireEditable,
@@ -19,7 +19,7 @@ import {
   tryReadJSON,
   writeExclusive,
   writeJSON,
-} from "../artifacts/repository";
+} from "../research-package/repository";
 import { pluginDataDirectory } from "../data-directory";
 import {
   preserveFileDraft,

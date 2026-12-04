@@ -13,7 +13,7 @@ import {
   writeExclusive,
   writeJSON,
   type PreparedAsset,
-} from "../artifacts/repository";
+} from "../research-package/repository";
 import {
   ASSET_TYPES,
   ArtifactError,
@@ -27,7 +27,7 @@ import {
   record,
   text,
   type StoredAsset,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import {
   preserveFileDraft,
   readFileVersions,

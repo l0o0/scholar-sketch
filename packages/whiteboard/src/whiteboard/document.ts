@@ -14,12 +14,6 @@ import type {
   CanvasConnection,
   CanvasConnectionBase,
 } from "../model/connection";
-import {
-  canvasArtifactIdentity,
-  hasUnrecognizedCanvasArtifactSource,
-  readCanvasArtifactPin,
-  type CanvasArtifactPin,
-} from "../model/artifact";
 import type { CanvasNodeStyle } from "../model/core";
 import type { CanvasDocument } from "../model/document";
 import type { SourceResolutionResult } from "../model/protocol";
@@ -453,20 +447,6 @@ export class CanvasDocumentHistory {
 
   get canRedo() {
     return this.future.length > 0;
-  }
-
-  artifactPins(): CanvasArtifactPin[] | undefined {
-    const pins = new Map<string, CanvasArtifactPin>();
-    for (const document of [...this.history, ...this.future]) {
-      for (const node of document.nodes) {
-        if (hasUnrecognizedCanvasArtifactSource(node)) return undefined;
-        const pin = readCanvasArtifactPin(node);
-        if (!pin) continue;
-        const { ref, revisionId } = pin;
-        pins.set(`${canvasArtifactIdentity(ref)}:${revisionId}`, pin);
-      }
-    }
-    return [...pins.values()];
   }
 
   changed() {

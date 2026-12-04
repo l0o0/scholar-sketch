@@ -1,10 +1,10 @@
-import { isArtifactAttachment, itemRef } from "../artifacts/repository";
+import { itemRef } from "../research-package/repository";
 import {
   invalid,
   parseRef,
   record,
   type ArtifactRef,
-} from "../artifacts/schema";
+} from "../research-package/schema";
 import { isMarkdownAttachment } from "../markdown/detect";
 import { isSlidesAttachment } from "../slides/detect";
 import { isWhiteboardAttachment } from "../whiteboard/detect";
@@ -13,8 +13,7 @@ export const MCP_MAX_REQUEST_BYTES = 24 * 1024 * 1024;
 export const MCP_HTTP_VERSION = "2026-07-28";
 
 export type McpScope = "read" | "review" | "write";
-export type McpTargetKind =
-  "markdown" | "slides" | "artifact" | "canvas" | "container";
+export type McpTargetKind = "markdown" | "slides" | "canvas" | "container";
 
 export interface McpTarget {
   kind: McpTargetKind;
@@ -35,7 +34,6 @@ export function parseMcpTarget(value: unknown): McpTarget {
   if (
     kind !== "markdown" &&
     kind !== "slides" &&
-    kind !== "artifact" &&
     kind !== "canvas" &&
     kind !== "container"
   )
@@ -51,7 +49,7 @@ export function targetURI({ kind, ref: { library, key } }: McpTarget): string {
 export function targetFromURI(uri: unknown): McpTarget {
   if (typeof uri !== "string") invalid("research resource URI");
   const match =
-    /^scholar-sketch:\/\/(markdown|slides|artifact|canvas|container)\/(user|group-([1-9][0-9]{0,14}))\/([A-Z0-9]{8})$/.exec(
+    /^scholar-sketch:\/\/(markdown|slides|canvas|container)\/(user|group-([1-9][0-9]{0,14}))\/([A-Z0-9]{8})$/.exec(
       uri,
     );
   if (!match) invalid("research resource URI");
@@ -71,8 +69,7 @@ export function mcpTargetForItem(item: Zotero.Item): McpTarget | undefined {
   if (item.deleted || item.parentItem?.deleted) return;
   let kind: McpTargetKind;
   if (item.isRegularItem()) {
-    if (!["manuscript", "presentation", "report"].includes(item.itemType))
-      return;
+    if (!["manuscript", "presentation"].includes(item.itemType)) return;
     kind = "container";
   } else {
     if (
@@ -80,8 +77,7 @@ export function mcpTargetForItem(item: Zotero.Item): McpTarget | undefined {
       item.attachmentLinkMode !== Zotero.Attachments.LINK_MODE_IMPORTED_FILE
     )
       return;
-    if (isArtifactAttachment(item)) kind = "artifact";
-    else if (isSlidesAttachment(item)) kind = "slides";
+    if (isSlidesAttachment(item)) kind = "slides";
     else if (isWhiteboardAttachment(item)) kind = "canvas";
     else if (isMarkdownAttachment(item)) kind = "markdown";
     else return;

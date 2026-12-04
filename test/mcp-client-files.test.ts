@@ -145,7 +145,18 @@ test("v1 credentials migrate per profile and v2 preserves grant identity across 
   const directory = (await mcpProfileDirectory(true))!;
   await writeFile(
     join(directory, "grants.json"),
-    JSON.stringify({ version: 1, port: 42312, grants: [old] }),
+    JSON.stringify({
+      version: 1,
+      port: 42312,
+      grants: [
+        { ...old, targets: [target, { kind: "artifact", ref: target.ref }] },
+        {
+          ...old,
+          id: second,
+          targets: [{ kind: "artifact", ref: target.ref }],
+        },
+      ],
+    }),
     { mode: 0o600 },
   );
   await writeFile(
@@ -154,7 +165,9 @@ test("v1 credentials migrate per profile and v2 preserves grant identity across 
     { mode: 0o600 },
   );
   const registry = await readMcpGrantRegistry();
-  const [legacy] = registry.grants;
+  const [legacy, retiredOnly] = registry.grants;
+  assert.deepEqual(legacy.targets, [target]);
+  assert.deepEqual(retiredOnly.targets, []);
   assert.deepEqual(legacy.workspaceRoots, []);
   assert.equal(legacy.httpActivated, false);
   assert.equal(await readMcpHttpToken(legacy), token);

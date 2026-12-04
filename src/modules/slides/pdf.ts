@@ -1,7 +1,7 @@
 import { MAX_PRINT_PDF_BYTES, renderDocumentPdf } from "../print-document";
 import { getString } from "../../utils/locale";
-import { readBounded, writeExclusive } from "../artifacts/repository";
-import { element } from "../artifacts/ui-content";
+import { readBounded, writeExclusive } from "../research-package/repository";
+import { element } from "../research-package/ui-content";
 import { publishPaper } from "../markdown/paper/export";
 import { renderSlide, slideCitations, slideOverflows } from "./render";
 import type { SlidesSnapshot } from "./service";

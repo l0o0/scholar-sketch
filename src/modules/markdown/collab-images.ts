@@ -3,8 +3,8 @@ import {
   assertRaster,
   attachmentLocation,
   readBounded,
-} from "../artifacts/repository";
-import { ArtifactError } from "../artifacts/schema";
+} from "../research-package/repository";
+import { ArtifactError } from "../research-package/schema";
 import {
   MAX_IMAGE_BYTES,
   assetReferenceCandidates,

@@ -30,7 +30,23 @@ export function slideStylePreview(doc: Document, initialCss: string) {
             type: "heading",
             text: getString("slides-style-sample-title"),
           },
+          {
+            id: "subtitle",
+            type: "text",
+            text: getString("slides-style-sample-figure"),
+          },
           { id: "author", type: "text", text: "A. Rivera · 2026" },
+        ],
+      },
+      {
+        id: "section",
+        layout: "section",
+        blocks: [
+          {
+            id: "section-title",
+            type: "heading",
+            text: getString("slides-style-sample-period"),
+          },
         ],
       },
       {
@@ -71,9 +87,7 @@ export function slideStylePreview(doc: Document, initialCss: string) {
     svg.setAttribute("role", "img");
     svg.setAttribute(
       "aria-label",
-      slide.layout === "title"
-        ? deck.title
-        : getString("slides-style-sample-result"),
+      slide.blocks[0].type === "heading" ? slide.blocks[0].text : deck.title,
     );
     const frame = doc.createElementNS(svgNS, "foreignObject");
     frame.setAttribute("width", String(SLIDE_WIDTH));

@@ -9,11 +9,12 @@ export function showFileHistory(win: Window, item: Zotero.Item) {
 export function showReviewFileHistory(
   win: Window,
   item: Zotero.Item,
-  kind: "artifact" | "slides",
   isCurrent: () => boolean,
 ) {
-  const suffix = kind === "slides" ? "slides-review" : "review";
-  const identity = { libraryID: item.libraryID, key: `${item.key}-${suffix}` };
+  const identity = {
+    libraryID: item.libraryID,
+    key: `${item.key}-slides-review`,
+  };
   return openFileHistory(win, identity, identity.key + ".json", isCurrent);
 }
 

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ARTIFACT_MIME_TYPE } from "../src/modules/artifacts/repository.ts";
 import {
   attachmentIconName,
   registerAttachmentIcons,
@@ -133,12 +132,9 @@ test("attachment icons distinguish file types and cleanly restore host rendering
     "bamboo-attachment-markdown",
   );
   assert.equal(attachmentIconName(item("Talk.slides.json")), "presentation");
-  const report = item("artifact.json", 0, ARTIFACT_MIME_TYPE);
-  assert.equal(attachmentIconName(report), "report");
   const ordinary = [
     item("paper.pdf", 0, "application/pdf"),
     item("data.json", 0, "application/json"),
-    item("artifact.json", 2, ARTIFACT_MIME_TYPE),
     item("photo.png", 2, "image/png"),
     item("remote.md", 3, "text/markdown"),
     item("remote.canvas", 3),

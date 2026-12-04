@@ -327,7 +327,7 @@ test("cross-canvas paste writes the selected assets once and refuses unrelated r
   );
 });
 
-test("removing a file card reclaims only its unreferenced asset beside an artifact card", async (t) => {
+test("removing a file card preserves files referenced by another card extension", async (t) => {
   const { source, manifest, store } = await disk(t);
   const deleted = acquireDeletedImageAssets(source);
   try {
@@ -338,21 +338,9 @@ test("removing a file card reclaims only its unreferenced asset beside an artifa
         {
           ...bounds,
           kind: "text",
-          id: "research-report",
-          data: { title: "Report" },
+          id: "text-card",
+          data: { title: "Shared file" },
           extensions: {
-            bamboo: {
-              artifact: {
-                ref: { library: { type: "user" }, key: "REPORT01" },
-                snapshot: {
-                  revisionId: "a".repeat(64),
-                  title: "Report",
-                  preview: "",
-                  sourceCount: 0,
-                  unresolvedCount: 0,
-                },
-              },
-            },
             external: { preview: imageRef },
           },
         },
@@ -369,7 +357,7 @@ test("removing a file card reclaims only its unreferenced asset beside an artifa
       (await readCanvasFile(join(root, "Board.canvas"))).document.nodes.map(
         ({ id }) => id,
       ),
-      ["research-report"],
+      ["text-card"],
     );
     await assert.rejects(readFile(join(root, textRef)), { code: "ENOENT" });
     assert.deepEqual(

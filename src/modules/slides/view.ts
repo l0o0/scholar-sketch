@@ -1,12 +1,15 @@
 import { getString } from "../../utils/locale";
-import { ArtifactError, type ArtifactIdentifier } from "../artifacts/schema";
-import { button, element } from "../artifacts/ui-content";
+import {
+  ArtifactError,
+  type ArtifactIdentifier,
+} from "../research-package/schema";
+import { button, element } from "../research-package/ui-content";
 import {
   bindAttachmentSyncButton,
   requestAttachmentSync,
 } from "../attachment-sync";
 import { showReviewFileHistory } from "../file-history-ui";
-import { writeExclusive } from "../artifacts/repository";
+import { writeExclusive } from "../research-package/repository";
 import { navigateDocumentLink } from "../markdown/document-links";
 import { forgetOpenDocument, rememberDocument } from "../workspace-state";
 import { exportSlidesPdf, SlidePageOverflowError } from "./pdf";
@@ -315,10 +318,8 @@ export function mountSlidesView(
   const theme = mountReaderTheme(doc, {
     snapshot: () => snapshot,
     writable: () =>
-      editable &&
-      !snapshot.issue &&
-      !switching &&
-      latest?.revision === snapshot.revision,
+      editable && !snapshot.issue && latest?.revision === snapshot.revision,
+    busy: () => switching,
     commit: (style) => {
       const expectedRevision = snapshot.revision;
       switchRevision(
@@ -424,7 +425,7 @@ export function mountSlidesView(
           const option = element(
             doc,
             "option",
-            getString("artifact-revision-entry", {
+            getString("slides-revision-entry", {
               args: {
                 revision: revision.slice(0, 8),
                 date: new Date(createdAt).toLocaleString(),
@@ -551,7 +552,12 @@ export function mountSlidesView(
         if (restoring && historyDetails.open) void refreshHistory();
       } catch (error) {
         if (closed) return;
-        if (changingStyle) report(getString("slides-reader-style-failed"));
+        if (changingStyle) {
+          report(getString("slides-reader-style-failed"));
+          if (error instanceof ArtifactError && error.code === "WRITE_CONFLICT")
+            await refreshLatest();
+          return;
+        }
         historyStatus.textContent = getString(
           restoring
             ? error instanceof ArtifactError && error.code === "WRITE_CONFLICT"
@@ -859,7 +865,6 @@ export function mountSlidesView(
       closeFileHistory = await showReviewFileHistory(
         win,
         item,
-        "slides",
         () => !closed && isSelected(),
       );
     } catch (error) {
@@ -906,7 +911,7 @@ export function mountSlidesView(
       } catch (error) {
         if (isCurrent())
           reviewActionStatus.textContent = getString(
-            "artifact-feedback-export-failed",
+            "slides-feedback-export-failed",
           );
         ztoolkit.log("Could not export slide feedback", error);
       } finally {
