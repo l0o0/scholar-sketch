@@ -481,7 +481,7 @@ test("both sidebars coordinate docked space and preserve explicitly opened overl
   const ui = outlineFixture(t, 1100);
   const right = ui.doc.querySelector<HTMLElement>("aside")!,
     toggle = ui.doc.querySelector<HTMLButtonElement>("#reference-toggle")!;
-  const dispose = mountBacklinksSidebar(
+  const { dispose } = mountBacklinksSidebar(
     ui.root as any,
     right as any,
     toggle as any,

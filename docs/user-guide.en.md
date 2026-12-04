@@ -252,13 +252,15 @@ Diagrams support light and dark appearances. Rendering is bundled with the plugi
 
 The outline on the left is generated from headings in the note. Click a heading to jump to it. If the outline is empty, add headings with `#`, `##`, and `###`.
 
-The left and right toolbar buttons control the outline and reference panels independently. On narrow windows, the outline starts collapsed but can still be opened as an overlay. Panels use overlays when there is not enough room to dock them beside a readable document.
+The left sidebar button controls the outline. The right sidebar button opens the **References** and **Review** tabs. Choose **Review** to see comments on passages and edits suggested by an agent. In Source or Live mode, select a passage and choose **Comment on selection** to open **Review** directly. Switch to **References** and back while writing a comment to keep working on the same draft.
+
+On narrow windows, the outline starts collapsed. Sidebars open as overlays when there is too little room to dock them beside the document.
 
 Collapse outline sections or drag the edge to resize the outline. Use Up/Down or Home/End to focus headings, Left/Right to collapse or expand a section, and Enter to jump. Escape closes the overlay and returns focus to its toolbar button. You can also use its close button or click the document to dismiss it.
 
 ### Explore outgoing links and backlinks
 
-The **References** panel offers two directions and initially shows **Links to here**:
+The **References** tab in the right sidebar offers two directions and initially shows **Links to here**:
 
 - **Links from here** lists notes and Zotero items linked in the current Markdown note. Filter by **All**, **Literature**, **Notes**, or **Files**. Literature includes regular items such as journal articles and theses; Notes includes Markdown and native Zotero notes; Files includes PDFs, canvases, and other attachments. Rows show a type icon, type name, and the first creator when available. Ordinary web links and images are omitted.
 - **Links to here** lists other Markdown notes in the current library that link to this note. It does not currently index references inside native notes, bibliographic metadata, or canvases, so it has no category filter.

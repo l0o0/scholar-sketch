@@ -44,8 +44,9 @@ export function mountMarkdownReview(options: {
   item: Zotero.Item;
   sourceID: string;
   initialContent: string;
-  root: HTMLElement;
-  toggle: HTMLButtonElement;
+  panel: HTMLElement;
+  tab: HTMLButtonElement;
+  open(): void;
   statusBar: HTMLElement;
   preview: HTMLElement;
   editor(): MarkdownEditorHandle | undefined;
@@ -55,9 +56,8 @@ export function mountMarkdownReview(options: {
   isCurrent(): boolean;
   isClosing(): boolean;
 }) {
-  const { item, root, toggle, preview } = options;
-  const doc = root.ownerDocument;
-  const workspace = preview.parentElement!;
+  const { item, panel, tab, preview } = options;
+  const doc = panel.ownerDocument;
   const itemID = item.id;
   const supported = isReviewAttachment(item);
   const library = supported ? Zotero.Libraries.get(item.libraryID) : undefined;
@@ -101,18 +101,6 @@ export function mountMarkdownReview(options: {
     return node;
   }
 
-  const panel = element("aside");
-  panel.className = "zmd-review-sidebar";
-  panel.setAttribute("aria-label", getString("markdown-review-title"));
-  panel.hidden = true;
-  const header = element("header");
-  header.append(
-    element("strong", getString("markdown-review-title")),
-    button(getString("markdown-review-close"), () => {
-      setOpen(false);
-      toggle.focus();
-    }),
-  );
   const status = element("p");
   status.setAttribute("role", "status");
   const composer = element("form");
@@ -131,7 +119,7 @@ export function mountMarkdownReview(options: {
   const cancel = button(getString("markdown-review-cancel"), () => {
     if (refreshAuthor()) return;
     if (visibleComposer) finishComposer(visibleComposer);
-    toggle.focus();
+    tab.focus();
   });
   controls.append(save, cancel);
   composer.append(composerQuote, input, controls);
@@ -200,16 +188,7 @@ export function mountMarkdownReview(options: {
     element("summary", getString("markdown-collab-history")),
   );
   if (supported) secondary.insertBefore(collaborationDetails, history);
-  panel.append(header, status, composer, suggestions, list, secondary);
-  workspace.after(panel);
-
-  function setOpen(open: boolean) {
-    panel.hidden = !open;
-    toggle.setAttribute("aria-expanded", String(open));
-    if (open && supported) void refresh();
-    if (open) render();
-    options.editor()?.view.requestMeasure();
-  }
+  panel.append(status, composer, suggestions, list, secondary);
   const collab = supported
     ? mountCollaboration({
         item,
@@ -222,15 +201,11 @@ export function mountMarkdownReview(options: {
         editor: options.editor,
         reveal: options.reveal,
         save: options.save,
-        open: () => {
-          if (panel.hidden) setOpen(true);
-        },
+        open: options.open,
         isCurrent,
         isClosing: options.isClosing,
       })
     : undefined;
-  const togglePanel = () => setOpen(panel.hasAttribute("hidden"));
-  toggle.addEventListener("click", togglePanel);
 
   function rememberComposer() {
     if (visibleComposer) visibleComposer.body = input.value;
@@ -265,7 +240,7 @@ export function mountMarkdownReview(options: {
 
   function startComposer(target: ComposerTarget, label: string, quote: string) {
     if (!isCurrent() || options.isClosing() || !editable || pending) return;
-    setOpen(true);
+    options.open();
     const previous = rememberComposer();
     if (previous?.body.trim()) {
       input.focus();
@@ -286,7 +261,7 @@ export function mountMarkdownReview(options: {
         ? createReviewAnchor(current, selection.from, selection.to)
         : null;
     if (!anchor) {
-      setOpen(true);
+      options.open();
       status.textContent = getString("markdown-review-location-lost");
       return;
     }
@@ -572,7 +547,7 @@ export function mountMarkdownReview(options: {
   }
 
   function render() {
-    if (panel.hasAttribute("hidden") || refreshAuthor()) return;
+    if (panel.hidden || panel.parentElement?.hidden || refreshAuthor()) return;
     if (!supported) {
       list.replaceChildren(element("p", getString("markdown-review-linked")));
       return;
@@ -727,6 +702,10 @@ export function mountMarkdownReview(options: {
     editable,
     setPaperCitations: cited.update,
     openComment,
+    shown() {
+      if (supported) void refresh();
+      render();
+    },
     async refresh() {
       await Promise.all([refresh(), collab?.refresh()]);
     },
@@ -746,7 +725,7 @@ export function mountMarkdownReview(options: {
       if (drafts.some((draft) => !matchesReviewAuthor(draft.author, author))) {
         const message = getString("markdown-review-account-draft");
         if (isCurrent()) {
-          setOpen(true);
+          options.open();
           status.textContent = message;
         }
         throw new Error(message);
@@ -760,7 +739,7 @@ export function mountMarkdownReview(options: {
         }
       } catch (error) {
         if (isCurrent()) {
-          setOpen(true);
+          options.open();
           showError(error, false);
           if (visibleComposer) input.focus();
         }
@@ -827,8 +806,8 @@ export function mountMarkdownReview(options: {
       collab?.dispose();
       doc.defaultView?.removeEventListener("focus", onFocus);
       panel.removeEventListener("focusin", onFocus);
-      toggle.removeEventListener("click", togglePanel);
-      panel.remove();
+      panel.replaceChildren();
+      panel.removeAttribute("aria-busy");
     },
   };
 }

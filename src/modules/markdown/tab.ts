@@ -36,7 +36,6 @@ import {
   iconPanelLeft,
   iconPanelRight,
   iconRedo,
-  iconReview,
   iconSave,
   iconTable,
   iconTask,
@@ -136,7 +135,8 @@ import {
   searchDocumentLinks,
 } from "./document-links";
 import { switchMarkdownSurface } from "./window";
-import { mountBacklinksSidebar, mountNoteBacklinks } from "./backlinks";
+import { mountNoteBacklinks } from "./backlinks";
+import { mountDocumentSidebar } from "./document-sidebar";
 import {
   createLinkPreviewController,
   type LinkPreviewController,
@@ -261,6 +261,7 @@ export function mountMarkdownEditorSurface(
     }
     return session;
   } catch (error) {
+    session.unbindBacklinks?.();
     session.unbindAttachmentSync?.();
     readingSelections.get(session)?.dispose();
     readingSelections.delete(session);
@@ -1076,23 +1077,6 @@ function mountEditorUI(
                   {
                     tag: "button",
                     namespace: "html",
-                    classList: [
-                      "zotero-markdown-btn",
-                      "zotero-markdown-review-toggle",
-                    ],
-                    properties: {
-                      type: "button",
-                      innerHTML: iconOnlyButtonHtml(iconReview()),
-                    },
-                    attributes: {
-                      title: getString("markdown-review-title"),
-                      "aria-label": getString("markdown-review-title"),
-                      "aria-expanded": "false",
-                    },
-                  },
-                  {
-                    tag: "button",
-                    namespace: "html",
                     classList: ["zotero-markdown-btn", "zotero-markdown-more"],
                     properties: {
                       type: "button",
@@ -1167,8 +1151,8 @@ function mountEditorUI(
             namespace: "html",
             classList: ["zotero-markdown-backlinks-sidebar"],
             attributes: {
-              id: `${session.tabID}-backlinks`,
-              "aria-label": getString("note-references-title"),
+              id: `${session.tabID}-sidebar`,
+              "aria-label": getString("markdown-document-sidebar"),
             },
           },
         ],
@@ -1374,15 +1358,35 @@ function mountEditorUI(
   });
   linkPreviews.set(session, linkPreview);
   linkPreview.bindLinks(root);
+  const sidebar = mountDocumentSidebar(
+    root,
+    view.backlinksSidebarEl,
+    view.backlinksToggleEl,
+    () => session.editor?.view.requestMeasure(),
+    () => markdownReviews.get(session)?.shown(),
+  );
+  session.unbindBacklinks = sidebar.dispose;
+  const unbindReferences = mountNoteBacklinks(
+    sidebar.referencesPanel,
+    item,
+    win,
+    {
+      onNavigateNote,
+      tabbed: true,
+    },
+  );
+  session.unbindBacklinks = () => {
+    unbindReferences();
+    sidebar.dispose();
+  };
   const review = mountMarkdownReview({
     item,
     sourceID: session.sourceID,
     initialContent: content,
-    root,
+    panel: sidebar.reviewPanel,
+    tab: sidebar.reviewTab,
+    open: sidebar.openReview,
     statusBar: root.querySelector<HTMLElement>(".zotero-markdown-statusbar")!,
-    toggle: root.querySelector<HTMLButtonElement>(
-      ".zotero-markdown-review-toggle",
-    )!,
     preview: view.previewEl,
     editor: () => session.editor,
     reveal: (position) => revealMarkdownSessionPosition(session, position),
@@ -1451,22 +1455,6 @@ function mountEditorUI(
       "sketch-reading-selection",
     );
   }
-  const unbindBacklinksSidebar = mountBacklinksSidebar(
-    view.root,
-    view.backlinksSidebarEl,
-    view.backlinksToggleEl,
-    () => session.editor?.view.requestMeasure(),
-  );
-  const unbindBacklinks = mountNoteBacklinks(
-    view.backlinksSidebarEl,
-    item,
-    win,
-    { onNavigateNote, fullHeight: true },
-  );
-  session.unbindBacklinks = () => {
-    unbindBacklinksSidebar();
-    unbindBacklinks();
-  };
   session.modal = createMarkdownModalController(
     win.document,
     {

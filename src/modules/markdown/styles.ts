@@ -405,28 +405,59 @@ ${sidebarResizeCSS()}
 .zotero-markdown-outline-item:focus-visible > .zmd-outline-row { outline: 2px solid var(--zmd-accent); outline-offset: -2px; }
 .zotero-markdown-outline-empty { padding: 10px 8px; color: var(--zmd-text-muted); font-size: 12px; }
 
-.zmd-review-sidebar {
+.zmd-document-sidebar-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  gap: 4px;
+  min-block-size: 41px;
+  padding-inline: 10px;
+  border-block-end: 1px solid var(--zmd-border);
+}
+.is-floating > .zmd-document-sidebar-tabs { padding-inline-end: 40px; }
+.zmd-document-sidebar-tabs > button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--zmd-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.zmd-document-sidebar-tabs > button:hover { color: var(--zmd-text); }
+.zmd-document-sidebar-tabs > button[aria-selected="true"] { border-block-end-color: var(--zmd-accent); color: var(--zmd-text); font-weight: 600; }
+.zmd-document-sidebar-tabs > button:focus-visible { outline: 2px solid var(--zmd-accent); outline-offset: -3px; }
+.zmd-document-sidebar-tabs .zmd-icon { width: 15px; height: 15px; }
+.zmd-references-sidebar, .zmd-review-sidebar {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  flex: 0 1 300px;
-  width: min(34vw, 300px);
-  min-width: min(180px, 33%);
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.zmd-review-sidebar {
   overflow: auto;
-  border-inline-start: 1px solid color-mix(in srgb, CanvasText 15%, Canvas);
-  background: var(--zmd-surface);
   color: inherit;
   padding: 12px;
   gap: 12px;
 }
-.zmd-review-sidebar[hidden], .zmd-review-sidebar [hidden] { display: none; }
-.zmd-review-sidebar header, .zmd-review-sidebar footer, .zmd-review-sidebar form > div {
+.zmd-references-sidebar[hidden], .zmd-review-sidebar[hidden], .zmd-review-sidebar [hidden] { display: none; }
+.zmd-review-sidebar footer, .zmd-review-sidebar form > div {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px;
 }
-.zmd-review-sidebar header { justify-content: space-between; }
 .zmd-review-sidebar p, .zmd-review-sidebar h3 { margin: 0; font-size: inherit; }
 .zmd-review-sidebar p:empty { display: none; }
 .zmd-review-sidebar blockquote {
@@ -535,6 +566,10 @@ button.zmd-sidebar-close { display: none; }
 .zmd-backlinks-refresh { float: inline-end; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; padding: 4px; margin-block: -3px; background: transparent; color: var(--zmd-text-muted); cursor: pointer; }
 .zmd-backlinks-refresh > img { display: block; -moz-context-properties: fill; fill: currentColor; }
 .zmd-reference-controls { display: flex; gap: 4px; padding-block: 12px 8px; }
+.zmd-reference-header { display: flex; align-items: center; gap: 4px; padding-block: 8px; }
+.zmd-reference-header .zmd-reference-controls { flex: 1 1 auto; min-width: 0; padding-block: 0; }
+.zmd-reference-header .zmd-backlinks-count { white-space: nowrap; }
+.zmd-reference-header .zmd-backlinks-refresh { flex: none; margin: 0; }
 .zmd-reference-controls button { flex: 1 1 0; min-inline-size: 0; border: 1px solid transparent; border-radius: 7px; padding: 6px 4px; font: inherit; font-size: 12px; color: var(--zmd-text-muted); background: transparent; cursor: pointer; }
 .zmd-reference-controls button[aria-selected="true"] { color: var(--zmd-text); background: var(--zmd-surface); border-color: var(--zmd-border); font-weight: 600; }
 .zmd-reference-filters { display: flex; gap: 3px; flex-wrap: wrap; padding-block: 2px 10px; }

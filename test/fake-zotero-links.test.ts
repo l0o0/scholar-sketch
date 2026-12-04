@@ -530,6 +530,7 @@ test("outgoing references filter native types without rereading files and preser
   const doc = browser.document;
   const openedNotes: unknown[] = [];
   const dispose = mountNoteBacklinks(doc.body as any, item(3), browser as any, {
+    tabbed: true,
     labels: {
       title: "References",
       refresh: "Refresh",
@@ -558,6 +559,8 @@ test("outgoing references filter native types without rereading files and preser
     dispose();
     browser.close();
   });
+  assert.equal(doc.querySelector(".zmd-backlinks > summary"), null);
+  assert.ok(doc.querySelector('button[aria-label="Refresh"]'));
   const count = () => doc.querySelector(".zmd-backlinks-count")!.textContent;
   const groups = () => doc.querySelectorAll(".zmd-reference-group");
   await until(() => count() === "(1)");
@@ -1199,7 +1202,7 @@ test("right sidebar adapts to width, keeps the outline independent, and releases
       disconnected = true;
     }
   };
-  const dispose = mountBacklinksSidebar(
+  const { dispose } = mountBacklinksSidebar(
     root as any,
     sidebar as any,
     toggle as any,
@@ -1245,10 +1248,13 @@ test("opening floating references from another control lets Escape close them im
   const toggle = doc.querySelector<HTMLButtonElement>("#toggle")!;
   const status = doc.querySelector<HTMLButtonElement>("#status")!;
   root.getBoundingClientRect = () => ({ width: 620 }) as DOMRect;
-  const dispose = mountBacklinksSidebar(
+  const visibility: boolean[] = [];
+  const { open, dispose } = mountBacklinksSidebar(
     root as unknown as HTMLElement,
     sidebar as unknown as HTMLElement,
     toggle as unknown as HTMLButtonElement,
+    undefined,
+    (visible) => visibility.push(visible),
   );
   t.after(() => {
     dispose();
@@ -1270,6 +1276,23 @@ test("opening floating references from another control lets Escape close them im
   );
   assert.equal(sidebar.hidden, true);
   assert.ok(doc.activeElement === toggle);
+
+  status.focus();
+  open();
+  open();
+  assert.ok(
+    doc.activeElement === status,
+    "opening from review preserves focus",
+  );
+  sidebar.dispatchEvent(
+    new browser.KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      isComposing: true,
+    }),
+  );
+  assert.equal(sidebar.hidden, false);
+  assert.deepEqual(visibility, [false, true, false, true]);
 });
 
 test("right sidebar measures only docked occupancy changes and does not replay resize animations", () => {
@@ -1328,7 +1351,7 @@ test("right sidebar measures only docked occupancy changes and does not replay r
     return animation;
   }) as unknown as typeof sidebar.animate;
   let measures = 0;
-  const dispose = mountBacklinksSidebar(
+  const { dispose } = mountBacklinksSidebar(
     root as unknown as HTMLElement,
     sidebar as unknown as HTMLElement,
     toggle as unknown as HTMLButtonElement,
@@ -1448,7 +1471,7 @@ test("right sidebar width is keyboard adjustable, bounded, and released with the
     observe() {}
     disconnect() {}
   } as unknown as typeof browser.ResizeObserver;
-  const dispose = mountBacklinksSidebar(
+  const { dispose } = mountBacklinksSidebar(
     root as unknown as HTMLElement,
     sidebar as unknown as HTMLElement,
     toggle as unknown as HTMLButtonElement,

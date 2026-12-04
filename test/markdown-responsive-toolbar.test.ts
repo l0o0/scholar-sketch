@@ -655,7 +655,6 @@ describe("responsive Markdown toolbar", () => {
         [
           "zotero-markdown-btn zotero-markdown-mode-toggle",
           "zotero-markdown-btn zotero-markdown-backlinks-toggle",
-          "zotero-markdown-btn zotero-markdown-review-toggle",
           "zotero-markdown-btn zotero-markdown-more",
         ],
       );
