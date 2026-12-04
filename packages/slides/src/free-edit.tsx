@@ -29,6 +29,7 @@ import {
 } from "../../whiteboard/src/whiteboard/icons";
 import { MenuItem, SlideMenu } from "./menu";
 import { sid } from "./editor-state";
+import { slideTextColors } from "./stage";
 import type {
   Slide,
   SlideLayout,
@@ -186,21 +187,24 @@ function ElementColorControl(props: {
       : target === "stroke"
         ? t("Stroke color", "线条颜色", "Цвет линии")
         : t("Text color", "文字颜色", "Цвет текста");
+  const swatch = (
+    <span
+      aria-hidden="true"
+      className={`zmd-board-color-swatch slides-free-color-sample is-${target}${value === "transparent" ? " is-transparent" : ""}`}
+      style={
+        target === "stroke"
+          ? { borderColor: value }
+          : { backgroundColor: value }
+      }
+    />
+  );
   const icon =
     target === "color" ? (
-      <span className="zmd-board-color-letter" style={{ color: value }}>
-        A
+      <span aria-hidden="true" className="slides-free-color-letter">
+        A{swatch}
       </span>
     ) : (
-      <span
-        aria-hidden="true"
-        className={`zmd-board-color-swatch is-${target}${value === "transparent" ? " is-transparent" : ""}`}
-        style={
-          target === "stroke"
-            ? { borderColor: value }
-            : { backgroundColor: value }
-        }
-      />
+      swatch
     );
   const picker = (
     <ColorPicker
@@ -345,6 +349,8 @@ export function FreeEditLayer(props: FreeEditProps) {
   const selection = useRef(selected);
   selection.current = selected;
   const [bounds, setBounds] = useState<Box>();
+  const [textSurface, setTextSurface] =
+    useState<ReturnType<typeof slideTextColors>>();
   const [textEditor, setTextEditor] = useState<string>();
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [error, setError] = useState("");
@@ -522,6 +528,21 @@ export function FreeEditLayer(props: FreeEditProps) {
     }
     const measure = () => {
       if (drag.current?.moved) return;
+      const element = elementFor(root, selected);
+      const text = element?.matches('[data-overlay-type="text"]')
+        ? element
+        : element?.matches(
+              '[data-block-type="heading"], [data-block-type="text"]',
+            )
+          ? element.firstElementChild
+          : null;
+      const surface = text ? slideTextColors(text) : undefined;
+      setTextSurface((previous) =>
+        previous?.color === surface?.color &&
+        previous?.backgroundColor === surface?.backgroundColor
+          ? previous
+          : surface,
+      );
       const box = currentBox(slide, selected, stageBoxes(root));
       setBounds((prev) =>
         prev &&
@@ -895,7 +916,10 @@ export function FreeEditLayer(props: FreeEditProps) {
   );
   const stage = layer.current?.closest<HTMLElement>(".ss-stage-area");
   const page =
-    selected && layer.current?.parentElement?.querySelector(".zmd-slides-page");
+    selected &&
+    layer.current?.parentElement?.querySelector<HTMLElement>(
+      ".zmd-slides-page",
+    );
   const pageStyle = page && getComputedStyle(page);
   const bold = (placement?.fontWeight ?? style?.fontWeight) === 700;
   const muted = (placement?.opacity ?? style?.opacity) === 0.5;
@@ -941,7 +965,9 @@ export function FreeEditLayer(props: FreeEditProps) {
             key={hasStroke ? "stroke" : "color"}
             target={hasStroke ? "stroke" : "color"}
             value={
-              hasStroke ? style?.stroke : (style?.color ?? placement?.color)
+              hasStroke
+                ? style?.stroke
+                : (style?.color ?? placement?.color ?? textSurface?.color)
             }
             defaultColor={
               (pageStyle &&
@@ -1055,7 +1081,7 @@ export function FreeEditLayer(props: FreeEditProps) {
             ))}
           </div>
           {stage && !drag.current?.moved && createPortal(toolbar, stage)}
-          {isTextEditing && selectedOverlay?.type === "text" && (
+          {isTextEditing && selectedOverlay?.type === "text" && page && (
             <textarea
               data-slide-control
               autoFocus
@@ -1067,6 +1093,7 @@ export function FreeEditLayer(props: FreeEditProps) {
                 width: bounds.width,
                 height: Math.max(50, bounds.height),
                 fontSize: editFont,
+                ...(textSurface ?? slideTextColors(page)),
               }}
               value={selectedOverlay.text}
               onFocus={(e) => e.target.select()}

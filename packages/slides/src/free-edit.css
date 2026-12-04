@@ -94,6 +94,34 @@
 .slides-free-tools.zmd-board-style-bar {
   flex-wrap: wrap;
 }
+.slides-free-tools.is-selection > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: transparent;
+}
+.slides-free-color-letter {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font-size: 15px;
+  line-height: 1;
+  font-weight: 650;
+}
+.zmd-board-color-swatch.slides-free-color-sample {
+  border-color: var(--zmd-board-muted);
+}
+.slides-free-color-sample.is-stroke {
+  box-shadow:
+    0 0 0 1px var(--zmd-board-muted),
+    inset 0 0 0 1px var(--zmd-board-muted);
+}
+.slides-free-color-letter .slides-free-color-sample {
+  width: 15px;
+  height: 5px;
+  border-radius: 2px;
+  background-size: 4px 4px;
+}
 .slides-free-panel {
   font: inherit;
   padding: 12px;
@@ -173,8 +201,6 @@
   resize: none;
   border: 0;
   padding: 8px;
-  background: var(--zmd-board-surface);
-  color: var(--zmd-board-text);
   font: inherit;
 }
 .slides-free-error {

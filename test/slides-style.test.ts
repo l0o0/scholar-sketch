@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
+import type { Slide } from "../src/modules/slides/schema";
 import {
   applySlideStyle,
   canonicalSlideStyleCss,
@@ -217,6 +218,59 @@ test("a reader can save a portable theme locally while a settings draft is open"
   unwatch();
   saveLocalSlidePreset("Archive", BUILTIN_SLIDE_PRESETS[2].css);
   assert.equal(updates.length, 3);
+});
+
+test("text editing uses the slide paper and local fill inside a dark workspace", async (t) => {
+  const { slideTextColors } = await import("../packages/slides/src/stage.tsx");
+  const { renderWebSlide } =
+    await import("../src/modules/slides/page-render.ts");
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const doc = win.document as unknown as Document;
+  const slide: Slide = {
+    id: "cover",
+    layout: "title",
+    blocks: [{ id: "title", type: "heading", text: "test" }],
+    overlays: [
+      {
+        id: "label",
+        type: "text",
+        x: 0,
+        y: 0,
+        width: 100,
+        text: "label",
+        style: { color: "#ffffff", fill: "#234567" },
+      },
+    ],
+  };
+  const page = await renderWebSlide(
+    doc,
+    { schemaVersion: 1, title: "test", slides: [slide] },
+    slide,
+    {
+      missingImage: "",
+      missingCitation: "",
+      imageUrl: async () => "",
+    },
+  );
+  const css = doc.createElement("style");
+  css.textContent = `
+    body { background-color: #1a1d24; color: #e8eaed; }
+    .zmd-slides-page { background-color: #fcfbf8; }
+    .zmd-slides-page * { background-color: transparent; }
+    h2 { color: #14213d; }
+  `;
+  doc.head.append(css);
+  doc.body.append(page);
+  const heading = page.querySelector("h2")!;
+  assert.deepEqual(slideTextColors(heading), {
+    color: "#14213d",
+    backgroundColor: "#fcfbf8",
+  });
+  assert.deepEqual(slideTextColors(page.querySelector("[data-overlay-id]")!), {
+    color: "#ffffff",
+    backgroundColor: "#234567",
+  });
 });
 
 test("the shared page renders display and inline equations, vector arrows and a navigable PDF excerpt", async (t) => {

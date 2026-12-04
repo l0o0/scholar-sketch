@@ -87,6 +87,24 @@ export function Page({
   );
 }
 
+// The edit field sits outside the rendered page. Use the slide's painted
+// surface, including a themed table cell or a text box with its own fill.
+export function slideTextColors(anchor: Element) {
+  const win = anchor.ownerDocument.defaultView!;
+  const style = win.getComputedStyle(anchor)!;
+  let backgroundColor = style.backgroundColor;
+  for (
+    let parent = anchor.parentElement;
+    parent &&
+    (backgroundColor === "transparent" ||
+      backgroundColor === "rgba(0, 0, 0, 0)");
+    parent = parent.parentElement
+  ) {
+    backgroundColor = win.getComputedStyle(parent)!.backgroundColor;
+  }
+  return { color: style.color, backgroundColor };
+}
+
 export interface EditField {
   block: SlideBlock;
   prefix: string;
@@ -97,6 +115,7 @@ export interface EditField {
   width: number;
   height: number;
   fontSize: number;
+  colors: ReturnType<typeof slideTextColors>;
 }
 function tableFields(line: string) {
   const cells: Array<{ start: number; end: number }> = [];
@@ -314,6 +333,7 @@ export function Stage({
             onField({
               ...field,
               block,
+              colors: slideTextColors(field.anchor),
               x: (rect.left - base.left) / scale,
               y: (rect.top - base.top) / scale,
               width: Math.max(80, rect.width / scale),
@@ -365,6 +385,7 @@ export function InlineInput({
           Math.max(field.height, field.fontSize * 1.7),
         ),
         fontSize: field.fontSize,
+        ...field.colors,
       }}
       onChange={(e) => onChange(e.target.value)}
       onBlur={close}
