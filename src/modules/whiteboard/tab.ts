@@ -1,3 +1,4 @@
+import { rememberRecentDocument } from "../recent-documents";
 import {
   getAttachmentSyncStatus,
   observeAttachmentSync,
@@ -1765,15 +1766,18 @@ export function openWhiteboardSidebar(
 
 export function openWhiteboardWindow(
   item: Zotero.Item,
-  options: { win?: _ZoteroTypes.MainWindow } = {},
+  options: { win?: _ZoteroTypes.MainWindow; select?: boolean } = {},
 ): Promise<string | null> {
   return openWhiteboardSurface(item, { ...options, surface: "window" });
 }
 
 function openWhiteboardSurface(item: Zotero.Item, options: SurfaceOptions) {
-  return whiteboardRegistry.withItemLock(item.id, () =>
-    mountWhiteboardSurface(item, options),
-  );
+  return whiteboardRegistry.withItemLock(item.id, async () => {
+    const id = await mountWhiteboardSurface(item, options);
+    if (id && options.select !== false && options.shouldOpen?.() !== false)
+      rememberRecentDocument(item.id);
+    return id;
+  });
 }
 
 function focusWhiteboard(

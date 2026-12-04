@@ -1,3 +1,4 @@
+import { rememberRecentDocument } from "../recent-documents";
 import { MARKDOWN_COMMAND_ACTIONS } from "./markdown-command-shortcuts";
 import { readMarkdownCommandShortcuts } from "./command-shortcut-preferences";
 import { currentMarkdownStyle } from "./style-preferences";
@@ -310,6 +311,7 @@ export async function openMarkdownTab(
       }
       void refreshMarkdownSessionOnFocus(existing);
       existing.editor?.focus();
+      rememberRecentDocument(item.id);
       return existing.tabID;
     }
     sessionRegistry.unregister(existing.tabID);
@@ -404,6 +406,7 @@ export async function openMarkdownTab(
     win.Zotero_Tabs.select(tabID);
   }
 
+  rememberRecentDocument(item.id);
   return tabID;
 }
 

@@ -28,20 +28,33 @@ function fixture(t: TestContext) {
   ]);
   const items = new Map<number, Record<string, unknown>>();
   const recent: number[] = [];
-  const opened: Array<{ item: unknown; options: CommandOptions }> = [];
+  const opened: Array<{
+    kind: string;
+    item: unknown;
+    options: CommandOptions;
+  }> = [];
   const generated: CommandOptions[] = [];
-  const remembered: number[] = [];
+
   let generating = async () => {};
   let opening = async () => "canvas-tab";
-  const open = async (item: unknown, options: CommandOptions) => {
-    opened.push({ item, options });
-    return opening();
-  };
+  const open =
+    (kind: string) => async (item: unknown, options: CommandOptions) => {
+      opened.push({ kind, item, options });
+      return opening();
+    };
   const context = {
     Zotero: {
       Libraries: { userLibraryID: 1, get: (id: number) => libraries.get(id) },
       Collections: { get: (id: number) => collections.get(id) },
-      Items: { get: (id: number) => items.get(id) },
+      Attachments: { LINK_MODE_IMPORTED_FILE: 0, LINK_MODE_LINKED_URL: 3 },
+      Items: {
+        getAsync: async (id: number | number[]) =>
+          Array.isArray(id)
+            ? id.map((key) => items.get(key)).filter(Boolean)
+            : items.get(id),
+        loadDataTypes: async () => {},
+      },
+      Prefs: { get: () => JSON.stringify(recent) },
       getActiveZoteroPane: () => {
         throw new Error("A toolbar command must use its owning pane");
       },
@@ -51,9 +64,10 @@ function fixture(t: TestContext) {
     },
     ztoolkit: { log: () => {} },
   };
-  const whiteboardOpen = {
-    rememberWhiteboard: (id: number) => remembered.push(id),
-    recentWhiteboardIDs: () => recent,
+  const slidesView = {
+    openSlidesView: (id: number, options: CommandOptions) =>
+      open("slides")(items.get(id), options),
+    registerSlidesTabHooks: () => () => {},
   };
   const mocks: Record<string, unknown> = {
     "../compat/zotero-pane": paneCompatibility,
@@ -64,27 +78,26 @@ function fixture(t: TestContext) {
     "./markdown/create-manuscript": {
       createManuscriptAttachment: async () => null,
     },
-    "./markdown/tab": { openMarkdownTab: open },
-    "./markdown/detect": {
-      isMarkdownAttachment: (item: Record<string, unknown>) =>
-        String(item.attachmentFilename ?? "").endsWith(".md"),
-    },
+    "./markdown/tab": { openMarkdownTab: open("markdown") },
     "./markdown/transfer": { importMarkdownFile: async () => null },
     "./markdown/export-notes": { exportSelectedNotes: async () => null },
     "./whiteboard/create": { createWhiteboardAttachment: async () => null },
-    "./whiteboard/tab": { openWhiteboardTab: open },
-    "./whiteboard/open": whiteboardOpen,
+    "./whiteboard/tab": { openWhiteboardTab: open("canvas") },
+    "./slides/view": slidesView,
+    "./view": slidesView,
+    "../whiteboard/api": {},
+    "./outline": {},
+    "./service": {},
+    "../../package.json": { config: { prefsPrefix: "extensions.test" } },
     "./create": {
       createWhiteboardFromCollection: async (options: CommandOptions) => {
         generated.push(options);
         await generating();
       },
     },
-    "./open": whiteboardOpen,
-    "./tab": { openWhiteboardTab: open, openWhiteboardWindow: open },
-    "./detect": {
-      isWhiteboardAttachment: (item: Record<string, unknown>) =>
-        String(item.attachmentFilename ?? "").endsWith(".canvas"),
+    "./tab": {
+      openWhiteboardTab: open("canvas"),
+      openWhiteboardWindow: open("canvas"),
     },
     "./tutorial": { createExampleWhiteboard: async () => {} },
     "./canvas-package": {},
@@ -120,6 +133,11 @@ function fixture(t: TestContext) {
     });
     return module.exports;
   }
+  for (const kind of ["markdown", "whiteboard", "slides"]) {
+    mocks[`./${kind}/detect`] = load(`../src/modules/${kind}/detect.ts`);
+  }
+  mocks["./detect"] = mocks["./whiteboard/detect"];
+  mocks["./recent-documents"] = load("../src/modules/recent-documents.ts");
   const toolbar = load("../src/modules/creation-toolbar.ts") as {
     registerCreationToolbar(win: NativeWindow): void;
     unregisterCreationToolbar(win: NativeWindow): void;
@@ -129,6 +147,22 @@ function fixture(t: TestContext) {
     registerWhiteboardMenus(win: NativeWindow): void;
     unregisterWhiteboardMenus(win: NativeWindow): void;
   };
+  const slides = load("../src/modules/slides/menu.ts") as {
+    registerSlidesMenus(win: NativeWindow): void;
+    unregisterSlidesMenus(win: NativeWindow): void;
+  };
+  function addFile(id: number, filename: string, title = "") {
+    const item = {
+      id,
+      attachmentFilename: filename,
+      attachmentLinkMode: 0,
+      isAttachment: () => true,
+      deleted: false,
+      getField: (key: string) => (key === "title" ? title : ""),
+    };
+    items.set(id, item);
+    return item;
+  }
   function makeWindow(libraryID = 1, legacy = false) {
     const win = new Window({ url: "https://zotero.test" }) as NativeWindow;
     windows.push(win);
@@ -157,10 +191,13 @@ function fixture(t: TestContext) {
     win.document
       .getElementById("bamboo-create-document")!
       .querySelector("menupopup")!;
+  const group = (win: NativeWindow, id: string) =>
+    win.document.getElementById(`bamboo-toolbar-${id}`)!.firstElementChild!;
   const show = (win: NativeWindow, element: Element) =>
     element.dispatchEvent(new win.Event("popupshowing", { bubbles: true }));
   t.after(() => {
     for (const win of windows) {
+      slides.unregisterSlidesMenus(win);
       menu.unregisterWhiteboardMenus(win);
       toolbar.unregisterCreationToolbar(win);
       win.close();
@@ -169,6 +206,9 @@ function fixture(t: TestContext) {
   return {
     ...toolbar,
     ...menu,
+    ...slides,
+    group,
+    addFile,
     makeWindow,
     command,
     popup,
@@ -178,7 +218,6 @@ function fixture(t: TestContext) {
     recent,
     opened,
     generated,
-    remembered,
     setGenerating(value: () => Promise<void>) {
       generating = value;
     },
@@ -188,31 +227,37 @@ function fixture(t: TestContext) {
   };
 }
 
-test("toolbar keeps the document actions and owns secondary whiteboard commands without Tools duplicates", (t) => {
+test("the library menu groups creation, transfer, and recent documents without Tools duplicates", (t) => {
   const f = fixture(t);
   const win = f.makeWindow();
   f.registerCreationToolbar(win);
-  f.registerWhiteboardMenus(win);
-  f.registerWhiteboardMenus(win);
-  assert.deepEqual(
-    Array.from(f.popup(win).children, (item) => item.id),
-    [
-      "bamboo-create-markdown",
-      "bamboo-create-manuscript",
-      "bamboo-create-whiteboard",
-      "bamboo-markdown-transfer-separator",
-      "bamboo-import-markdown",
-      "bamboo-export-markdown",
-      "bamboo-toolbar-whiteboard-separator",
-      "bamboo-toolbar-whiteboard-collection",
-      "bamboo-toolbar-whiteboard-import",
-      "bamboo-toolbar-whiteboard-recent",
-    ],
-  );
-  assert.equal(
-    win.document.getElementById("menu_ToolsPopup")!.children.length,
-    1,
-  );
+  for (let i = 0; i < 2; i++) {
+    f.registerWhiteboardMenus(win);
+    f.registerSlidesMenus(win);
+  }
+  const ids = (group: Element) => Array.from(group.children, (item) => item.id);
+  assert.deepEqual(ids(f.popup(win)), [
+    "bamboo-toolbar-new",
+    "bamboo-toolbar-transfer",
+    "bamboo-toolbar-recent",
+  ]);
+  assert.deepEqual(ids(f.group(win, "new")), [
+    "bamboo-create-markdown",
+    "bamboo-create-manuscript",
+    "bamboo-create-whiteboard",
+    "bamboo-toolbar-whiteboard-collection",
+    "bamboo-slides-new",
+  ]);
+  assert.deepEqual(ids(f.group(win, "transfer")), [
+    "bamboo-import-markdown",
+    "bamboo-toolbar-whiteboard-import",
+    "bamboo-slides-import",
+    "bamboo-markdown-transfer-separator",
+    "bamboo-export-markdown",
+  ]);
+  assert.deepEqual(ids(win.document.getElementById("menu_ToolsPopup")!), [
+    "native-tools",
+  ]);
   assert.equal(
     win.document.querySelectorAll("#menu_HelpPopup > menuitem").length,
     1,
@@ -221,7 +266,15 @@ test("toolbar keeps the document actions and owns secondary whiteboard commands 
   assert.ok(win.document.getElementById("bamboo-item-open-canvas"));
   assert.ok(win.document.getElementById("bamboo-item-open-canvas-window"));
   f.unregisterWhiteboardMenus(win);
-  assert.equal(f.popup(win).children.length, 6);
+  assert.equal(
+    win.document.getElementById("bamboo-toolbar-whiteboard-collection"),
+    null,
+  );
+  assert.equal(
+    win.document.getElementById("bamboo-toolbar-whiteboard-import"),
+    null,
+  );
+  assert.ok(win.document.getElementById("bamboo-slides-new"));
   assert.equal(
     win.document.getElementById("menu_HelpPopup")!.children.length,
     0,
@@ -232,26 +285,45 @@ test("toolbar keeps the document actions and owns secondary whiteboard commands 
   );
 });
 
-test("deferred and recreated native toolbars retain a single secondary menu set", async (t) => {
+test("deferred and recreated toolbars retain their commands and remove the Tools fallback", async (t) => {
   const f = fixture(t);
   const win = f.makeWindow();
   f.registerWhiteboardMenus(win);
-  f.registerCreationToolbar(win);
-  await setImmediate();
-  assert.equal(f.popup(win).children.length, 10);
-  f.registerCreationToolbar(win);
-  await setImmediate();
-  assert.equal(f.popup(win).children.length, 10);
-  assert.equal(
-    win.document.querySelectorAll("#bamboo-toolbar-whiteboard-recent").length,
-    1,
+  f.registerSlidesMenus(win);
+  assert.ok(
+    win.document.querySelector("#menu_ToolsPopup > #bamboo-slides-new"),
   );
-  // Reverse unload order is safe and a disposed observer cannot reattach.
+  for (let i = 0; i < 2; i++) {
+    f.registerCreationToolbar(win);
+    await setImmediate();
+    assert.equal(win.document.querySelectorAll("#bamboo-slides-new").length, 1);
+    assert.ok(f.group(win, "new").querySelector("#bamboo-slides-new"));
+    assert.ok(
+      f
+        .group(win, "new")
+        .querySelector("#bamboo-toolbar-whiteboard-collection"),
+    );
+    assert.ok(
+      f
+        .group(win, "transfer")
+        .querySelector("#bamboo-toolbar-whiteboard-import"),
+    );
+    assert.equal(
+      win.document.getElementById("menu_ToolsPopup")!.children.length,
+      1,
+    );
+  }
   f.unregisterCreationToolbar(win);
   f.unregisterWhiteboardMenus(win);
+  f.unregisterSlidesMenus(win);
   f.registerCreationToolbar(win);
   await setImmediate();
-  assert.equal(f.popup(win).children.length, 6);
+  assert.ok(f.group(win, "new").querySelector("#bamboo-create-whiteboard"));
+  assert.equal(win.document.getElementById("bamboo-slides-new"), null);
+  assert.equal(
+    win.document.getElementById("bamboo-toolbar-whiteboard-collection"),
+    null,
+  );
 });
 
 test("collection commands use each window's selection and disable readonly libraries", async (t) => {
@@ -295,41 +367,73 @@ test("repeated collection commands are blocked while creating and cannot reopen 
   assert.equal(f.generated[0].shouldOpen(), false);
   wait.resolve();
   await setImmediate();
-  assert.equal(f.popup(win).children.length, 6);
+  assert.equal(
+    win.document.getElementById("bamboo-toolbar-whiteboard-collection"),
+    null,
+  );
 });
 
-test("recent boards open in their source window and skip deleted or unsupported items", async (t) => {
+test("recent documents show titles and type icons, reopen in their window, and skip stale targets", async (t) => {
   const f = fixture(t);
-  const first = f.makeWindow(1);
+  const first = f.makeWindow();
   const second = f.makeWindow(2, true);
-  const canvas = { id: 10, attachmentFilename: "Research.canvas" };
-  f.items.set(10, canvas);
-  f.items.set(11, {
-    id: 11,
-    attachmentFilename: "Deleted.canvas",
-    deleted: true,
-  });
-  f.items.set(12, { id: 12, attachmentFilename: "Paper.pdf" });
-  f.recent.push(10, 11, 12, 99);
+  const canvas = f.addFile(10, "Research.canvas");
+  const markdown = f.addFile(11, "Note.md", "Reading notes");
+  const slides = f.addFile(12, "generated.slides.json", "My deck");
+  f.addFile(13, "Deleted.canvas").deleted = true;
+  f.addFile(14, "Paper.pdf");
+  f.recent.push(12, 11, 10, 13, 14, 99);
   for (const win of [first, second]) {
     f.registerCreationToolbar(win);
-    f.registerWhiteboardMenus(win);
-    const popup = win.document.getElementById(
-      "bamboo-toolbar-whiteboard-recent",
-    )!.firstElementChild!;
+    const popup = f.group(win, "recent");
     f.show(win, popup);
-    assert.equal(popup.children.length, 1);
-    popup.firstElementChild!.dispatchEvent(new win.Event("command"));
+    await setImmediate();
+    assert.deepEqual(
+      Array.from(popup.children, (row) => row.getAttribute("label")),
+      ["My deck", "Reading notes", "Research.canvas"],
+    );
+    assert.deepEqual(
+      Array.from(popup.children, (row) =>
+        row.getAttribute("image")?.split("/").pop(),
+      ),
+      ["presentation.svg", "attachment-markdown.svg", "attachment-canvas.svg"],
+    );
+    for (const row of popup.children)
+      row.dispatchEvent(new win.Event("command", { bubbles: true }));
+    await setImmediate();
   }
+  assert.deepEqual(
+    f.opened.map((entry) => entry.kind),
+    ["slides", "markdown", "canvas", "slides", "markdown", "canvas"],
+  );
+  assert.deepEqual(
+    f.opened.map((entry) => entry.item),
+    [slides, markdown, canvas, slides, markdown, canvas],
+  );
+  assert.deepEqual(
+    f.opened.map((entry) => entry.options.win),
+    [first, first, first, second, second, second],
+  );
+  canvas.deleted = true;
+  const recent = f.group(second, "recent");
+  recent.lastElementChild!.dispatchEvent(
+    new second.Event("command", { bubbles: true }),
+  );
   await setImmediate();
-  assert.equal(f.opened[0].options.win, first);
-  assert.equal(f.opened[1].options.win, second);
-  assert.deepEqual(f.remembered, [10, 10]);
-  f.unregisterWhiteboardMenus(first);
-  assert.equal(f.popup(second).children.length, 10);
+  assert.equal(f.opened.length, 6);
+  assert.equal(recent.children.length, 2);
+  f.recent.length = 0;
+  f.show(second, recent);
+  await setImmediate();
+  assert.equal(recent.children.length, 1);
+  assert.equal(
+    recent.firstElementChild!.getAttribute("label"),
+    "toolbar-recent-empty",
+  );
+  assert.equal(recent.firstElementChild!.getAttribute("disabled"), "true");
 });
 
-test("pending recent-board opens inherit disposal cancellation and do not update history", async (t) => {
+test("pending recent document opens inherit toolbar disposal cancellation", async (t) => {
   const f = fixture(t);
   const wait = deferred();
   f.setOpening(async () => {
@@ -337,19 +441,18 @@ test("pending recent-board opens inherit disposal cancellation and do not update
     return "canvas-tab";
   });
   const win = f.makeWindow();
-  f.items.set(10, { id: 10, attachmentFilename: "Research.canvas" });
+  f.addFile(10, "Research.canvas");
   f.recent.push(10);
   f.registerCreationToolbar(win);
-  f.registerWhiteboardMenus(win);
-  const popup = win.document.getElementById(
-    "bamboo-toolbar-whiteboard-recent",
-  )!.firstElementChild!;
+  const popup = f.group(win, "recent");
   f.show(win, popup);
-  popup.firstElementChild!.dispatchEvent(new win.Event("command"));
+  await setImmediate();
+  popup.firstElementChild!.dispatchEvent(
+    new win.Event("command", { bubbles: true }),
+  );
+  await setImmediate();
   f.unregisterCreationToolbar(win);
-  f.unregisterWhiteboardMenus(win);
   assert.equal(f.opened[0].options.shouldOpen(), false);
   wait.resolve();
   await setImmediate();
-  assert.deepEqual(f.remembered, []);
 });

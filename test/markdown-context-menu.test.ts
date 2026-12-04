@@ -126,7 +126,6 @@ function fixture(t: TestContext) {
       openWhiteboardTab: (item: Item, options: { win: Host }) =>
         open("whiteboard", item, options),
     },
-    "../whiteboard/open": { rememberWhiteboard: () => {} },
     "./export-notes": {
       exportSelectedNotes: async (win: Host, selected: Item[]) => {
         exports.push({ win, items: selected });

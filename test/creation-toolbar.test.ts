@@ -181,7 +181,8 @@ function setup(t: TestContext) {
       openWhiteboardTab: (attachment: Item, options: { win: NativeWindow }) =>
         open("whiteboard", attachment, options),
     },
-    "./whiteboard/open": { rememberWhiteboard: () => {} },
+    "./recent-documents": { recentDocuments: async () => [] },
+    "./slides/view": {},
     "./markdown/transfer": {
       importMarkdownFile: async (win: NativeWindow, target: unknown) => {
         transfers.push({ kind: "import", win, value: target });
@@ -373,8 +374,10 @@ test("mounts one native dropdown after the note button without changing its menu
   );
   assert.equal(button.previousElementSibling, nativeNote);
   assert.equal(button.nextElementSibling?.id, "native-next-button");
-  assert.equal(button.querySelectorAll("menupopup").length, 1);
-  assert.equal(button.querySelectorAll("menuitem").length, 5);
+  assert.deepEqual(
+    Array.from(button.firstElementChild!.children, (group) => group.id),
+    ["bamboo-toolbar-new", "bamboo-toolbar-transfer", "bamboo-toolbar-recent"],
+  );
   assert.equal(nativeNote?.innerHTML, nativeContents);
   assert.equal(menuItem(win, "markdown").parentElement?.localName, "menupopup");
   assert.equal(

@@ -20,20 +20,20 @@ The current version supports Zotero 9, 10, and 11 for desktop.
 2. In Zotero, open **Tools → Plugins**.
 3. Click the gear button, choose **Install Plugin From File…**, and select the downloaded `.xpi` file.
 
-After installation, a Scholar Sketch button appears in the toolbar above your Zotero library. Hover over it to see **Scholar Sketch: New Markdown Note or Whiteboard**.
+After installation, a Scholar Sketch button appears in the toolbar above your Zotero library. Click it to choose **New**, **Import and Export**, or **Open Recent**.
 
 The screenshots in this guide use the Chinese interface, including Zotero's dark appearance on macOS. The instructions use the English interface labels. Icons and menu wording may vary slightly between operating systems and versions.
 
 ![Zotero library toolbar; the highlighted button at the far right opens Scholar Sketch](screenshots/zotero-toolbar.webp)
 
-The highlighted Scholar Sketch button at the far right lets you create Markdown notes and whiteboards, or import Markdown files.
+**Open Recent** lists up to eight documents opened on this device, most recent first. Select a Markdown note, manuscript draft, whiteboard or slide deck to reopen it.
 
 ## Start with a note and a whiteboard
 
 ### Create a Markdown note
 
 1. Select a paper in Zotero.
-2. Click the Scholar Sketch toolbar button and choose **New Markdown Note…**.
+2. Click the Scholar Sketch toolbar button and choose **New → Markdown Note…**.
 3. Enter a title and body in the editor.
 
 When a paper is selected, the new note becomes its attachment. With no paper selected, Scholar Sketch creates a standalone Markdown attachment in the current library or collection.
@@ -46,7 +46,7 @@ Zotero’s right sidebar uses one **Scholar Sketch** icon. Selecting a `.md` or 
 
 ### Create a whiteboard
 
-Click the same Scholar Sketch button and choose **New Whiteboard…**. Whiteboards are saved as `.canvas` attachments. If a paper is selected, the whiteboard is attached to it; otherwise, it is created in the current library or collection.
+Click the same Scholar Sketch button and choose **New → Whiteboard…**. Whiteboards are saved as `.canvas` attachments. If a paper is selected, the whiteboard is attached to it; otherwise, it is created in the current library or collection.
 
 To try the whiteboard controls, choose **Help → Scholar Sketch: Create Example Whiteboard**. Follow the example's prompts to add papers, write cards, and connect them.
 
@@ -326,7 +326,7 @@ Markdown cannot represent every rich-text format. Content such as subscripts, su
 
 ### Import existing Markdown files
 
-Click the Scholar Sketch toolbar button in Zotero and choose **Import Markdown…**. If a paper is selected, the imported note is attached to it. Otherwise, it is imported into the current library or collection.
+Click the Scholar Sketch toolbar button in Zotero and choose **Import and Export → Import Markdown…**. If a paper is selected, the imported note is attached to it. Otherwise, it is imported into the current library or collection.
 
 Import copies the Markdown content and supported local images it references into a new Zotero stored attachment. The original file does not become an external note that automatically syncs changes in both directions with Zotero.
 
@@ -342,13 +342,13 @@ Missing references/images, Pandoc warnings or unsupported raw HTML/TeX stop conv
 
 ### Choose an export format
 
-| What you want to do                                                           | Action and result                                                                                                             |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Share the current note as a formatted page                                    | In the editor, **More → Export → HTML**                                                                                       |
-| Save the current note as a PDF                                                | **More → Export → PDF**, then choose Save as PDF in the print dialog                                                          |
-| Export only selected Markdown notes from the library                          | Select one or more `.md` attachments, then choose **Export selected MD files…** in the Scholar Sketch toolbar or context menu |
-| Move all Markdown notes in the current library to Obsidian                    | In the editor, **More → Export → Obsidian…**                                                                                  |
-| Export all Markdown notes in the current library with standard Markdown links | In the editor, **More → Export → Markdown…**                                                                                  |
+| What you want to do                                                           | Action and result                                                                                                                               |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Share the current note as a formatted page                                    | In the editor, **More → Export → HTML**                                                                                                         |
+| Save the current note as a PDF                                                | **More → Export → PDF**, then choose Save as PDF in the print dialog                                                                            |
+| Export only selected Markdown notes from the library                          | Select one or more `.md` attachments, then choose **Export selected Markdown files…** from **Import and Export** or the attachment context menu |
+| Move all Markdown notes in the current library to Obsidian                    | In the editor, **More → Export → Obsidian…**                                                                                                    |
+| Export all Markdown notes in the current library with standard Markdown links | In the editor, **More → Export → Markdown…**                                                                                                    |
 
 The last two actions export **Markdown notes from the current library**, rather than just the open note. Export creates a new subdirectory in your chosen destination and processes links between notes and supported local images. If images are missing or links cannot be resolved, check `REPORT.md` in the export directory.
 

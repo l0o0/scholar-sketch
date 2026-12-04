@@ -31,7 +31,7 @@ For group libraries, pass the destination `libraryID` explicitly. Source referen
 
 ## Import and export
 
-Use **Export canvas package…** from the canvas attachment’s Zotero context menu. The new directory contains the `.canvas` file and its referenced managed files under `assets/`. **Import canvas package…** in the creation menu imports the selected `.canvas` together with those files. Keep both in the same directory. The inclusive per-file limit for ordinary managed assets is available at `(await api.capabilities.get()).canvas.limits.localAssetBytes`. PDF, EPUB and office documents are stored as independent attachments at any size. Links to independent Zotero items still resolve against their original libraries.
+Use **Export canvas package…** from the canvas attachment’s Zotero context menu. The new directory contains the `.canvas` file and its referenced managed files under `assets/`. **Import and Export → Import canvas package…** in the Scholar Sketch toolbar menu imports the selected `.canvas` together with those files. Keep both in the same directory. The inclusive per-file limit for ordinary managed assets is available at `(await api.capabilities.get()).canvas.limits.localAssetBytes`. PDF, EPUB and office documents are stored as independent attachments at any size. Links to independent Zotero items still resolve against their original libraries.
 
 The JSON API accepts parsed canvas data via `create` and returns saved canvas data via `read`. It does not grant access to arbitrary filesystem paths. Use the package workflow when moving file-backed canvases.
 

@@ -11,7 +11,6 @@ import { exportSelectedNotes } from "./export-notes";
 import { canConvertNote, convertSelectedNotes } from "./convert-note";
 import { createWhiteboardAttachment } from "../whiteboard/create";
 import { openWhiteboardTab } from "../whiteboard/tab";
-import { rememberWhiteboard } from "../whiteboard/open";
 
 const itemMenuCleanups = new Map<Window, () => void>();
 let shortcutCallback: ((ev: KeyboardEvent, options: any) => void) | null = null;
@@ -151,12 +150,8 @@ export function registerItemContextMenu(win: _ZoteroTypes.MainWindow) {
       await win.ZoteroPane.selectItem(item.id);
       if (!shouldContinue()) return;
       const options = { win, shouldOpen: shouldContinue };
-      const tab =
-        kind === "markdown"
-          ? await openMarkdownTab(item, options)
-          : await openWhiteboardTab(item, options);
-      if (tab && shouldContinue() && kind === "whiteboard")
-        rememberWhiteboard(item.id);
+      if (kind === "markdown") await openMarkdownTab(item, options);
+      else await openWhiteboardTab(item, options);
     } finally {
       busy = false;
     }

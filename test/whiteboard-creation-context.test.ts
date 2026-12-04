@@ -23,7 +23,6 @@ function fixture() {
   const imports: Record<string, unknown>[] = [];
   const selected: number[] = [];
   const opened: Array<{ item: unknown; options: Record<string, unknown> }> = [];
-  const remembered: number[] = [];
   const progress: string[] = [];
   const libraries = new Map([
     [1, { editable: true, filesEditable: true }],
@@ -71,7 +70,6 @@ function fixture() {
         return "canvas-tab";
       },
     },
-    "./open": { rememberWhiteboard: (id: number) => remembered.push(id) },
   };
   const module = { exports: {} as Record<string, unknown> };
   const { outputText } = transpileModule(
@@ -127,7 +125,6 @@ function fixture() {
     imports,
     selected,
     opened,
-    remembered,
     progress,
     libraries,
     host: Zotero,
@@ -267,7 +264,6 @@ test("collection generation uses the captured window and collection even when th
   assert.equal(f.imports[0].libraryID, 202);
   assert.deepEqual(f.imports[0].collections, [303]);
   assert.equal(f.opened[0].options.win, win);
-  assert.deepEqual(f.remembered, [404]);
 });
 
 test("collection creation rejects readonly targets and canceled late opens", async () => {
@@ -299,5 +295,4 @@ test("collection creation rejects readonly targets and canceled late opens", asy
   );
   assert.deepEqual(f.selected, []);
   assert.deepEqual(f.opened, []);
-  assert.deepEqual(f.remembered, []);
 });

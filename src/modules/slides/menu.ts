@@ -1,5 +1,6 @@
 import { getSelectedLibraryIDs } from "../../compat/zotero-pane";
 import { getString } from "../../utils/locale";
+import { watchCreationMenus } from "../creation-toolbar";
 import { canvasApi } from "../whiteboard/api";
 import { deckFromOutline } from "./outline";
 import { slidesService } from "./service";
@@ -49,89 +50,113 @@ export function registerSlidesMenus(win: MainWindow) {
   unregisterSlidesMenus(win);
   const release = registerSlidesTabHooks(win);
   const doc = win.document;
-  const popup =
-    doc
-      .getElementById(`${addon.data.config.addonRef}-create-document`)
-      ?.querySelector("menupopup") ?? doc.querySelector("#menu_ToolsPopup");
-  let active = true;
-  let busy = false;
-  const alive = () => active && !win.closed;
-  const elements: Element[] = [];
-  const run = async (action: "new" | "import") => {
-    if (!alive() || busy) return;
-    const libraryID =
-      getSelectedLibraryIDs(win.ZoteroPane)[0] ??
-      Zotero.Libraries.userLibraryID;
-    const library = Zotero.Libraries.get(libraryID);
-    if (!library || !library.editable || !library.filesEditable) return;
-    const items = win.ZoteroPane?.getSelectedItems?.() ?? [];
-    const selected = items.length === 1 ? items[0] : undefined;
-    const parent = selected?.isRegularItem() ? selected : selected?.parentItem;
-    const opts = {
-      libraryID,
-      ...(parent &&
-      parent.itemType === "presentation" &&
-      parent.libraryID === libraryID &&
-      !parent.deleted
-        ? { parentItemID: parent.id }
-        : {}),
-    };
-    busy = true;
-    try {
-      let result;
-      if (action === "import") {
-        const path = await new ztoolkit.FilePicker(
-          getString("slides-import"),
-          "open",
-          [[getString("slides-file"), "*.slides.json;*.json"]],
-          undefined,
-          win,
-        ).open();
-        if (!path || !alive()) return;
-        result = await slidesService.importPackage(path, opts);
-      } else {
-        const title = askTitle(win, "");
-        if (!title || !alive()) return;
-        result = await slidesService.create({
-          ...opts,
-          deck: deckFromOutline(title, ""),
-        });
+  const detach = watchCreationMenus(win, (groups) => {
+    const popup = groups?.root ?? doc.querySelector("#menu_ToolsPopup");
+    if (!popup) return;
+    let active = true;
+    let busy = false;
+    const alive = () => active && !win.closed && popup.isConnected;
+    const elements: Element[] = [];
+    const run = async (action: "new" | "import") => {
+      if (!alive() || busy) return;
+      const libraryID =
+        getSelectedLibraryIDs(win.ZoteroPane)[0] ??
+        Zotero.Libraries.userLibraryID;
+      const library = Zotero.Libraries.get(libraryID);
+      if (!library || !library.editable || !library.filesEditable) return;
+      const items = win.ZoteroPane?.getSelectedItems?.() ?? [];
+      const selected = items.length === 1 ? items[0] : undefined;
+      const parent = selected?.isRegularItem()
+        ? selected
+        : selected?.parentItem;
+      const opts = {
+        libraryID,
+        ...(parent &&
+        parent.itemType === "presentation" &&
+        parent.libraryID === libraryID &&
+        !parent.deleted
+          ? { parentItemID: parent.id }
+          : {}),
+      };
+      busy = true;
+      try {
+        let result;
+        if (action === "import") {
+          const path = await new ztoolkit.FilePicker(
+            getString("slides-import"),
+            "open",
+            [[getString("slides-file"), "*.slides.json;*.json"]],
+            undefined,
+            win,
+          ).open();
+          if (!path || !alive()) return;
+          result = await slidesService.importPackage(path, opts);
+        } else {
+          const title = askTitle(win, "");
+          if (!title || !alive()) return;
+          result = await slidesService.create({
+            ...opts,
+            deck: deckFromOutline(title, ""),
+          });
+        }
+        if (alive())
+          await openSlidesView(result.itemID, { win, shouldOpen: alive });
+      } catch (error) {
+        if (alive()) reportFailure(error);
+      } finally {
+        busy = false;
       }
-      if (alive())
-        await openSlidesView(result.itemID, { win, shouldOpen: alive });
-    } catch (error) {
-      if (alive()) reportFailure(error);
-    } finally {
-      busy = false;
-    }
-  };
-  const refresh = (event: Event) => {
-    if (event.target !== popup) return;
-    const library = Zotero.Libraries.get(
-      getSelectedLibraryIDs(win.ZoteroPane)[0] ??
-        Zotero.Libraries.userLibraryID,
-    );
-    for (const entry of elements) {
-      if (library && library.editable && library.filesEditable && !busy)
-        entry.removeAttribute("disabled");
-      else entry.setAttribute("disabled", "true");
-    }
-  };
-  if (popup) {
+    };
+    const refresh = (event: Event) => {
+      if (
+        event.target !== popup &&
+        event.target !== groups?.create &&
+        event.target !== groups?.transfer
+      )
+        return;
+      const library = Zotero.Libraries.get(
+        getSelectedLibraryIDs(win.ZoteroPane)[0] ??
+          Zotero.Libraries.userLibraryID,
+      );
+      for (const entry of elements) {
+        if (library && library.editable && library.filesEditable && !busy)
+          entry.removeAttribute("disabled");
+        else entry.setAttribute("disabled", "true");
+      }
+    };
     for (const action of ["new", "import"] as const) {
       const entry = doc.createXULElement("menuitem");
       entry.id = `${addon.data.config.addonRef}-slides-${action}`;
-      entry.setAttribute("label", getString(`slides-${action}`));
+      entry.setAttribute(
+        "label",
+        getString(
+          groups && action === "new"
+            ? "toolbar-create-slides"
+            : `slides-${action}`,
+        ),
+      );
+      if (action === "new") {
+        entry.setAttribute("class", "menuitem-iconic");
+        entry.setAttribute(
+          "image",
+          "chrome://zotero/skin/item-type/16/light/presentation.svg",
+        );
+      }
       entry.addEventListener("command", () => void run(action));
       elements.push(entry);
-      popup.append(entry);
+      if (!groups) popup.append(entry);
+      else if (action === "new") groups.create.append(entry);
+      else groups.transfer.insertBefore(entry, groups.exportSeparator);
     }
     popup.addEventListener("popupshowing", refresh);
-  }
+    return () => {
+      active = false;
+      popup?.removeEventListener("popupshowing", refresh);
+      elements.forEach((entry) => entry.remove());
+    };
+  });
   windows.set(win, () => {
-    active = false;
-    popup?.removeEventListener("popupshowing", refresh);
-    elements.forEach((entry) => entry.remove());
+    detach();
     release();
   });
 }

@@ -288,7 +288,8 @@ async function restoreDocument(
     if (!isMarkdownAttachment(item)) return;
     if (entry.surface === "window") {
       const { openMarkdownWindow } = await import("./markdown/window");
-      if (shouldOpen()) await openMarkdownWindow(item, { opener: win });
+      if (shouldOpen())
+        await openMarkdownWindow(item, { opener: win, restoring: true });
       return;
     }
     const { openMarkdownTab } = await import("./markdown/tab");
@@ -299,7 +300,7 @@ async function restoreDocument(
   const { openWhiteboardTab, openWhiteboardWindow } =
     await import("./whiteboard/tab");
   if (entry.surface === "window") {
-    if (shouldOpen()) await openWhiteboardWindow(item, { win });
+    if (shouldOpen()) await openWhiteboardWindow(item, { win, select: false });
     return;
   }
   return openWhiteboardTab(item, { win, select: false, shouldOpen });

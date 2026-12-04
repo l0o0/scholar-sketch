@@ -1,8 +1,16 @@
 ### Русский перевод предоставил @ashed. https://github.com/l0o0/scholar-sketch/issues/89
 ### Исходный перевод. https://gist.github.com/ashed/e5b7ef2b51e3692a5455167e3137b843/a100dcd98ea439a93669506e9e40caeddf5e8afd
 
-toolbar-create-document = Scholar Sketch: новая заметка Markdown или доска
-toolbar-create-markdown = Новая заметка Markdown…
+toolbar-create-document = Scholar Sketch
+toolbar-new = Создать
+toolbar-transfer = Импорт и экспорт
+toolbar-recent = Недавние документы
+toolbar-recent-empty = Нет недавно открытых документов
+toolbar-recent-loading = Загрузка недавних документов…
+toolbar-recent-unavailable = Не удалось загрузить недавние документы
+toolbar-create-whiteboard = Доска…
+toolbar-create-slides = Презентация…
+toolbar-create-markdown = Заметка Markdown…
 toolbar-create-failed = Не удалось создать документ. Повторите попытку.
 toolbar-created-open-failed = Документ создан, но не удалось открыть его редактор.
 startup-begin = Scholar Sketch загружается
@@ -11,9 +19,7 @@ startup-storage-migration-failed = Не удалось перенести лок
 startup-settings-migration-failed = Не удалось перенести некоторые старые настройки. Исходные шаблоны сохранены; перезапустите Zotero, чтобы повторить попытку.
 menuitem-create-md = Новый Markdown…
 menuitem-new-whiteboard = Новая доска…
-menuitem-new-whiteboard-from-collection = Новая доска из коллекции…
-menuitem-recent-whiteboards = Недавние доски
-menuitem-recent-whiteboards-empty = Нет недавних досок
+menuitem-new-whiteboard-from-collection = Доска из коллекции…
 whiteboard-tab-title = Доска
 whiteboard-open = Открыть
 whiteboard-save = Сохранить
@@ -856,9 +862,9 @@ whiteboard-quote-create-evidence = Создать заметку-доказат�
 tab-toolbar-heading = Заголовки
 tab-toolbar-format = Форматирование текста
 tab-toolbar-insert = Вставка
-menuitem-export-selected-md = Экспортировать выбранные файлы MD…
+menuitem-export-selected-md = Экспортировать выбранные файлы Markdown…
 toolbar-import-markdown = Импортировать Markdown…
-toolbar-export-markdown = Экспортировать выбранные файлы MD…
+toolbar-export-markdown = Экспортировать выбранные файлы Markdown…
 markdown-transfer-failed = Ошибка импорта или экспорта Markdown
 markdown-import-complete = Заметка Markdown импортирована
 settings-help-title = Узнайте больше
@@ -1219,7 +1225,7 @@ markdown-review-copy-session = Скопировать ID сеанса
 markdown-review-session-copied = ID сеанса скопирован.
 markdown-review-session-copy-failed = Не удалось скопировать ID сеанса.
 
-toolbar-create-manuscript = Новый черновик рукописи
+toolbar-create-manuscript = Черновик рукописи
 markdown-manuscript-untitled = Рукопись без названия
 markdown-review-sessions = Внешние сеансы рецензирования
 markdown-review-export-thread = Экспортировать обсуждение

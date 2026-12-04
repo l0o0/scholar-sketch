@@ -24,6 +24,7 @@ export const testSuites = {
       "test/synced-settings-startup.test.ts",
       "test/bamboo-branding.test.ts",
       "test/creation-toolbar.test.ts",
+      "test/recent-documents.test.ts",
       "test/collaboration-api.test.ts",
       "test/data-directory-migration.test.ts",
       "test/document-link-filters.test.ts",

@@ -7,7 +7,8 @@ import { createMarkdownAttachment } from "./markdown/create";
 import { createManuscriptAttachment } from "./markdown/create-manuscript";
 import { openMarkdownTab } from "./markdown/tab";
 import { createWhiteboardAttachment } from "./whiteboard/create";
-import { rememberWhiteboard } from "./whiteboard/open";
+import { recentDocuments, recentDocumentKind } from "./recent-documents";
+import { openSlidesView } from "./slides/view";
 import { openWhiteboardTab } from "./whiteboard/tab";
 import { isMarkdownAttachment } from "./markdown/detect";
 import { exportSelectedNotes } from "./markdown/export-notes";
@@ -56,6 +57,59 @@ export function creationTarget(
   };
 }
 
+interface ToolbarGroups {
+  root: Element;
+  create: Element;
+  transfer: Element;
+  exportSeparator: Element;
+}
+
+/** Attach window-owned commands whenever the library recreates its native toolbar. */
+export function watchCreationMenus(
+  win: _ZoteroTypes.MainWindow,
+  attach: (groups: ToolbarGroups | null) => (() => void) | void,
+) {
+  const doc = win.document;
+  const ref = addon.data.config.addonRef;
+  let host: Element | undefined;
+  let current: Element | null | undefined;
+  let detach: (() => void) | void;
+  const observer = new win.MutationObserver(refresh);
+  function refresh() {
+    const toolbar = doc.getElementById("zotero-items-toolbar");
+    const nextHost = toolbar ?? doc.documentElement;
+    if (host !== nextHost) {
+      observer.disconnect();
+      observer.observe(nextHost, { childList: true, subtree: !toolbar });
+      host = nextHost;
+    }
+    const root =
+      doc.getElementById(ref + "-create-document")?.firstElementChild ?? null;
+    if (current === root) return;
+    detach?.();
+    current = root;
+    detach = attach(
+      root
+        ? {
+            root,
+            create: doc.getElementById(ref + "-toolbar-new")!
+              .firstElementChild!,
+            transfer: doc.getElementById(ref + "-toolbar-transfer")!
+              .firstElementChild!,
+            exportSeparator: doc.getElementById(
+              ref + "-markdown-transfer-separator",
+            )!,
+          }
+        : null,
+    );
+  }
+  refresh();
+  return () => {
+    observer.disconnect();
+    detach?.();
+  };
+}
+
 /** A native menu button owned by each main window, including secondary windows. */
 export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   unregisterCreationToolbar(win);
@@ -96,6 +150,18 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     }
   `;
   const popup = doc.createXULElement("menupopup") as XUL.MenuPopup;
+  function submenu(id: "toolbar-new" | "toolbar-transfer" | "toolbar-recent") {
+    const group = doc.createXULElement("menu");
+    group.id = `${ref}-${id}`;
+    group.setAttribute("label", getString(id));
+    const entries = doc.createXULElement("menupopup") as XUL.MenuPopup;
+    group.append(entries);
+    popup.append(group);
+    return entries;
+  }
+  const createPopup = submenu("toolbar-new");
+  const transferPopup = submenu("toolbar-transfer");
+  const recentPopup = submenu("toolbar-recent");
   const markdown = doc.createXULElement("menuitem") as XUL.MenuItem;
   markdown.id = `${ref}-create-markdown`;
   markdown.setAttribute("label", getString("toolbar-create-markdown"));
@@ -108,7 +174,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   manuscript.setAttribute("image", `${icons}attachment-markdown.svg`);
   const whiteboard = doc.createXULElement("menuitem") as XUL.MenuItem;
   whiteboard.id = `${ref}-create-whiteboard`;
-  whiteboard.setAttribute("label", getString("menuitem-new-whiteboard"));
+  whiteboard.setAttribute("label", getString("toolbar-create-whiteboard"));
   whiteboard.setAttribute("class", "menuitem-iconic");
   whiteboard.setAttribute("image", `${icons}attachment-canvas.svg`);
   const transferSeparator = doc.createXULElement("menuseparator");
@@ -119,14 +185,8 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   const exportMarkdown = doc.createXULElement("menuitem") as XUL.MenuItem;
   exportMarkdown.id = `${ref}-export-markdown`;
   exportMarkdown.setAttribute("label", getString("toolbar-export-markdown"));
-  popup.append(
-    markdown,
-    manuscript,
-    whiteboard,
-    transferSeparator,
-    importMarkdown,
-    exportMarkdown,
-  );
+  createPopup.append(markdown, manuscript, whiteboard);
+  transferPopup.append(importMarkdown, transferSeparator, exportMarkdown);
   button.append(popup);
 
   let disposed = false;
@@ -210,7 +270,6 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
           : await openMarkdownTab(item, options);
       if (disposed || win.closed) return;
       if (!tab) throw new Error("The document editor did not open");
-      if (kind === "whiteboard") rememberWhiteboard(item.id);
     } catch (error) {
       ztoolkit.log("Scholar Sketch document creation failed", error);
       if (!disposed && !win.closed) {
@@ -292,8 +351,95 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   };
   const onImport = () => void transfer("import");
   const onExport = () => void transfer("export");
+  const canOpenRecent = () => !disposed && !win.closed && button.isConnected;
+  const recentIcons = {
+    markdown: icons + "attachment-markdown.svg",
+    canvas: icons + "attachment-canvas.svg",
+    slides: "chrome://zotero/skin/item-type/16/light/presentation.svg",
+  };
+  function placeholder(label: string) {
+    const row = doc.createXULElement("menuitem");
+    row.setAttribute("label", label);
+    row.setAttribute("disabled", "true");
+    return row;
+  }
+  recentPopup.append(placeholder(getString("toolbar-recent-loading")));
+  let recentSignature: string | undefined;
+  let recentRequest = 0;
+  function refreshRecent() {
+    const request = ++recentRequest;
+    void recentDocuments()
+      .then((entries) => {
+        if (request !== recentRequest || !canOpenRecent()) return;
+        const rows = entries.map(({ item, kind }) => ({
+          id: item.id,
+          kind,
+          label: item.getField("title") || item.attachmentFilename,
+        }));
+        const signature = JSON.stringify(rows);
+        if (signature === recentSignature) return;
+        const nodes = rows.map(({ id, kind, label }) => {
+          const row = doc.createXULElement("menuitem");
+          row.setAttribute("label", label);
+          row.setAttribute("tooltiptext", label);
+          row.setAttribute("crop", "end");
+          row.setAttribute("class", "menuitem-iconic");
+          row.setAttribute("image", recentIcons[kind]);
+          row.setAttribute("data-recent-id", String(id));
+          row.setAttribute("data-recent-kind", kind);
+          return row;
+        });
+        recentPopup.replaceChildren(
+          ...(nodes.length
+            ? nodes
+            : [placeholder(getString("toolbar-recent-empty"))]),
+        );
+        recentSignature = signature;
+      })
+      .catch((error) => {
+        if (request !== recentRequest || !canOpenRecent()) return;
+        ztoolkit.log("Cannot read recent documents", error);
+        if (recentSignature === undefined)
+          recentPopup.replaceChildren(
+            placeholder(getString("toolbar-recent-unavailable")),
+          );
+      });
+  }
+  async function openRecent(event: Event) {
+    const row = event.target as Element;
+    const id = row.getAttribute("data-recent-id");
+    if (!canOpenRecent() || !id) return;
+    try {
+      const item = await Zotero.Items.getAsync(Number(id));
+      const kind = await recentDocumentKind(item);
+      if (!canOpenRecent()) return;
+      if (!item || !kind || kind !== row.getAttribute("data-recent-kind")) {
+        refreshRecent();
+        return;
+      }
+      const options = { win, shouldOpen: canOpenRecent };
+      if (kind === "markdown") await openMarkdownTab(item, options);
+      else if (kind === "canvas") await openWhiteboardTab(item, options);
+      else await openSlidesView(item.id, options);
+    } catch (error) {
+      ztoolkit.log("Cannot open recent document", error);
+      if (canOpenRecent())
+        new ztoolkit.ProgressWindow(addon.data.config.addonName)
+          .createLine({
+            text: getString("whiteboard-open-failed"),
+            type: "fail",
+          })
+          .show();
+    }
+  }
   const onShowing = (event: Event) => {
-    if (event.target === popup) refresh();
+    if (
+      event.target === popup ||
+      event.target === createPopup ||
+      event.target === transferPopup
+    )
+      refresh();
+    if (event.target === popup || event.target === recentPopup) refreshRecent();
   };
 
   // Zotero's toolbar arrow navigation is an explicit map of built-in IDs.
@@ -328,11 +474,13 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   whiteboard.addEventListener("command", onWhiteboard);
   importMarkdown.addEventListener("command", onImport);
   exportMarkdown.addEventListener("command", onExport);
+  recentPopup.addEventListener("command", openRecent);
   popup.addEventListener("popupshowing", onShowing);
   toolbar.addEventListener("keydown", onKeyDown, true);
   win.addEventListener("unload", onUnload);
   doc.documentElement.append(style);
   anchor.after(button);
+  refreshRecent();
   refresh();
   cleanups.set(win, () => {
     disposed = true;
@@ -341,6 +489,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     whiteboard.removeEventListener("command", onWhiteboard);
     importMarkdown.removeEventListener("command", onImport);
     exportMarkdown.removeEventListener("command", onExport);
+    recentPopup.removeEventListener("command", openRecent);
     popup.removeEventListener("popupshowing", onShowing);
     toolbar.removeEventListener("keydown", onKeyDown, true);
     win.removeEventListener("unload", onUnload);

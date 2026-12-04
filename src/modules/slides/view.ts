@@ -1,3 +1,4 @@
+import { rememberRecentDocument } from "../recent-documents";
 import type { ArtifactIdentifier } from "../research-package/schema";
 import { requestAttachmentSync } from "../attachment-sync";
 import { forgetOpenDocument, rememberDocument } from "../workspace-state";
@@ -177,7 +178,10 @@ export async function openSlidesView(
   const existing = entries?.get(itemID);
   if (existing) {
     if (options.slideId) existing.view?.goTo(options.slideId);
-    if (options.select !== false) win.Zotero_Tabs.select(existing.tabID);
+    if (options.select !== false) {
+      win.Zotero_Tabs.select(existing.tabID);
+      rememberRecentDocument(itemID);
+    }
     return existing.tabID;
   }
   if (!entries) windows.set(win, (entries = new Map()));
@@ -220,6 +224,9 @@ export async function openSlidesView(
     ]);
     throw error;
   }
-  if (options.select !== false) win.Zotero_Tabs.select(tab.id);
+  if (options.select !== false) {
+    win.Zotero_Tabs.select(tab.id);
+    rememberRecentDocument(itemID);
+  }
   return tab.id;
 }
