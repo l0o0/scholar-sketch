@@ -235,6 +235,8 @@ export type FluentMessageId =
   | 'link-preview-open'
   | 'link-preview-show-item'
   | 'link-preview-unavailable'
+  | 'markdown-agent-editing'
+  | 'markdown-agent-locate'
   | 'markdown-annotation-all-attachments'
   | 'markdown-annotation-attachment'
   | 'markdown-annotation-choose-source'

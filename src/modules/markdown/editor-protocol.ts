@@ -189,6 +189,13 @@ export interface EditorReviewRange {
   to: number;
 }
 
+/** Display-only candidate, anchored in the current normalized editor buffer. */
+export interface EditorAgentDraft extends EditorReviewRange {
+  quote: string;
+  text: string;
+  label: string;
+}
+
 export interface EditorSuggestionAction {
   suggestionID: string;
   candidateID: string;
@@ -283,6 +290,11 @@ export type ParentToEditorMessage = (
       source: typeof EDITOR_MESSAGE_SOURCE;
       type: "revealPosition";
       payload: { position: number };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "setAgentDraft";
+      payload: { rev: number; draft: EditorAgentDraft | null };
     }
   | {
       source: typeof EDITOR_MESSAGE_SOURCE;
@@ -724,6 +736,25 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
                 m.href,
               ))),
       )
+    );
+  }
+  if (data.type === "setAgentDraft") {
+    const p = data.payload as {
+      rev?: unknown;
+      draft?: Partial<EditorAgentDraft> | null;
+    } | null;
+    if (!p || !validRequestID(p.rev)) return false;
+    const d = p.draft;
+    return (
+      d === null ||
+      (!!d &&
+        validRequestID(d.from) &&
+        validRequestID(d.to) &&
+        d.from <= d.to &&
+        typeof d.quote === "string" &&
+        d.quote.length === d.to - d.from &&
+        typeof d.text === "string" &&
+        typeof d.label === "string")
     );
   }
   if (data.type === "setReviewRanges") {

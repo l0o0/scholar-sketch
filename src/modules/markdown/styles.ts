@@ -1,3 +1,4 @@
+import { markdownAgentDraftCss } from "./agent-draft-display";
 import { previewDocumentCss } from "./preview";
 import { THEME_TOKENS, themeTokenCss } from "./theme-tokens";
 
@@ -1529,6 +1530,7 @@ export function injectMarkdownStyles(win: Window) {
   const style = doc.createElement("style");
   style.id = id;
   style.textContent = `
+${markdownAgentDraftCss}
 /* ========== tokens ========== */
 ${themeTokenCss(".zotero-markdown-root", THEME_TOKENS.light)}
 
@@ -2149,6 +2151,29 @@ ${previewDocumentCss()}
   color: var(--zmd-text-muted);
 }
 
+.zmd-agent-status:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font: inherit;
+  background: color-mix(in srgb, var(--zmd-accent) 9%, transparent);
+  color: var(--zmd-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.zmd-agent-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
 .zotero-markdown-meta {
   flex: 1 1 0;
   min-width: 0;

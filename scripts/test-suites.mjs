@@ -11,6 +11,7 @@ export const testSuites = {
   unit: {
     runtime: "node",
     patterns: [
+      "test/agent-edit-activity.test.ts",
       "test/api-frontmatter-patch.test.ts",
       "test/async-render.test.ts",
       "test/example-workflows.test.ts",

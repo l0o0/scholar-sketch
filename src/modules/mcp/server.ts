@@ -1,3 +1,4 @@
+import { clearAgentEdits } from "../agent-edit-activity";
 import { MAX_ASSETS } from "../research-package/schema";
 import { grantCoversItem, type McpTarget } from "./contract";
 import { dispatchMcp } from "./dispatch";
@@ -92,6 +93,7 @@ export function stopLocalMcp(): Promise<void> {
       httpEndpoint = undefined;
     } finally {
       await Promise.allSettled(pending.keys());
+      clearAgentEdits();
       registry = undefined;
       setFeedbackConsumerLookup(() => []);
     }
@@ -229,6 +231,7 @@ export function rotateLocalMcpCredential(id: string) {
       await removeMcpHttpToken(grant);
       throw error;
     }
+    clearAgentEdits(id);
     await cleanupCredentialFiles(old);
     return publicGrant(grant);
   });
@@ -269,6 +272,7 @@ export function revokeLocalMcp(id: string) {
       const next = { grants };
       await writeMcpGrantRegistry(next);
       registry = next;
+      clearAgentEdits(id);
       await cleanupCredentialFiles(revoked);
       try {
         await removeGrantReceipts(revoked);

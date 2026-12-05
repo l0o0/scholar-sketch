@@ -160,6 +160,7 @@ import {
 } from "./shortcut";
 import { readMarkdownInsertShortcuts } from "./insert-shortcut-preferences";
 
+import { mountMarkdownAgentDraft } from "./agent-draft-view";
 import { mountMarkdownReview } from "./review-sidebar";
 
 const responsiveToolbars = new WeakMap<OpenSession, ResponsiveToolbar>();
@@ -1570,6 +1571,7 @@ function mountEditorUI(
     },
     onCompositionChange: (active) => {
       if (active) {
+        session.agentDraft?.contentChanged();
         pauseDocumentTimers(session);
         cancelMetaUpdate(session);
       } else if (!session.closing) {
@@ -1579,8 +1581,12 @@ function mountEditorUI(
       }
     },
     onSuggestionAction: review.suggestionAction,
-    onDocumentReplace: review.replaced,
+    onDocumentReplace: (value) => {
+      session.agentDraft?.contentChanged();
+      review.replaced(value);
+    },
     onChange: (value, deletedImages, changes) => {
+      session.agentDraft?.contentChanged();
       review.edited(value, changes);
       linkPreview.hide();
       if (deletedImages?.length) session.deletedImages?.record(deletedImages);
@@ -1647,6 +1653,12 @@ function mountEditorUI(
   });
   // Default iframe mode is live (init.mode)
   session.editor.setMode("live");
+  session.agentDraft = mountMarkdownAgentDraft(
+    session.itemID,
+    session.editor,
+    view.previewEl,
+    view.saveStatusEl,
+  );
   void session.editor.ready.then(review.refresh);
   toolbarVisibilities.set(
     session,
@@ -2877,6 +2889,7 @@ function setMode(session: OpenSession, mode: "live" | "source" | "preview") {
   session.previewRenderGeneration = (session.previewRenderGeneration ?? 0) + 1;
   session.mode = mode;
   markdownReviews.get(session)?.showPreview(null);
+  session.agentDraft?.showPreview(null);
   rememberDocument(session.itemID, { mode });
   applyModeVisibility(session, mode);
   updateModeToggle(session);
@@ -2936,6 +2949,7 @@ async function showReadOnlyPreview(session: OpenSession) {
       session.outlineItems || [],
     );
     markdownReviews.get(session)?.showPreview(source);
+    session.agentDraft?.showPreview(source);
     applyPreviewStyle(
       session.view.previewEl,
       currentMarkdownStyle(),

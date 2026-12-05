@@ -326,15 +326,7 @@ async function invokeTool(
       return { cards: cards.map(publicCanvasCard) };
     }
     default:
-      return writeResearchTool(
-        name,
-        item,
-        target,
-        input,
-        assertTarget,
-        grant.workspaceRoots,
-        grant.workspaceAliases,
-      );
+      return writeResearchTool(name, item, target, input, assertTarget, grant);
   }
 }
 

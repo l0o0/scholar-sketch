@@ -7,7 +7,11 @@ import {
 } from "../src/modules/print-document.ts";
 import { openSlidesAttachment } from "../src/modules/slides/open.ts";
 import { openTestWorkspace } from "./helpers/slides-workspace-client.ts";
-import { setupSlides } from "./helpers/slides-fixture.ts";
+import {
+  sampleDeck,
+  sampleSource,
+  setupSlides,
+} from "./helpers/slides-fixture.ts";
 import {
   renderSlideText,
   slideCitations,
@@ -18,6 +22,11 @@ import {
   slidesService,
   type SlidesSnapshot,
 } from "../src/modules/slides/service.ts";
+import {
+  publishAgentEdit,
+  beginAgentEditCommit,
+  clearAgentEdits,
+} from "../src/modules/agent-edit-activity";
 import { getString } from "../src/utils/locale.ts";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -633,4 +642,83 @@ test("PNG export captures each logical page at 2× and publishes the numbered se
   assert.equal(await fs.readFile(path.join(dir, "002.png"), "utf8"), "second");
   await assert.rejects(run(), /destination-exists/);
   assert.deepEqual(await fs.readdir(parent), ["Test pages - PNG"]);
+});
+
+test("opening in the middle of a slide preview replays the patch and only adopts the exact clean commit", async (t) => {
+  await setupSlides(t);
+  const owner = "slides-preview-test";
+  t.after(() => clearAgentEdits(owner));
+  const initial = await slidesService.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  const item = await Zotero.Items.getAsync(initial.itemID);
+  const base = {
+    agent: sampleSource.agent,
+    sessionId: sampleSource.sessionId,
+    expectedRevision: initial.revision,
+    kind: "slides" as const,
+  };
+  const patch = (text: string) => ({
+    slideId: "s-one",
+    blockId: "heading",
+    value: { id: "heading", type: "heading" as const, text },
+  });
+  publishAgentEdit(
+    item.id,
+    { ...base, sequence: 1, patch: patch("Typing") },
+    owner,
+  );
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const tab = await openTestWorkspace(t, win, item, initial);
+  t.after(() => tab.view.dispose());
+  const shown = tab.initial();
+  assert.equal(shown.agentPreview?.page.blocks[0].id, "heading");
+  assert.deepEqual(shown.agentPreview?.page.blocks[0], patch("Typing").value);
+  assert.deepEqual(shown.deck, sampleDeck);
+  publishAgentEdit(
+    item.id,
+    { ...base, sequence: 2, patch: patch("Rendered") },
+    owner,
+  );
+  await t.waitFor(() =>
+    assert.ok(
+      tab.events.some(
+        (e) =>
+          e.type === "agentPreview" &&
+          e.preview?.page.blocks.some(
+            (b) => b.type === "heading" && b.text === "Rendered",
+          ),
+      ),
+    ),
+  );
+  assert.deepEqual((await slidesService.read(item.id)).deck, sampleDeck);
+  const finish = beginAgentEditCommit(item.id, base, owner);
+  const saved = await slidesService.update(item.id, {
+    expectedRevision: initial.revision,
+    source: sampleSource,
+    patch: patch("Committed"),
+  });
+  finish(saved.revision);
+  await t.waitFor(() =>
+    assert.ok(
+      tab.events.some(
+        (e) => e.type === "agentCommit" && e.revision === saved.revision,
+      ),
+    ),
+  );
+  await tab.request("reload", {
+    agentCommit: { base: initial.revision, revision: "other" },
+  });
+  assert.equal(tab.initial().revision, initial.revision);
+  await tab.request("reload", {
+    agentCommit: { base: initial.revision, revision: saved.revision },
+  });
+  assert.equal(tab.initial().revision, saved.revision);
+  assert.equal(tab.initial().agentPreview, null);
+  assert.deepEqual(
+    tab.initial().deck.slides[0].blocks[0],
+    patch("Committed").value,
+  );
 });

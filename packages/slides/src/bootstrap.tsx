@@ -14,6 +14,7 @@ const waiters = new Map<
   { resolve(value: unknown): void; reject(error: Error): void }
 >();
 const listeners = new Set<(event: SlidesEvent) => void>();
+let pendingEvents: SlidesEvent[] | undefined = [];
 let flush: (() => Promise<void>) | undefined;
 let nextId = 0;
 let connection: MessagePort | undefined;
@@ -29,6 +30,9 @@ const port: SlidesPort = {
   },
   subscribe(listener) {
     listeners.add(listener);
+    const pending = pendingEvents;
+    pendingEvents = undefined;
+    pending?.forEach(listener);
     return () => {
       listeners.delete(listener);
     };
@@ -49,7 +53,9 @@ async function receive(event: MessageEvent) {
       <SlidesApp initial={data.initial as SlidesInitial} port={port} />,
     );
   } else if (data.type === "event") {
-    for (const listener of listeners) listener(data.event as SlidesEvent);
+    const message = data.event as SlidesEvent;
+    if (pendingEvents) pendingEvents.push(message);
+    else for (const listener of listeners) listener(message);
   } else if (data.type === "flush") {
     try {
       await flush?.();

@@ -230,6 +230,7 @@ function DeckTitle({
 export function Navigation({
   deck,
   active,
+  agentPageId,
   dock,
   grid,
   locale,
@@ -243,6 +244,7 @@ export function Navigation({
 }: {
   deck: SlideDeck;
   active: string;
+  agentPageId?: string;
   dock: "bottom" | "left";
   grid: boolean;
   locale: string;
@@ -310,6 +312,7 @@ export function Navigation({
             <div
               key={slide.id}
               className="ss-thumb"
+              data-agent-page={slide.id === agentPageId ? "" : undefined}
               draggable={editable}
               onDragStart={(e) => {
                 dragging.current = slide.id;

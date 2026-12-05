@@ -1,3 +1,5 @@
+import { agentDraftDecorations, showAgentDraft } from "./agent-draft";
+import { markdownAgentDraftCss } from "../modules/markdown/agent-draft-display";
 import { showSuggestions, suggestionDecorations } from "./suggestion-widgets";
 import {
   MARKDOWN_COMMAND_ACTIONS,
@@ -1577,6 +1579,7 @@ function buildExtensions(
     readOnlyCompartment.of(EditorState.readOnly.of(!!init.readOnly)),
     editorEditableCompartment.of(EditorView.editable.of(!init.readOnly)),
     reviewDecorations,
+    agentDraftDecorations,
     paperCitationDecorations,
     suggestionDecorations,
     EditorView.baseTheme({
@@ -2202,6 +2205,15 @@ function handleParentMessage(data: ParentToEditorMessage) {
         );
       break;
     }
+    case "setAgentDraft": {
+      const view = runtime.view;
+      if (view && data.payload.rev === runtime.docRev) {
+        view.dispatch({
+          effects: showAgentDraft(view.state.doc, data.payload.draft),
+        });
+      }
+      break;
+    }
     case "setReviewRanges": {
       const view = runtime.view;
       if (!view || data.payload.rev !== runtime.docRev) return;
@@ -2484,6 +2496,7 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "wrapSelection",
   "prefixLine",
   "revealPosition",
+  "setAgentDraft",
   "setReviewRanges",
   "setSuggestionRanges",
 
@@ -2540,6 +2553,9 @@ function onWindowMessage(event: MessageEvent) {
 }
 
 function boot() {
+  const style = document.createElement("style");
+  style.textContent = markdownAgentDraftCss;
+  document.head.append(style);
   editorDebug("boot", {
     readyState: document.readyState,
     channel: editorChannel,

@@ -1,9 +1,21 @@
 import { reviewRevision } from "../src/modules/markdown/review-model.ts";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { history, undoDepth } from "@codemirror/commands";
+import {
+  publishAgentEdit,
+  clearAgentEdits,
+  withdrawAgentEdit,
+} from "../src/modules/agent-edit-activity.ts";
+import {
+  showAgentDraft,
+  agentDraftDecorations,
+} from "../src/editor/agent-draft.ts";
+import { mountMarkdownAgentDraft } from "../src/modules/markdown/agent-draft-view.ts";
+import { renderMarkdownCore } from "../src/modules/markdown/preview-render-core.ts";
 import {
   showSuggestions,
   suggestionDecorations,
@@ -17,7 +29,7 @@ import { getString } from "../src/utils/locale.ts";
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-test("CodeMirror renders alternatives at their shared range and removes actions as soon as its text changes", async (t) => {
+function makeEditor(t: TestContext, doc: string, extensions: Extension) {
   const win = new Window();
   const globals = Object.entries({
     window: win,
@@ -36,8 +48,8 @@ test("CodeMirror renders alternatives at their shared range and removes actions 
   const view = new EditorView({
     parent: win.document.body as unknown as HTMLElement,
     state: EditorState.create({
-      doc: "Before\nOriginal text\nAfter",
-      extensions: suggestionDecorations,
+      doc,
+      extensions,
     }),
   });
   t.after(async () => {
@@ -49,6 +61,15 @@ test("CodeMirror renders alternatives at their shared range and removes actions 
     }
   });
 
+  return view;
+}
+
+test("CodeMirror renders alternatives at their shared range and removes actions as soon as its text changes", async (t) => {
+  const view = makeEditor(
+    t,
+    "Before\nOriginal text\nAfter",
+    suggestionDecorations,
+  );
   const actions: EditorSuggestionAction[] = [];
   view.dispatch({
     effects: showSuggestions(
@@ -304,4 +325,111 @@ test("review controls show the missing-citation warning, separate candidates, an
     "tab:42",
     "protected",
   ]);
+});
+
+test("a late-opening Markdown window replays the current draft in CodeMirror and the reading view without editing the document", async (t) => {
+  const source = "Before\n\nOriginal text\n\nAfter";
+  const itemID = 9226;
+  const owner = "live-markdown-test";
+  const event = {
+    kind: "markdown" as const,
+    agent: "Editor",
+    sessionId: "s1",
+    expectedRevision: await reviewRevision(source),
+    from: source.indexOf("Original"),
+    to: source.indexOf("Original") + 8,
+    quote: "Original",
+    text: "Candidate",
+    sequence: 1,
+  };
+  publishAgentEdit(itemID, event, owner);
+  t.after(() => clearAgentEdits(owner));
+  const view = makeEditor(t, source, [history(), agentDraftDecorations]);
+  const doc = view.dom.ownerDocument;
+  const preview = doc.createElement("div");
+  const article = doc.createElement("article");
+  article.className = "zotero-markdown-preview-inner";
+  article.innerHTML = renderMarkdownCore(source, undefined, {
+    reviewSourceLines: true,
+  });
+  preview.append(article);
+  const status = doc.createElement("span");
+  doc.body.append(preview, status);
+  let located = -1;
+  let resolvePaint: (() => void) | undefined;
+  const painted = () =>
+    new Promise<void>((resolve) => {
+      resolvePaint = resolve;
+    });
+  const firstPaint = painted();
+  const surface = mountMarkdownAgentDraft(
+    itemID,
+    {
+      getValue: () => view.state.doc.toString(),
+      isComposing: () => false,
+      revealPosition: (pos) => {
+        located = pos;
+      },
+      setAgentDraft: (draft) => {
+        view.dispatch({ effects: showAgentDraft(view.state.doc, draft) });
+        resolvePaint?.();
+      },
+    },
+    preview,
+    status,
+  );
+  t.after(() => surface.dispose());
+  await firstPaint;
+  const badge = status.previousElementSibling as HTMLButtonElement;
+  assert.equal(badge.hidden, false);
+  badge.click();
+  assert.equal(located, event.from);
+  assert.equal(
+    view.dom.querySelector(".zmd-agent-range")?.textContent,
+    event.quote,
+  );
+  assert.equal(
+    view.dom.querySelector(".zmd-agent-draft-text")?.textContent,
+    "Candidate",
+  );
+  surface.showPreview(source);
+  assert.equal(
+    article.querySelector(".zmd-agent-range")?.textContent,
+    "Original text",
+  );
+  const card = article.querySelector(".zmd-agent-draft")!;
+  assert.equal(card.previousElementSibling?.textContent, "Original text");
+  const next = painted();
+  publishAgentEdit(
+    itemID,
+    { ...event, text: "<i>Candidate extended</i>", sequence: 2 },
+    owner,
+  );
+  await next;
+  assert.equal(article.querySelector(".zmd-agent-draft"), card);
+  assert.equal(
+    card.querySelector(".zmd-agent-draft-text")?.textContent,
+    "<i>Candidate extended</i>",
+  );
+  assert.equal(card.querySelector("i"), null);
+  assert.equal(view.state.doc.toString(), source);
+  assert.equal(undoDepth(view.state), 0);
+  withdrawAgentEdit(itemID, { ...event, sequence: 3 }, owner);
+  assert.equal(badge.hidden, true);
+  assert.equal(article.querySelector(".zmd-agent-draft"), null);
+  assert.equal(view.dom.querySelector(".zmd-agent-range"), null);
+
+  const third = painted();
+  publishAgentEdit(itemID, { ...event, sequence: 4 }, owner);
+  await third;
+  view.dispatch({ changes: { from: source.length, insert: "!" } });
+  assert.equal(view.dom.querySelector(".zmd-agent-draft"), null);
+  surface.contentChanged();
+  publishAgentEdit(itemID, { ...event, sequence: 5 }, owner);
+  // The range still matches, but the full document revision is now different.
+  await reviewRevision(source + "!");
+  await flush();
+  assert.equal(badge.hidden, true);
+  assert.equal(article.querySelector(".zmd-agent-draft"), null);
+  assert.equal(view.state.doc.toString(), source + "!");
 });

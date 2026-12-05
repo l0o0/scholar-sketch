@@ -245,6 +245,11 @@ export function SlidesApp({
   const [overflow, setOverflow] = useState(false),
     [error, setError] = useState(""),
     [previewId, setPreview] = useState<string | null>(null);
+  const [agentPreview, setAgentPreview] = useState(initial.agentPreview);
+  const [following, setFollowing] = useState<string | null>(null);
+  const [pausedAgent, setPausedAgent] = useState<string | null>(null);
+  const [elementSelected, setElementSelected] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
   const preview = info.themes.find((theme) => theme.id === previewId);
   const [located, setLocated] = useState<{
     slideId: string;
@@ -277,6 +282,40 @@ export function SlidesApp({
     slide = deck.slides.find((s) => s.id === active) ?? deck.slides[0],
     index = deck.slides.indexOf(slide),
     editable = info.editable;
+  const activity =
+    agentPreview?.expectedRevision === editor.revision ? agentPreview : null;
+  const activityPage = activity
+    ? deck.slides.findIndex((s) => s.id === activity.page.id) + 1
+    : 0;
+  const busyViewing = !!(
+    field ||
+    elementSelected ||
+    inputFocused ||
+    show ||
+    confirm ||
+    review ||
+    notes ||
+    adjust ||
+    preview
+  );
+  const canWatch = !busyViewing && !editor.dirty && !editor.locked;
+  const live =
+    activity &&
+    canWatch &&
+    editor.status === "saved" &&
+    pausedAgent !== activity.sessionId
+      ? activity
+      : null;
+  const liveDeck = useMemo(
+    () => (live ? replaceSlide(deck, live.page) : deck),
+    [deck, live],
+  );
+  const livePage = live?.page.id === slide.id ? live : null;
+  const canAcceptCommit = useRef(false);
+  canAcceptCommit.current =
+    canWatch &&
+    (editor.status === "saved" || editor.status === "external") &&
+    (!activity || pausedAgent !== activity.sessionId);
   const counts = useMemo(() => {
     const out = new Map<string, number>();
     for (const p of info.pins)
@@ -331,7 +370,8 @@ export function SlidesApp({
     end();
     setGrid((value) => !value);
   }
-  function select(id: string, leaveGrid = true) {
+  function select(id: string, leaveGrid = true, fromAgent = false) {
+    if (!fromAgent) setFollowing(null);
     if (!editor.deck.slides.some((s) => s.id === id)) return;
     end();
     setLocated(null);
@@ -353,6 +393,7 @@ export function SlidesApp({
     selectIndex(index + delta);
   }
   function saveSlide(nextPage: Slide, key?: string) {
+    pauseAgent();
     if (editable && editor.deck.slides.some((s) => s.id === nextPage.id))
       editor.commit(replaceSlide(editor.deck, nextPage), key);
   }
@@ -370,6 +411,7 @@ export function SlidesApp({
     run(port.request("review", { open: value, slideId: slide.id }));
   }
   function startShow(mode: ShowMode) {
+    setFollowing(null);
     end();
     if (review) toggleReview(false);
     setShow(mode);
@@ -459,7 +501,12 @@ export function SlidesApp({
     if (image) images.current.set(image.asset, Promise.resolve(image.url));
     return image;
   }
+  function pauseAgent() {
+    if (activity) setPausedAgent(activity.sessionId);
+    setFollowing(null);
+  }
   function enterEditMode() {
+    pauseAgent();
     if (review) toggleReview(false);
     if (grid) setGrid(false);
   }
@@ -538,15 +585,46 @@ export function SlidesApp({
   function copyDraft() {
     run(port.request("exportDraft", { deck: editor.deck }));
   }
+  const followPageId =
+    live && following === live.sessionId ? live.page.id : null;
+  useEffect(() => {
+    if (followPageId && followPageId !== active)
+      select(followPageId, true, true);
+  }, [followPageId, active]);
+  useEffect(() => {
+    if (!activity || busyViewing) setFollowing(null);
+  }, [activity?.sessionId, busyViewing]);
   const hadFullscreen = useRef(false);
   useEffect(() => {
     editor.activate();
     const unsub = editor.subscribe(refresh),
       flush = port.onFlush(editor.flush);
     const off = port.subscribe((e) => {
+      if (e.type === "agentPreview") setAgentPreview(e.preview);
+      if (
+        e.type === "agentCommit" &&
+        canAcceptCommit.current &&
+        editor.revision === e.base &&
+        !editor.dirty &&
+        !editor.locked &&
+        !document.activeElement?.closest(
+          "textarea,input,select,[contenteditable=true]",
+        )
+      ) {
+        run(
+          editor.revisionAction(
+            () =>
+              port.request("reload", {
+                agentCommit: { revision: e.revision, base: e.base },
+              }),
+            false,
+          ),
+        );
+      }
       if (e.type === "snapshot") {
         if (!editor.reset(e.initial, e.expectedEditRev)) return;
         setInfo(e.initial);
+        setAgentPreview(e.initial.agentPreview);
         setDock(e.initial.railDock ?? "bottom");
         end();
         setPreview(null);
@@ -567,6 +645,7 @@ export function SlidesApp({
         );
       }
       if (e.type === "goTo") {
+        setFollowing(null);
         setLocated(
           e.blockId ? { slideId: e.slideId, blockId: e.blockId } : null,
         );
@@ -925,7 +1004,8 @@ export function SlidesApp({
   const navigation = (
     <Navigation
       dock={dock}
-      deck={deck}
+      deck={liveDeck}
+      agentPageId={activity?.page.id}
       active={slide.id}
       counts={counts}
       grid={grid}
@@ -948,6 +1028,12 @@ export function SlidesApp({
         data-dock={dock}
         lang={info.locale}
         aria-busy={editor.locked}
+        onFocusCapture={(e) =>
+          setInputFocused(
+            !!e.target.closest("textarea,input,select,[contenteditable=true]"),
+          )
+        }
+        onBlurCapture={() => setInputFocused(false)}
         onClickCapture={(e) => {
           if (editor.locked) {
             e.preventDefault();
@@ -1260,6 +1346,46 @@ export function SlidesApp({
                 )}
               </div>
             )}
+            {activity && activityPage > 0 && (
+              <div className="ss-agent-activity">
+                <span role="status">
+                  {t(
+                    `${activity.agent} is editing slide ${activityPage}`,
+                    `${activity.agent} 正在编辑第 ${activityPage} 页`,
+                    `${activity.agent} редактирует слайд ${activityPage}`,
+                  )}
+                </span>
+                {canWatch && editor.status === "saved" && (
+                  <>
+                    {live && (
+                      <button onClick={pauseAgent}>
+                        {t(
+                          "Pause preview",
+                          "暂停预览",
+                          "Приостановить просмотр",
+                        )}
+                      </button>
+                    )}
+                    <button
+                      aria-pressed={following === activity.sessionId}
+                      onClick={() => {
+                        if (following === activity.sessionId)
+                          setFollowing(null);
+                        else {
+                          setPausedAgent(null);
+                          setFollowing(activity.sessionId);
+                          select(activity.page.id, true, true);
+                        }
+                      }}
+                    >
+                      {following === activity.sessionId
+                        ? t("Stop following", "停止跟随", "Прекратить слежение")
+                        : t("Follow agent", "跟随 Agent", "Следить за агентом")}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
             <div
               ref={workspace}
               inert={editor.locked}
@@ -1268,24 +1394,29 @@ export function SlidesApp({
               <div className="ss-work" hidden={grid}>
                 <div className="ss-stage-row">
                   <div
-                    className={`ss-stage-area ${overflow && editable ? "ss-overflow" : ""}`}
+                    className={`ss-stage-area ${overflow && editable && !livePage ? "ss-overflow" : ""}`}
+                    onPointerDownCapture={
+                      livePage ? () => pauseAgent() : undefined
+                    }
                   >
                     <Stage
-                      deck={deck}
-                      slide={slide}
-                      interactive={editable && !review}
+                      deck={liveDeck}
+                      slide={livePage?.page ?? slide}
+                      agentHighlight={livePage ?? undefined}
+                      interactive={editable && !review && !livePage}
                       onOverflow={setOverflow}
                       onField={(f) => {
                         setField(f);
                         setFieldValue(f.text);
                       }}
                     >
-                      {editable && !review && !grid && (
+                      {editable && !review && !grid && !livePage && (
                         <FreeEditLayer
                           key={slide.id}
                           locale={info.locale}
                           slide={slide}
                           onChange={saveSlide}
+                          onSelectionChange={setElementSelected}
                           panelHost={adjust ? panelHost : null}
                           onClosePanel={closeAdjust}
                           insertOverlayRef={insertOverlay}
@@ -1347,7 +1478,7 @@ export function SlidesApp({
                         />
                       )}
                     </Stage>
-                    {overflow && editable && (
+                    {overflow && editable && !livePage && (
                       <button
                         className="ss-overflow-note"
                         onClick={() => pageOp("split", slide.id)}

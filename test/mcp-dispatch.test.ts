@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import fs from "node:fs/promises";
 import { emptyCanvasDocument } from "../packages/whiteboard/src/model/document.ts";
 import { serializeCanvasDocument } from "../packages/whiteboard/src/model/canvas-file.ts";
@@ -8,6 +8,14 @@ import {
   whiteboardRegistry,
   type WhiteboardSession,
 } from "../src/modules/whiteboard/session-registry.ts";
+import {
+  clearAgentEdits,
+  currentAgentEdit,
+  subscribeAgentEdit,
+  subscribeAgentEditCommit,
+} from "../src/modules/agent-edit-activity.ts";
+import { reviewRevision } from "../src/modules/markdown/review-model.ts";
+import { itemRef } from "../src/modules/research-package/repository.ts";
 import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
 import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
@@ -170,4 +178,253 @@ test("a canvas grant reads saved questions and live selected cards, with synchro
   whiteboardRegistry.register(session);
   t.after(() => whiteboardRegistry.unregister(session.tabID));
   assert.deepEqual(json(await call("canvas_selection")), { cards: [card] });
+});
+
+test("MCP can stream a slide block before the tab opens and commit a single revision", async (t) => {
+  const host = await setupSlides(t);
+  t.after(() => clearAgentEdits("presenter"));
+  const original = await slidesApi.create({ deck: sampleDeck });
+  const target = { kind: "slides", ref: original.ref } as const;
+  const grant: McpGrant = {
+    id: "presenter",
+    name: "Presenter",
+    scopes: ["read", "write"],
+    targets: [target],
+  };
+  const call = (
+    name: string,
+    args: Record<string, unknown>,
+    grantOverride = grant,
+  ) =>
+    dispatchMcp(
+      grantOverride,
+      {
+        operation: "tool",
+        name,
+        arguments: {
+          uri: targetURI(target),
+          expectedRevision: original.revision,
+          source: sampleSource,
+          ...args,
+        },
+      },
+      () => {},
+    );
+  const preview = (text: string, sequence: number) => ({
+    sequence,
+    patch: {
+      slideId: "s-one",
+      blockId: "heading",
+      value: { id: "heading", type: "heading", text },
+    },
+  });
+  await assert.rejects(
+    call("slides_preview", preview("Draft", 1), { ...grant, scopes: ["read"] }),
+    { code: "SCOPE_DENIED" },
+  );
+  await call("slides_preview", preview("Draft", 1));
+  let visible: string | null = null;
+  t.after(
+    subscribeAgentEdit(original.itemID, (p) => {
+      const block =
+        p?.kind === "slides" && p.patch.blockId ? p.patch.value : undefined;
+      visible = block && "text" in block ? block.text : null;
+    }),
+  );
+  assert.equal(visible, "Draft");
+  await call("slides_preview", preview("Results", 3));
+  assert.equal(visible, "Results");
+  await assert.rejects(call("slides_preview", preview("Delayed", 2)), {
+    code: "WRITE_CONFLICT",
+  });
+  await assert.rejects(
+    call("slides_preview", {
+      ...preview("Invalid", 4),
+      patch: { slideId: "missing", value: sampleDeck.slides[0] },
+    }),
+    { code: "INVALID_ARGUMENT" },
+  );
+  host.library.filesEditable = false;
+  await assert.rejects(
+    call("slides_update", { patch: preview("Results", 3).patch }),
+    { code: "READ_ONLY" },
+  );
+  host.library.filesEditable = true;
+  assert.equal(visible, "Results");
+  assert.equal(
+    (await slidesApi.read(original.ref)).revision,
+    original.revision,
+  );
+  const commits: string[] = [];
+  t.after(
+    subscribeAgentEditCommit(original.itemID, (revision) =>
+      commits.push(revision),
+    ),
+  );
+  const saved = (await call("slides_update", {
+    patch: preview("Results", 3).patch,
+  })) as { revision: string };
+  assert.deepEqual(commits, [saved.revision]);
+  assert.equal(visible, null);
+  const final = await slidesApi.read(original.ref);
+  assert.equal(final.parentRevision, original.revision);
+  assert.deepEqual(
+    final.deck.slides[0].blocks[0],
+    preview("Results", 3).patch.value,
+  );
+  await assert.rejects(call("slides_preview", preview("Stale revision", 4)), {
+    code: "WRITE_CONFLICT",
+  });
+});
+
+function delayNextRead(t: TestContext, path: string) {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const readUTF8 = IOUtils.readUTF8.bind(IOUtils);
+  let hold = true;
+  t.mock.method(
+    IOUtils,
+    "readUTF8",
+    async (...args: Parameters<typeof readUTF8>) => {
+      const content = await readUTF8(...args);
+      if (hold && args[0] === path) {
+        hold = false;
+        entered.resolve();
+        await release.promise;
+      }
+      return content;
+    },
+  );
+  return { entered, release };
+}
+
+async function markdownPreviewFixture(t: TestContext) {
+  await setupSlides(t);
+  t.after(() => clearAgentEdits("writer"));
+  const item = new Zotero.Item("attachment");
+  item.attachmentFilename = "Notes.md";
+  item.attachmentContentType = "text/markdown";
+  await Zotero.DB.executeTransaction(async () => {
+    await item.save();
+  });
+  const dir = Zotero.Attachments.getStorageDirectory(item).path;
+  await fs.mkdir(dir, { recursive: true });
+  const path = (await item.getFilePathAsync())!;
+  const source = "📎\r\nFindings";
+  await fs.writeFile(path, source);
+  const target = { kind: "markdown", ref: itemRef(item) } as const;
+  const grant: McpGrant = {
+    id: "writer",
+    name: "Writer",
+    scopes: ["write"],
+    targets: [target],
+  };
+  const revision = await reviewRevision(source);
+  const call = (name: string, args: Record<string, unknown>) =>
+    dispatchMcp(
+      grant,
+      {
+        operation: "tool",
+        name,
+        arguments: {
+          uri: targetURI(target),
+          expectedRevision: revision,
+          source: sampleSource,
+          ...args,
+        },
+      },
+      () => {},
+    );
+  return { call, path, source, dir, item };
+}
+
+test("Markdown previews validate LF UTF-16 ranges, withdraw without sidecars and finish as human-mode suggestions", async (t) => {
+  const { call, path, source, dir, item } = await markdownPreviewFixture(t);
+  const range = { from: 3, to: 11, quote: "Findings" };
+  await call("markdown_preview", {
+    ...range,
+    text: "Observations",
+    sequence: 1,
+  });
+  const p = currentAgentEdit(item.id);
+  assert.ok(p?.kind === "markdown");
+  assert.equal(p.text, "Observations");
+  await assert.rejects(
+    call("markdown_preview", {
+      ...range,
+      from: 2,
+      to: 10,
+      text: "Wrong range",
+      sequence: 2,
+    }),
+    { code: "WRITE_CONFLICT" },
+  );
+  await assert.rejects(
+    call("markdown_preview", {
+      ...range,
+      text: "Wrong base",
+      sequence: 2,
+      expectedRevision: "0".repeat(64),
+    }),
+    { code: "WRITE_CONFLICT" },
+  );
+  await call("markdown_preview", { text: null, sequence: 2 });
+  assert.equal(currentAgentEdit(item.id), null);
+  assert.deepEqual(await fs.readdir(dir), ["Notes.md"]);
+  assert.equal(await fs.readFile(path, "utf8"), source);
+  await call("markdown_preview", {
+    ...range,
+    text: "Observations",
+    sequence: 3,
+  });
+  // A human-mode submission keeps the body revision unchanged. Delay a newer
+  // preview in the read so its baseline and sequence would both still match.
+  const { entered, release } = delayNextRead(t, path);
+  const delayed = call("markdown_preview", {
+    ...range,
+    text: "Already submitted",
+    sequence: 4,
+  });
+  await entered.promise;
+  const result = (await call("markdown_edit", {
+    ...range,
+    candidates: [
+      { replacement: "Observations", reason: "Use a more precise heading" },
+    ],
+  })) as { kind: string; revision: string };
+  release.resolve();
+  await assert.rejects(delayed, { code: "WRITE_CONFLICT" });
+  assert.equal(result.kind, "suggestion");
+  assert.equal(currentAgentEdit(item.id), null);
+  assert.equal(await fs.readFile(path, "utf8"), source);
+});
+
+test("an older delayed preview cannot displace the draft based on a newer human save", async (t) => {
+  const { call, path, item } = await markdownPreviewFixture(t);
+  const { entered, release } = delayNextRead(t, path);
+  const delayed = call("markdown_preview", {
+    sequence: 1,
+    from: 3,
+    to: 11,
+    quote: "Findings",
+    text: "Draft before human edit",
+  });
+  await entered.promise;
+  const updated = "📎\r\nOutcomes";
+  await fs.writeFile(path, updated);
+  const expectedRevision = await reviewRevision(updated);
+  await call("markdown_preview", {
+    expectedRevision,
+    sequence: 1,
+    from: 3,
+    to: 11,
+    quote: "Outcomes",
+    text: "Draft on latest revision",
+  });
+  const latest = currentAgentEdit(item.id);
+  assert.ok(latest?.kind === "markdown");
+  assert.equal(latest.text, "Draft on latest revision");
+  release.resolve();
+  await assert.rejects(delayed, { code: "WRITE_CONFLICT" });
+  assert.deepEqual(currentAgentEdit(item.id), latest);
 });

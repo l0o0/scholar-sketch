@@ -47,6 +47,7 @@ import "./free-edit.css";
 export interface FreeEditProps {
   slide: Slide;
   onChange(next: Slide, group?: string): void;
+  onSelectionChange?(active: boolean): void;
   locale: string;
   panelHost?: HTMLElement | null;
   onClosePanel(): void;
@@ -226,6 +227,11 @@ export function FreeEditLayer(props: FreeEditProps) {
   latest.current = props;
   const drag = useRef<Drag | null>(null);
   const [selected, setSelected] = useState<string>();
+  const onSelectionChange = props.onSelectionChange;
+  useLayoutEffect(() => {
+    onSelectionChange?.(!!selected);
+    return () => onSelectionChange?.(false);
+  }, [selected, onSelectionChange]);
   const selection = useRef(selected);
   selection.current = selected;
   const [bounds, setBounds] = useState<Box>();

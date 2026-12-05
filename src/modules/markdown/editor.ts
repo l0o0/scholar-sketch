@@ -1,4 +1,8 @@
-import type { EditorDocChange, EditorReviewRange } from "./editor-protocol";
+import type {
+  EditorAgentDraft,
+  EditorDocChange,
+  EditorReviewRange,
+} from "./editor-protocol";
 import { readMarkdownCommandShortcuts } from "./command-shortcut-preferences";
 import { currentMarkdownStyle } from "./style-preferences";
 import { applyPreviewStyle } from "./preview";
@@ -94,6 +98,7 @@ export interface MarkdownEditorHandle {
   wrapSelection: (before: string, after?: string) => void;
   prefixLine: (prefix: string) => void;
   revealPosition: (position: number) => void;
+  setAgentDraft: (draft: EditorAgentDraft | null) => void;
   setReviewRanges: (ranges: EditorReviewRange[]) => void;
   setSuggestionRanges: (ranges: EditorSuggestionRange[]) => void;
   /** Push light/dark to the iframe CM theme (also auto-synced from OS/Zotero). */
@@ -145,6 +150,7 @@ type PendingCommand = Extract<
       | "wrapSelection"
       | "prefixLine"
       | "revealPosition"
+      | "setAgentDraft"
       | "setReviewRanges"
       | "setPaperCitations"
       | "setSuggestionRanges"
@@ -469,6 +475,7 @@ export function createMarkdownEditor(
           }
         }
       } else if (
+        message.type === "setAgentDraft" ||
         message.type === "setTheme" ||
         message.type === "setTopInset" ||
         message.type === "setFontSize" ||
@@ -1224,6 +1231,13 @@ export function createMarkdownEditor(
         source: EDITOR_MESSAGE_SOURCE,
         type: "revealPosition",
         payload: { position },
+      });
+    },
+    setAgentDraft: (draft) => {
+      sendOrQueue({
+        source: EDITOR_MESSAGE_SOURCE,
+        type: "setAgentDraft",
+        payload: { rev: lastRevision, draft },
       });
     },
     setReviewRanges: (ranges) => {

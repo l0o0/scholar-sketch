@@ -28,6 +28,15 @@ const source = fields(
   },
   ["agent", "sessionId", "at"],
 );
+const previewFields = {
+  expectedRevision: rev,
+  source,
+  sequence: { type: "integer", minimum: 1 },
+};
+const slidePatch = fields({ slideId: str, blockId: str, value: obj }, [
+  "slideId",
+  "value",
+]);
 const assets = list({
   ...fields(
     {
@@ -137,6 +146,19 @@ export const mcpTools = {
     },
     ["expectedRevision", "body", "source"],
   ),
+  markdown_preview: tool(
+    "write",
+    ["markdown"],
+    "Show an in-memory replacement at an exact UTF-16 range in the saved LF-normalized text. Send the complete draft text with each increasing sequence number; send text:null to withdraw. Use markdown_edit to submit.",
+    {
+      ...previewFields,
+      from: integer,
+      to: integer,
+      quote: str,
+      text: { type: ["string", "null"] },
+    },
+    ["expectedRevision", "source", "sequence", "text"],
+  ),
   markdown_edit: tool(
     "write",
     ["markdown"],
@@ -177,6 +199,13 @@ export const mcpTools = {
     { deck: obj, source, assets },
     ["deck", "source"],
   ),
+  slides_preview: tool(
+    "write",
+    ["slides"],
+    "Show an in-memory replacement for an existing slide or block. Send a complete patch with each increasing sequence number; send patch:null to withdraw. Reuse assets from the current deck. Use slides_update to save.",
+    { ...previewFields, patch: { anyOf: [slidePatch, { type: "null" }] } },
+    ["expectedRevision", "source", "sequence", "patch"],
+  ),
   slides_update: tool(
     "write",
     ["slides"],
@@ -185,10 +214,7 @@ export const mcpTools = {
       expectedRevision: rev,
       source,
       deck: obj,
-      patch: fields({ slideId: str, blockId: str, value: obj }, [
-        "slideId",
-        "value",
-      ]),
+      patch: slidePatch,
       assets,
       feedbackIds: list(str),
     },

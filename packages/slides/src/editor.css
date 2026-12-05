@@ -863,3 +863,67 @@ body,
   outline: 2px solid var(--selected);
   outline-offset: 4px;
 }
+
+.ss-agent-activity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 16px;
+  flex: none;
+  font-size: 12px;
+  color: var(--ink);
+  border-block-end: 1px solid var(--line);
+  background: var(--surface);
+}
+.ss-agent-activity [role="status"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ss-agent-activity [role="status"]::before,
+.ss-thumb[data-agent-page] .ss-thumb-caption::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 7px;
+  border-radius: 50%;
+  background: var(--selected);
+}
+.ss-agent-activity button {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--selected);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ss-agent-activity button:hover,
+.ss-agent-activity button[aria-pressed="true"] {
+  background: var(--selected-wash);
+}
+.ss-stage [data-agent-highlight],
+.ss-stage[data-agent-page] .ss-paper-space {
+  outline: 2px solid var(--selected);
+  outline-offset: 2px;
+}
+.ss-stage [data-agent-highlight] {
+  background-color: var(--selected-wash);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ss-stage [data-agent-highlight],
+  .ss-stage[data-agent-page] .ss-paper-space {
+    animation: ss-agent-change 320ms ease-out;
+  }
+  @keyframes ss-agent-change {
+    from {
+      box-shadow: 0 0 0 5px var(--selected-wash);
+    }
+    to {
+      box-shadow: 0 0 0 0 transparent;
+    }
+  }
+}

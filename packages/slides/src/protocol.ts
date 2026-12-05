@@ -1,4 +1,4 @@
-import type { SlideDeck } from "../../../src/modules/slides/schema";
+import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import type { ManuscriptCitation } from "../../../src/modules/markdown/paper/citations";
 
 export interface SlidePin {
@@ -8,7 +8,15 @@ export interface SlidePin {
   pin?: { x: number; y: number };
   resolved: boolean;
 }
+export interface SlideAgentPreview {
+  agent: string;
+  sessionId: string;
+  expectedRevision: string;
+  page: Slide;
+  blockId?: string;
+}
 export interface SlidesInitial {
+  agentPreview?: SlideAgentPreview | null;
   deck: SlideDeck;
   revision: string;
   editable: boolean;
@@ -72,7 +80,7 @@ export interface SlidesOperations {
   setRailDock: Operation<{ dock: "bottom" | "left" }>;
   exportDraft: Operation<{ deck: SlideDeck }>;
   history: Operation<Record<string, never>>;
-  reload: Operation<Record<string, never>>;
+  reload: Operation<{ agentCommit?: { revision: string; base: string } }>;
   export: Operation<{
     format: "pdf" | "attachPdf" | "png" | "package";
     styleCss: string;
@@ -80,6 +88,8 @@ export interface SlidesOperations {
 }
 export type SlidesOp = keyof SlidesOperations;
 export type SlidesEvent =
+  | { type: "agentPreview"; preview: SlideAgentPreview | null }
+  | { type: "agentCommit"; revision: string; base: string }
   | { type: "exitShow" }
   | { type: "reviewClosed" }
   | { type: "citations"; citations: ManuscriptCitation[] }

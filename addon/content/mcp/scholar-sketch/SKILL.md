@@ -23,6 +23,14 @@ Use `research_read` to read the current content and revision before changing it.
   When changing semantic content, keep stable slide and block IDs. Omit manual placements and overlays that you are not editing so the user’s visual arrangement carries forward. Inline and display math use `$…$` and `$$…$$`.
 - **Whiteboard.** Use `canvas_selection` for a live selection or `canvas_questions` for a stored question.
 
+### Show work in an open editor
+
+When editing a manuscript or slide deck, use `markdown_preview` or `slides_preview` as you develop a change. Send a complete draft for the current text range, slide or block whenever a meaningful part is ready. Use the same `source.sessionId` and `expectedRevision`, increasing `sequence` for each call. A renderer can replay the latest draft when the researcher opens their document mid-edit. Preview operations are temporary and require write access.
+
+- For Markdown, send `from`, `to`, the exact `quote`, and the current replacement `text`. To abandon it, send `text: null`.
+- For slides, send a stable `patch`, for example `{"slideId":"summary","blockId":"body","value":{"id":"body","type":"text","text":"Three trials met the criteria."}}`. To build up several changes on one page, send the complete page with its earlier draft changes included. Use assets already in the saved revision. To abandon it, send `patch: null`.
+- Finish with `markdown_edit` or `slides_update` using the same session and baseline. Only that final operation submits the suggestion or saves a revision. A preview expires after two minutes of inactivity. After a withdrawal or failed submission, keep increasing the sequence if retrying in the same session and revision. On a revision conflict, read the latest content again.
+
 ## Files and completion
 
 For tools advertising `assets[].path`, provide the absolute path to a PNG, JPEG or WebP image in a workspace folder approved for this connection in Zotero. Supply exactly one of `path` or `base64`. The source path belongs only in the asset descriptor. Use the target format's asset reference in the document. For unshared or unsupported filesystems, use base64 within the published per-file, batch and HTTP request limits. If a folder is outside the grant, the user can authorize it in Zotero settings.

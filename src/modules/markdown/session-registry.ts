@@ -1,3 +1,4 @@
+import type { mountMarkdownAgentDraft } from "./agent-draft-view";
 import type { MarkdownEditorHandle } from "./editor";
 import type { EditorOutlineItem } from "./editor-protocol";
 import type { OutlineSidebarHandle } from "./outline-sidebar";
@@ -61,6 +62,7 @@ export interface OpenSession {
   closeTablePicker?: () => void;
   unbindTablePicker?: () => void;
   unbindTheme?: () => void;
+  agentDraft?: ReturnType<typeof mountMarkdownAgentDraft>;
   unbindFeatureUpdates?: () => void;
   documentSyncSourceID?: string;
   documentSyncRefresh?: Promise<void>;
@@ -106,6 +108,8 @@ export class SessionRegistry {
   unregister(tabID: string) {
     const session = this.byTab.get(tabID);
     if (!session) return;
+    session.agentDraft?.dispose();
+    session.agentDraft = undefined;
     session.unbindFeatureUpdates?.();
     session.unbindFeatureUpdates = undefined;
     session.closeImageRepair?.();

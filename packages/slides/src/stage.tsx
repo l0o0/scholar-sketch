@@ -256,6 +256,7 @@ export function Stage({
   deck,
   slide,
   interactive,
+  agentHighlight,
   onField,
   onReview,
   children,
@@ -264,6 +265,7 @@ export function Stage({
   deck: SlideDeck;
   slide: Slide;
   interactive?: boolean;
+  agentHighlight?: { blockId?: string };
   onField?: (field: EditField) => void;
   onReview?: (pin: { x: number; y: number }, blockId?: string) => void;
   children?: ReactNode;
@@ -284,6 +286,12 @@ export function Stage({
   const measure = (page: HTMLElement) => {
     const alive = () => page.isConnected && paper.current?.contains(page);
     if (!alive()) return;
+    if (agentHighlight?.blockId) {
+      const target = page.querySelector<HTMLElement>(
+        `[data-block-id="${CSS.escape(agentHighlight.blockId)}"]`,
+      );
+      target?.setAttribute("data-agent-highlight", "");
+    }
     onOverflow?.(slideOverflows(page));
     const late = () => {
       if (alive()) onOverflow?.(slideOverflows(page));
@@ -293,7 +301,13 @@ export function Stage({
     void document.fonts?.ready.then(late);
   };
   return (
-    <div className="ss-stage" ref={ref}>
+    <div
+      className="ss-stage"
+      ref={ref}
+      data-agent-page={
+        agentHighlight && !agentHighlight.blockId ? "" : undefined
+      }
+    >
       <div
         className="ss-paper-space"
         style={{ width: 1280 * scale, height: 720 * scale }}

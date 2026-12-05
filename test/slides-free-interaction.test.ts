@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
 import { act, createElement } from "react";
 import { createServer } from "../packages/slides/node_modules/vite/dist/node/index.js";
@@ -7,10 +7,14 @@ import type { SlidesApp } from "../packages/slides/src/app";
 import type {
   SlideDraft,
   SlidesInitial,
+  SlidesEvent,
   SlidesPort,
 } from "../packages/slides/src/protocol";
 
-test("canvas selection owns nudge, undo and delete after inline editing, and saving reads pending geometry", async (t) => {
+async function mountWorkspace(
+  t: TestContext,
+  prepare?: (initial: SlidesInitial) => void,
+) {
   const win = new Window({ url: "https://example.test" });
   Object.defineProperty(win.document, "compatMode", { value: "CSS1Compat" });
   const previous = new Map<string, PropertyDescriptor | undefined>();
@@ -19,6 +23,7 @@ test("canvas selection owns nudge, undo and delete after inline editing, and sav
     document: win.document,
     self: win,
     Element: win.Element,
+    CSS: win.CSS,
     HTMLElement: win.HTMLElement,
     SVGElement: win.SVGElement,
     ResizeObserver: win.ResizeObserver,
@@ -108,10 +113,14 @@ test("canvas selection owns nudge, undo and delete after inline editing, and sav
     defaultThemeId: "scholarly",
     canAttachPdf: false,
   };
+  prepare?.(initial);
   const writes: SlideDraft[] = [];
+  const requests: string[] = [];
+  let listener: ((event: SlidesEvent) => void) | undefined;
   let draft = initial.deck;
   const port = {
     async request(op: string, body: SlideDraft) {
+      requests.push(op);
       if (op === "image")
         return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9FoS8AAAAASUVORK5CYII=";
       if (op === "draft") draft = body.deck;
@@ -120,8 +129,11 @@ test("canvas selection owns nudge, undo and delete after inline editing, and sav
         return { revision: "r" + (writes.length + 1) };
       }
     },
-    subscribe() {
-      return () => {};
+    subscribe(cb: (event: SlidesEvent) => void) {
+      listener = cb;
+      return () => {
+        listener = undefined;
+      };
     },
     onFlush() {
       return () => {};
@@ -165,57 +177,7 @@ test("canvas selection owns nudge, undo and delete after inline editing, and sav
         new win.Event("input", { bubbles: true }) as unknown as Event,
       );
     });
-  try {
-    const { SlidesApp: App } = (await server.ssrLoadModule("/src/app.tsx")) as {
-      SlidesApp: typeof SlidesApp;
-    };
-    await act(async () => root.render(createElement(App, { initial, port })));
-    await click(stage('[data-block-id="h"] h2'));
-    assert.equal(win.document.activeElement?.className, "ss-inline-input");
-    await key("Escape");
-    await key("ArrowRight");
-    await key("ArrowRight");
-    assert.equal(draft.slides[0].placements?.h.x, 72);
-    assert.equal(stage(".zmd-slides-page").dataset.slideId, "p");
-    await key("z", true);
-    assert.equal(draft.slides[0].placements, undefined);
-    await key("Escape");
-    assert.equal(container.querySelector(".slides-free-selection"), null);
-
-    await click(stage('[data-block-id="photo"] img'));
-    await key("ArrowRight");
-    assert.equal(draft.slides[0].placements?.photo.x, 71);
-    await key("z", true);
-    await key("Escape");
-
-    await click(stage('[data-overlay-id="label"]'));
-    const input = win.document.activeElement as unknown as HTMLTextAreaElement;
-    assert.equal(input.className, "slides-free-editor");
-    await type(input, "First");
-    await type(input, "First phrase");
-    await key("Escape");
-    await key("z", true);
-    assert.deepEqual(draft.slides[0].overlays, initial.deck.slides[0].overlays);
-
-    await act(() =>
-      container
-        .querySelector<HTMLButtonElement>('[aria-label="Adjust"]')!
-        .click(),
-    );
-    const x = container.querySelector<HTMLInputElement>(
-      ".slides-geometry input",
-    )!;
-    await act(() => x.focus());
-    await type(x, "333");
-    await key("s", true);
-    const savedLabel = writes.at(-1)?.deck.slides[0].overlays?.[0];
-    assert.ok(savedLabel && savedLabel.type === "text");
-    assert.equal(savedLabel.x, 333);
-    await click(stage('[data-overlay-id="label"]'));
-    await key("Escape");
-    await key("Backspace");
-    assert.deepEqual(draft.slides[0].overlays, []);
-  } finally {
+  t.after(async () => {
     await act(() => root.unmount());
     await server.close();
     await win.happyDOM.close();
@@ -223,5 +185,136 @@ test("canvas selection owns nudge, undo and delete after inline editing, and sav
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
-  }
+  });
+  const { SlidesApp: App } = (await server.ssrLoadModule("/src/app.tsx")) as {
+    SlidesApp: typeof SlidesApp;
+  };
+  await act(async () => root.render(createElement(App, { initial, port })));
+  return {
+    win,
+    container,
+    initial,
+    writes,
+    requests,
+    get draft() {
+      return draft;
+    },
+    stage,
+    click,
+    key,
+    type,
+    emit: (event: SlidesEvent) => act(async () => listener?.(event)),
+  };
+}
+test("canvas selection owns nudge, undo and delete after inline editing, and saving reads pending geometry", async (t) => {
+  const ui = await mountWorkspace(t);
+  const { win, container, initial, writes, stage, click, key, type } = ui;
+  await click(stage('[data-block-id="h"] h2'));
+  assert.equal(win.document.activeElement?.className, "ss-inline-input");
+  await key("Escape");
+  await key("ArrowRight");
+  await key("ArrowRight");
+  assert.equal(ui.draft.slides[0].placements?.h.x, 72);
+  assert.equal(stage(".zmd-slides-page").dataset.slideId, "p");
+  await key("z", true);
+  assert.equal(ui.draft.slides[0].placements, undefined);
+  await key("Escape");
+  assert.equal(container.querySelector(".slides-free-selection"), null);
+
+  await click(stage('[data-block-id="photo"] img'));
+  await key("ArrowRight");
+  assert.equal(ui.draft.slides[0].placements?.photo.x, 71);
+  await key("z", true);
+  await key("Escape");
+
+  await click(stage('[data-overlay-id="label"]'));
+  const input = win.document.activeElement as unknown as HTMLTextAreaElement;
+  assert.equal(input.className, "slides-free-editor");
+  await type(input, "First");
+  await type(input, "First phrase");
+  await key("Escape");
+  await key("z", true);
+  assert.deepEqual(
+    ui.draft.slides[0].overlays,
+    initial.deck.slides[0].overlays,
+  );
+
+  await act(() =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="Adjust"]')!
+      .click(),
+  );
+  const x = container.querySelector<HTMLInputElement>(
+    ".slides-geometry input",
+  )!;
+  await act(() => x.focus());
+  await type(x, "333");
+  await key("s", true);
+  const savedLabel = writes.at(-1)?.deck.slides[0].overlays?.[0];
+  assert.ok(savedLabel && savedLabel.type === "text");
+  assert.equal(savedLabel.x, 333);
+  await click(stage('[data-overlay-id="label"]'));
+  await key("Escape");
+  await key("Backspace");
+  assert.deepEqual(ui.draft.slides[0].overlays, []);
+});
+
+test("live agent slides highlight streamed blocks, follow on request and leave the editable deck untouched", async (t) => {
+  const page = (id: string, value: string) => ({
+    id,
+    layout: "content" as const,
+    blocks: [{ id: "h", type: "heading" as const, text: value }],
+  });
+  const preview = {
+    agent: "Copilot",
+    sessionId: "session",
+    expectedRevision: "r1",
+    page: page("p2", "Draft heading"),
+    blockId: "h",
+  };
+  const ui = await mountWorkspace(t, (initial) => {
+    initial.agentPreview = preview;
+  });
+  assert.equal(ui.stage(".zmd-slides-page").dataset.slideId, "p");
+  assert.equal(
+    ui.container.querySelector(".ss-thumb[data-agent-page] .ss-thumb-caption")
+      ?.textContent,
+    "02",
+  );
+  const activity = ui.container.querySelector(".ss-agent-activity")!;
+  assert.match(activity.textContent!, /Copilot is editing slide 2/);
+  await act(async () =>
+    [...activity.querySelectorAll("button")]
+      .find((b) => b.textContent === "Follow agent")!
+      .click(),
+  );
+  assert.match(
+    ui.stage("[data-agent-highlight]").textContent!,
+    /Draft heading/,
+  );
+  await ui.emit({
+    type: "agentPreview",
+    preview: { ...preview, page: page("p", "Reworded title") },
+  });
+  assert.equal(ui.stage(".zmd-slides-page").dataset.slideId, "p");
+  assert.match(
+    ui.stage("[data-agent-highlight]").textContent!,
+    /Reworded title/,
+  );
+  assert.ok(!ui.requests.includes("draft") && !ui.requests.includes("save"));
+  await ui.emit({ type: "agentPreview", preview: null });
+  assert.equal(ui.container.querySelector(".ss-agent-activity"), null);
+  assert.match(ui.stage('[data-block-id="h"]').textContent!, /Heading/);
+  assert.ok(!ui.stage("[data-agent-highlight]"));
+  await ui.click(ui.stage('[data-block-id="h"] h2'));
+  const field = ui.win.document.activeElement as unknown as HTMLTextAreaElement;
+  await ui.type(field, "Human input");
+  await ui.emit({
+    type: "agentPreview",
+    preview: { ...preview, page: page("p", "Agent concurrent edit") },
+  });
+  assert.equal(field.value, "Human input");
+  assert.ok(!ui.stage("[data-agent-highlight]"));
+  await ui.emit({ type: "agentCommit", revision: "r2", base: "r1" });
+  assert.ok(!ui.requests.includes("reload"));
 });

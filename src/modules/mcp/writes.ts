@@ -1,8 +1,12 @@
-import { itemRef, type AssetWriteInput } from "../research-package/repository";
+import { beginAgentEditCommit } from "../agent-edit-activity";
+import {
+  itemRef,
+  requireEditable,
+  type AssetWriteInput,
+} from "../research-package/repository";
 import {
   array,
   hashId,
-  id,
   invalid,
   record,
   text,
@@ -16,47 +20,52 @@ import {
   parseCollabSource,
   parseFeedbackIds,
 } from "../markdown/collab-model";
-import {
-  parseSlide,
-  parseSlideBlock,
-  parseSlideDeck,
-  parseSlideFeedbackIds,
-  type SlidePatch,
-} from "../slides/schema";
+import { parseSlideDeck, parseSlideFeedbackIds } from "../slides/schema";
 import { slidesService } from "../slides/service";
-import { targetURI, type McpTarget } from "./contract";
+import { targetURI, type McpTarget, type McpGrant } from "./contract";
 import type { McpToolName } from "./tools";
 import { withWorkspaceAssets } from "./workspace-assets";
 
-function patch(value: unknown): SlidePatch {
-  const p = record(value, ["slideId", "blockId", "value"], "slide patch");
-  const slideId = id(p.slideId, "slide");
-  return p.blockId === undefined
-    ? { slideId, value: parseSlide(p.value) }
-    : {
-        slideId,
-        blockId: id(p.blockId, "block"),
-        value: parseSlideBlock(p.value),
-      };
-}
+import { publishPreview, parseSlidePatch } from "./previews";
+
 export async function writeResearchTool(
   name: McpToolName,
   item: Zotero.Item,
   target: McpTarget,
   input: Record<string, unknown>,
   assertTarget: () => void,
-  workspaceRoots: readonly string[] = [],
-  workspaceAliases: Readonly<Record<string, string>> = {},
+  grant: McpGrant,
 ) {
   const source = parseCollabSource(input.source);
-  return withWorkspaceAssets(
-    input.assets,
-    workspaceRoots,
-    assertTarget,
-    (files) =>
-      writeWithAssets(name, item, target, input, assertTarget, source, files),
-    workspaceAliases,
+  if (name === "markdown_preview" || name === "slides_preview") {
+    return publishPreview(name, item, input, source, assertTarget, grant.id);
+  }
+  const write = () =>
+    withWorkspaceAssets(
+      input.assets,
+      grant.workspaceRoots ?? [],
+      assertTarget,
+      (files) =>
+        writeWithAssets(name, item, target, input, assertTarget, source, files),
+      grant.workspaceAliases ?? {},
+    );
+  if (name !== "slides_update" && name !== "markdown_edit") return write();
+
+  requireEditable(item.libraryID);
+  const expectedRevision = hashId(input.expectedRevision, "expected revision");
+  const finish = beginAgentEditCommit(
+    item.id,
+    { sessionId: source.sessionId, expectedRevision },
+    grant.id,
   );
+  let savedRevision: string | undefined;
+  try {
+    const result = await write();
+    savedRevision = result.revision;
+    return result;
+  } finally {
+    finish(savedRevision);
+  }
 }
 
 async function writeWithAssets(
@@ -120,7 +129,7 @@ async function writeWithAssets(
               : parseSlideFeedbackIds(input.feedbackIds),
           assets: files,
           ...(input.deck === undefined
-            ? { patch: patch(input.patch) }
+            ? { patch: parseSlidePatch(input.patch) }
             : { deck: parseSlideDeck(input.deck) }),
         },
         assertTarget,
