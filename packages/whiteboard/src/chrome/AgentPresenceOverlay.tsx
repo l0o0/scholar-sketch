@@ -67,7 +67,8 @@ export function AgentPresenceOverlay({
         return node?.kind === "note" && getNoteType(node) === "question";
       })
     : undefined;
-  const [following, setFollowing] = useState(false);
+  const [followSession, setFollowSession] = useState<string | null>(null);
+  const following = !!presence && followSession === presence.sessionId;
   const [hidden, setHidden] = useState("");
   const [flash, setFlash] = useState<Boxes>([]);
   const ref = useRef<HTMLDivElement>(null);
@@ -86,8 +87,8 @@ export function AgentPresenceOverlay({
     last.current = { key, revision };
   }, [key, terminal, revision]);
   useEffect(() => {
-    if (!landing.length) return;
     setFlash(landing);
+    if (!landing.length) return;
     const timer = window.setTimeout(() => setFlash([]), 1300);
     return () => window.clearTimeout(timer);
   }, [landing]);
@@ -109,16 +110,23 @@ export function AgentPresenceOverlay({
     };
   }, [notices, presence?.sessionId]);
   useEffect(() => {
-    if (guarded || !presence || presence.state !== "working")
-      setFollowing(false);
-  }, [guarded, presence?.state, presence?.sessionId]);
+    if (
+      guarded ||
+      !presence ||
+      presence.state === "error" ||
+      presence.state === "blocked" ||
+      followSession !== presence.sessionId
+    )
+      setFollowSession(null);
+    if (presence?.state === "working") setHidden("");
+  }, [guarded, presence?.state, presence?.sessionId, followSession]);
   useEffect(() => {
     if (!following) return;
     const board = ref.current?.closest(".zmd-board-host");
     const stop = (event: Event) => {
       if (ref.current?.contains(event.target as Node)) return;
       if (camera.current.active) void flow.setViewport(flow.getViewport());
-      setFollowing(false);
+      setFollowSession(null);
     };
     board?.addEventListener("pointerdown", stop, true);
     board?.addEventListener("wheel", stop, true);
@@ -130,14 +138,21 @@ export function AgentPresenceOverlay({
     };
   }, [camera, following, flow]);
   const ghosts = presence?.ghosts;
+  const destination =
+    presence?.state === "done" && landing.length ? landing : ghosts;
   const ids = presence?.target;
   // Unchanged status text/progress must not restart an in-flight camera movement.
-  const signature = JSON.stringify(ghosts?.length ? ghosts : ids);
+  const signature = JSON.stringify(destination?.length ? destination : ids);
   useEffect(() => {
-    if (!following || guarded || !presence || presence.state !== "working")
+    if (
+      !following ||
+      guarded ||
+      !presence ||
+      (presence.state !== "working" && presence.state !== "done")
+    )
       return;
-    const boxes: Rect[] = ghosts?.length
-      ? ghosts
+    const boxes: Rect[] = destination?.length
+      ? destination
       : (ids ?? []).flatMap((id) => {
           const node = flow.getNode(id);
           return node
@@ -240,7 +255,9 @@ export function AgentPresenceOverlay({
                 type="button"
                 aria-pressed={following}
                 disabled={guarded}
-                onClick={() => setFollowing(!following)}
+                onClick={() =>
+                  setFollowSession(following ? null : presence.sessionId)
+                }
               >
                 {following ? presence.stopLabel : presence.followLabel}
               </button>

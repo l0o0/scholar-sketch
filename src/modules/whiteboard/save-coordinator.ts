@@ -84,27 +84,23 @@ export class WhiteboardSaveCoordinator {
     return save;
   }
 
-  /** Reserve the save queue before admission so an immediately following undo or edit
-   * cannot replace the acknowledged transaction's snapshot before it reaches disk. */
-  transact(apply: () => Promise<WhiteboardSaveSnapshot>): Promise<void> {
-    const commit = this.tail.then(async () => {
-      const snapshot = await apply();
-      this.writing = true;
-      this.options.onStateChange?.("saving");
-      try {
-        await this.persist(snapshot);
-        this.options.onStateChange?.(this.dirty ? "saving" : "saved");
-      } catch (error) {
-        this.lastError =
-          error instanceof Error ? error : new Error(String(error));
-        this.options.onStateChange?.("error");
-        throw this.lastError;
-      } finally {
-        this.writing = false;
-      }
-    });
-    this.tail = commit.catch(() => undefined);
+  /** Keep normal saves behind preparation, durable replacement and editor acknowledgement. */
+  transact<T>(operation: () => Promise<T>): Promise<T> {
+    const commit = this.tail.then(operation);
+    this.tail = commit.then(
+      () => undefined,
+      () => undefined,
+    );
     return commit;
+  }
+
+  confirmAgentSnapshot(snapshot: WhiteboardSaveSnapshot) {
+    this.savedFingerprint = documentFingerprint(snapshot.document);
+    this.compareDocuments = true;
+    this.savedRev = snapshot.rev;
+    this.currentRev = Math.max(this.currentRev, snapshot.rev);
+    this.lastError = undefined;
+    this.options.onStateChange?.(this.dirty ? "saving" : "saved");
   }
 
   private async persist(snapshot: WhiteboardSaveSnapshot) {

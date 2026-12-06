@@ -1078,6 +1078,26 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [],
   );
   const noticesRef = useRef<HTMLDivElement>(null);
+  const reservedBatch = useRef<{
+    id: string;
+    rev: number;
+    result: ReturnType<typeof applyCanvasOperations>;
+    operations: Extract<
+      CanvasCardCommand,
+      { command: "agentBatch" }
+    >["operations"];
+    timer: number;
+  } | null>(null);
+  const lastCommittedBatch = useRef<{ id: string; nodeIds: string[] } | null>(
+    null,
+  );
+  const releaseBatch = useCallback(() => {
+    if (!reservedBatch.current) return;
+    window.clearTimeout(reservedBatch.current.timer);
+    reservedBatch.current = null;
+    if (canvasHostRef.current) canvasHostRef.current.inert = false;
+  }, []);
+  useEffect(() => releaseBatch, [releaseBatch]);
   const followingCamera = useRef<AgentCamera>({ active: false });
   const resizingRef = useRef(false);
   const exportBusyRef = useRef(false);
@@ -1284,7 +1304,14 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     };
   }, [snapshotNow]);
   const [edgeEditorHeight, setEdgeEditorHeight] = useState(32);
-  const [editingEdge, setEditingEdge] = useState<EdgeEditingState | null>(null);
+  const [editingEdge, setEditingEdgeState] = useState<EdgeEditingState | null>(
+    null,
+  );
+  const editingEdgeRef = useRef(editingEdge);
+  const setEditingEdge = useCallback((next: EdgeEditingState | null) => {
+    editingEdgeRef.current = next;
+    setEditingEdgeState(next);
+  }, []);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [copiedStyle, setCopiedStyle] = useState<CopiedNodeStyle | null>(null);
   const [formatPainter, setFormatPainter] = useState<{
@@ -1357,7 +1384,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       nodes: [{ id }],
       padding: 0.3,
       maxZoom: 1.2,
-      duration: 200,
+      duration: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+        ? 0
+        : 200,
     });
   };
   const [detailsTarget, setDetailsTarget] = useState<string | null>(null);
@@ -4070,18 +4099,25 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const loadCanvasSnapshot = useCallback(
     (snapshot: CanvasDocument) => {
+      releaseBatch();
+      lastCommittedBatch.current = null;
+      setAgentLanding([]);
       closeEditing();
       loadSnapshot(snapshot);
     },
-    [closeEditing, loadSnapshot],
+    [closeEditing, loadSnapshot, releaseBatch],
   );
 
   const undoCanvas = useCallback(() => {
+    if (reservedBatch.current) return;
+    setAgentLanding([]);
     closeEditing();
     undo();
   }, [closeEditing, undo]);
 
   const redoCanvas = useCallback(() => {
+    if (reservedBatch.current) return;
+    setAgentLanding([]);
     closeEditing();
     redo();
   }, [closeEditing, redo]);
@@ -4353,26 +4389,26 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     (generation: number, input: CanvasCardCommand): CanvasPlacementResult => {
       if (generation !== sourceGenerationRef.current)
         return { status: "failed", code: "CANVAS_CHANGED" };
-      if (!editableRef.current) return { status: "failed", code: "READ_ONLY" };
-      if (drawRef.current) return { status: "failed", code: "CANVAS_CHANGED" };
 
-      if (input.command === "agentBatch") {
-        if (
-          documentHistory.revision !== input.expectedRev ||
-          Date.now() >= input.expiresAt ||
-          editingRef.current ||
-          isEditableTarget(window.document.activeElement) ||
-          resizingRef.current ||
-          frameDragRef.current?.phase === "active" ||
-          nodesRef.current.some((node) => node.dragging) ||
-          !mountedRef.current
-        )
+      if (input.command === "finishAgentBatch") {
+        const reserved = reservedBatch.current;
+        if (!reserved || reserved.id !== input.batchId) {
+          if (input.commit && lastCommittedBatch.current?.id === input.batchId)
+            return {
+              status: "placed",
+              nodeIds: lastCommittedBatch.current.nodeIds,
+            };
           return { status: "failed", code: "CANVAS_CHANGED" };
+        }
         try {
-          const result = applyCanvasOperations(
-            workingSnapshot(),
-            input.operations,
-          );
+          if (!input.commit)
+            return {
+              status: "placed",
+              nodeIds: reserved.result.affectedNodeIds,
+            };
+          if (documentHistory.revision !== reserved.rev)
+            return { status: "failed", code: "CANVAS_CHANGED" };
+          const result = reserved.result;
           const flow = canvasDocumentToFlow(result.document);
           const affected = new Set(result.affectedNodeIds);
           const previous = new Map(
@@ -4392,7 +4428,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             }),
           );
           const changedEdges = new Set(
-            input.operations.flatMap((op) =>
+            reserved.operations.flatMap((op) =>
               op.op === "addConnection" ? [op.id] : [],
             ),
           );
@@ -4405,12 +4441,54 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           );
           setAgentLanding(result.preview.nodes);
           bump();
+          lastCommittedBatch.current = {
+            id: input.batchId,
+            nodeIds: result.affectedNodeIds,
+          };
+          return { status: "placed", nodeIds: result.affectedNodeIds };
+        } finally {
+          releaseBatch();
+        }
+      }
+      if (!editableRef.current) return { status: "failed", code: "READ_ONLY" };
+      if (drawRef.current) return { status: "failed", code: "CANVAS_CHANGED" };
+      if (reservedBatch.current)
+        return { status: "failed", code: "CANVAS_CHANGED" };
+      if (input.command === "agentBatch") {
+        if (
+          documentHistory.revision !== input.expectedRev ||
+          Date.now() >= input.expiresAt ||
+          editingRef.current ||
+          editingEdgeRef.current ||
+          isEditableTarget(window.document.activeElement) ||
+          resizingRef.current ||
+          frameDragRef.current?.phase === "active" ||
+          nodesRef.current.some((n) => n.dragging) ||
+          academicAcquisitionRef.current?.pendingNodeIds().length ||
+          !mountedRef.current ||
+          !canvasHostRef.current
+        )
+          return { status: "failed", code: "CANVAS_CHANGED" };
+        try {
+          const result = applyCanvasOperations(snapshotNow(), input.operations);
+          // Nothing is inserted into history or React Flow until the protected file replacement succeeds.
+          reservedBatch.current = {
+            id: input.batchId,
+            rev: input.expectedRev,
+            result,
+            operations: input.operations,
+            timer: window.setTimeout(
+              releaseBatch,
+              input.expiresAt - Date.now(),
+            ),
+          };
+          canvasHostRef.current.inert = true;
           return {
             status: "placed",
             nodeIds: result.affectedNodeIds,
             transaction: {
-              rev: documentHistory.revision,
-              document: snapshotNow(),
+              rev: input.expectedRev + 1,
+              document: result.document,
             },
           };
         } catch (error) {
@@ -4476,6 +4554,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     },
     [
       bump,
+      releaseBatch,
       documentHistory,
       nodesRef,
       edgesRef,

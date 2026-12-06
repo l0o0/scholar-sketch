@@ -63,6 +63,7 @@ interface MessageWaiter<T> {
 
 export interface WhiteboardHandle {
   ready: Promise<void>;
+  readonly epoch: number;
   setAgentPresence: (presence: CanvasAgentPresence | null) => void;
   focus: (selectedNodeIds?: string[]) => void;
   destroy: () => void;
@@ -539,6 +540,7 @@ export function createWhiteboardEditor(
 
   let destroyed = false;
   let iframeReady = false;
+  let epoch = 0;
   let pendingSnapshot = options.snapshot ?? null;
   const pending: PendingCommand[] = [];
   const importDecisions = new Map<string, (accepted: boolean) => void>();
@@ -600,6 +602,7 @@ export function createWhiteboardEditor(
 
     switch (data.type) {
       case "ready": {
+        epoch++;
         // The ready handshake identifies the loaded whiteboard document;
         // the iframe can initially expose a complete about:blank document.
         if (iframeReady) {
@@ -975,6 +978,9 @@ export function createWhiteboardEditor(
 
   return {
     ready,
+    get epoch() {
+      return epoch;
+    },
     setAgentPresence(presence) {
       sendOrQueue({
         source: WHITEBOARD_MESSAGE_SOURCE,
@@ -1105,12 +1111,11 @@ export function createWhiteboardEditor(
           reject(new Error("Canvas editor is unavailable"));
           return;
         }
-        // An admitted transaction may already be visible and undoable. Its acknowledgement
-        // (or destruction of this iframe) owns completion, even after its delivery deadline.
-        if (input.command === "agentBatch") return;
         waiter.timeoutId = ownerWin?.setTimeout?.(() => {
-          if (cardWaiters.delete(requestId))
+          if (cardWaiters.delete(requestId)) {
+            ztoolkit.log("Canvas editor did not acknowledge " + input.command);
             reject(new Error("Canvas command timeout"));
+          }
         }, 8000);
       });
     },

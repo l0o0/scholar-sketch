@@ -61,6 +61,7 @@ interface Stream {
   sequence: number;
   base?: string;
   explicit: boolean;
+  advisory: boolean;
   status: AgentActivityStatus | null;
   preview: AgentEditPreview | null;
   writes: number;
@@ -70,6 +71,8 @@ interface Stream {
 const expiry = 120_000;
 const terminalExpiry = 15_000;
 const streams = new Map<string, Stream>();
+// Admission for a real save must remain independent of the bounded presence cache.
+const uncachedWrites = new Map<string, Stream>();
 interface PreviewReads {
   pending: number;
   started: number;
@@ -162,11 +165,30 @@ function terminal(status: AgentActivityStatus | null) {
   return status?.state === "done" || status?.state === "error";
 }
 
-function getStream(itemID: number, owner: string, sessionId: string) {
-  const key = JSON.stringify([itemID, owner, sessionId]);
-  let stream = streams.get(key);
+function streamKey(
+  itemID: number,
+  owner: string,
+  sessionId: string,
+  advisory: boolean,
+) {
+  return JSON.stringify([itemID, owner, sessionId, advisory]);
+}
+
+function getStream(
+  itemID: number,
+  owner: string,
+  key: string,
+  advisory = false,
+  saving = false,
+) {
+  const store =
+    uncachedWrites.has(key) ||
+    (saving && !streams.has(key) && streams.size >= 128)
+      ? uncachedWrites
+      : streams;
+  let stream = store.get(key);
   if (!stream) {
-    if (streams.size >= 128)
+    if (!saving && streams.size >= 128)
       throw new ArtifactError(
         "LIMIT_EXCEEDED",
         "Too many active agent sessions",
@@ -179,11 +201,12 @@ function getStream(itemID: number, owner: string, sessionId: string) {
       preview: null,
       status: null,
       explicit: false,
+      advisory,
       writes: 0,
     };
-    streams.set(key, stream);
+    store.set(key, stream);
   }
-  return { key, stream };
+  return { store, stream };
 }
 
 function hide(stream: Stream) {
@@ -201,39 +224,69 @@ function expire(key: string, stream: Stream, delay = expiry) {
   stream.timer = setTimeout(
     () => {
       hide(stream);
-      if (showTerminal) expire(key, stream, expiry - terminalExpiry);
+      if (showTerminal && stream.sequence)
+        expire(key, stream, expiry - terminalExpiry);
       else streams.delete(key);
     },
     showTerminal ? terminalExpiry : delay,
   );
 }
 
-function claim(itemID: number, owner: string, sessionId: string) {
-  const key = JSON.stringify([itemID, owner, sessionId]);
-  for (const [otherKey, other] of streams) {
-    if (otherKey === key || other.itemID !== itemID) continue;
-    if (
-      other.writes ||
-      other.preview ||
-      (other.status && !terminal(other.status))
-    )
-      throw new ArtifactError(
-        "WRITE_CONFLICT",
-        "Another agent session is active on this document",
-        true,
-      );
-  }
+function* entries() {
+  yield* streams;
+  yield* uncachedWrites;
 }
 
-function hideOldTerminal(stream: Stream) {
-  for (const other of streams.values()) {
+// Only a checked disk revision may supersede an abandoned draft. A live write
+// always retains its document until the persistence boundary resolves.
+function canClaim(
+  itemID: number,
+  key: string,
+  owner: string,
+  verifiedRevision?: string,
+  advisory = false,
+) {
+  for (const [otherKey, other] of entries()) {
+    if (otherKey === key || other.itemID !== itemID) continue;
     if (
-      other !== stream &&
-      other.itemID === stream.itemID &&
-      terminal(other.status)
+      advisory &&
+      !other.advisory &&
+      other.owner === owner &&
+      (other.status || other.writes)
     )
-      hide(other);
+      return false;
+    // The sequence watermark may refer to a draft that has already been saved.
+    const activeRevision =
+      other.preview?.expectedRevision ?? other.status?.expectedRevision;
+    if (
+      !other.writes &&
+      ((!other.preview && (!other.status || terminal(other.status))) ||
+        (other.advisory && other.owner === owner && !advisory) ||
+        (!advisory &&
+          verifiedRevision &&
+          activeRevision &&
+          activeRevision !== verifiedRevision))
+    )
+      continue;
+    throw new ArtifactError(
+      "WRITE_CONFLICT",
+      "Another agent session is active on this document",
+      true,
+    );
   }
+  return true;
+}
+
+function replaceOthers(stream: Stream, publishingPreview = false) {
+  let removedPreview = false;
+  for (const other of streams.values()) {
+    if (other === stream || other.itemID !== stream.itemID) continue;
+    removedPreview ||= !!other.preview;
+    other.preview = null;
+    other.status = null;
+  }
+  if (removedPreview && !publishingPreview)
+    deliver(views.get(stream.itemID), null);
 }
 
 function assertSequence(stream: Stream, sequence: number, base?: string) {
@@ -252,16 +305,20 @@ export function publishAgentStatus(
   itemID: number,
   input: AgentStatusInput,
   owner: string,
+  advisory = false,
 ) {
-  if (input.state !== "clear") claim(itemID, owner, input.sessionId);
-  const { key, stream } = getStream(itemID, owner, input.sessionId);
+  const key = streamKey(itemID, owner, input.sessionId, advisory);
+  const visible =
+    input.state === "clear" ||
+    canClaim(itemID, key, owner, input.expectedRevision, advisory);
+  const { stream } = getStream(itemID, owner, key, advisory);
   assertSequence(stream, input.sequence);
   stream.sequence = input.sequence;
   stream.explicit = true;
-  if (input.state === "clear") {
+  if (!visible || input.state === "clear") {
     hide(stream);
   } else {
-    hideOldTerminal(stream);
+    replaceOthers(stream);
     if (input.expectedRevision) stream.base = input.expectedRevision;
     if (
       (input.state !== "working" ||
@@ -283,15 +340,27 @@ function update(
   preview: AgentEditPreview | null,
   owner: string,
 ) {
-  if (preview) claim(itemID, owner, session.sessionId);
-  const { key, stream } = getStream(itemID, owner, session.sessionId);
-  assertSequence(stream, session.sequence, session.expectedRevision);
+  const key = streamKey(itemID, owner, session.sessionId, false);
+  if (preview) canClaim(itemID, key, owner, session.expectedRevision);
+  const { stream } = getStream(itemID, owner, key);
+  if (!preview && stream.base && session.expectedRevision !== stream.base)
+    throw new ArtifactError(
+      "WRITE_CONFLICT",
+      "The withdrawal belongs to a different revision",
+      true,
+    );
+  assertSequence(
+    stream,
+    session.sequence,
+    preview ? session.expectedRevision : undefined,
+  );
   stream.sequence = session.sequence;
   stream.base = session.expectedRevision;
   const previous = stream.preview;
+  const previousStatus = stream.status;
   stream.preview = preview;
   if (preview) {
-    hideOldTerminal(stream);
+    replaceOthers(stream, true);
     const preceding = stream.status?.state === "working" ? stream.status : null;
     const target =
       preview.kind === "markdown"
@@ -312,10 +381,9 @@ function update(
       updatedAt: Date.now(),
     };
   } else if (!stream.explicit) stream.status = null;
-  if (preview || previous) {
-    deliver(views.get(itemID), preview);
+  if (preview || previous) deliver(views.get(itemID), preview);
+  if (stream.status !== previousStatus)
     deliver(statuses.get(itemID), stream.status);
-  }
   expire(key, stream);
 }
 
@@ -363,7 +431,7 @@ export async function withAgentActivityRead<T>(
       "The document or its preview changed while this draft was being checked",
       true,
     );
-  for (const stream of streams.values()) {
+  for (const [, stream] of entries()) {
     if (stream.itemID === itemID && stream.writes) throw conflict();
   }
   const read = reads.get(itemID) ?? { pending: 0, started: 0, published: 0 };
@@ -393,17 +461,22 @@ export function beginAgentEditCommit(
   itemID: number,
   session: Session & Step & { agent?: string; notifyRevisionChange?: boolean },
   owner: string,
+  verifiedRevision?: string,
 ) {
-  claim(itemID, owner, session.sessionId);
-  const { key, stream } = getStream(itemID, owner, session.sessionId);
+  const key = streamKey(itemID, owner, session.sessionId, false);
+  canClaim(itemID, key, owner, verifiedRevision);
+  const { store, stream } = getStream(itemID, owner, key, false, true);
   reads.delete(itemID);
   clearTimeout(stream.timer);
   stream.writes++;
   const existing = terminal(stream.status) ? null : stream.status;
-  const watched = !!stream.preview || !!(existing && !terminal(existing));
-  const agent = session.agent ?? existing?.agent;
+  const watched = !!stream.preview || !!existing;
+  const agent =
+    store === streams ? (session.agent ?? existing?.agent) : undefined;
+  if (verifiedRevision) stream.base = verifiedRevision;
+  replaceOthers(stream);
+  if (store === uncachedWrites) deliver(statuses.get(itemID), null);
   if (agent) {
-    hideOldTerminal(stream);
     stream.status = {
       agent,
       sessionId: session.sessionId,
@@ -422,7 +495,7 @@ export function beginAgentEditCommit(
     target?: AgentActivityTarget,
     createdItemID?: number,
   ) => {
-    if (streams.get(key) !== stream) return;
+    if (store.get(key) !== stream) return;
     stream.writes--;
     if (revision || (!stream.writes && stream.status?.state !== "done")) {
       const preview = stream.preview;
@@ -447,11 +520,18 @@ export function beginAgentEditCommit(
         !currentAgentStatus(createdItemID) &&
         streams.size < 128
       ) {
-        const child = getStream(createdItemID, owner, session.sessionId);
+        const childKey = streamKey(
+          createdItemID,
+          owner,
+          session.sessionId,
+          false,
+        );
+        const child = getStream(createdItemID, owner, childKey);
         child.stream.status = { ...stream.status, sequence: 0 };
         deliver(statuses.get(createdItemID), child.stream.status);
-        expire(child.key, child.stream);
+        expire(childKey, child.stream);
       }
+      if (preview) deliver(views.get(itemID), null);
       if (
         revision &&
         session.expectedRevision &&
@@ -466,20 +546,37 @@ export function beginAgentEditCommit(
           session.expectedRevision,
           target,
         );
-      if (preview) deliver(views.get(itemID), null);
     }
     if (!stream.writes) {
-      if (stream.sequence || stream.status) expire(key, stream);
-      else streams.delete(key);
+      if (store === streams && (stream.sequence || stream.status))
+        expire(key, stream);
+      else store.delete(key);
     }
   };
 }
 
 export function clearAgentEdits(owner?: string) {
-  for (const [key, stream] of streams) {
+  for (const [key, stream] of entries()) {
     if (owner !== undefined && stream.owner !== owner) continue;
     clearTimeout(stream.timer);
     streams.delete(key);
+    uncachedWrites.delete(key);
     hide(stream);
   }
+}
+
+// A stale submission can fail before the domain admits it. Only retire the
+// actual submitting session's visible draft, on its original baseline.
+export function failAgentEdit(itemID: number, session: Session, owner: string) {
+  const stream = streams.get(
+    streamKey(itemID, owner, session.sessionId, false),
+  );
+  if (
+    stream?.writes ||
+    !stream?.status ||
+    terminal(stream.status) ||
+    stream.base !== session.expectedRevision
+  )
+    return;
+  beginAgentEditCommit(itemID, session, owner)();
 }

@@ -189,11 +189,11 @@ export function mountSlidesWorkspace(
       emit({ type: "pins", pins });
     },
   });
-  function goTo(id: string, blockId?: string) {
+  function goTo(id: string, blockId?: string, preserveReviewFocus = false) {
     if (!snapshot.deck.slides.some((s) => s.id === id)) return;
     slideId = id;
     onLocation(id, snapshot.deck.title);
-    emit({ type: "goTo", slideId: id, blockId });
+    emit({ type: "goTo", slideId: id, blockId, preserveReviewFocus });
   }
   function agentPreview(
     source: SlidesSnapshot,
@@ -641,7 +641,8 @@ export function mountSlidesWorkspace(
               (!query.target?.blockId ||
                 thread.anchor.blockId === query.target.blockId),
           );
-        if (question) goTo(question.anchor.slideId, question.anchor.blockId);
+        if (question)
+          goTo(question.anchor.slideId, question.anchor.blockId, true);
         const threadId = args.threadId ?? question?.id;
         const row = Array.from(
           aside.querySelectorAll<HTMLElement>("[data-thread-id]"),

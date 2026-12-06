@@ -159,12 +159,12 @@ export function flowToCanvasDocument(
       id: node.id,
       position: node.position,
       width:
-        node.measured?.width ??
+        positiveDimension(node.measured?.width) ??
         node.width ??
         numericStyleDimension(node.style?.width) ??
         node.data.model.width,
       height:
-        node.measured?.height ??
+        positiveDimension(node.measured?.height) ??
         node.height ??
         numericStyleDimension(node.style?.height) ??
         node.data.model.height,
@@ -492,6 +492,11 @@ export class CanvasDocumentHistory {
   }
 }
 
+function positiveDimension(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+}
 function numericStyleDimension(value: unknown): number | undefined {
   return typeof value === "number" ? value : undefined;
 }

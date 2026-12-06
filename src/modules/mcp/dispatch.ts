@@ -271,7 +271,10 @@ async function invokeTool(
     case "research_status": {
       requireEditable(item.libraryID);
       const status = parseAgentStatus(input, target.kind);
-      const publish = () => publishAgentStatus(item.id, status, grant.id);
+      if (input.advisory !== undefined && typeof input.advisory !== "boolean")
+        invalid("advisory");
+      const publish = () =>
+        publishAgentStatus(item.id, status, grant.id, input.advisory === true);
       const base = status.expectedRevision;
       if (base) {
         if (target.kind === "container") invalid("container revision");

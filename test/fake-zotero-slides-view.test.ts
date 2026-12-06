@@ -811,3 +811,46 @@ test("two agent revisions arriving before reload can be adopted together without
     text: "Step 2",
   });
 });
+
+test("viewing a blocked slide question focuses the matching review thread and locates the block without moving focus to the iframe", async (t) => {
+  await setupSlides(t);
+  const initial = await slidesService.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  const anchor = { slideId: "s-one", blockId: "heading" };
+  const requested = await slidesReview.postQuestion(initial.itemID, {
+    source: sampleSource,
+    expectedRevision: initial.revision,
+    anchor,
+    body: "Question for this session",
+  });
+  await slidesReview.postQuestion(initial.itemID, {
+    source: { ...sampleSource, sessionId: "other-session" },
+    expectedRevision: initial.revision,
+    anchor,
+    body: "Different session",
+  });
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const item = await Zotero.Items.getAsync(initial.itemID);
+  const tab = await openTestWorkspace(t, win, item, initial);
+  t.after(() => tab.view.dispose());
+  await tab.request("review", {
+    open: true,
+    slideId: anchor.slideId,
+    question: { sessionId: sampleSource.sessionId, target: anchor },
+  });
+  const thread = win.document.activeElement;
+  assert.equal(thread?.getAttribute("data-thread-id"), requested.id);
+  assert.match(thread?.textContent ?? "", /Question for this session/);
+  assert.ok(
+    tab.events.some(
+      (e) =>
+        e.type === "goTo" &&
+        e.slideId === anchor.slideId &&
+        e.blockId === anchor.blockId &&
+        e.preserveReviewFocus,
+    ),
+  );
+});

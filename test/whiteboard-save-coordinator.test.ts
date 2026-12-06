@@ -329,7 +329,11 @@ test("an admitted agent transaction saves its own snapshot before an immediate h
   });
   const pending = coordinator.transact(async () => {
     await reply.promise;
-    return { rev: 1, document: note("Agent revision") };
+    saved.push("Agent revision");
+    coordinator.confirmAgentSnapshot({
+      rev: 1,
+      document: note("Agent revision"),
+    });
   });
   coordinator.markChanged(2);
   const undo = coordinator.request();

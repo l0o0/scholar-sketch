@@ -55,6 +55,7 @@ export function mountMarkdownAgentDraft(
     { raw: string; source: string; hash: Promise<string> } | undefined;
 
   let status: AgentActivityStatus | null = null;
+  let sessionId: string | undefined;
   let latest: Draft | null = null;
   let following = false,
     paused = false,
@@ -78,7 +79,17 @@ export function mountMarkdownAgentDraft(
       focus.type === "focusin" ? focus.target : focus.relatedTarget,
     );
     if (formActive) onLocalInteraction();
-    else render();
+    else refreshProtection();
+  }
+  function hasReadingSelection() {
+    if (reading === null) return false;
+    const selection = doc.getSelection();
+    return Boolean(
+      selection &&
+      !selection.isCollapsed &&
+      (preview.contains(selection.anchorNode) ||
+        preview.contains(selection.focusNode)),
+    );
   }
   function protectedInput() {
     return (
@@ -86,7 +97,7 @@ export function mountMarkdownAgentDraft(
       selected ||
       formActive ||
       editor.isComposing() ||
-      Boolean(reading && doc.getSelection()?.isCollapsed === false)
+      hasReadingSelection()
     );
   }
   function stopFollowing() {
@@ -125,7 +136,6 @@ export function mountMarkdownAgentDraft(
   function onLocalInteraction() {
     if (!status && !latest && !readingCommit && !following) return;
     if (status?.state === "done" || status?.state === "error") status = null;
-    if (latest || following || status?.state === "working") paused = true;
     stopFollowing();
     ++version;
     ++commitRequest;
@@ -133,14 +143,13 @@ export function mountMarkdownAgentDraft(
     clearCommit();
     render();
   }
+  function refreshProtection() {
+    if (latest && !visible && !paused && !protectedInput()) accept(latest);
+    render();
+  }
   function selectionChanged() {
-    if (
-      reading !== null &&
-      doc.getSelection()?.isCollapsed === false &&
-      preview.contains(doc.getSelection()?.anchorNode ?? null)
-    )
-      onLocalInteraction();
-    else render();
+    if (hasReadingSelection()) onLocalInteraction();
+    else refreshProtection();
   }
   root.addEventListener("focusin", onHostFocus, true);
   root.addEventListener("focusout", onHostFocus, true);
@@ -312,15 +321,11 @@ export function mountMarkdownAgentDraft(
       });
   }
   const stopStatus = subscribeAgentStatus(itemID, (next) => {
-    if (
-      !next ||
-      status?.sessionId !== next.sessionId ||
-      ((status?.state === "done" || status?.state === "error") &&
-        next.state === "working")
-    ) {
+    if (sessionId !== next?.sessionId) {
       stopFollowing();
       paused = false;
     }
+    sessionId = next?.sessionId;
     status = next;
     render();
   });
@@ -378,9 +383,9 @@ export function mountMarkdownAgentDraft(
     selection(active: boolean) {
       selected = active;
       if (active) onLocalInteraction();
-      else render();
+      else refreshProtection();
     },
-    refreshProtection: render,
+    refreshProtection,
     showPreview(value: string | null) {
       reading = value === null ? null : value.replace(/\r\n?/g, "\n");
       paintReading();

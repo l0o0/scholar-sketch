@@ -348,7 +348,7 @@ test("slide presence follows page changes through a hot commit and exposes block
     );
   assert.match(bar().textContent!, /Preparing diagrams/);
   assert.equal(bar().querySelector("progress")?.value, 25);
-  await press("エージェントをフォロー");
+  await press("エージェントを追跡");
   const target = { slideId: "p2", blockId: "h" };
   await ui.emit({
     type: "agentStatus",
@@ -423,6 +423,7 @@ test("slide presence follows page changes through a hot commit and exposes block
 
 test("a whole-deck commit without a preview reloads a clean workspace and marks only the changed content", async (t) => {
   const ui = await mountWorkspace(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const agentCommit = { base: "r1", revision: "r2" };
   await ui.emit({ type: "agentCommit", ...agentCommit });
   assert.ok(ui.requests.includes("reload"));
@@ -446,6 +447,10 @@ test("a whole-deck commit without a preview reloads a clean workspace and marks 
     1,
   );
   assert.ok(!ui.stage('[data-block-id="photo"][data-agent-updated]'));
+  await act(async () => t.mock.timers.tick(1499));
+  assert.ok(ui.stage('[data-block-id="h"][data-agent-updated]'));
+  await act(async () => t.mock.timers.tick(1));
+  assert.equal(ui.container.querySelector("[data-agent-updated]"), null);
 });
 
 test("the editor retries the newer agent revision after an in-flight reload", async (t) => {
@@ -462,4 +467,196 @@ test("the editor retries the newer agent revision after an in-flight reload", as
   assert.equal(loads, 1);
   await act(async () => release());
   assert.equal(loads, 2);
+});
+
+test("slide question navigation locates its block without focusing it or requesting a second review", async (t) => {
+  const ui = await mountWorkspace(t);
+  const status = {
+    agent: "Solver",
+    sessionId: "s",
+    sequence: 1,
+    state: "blocked" as const,
+    kind: "question" as const,
+    updatedAt: 42,
+    target: { slideId: "p", blockId: "h" },
+  };
+  await ui.emit({ type: "agentStatus", status });
+  const button = ui.container.querySelector<HTMLButtonElement>(
+    ".ss-agent-activity button",
+  )!;
+  await act(async () => button.click());
+  await act(async () => {
+    button.focus();
+    button.click();
+  });
+  assert.equal(ui.requests.filter((r) => r === "review").length, 2);
+  await ui.emit({ type: "goTo", ...status.target, preserveReviewFocus: true });
+  assert.ok(ui.stage('[data-block-id="h"][data-located]'));
+  assert.equal(ui.win.document.activeElement, button);
+  await ui.emit({ type: "goTo", ...status.target });
+  assert.equal(ui.win.document.activeElement, ui.stage('[data-block-id="h"]'));
+});
+
+test("a paused slide draft can be resumed without following, and errors arriving during human editing remain dismissible", async (t) => {
+  const ui = await mountWorkspace(t);
+  const preview = {
+    agent: "Solver",
+    sessionId: "s",
+    expectedRevision: "r1",
+    page: {
+      ...ui.initial.deck.slides[0],
+      blocks: [{ id: "h", type: "heading" as const, text: "Projected" }],
+    },
+    blockId: "h",
+  };
+  await ui.emit({ type: "agentPreview", preview });
+  const button = (text: string) =>
+    [
+      ...ui.container.querySelectorAll<HTMLButtonElement>(
+        ".ss-agent-activity button",
+      ),
+    ].find((b) => b.textContent === text)!;
+  await act(async () => button("Pause preview").click());
+  assert.equal(ui.stage('[data-block-id="h"]').textContent, "Heading");
+  assert.ok(button("Resume preview"));
+  await act(async () => button("Resume preview").click());
+  assert.equal(ui.stage('[data-block-id="h"]').textContent, "Projected");
+  assert.equal(button("Follow agent").getAttribute("aria-pressed"), "false");
+  await act(async () => button("Pause preview").click());
+  await ui.click(ui.stage('[data-block-id="h"] h2'));
+  await ui.type(
+    ui.win.document.activeElement as unknown as HTMLTextAreaElement,
+    "Local edits",
+  );
+  await ui.emit({
+    type: "agentStatus",
+    status: {
+      agent: "Solver",
+      sessionId: "s",
+      sequence: 2,
+      state: "error",
+      message: "Write failed",
+      updatedAt: 23,
+    },
+  });
+  assert.match(
+    ui.container.querySelector(".ss-agent-activity")?.textContent ?? "",
+    /Write failed/,
+  );
+  await act(async () =>
+    ui.container
+      .querySelector<HTMLButtonElement>(
+        '.ss-agent-activity [aria-label="Close"]',
+      )!
+      .click(),
+  );
+  assert.equal(ui.container.querySelector(".ss-agent-activity"), null);
+  assert.equal(
+    (ui.win.document.activeElement as unknown as HTMLInputElement).value,
+    "Local edits",
+  );
+  await ui.emit({
+    type: "agentStatus",
+    status: {
+      agent: "Solver",
+      sessionId: "s",
+      sequence: 3,
+      state: "done",
+      updatedAt: 24,
+    },
+  });
+  await act(async () =>
+    ui.container
+      .querySelector<HTMLButtonElement>(
+        '.ss-agent-activity [aria-label="Close"]',
+      )!
+      .click(),
+  );
+  assert.equal(ui.container.querySelector(".ss-agent-activity"), null);
+});
+
+test("following respects reduced motion in the thumbnail rail and selecting a canvas element stops the next page change", async (t) => {
+  const ui = await mountWorkspace(t);
+  const moves: Array<{ label: string | null; behavior?: string }> = [];
+  let reduce = false;
+  t.mock.method(ui.win, "matchMedia", () => ({ matches: reduce }));
+  t.mock.method(
+    ui.win.HTMLElement.prototype,
+    "scrollIntoView",
+    function (this: HTMLElement, options?: ScrollIntoViewOptions) {
+      moves.push({
+        label: this.getAttribute("aria-label"),
+        behavior: options?.behavior,
+      });
+    },
+  );
+  const status = {
+    agent: "Solver",
+    sessionId: "session",
+    state: "working" as const,
+    sequence: 1,
+    updatedAt: 0,
+  };
+  await ui.emit({ type: "agentStatus", status });
+  await act(async () =>
+    ui.container
+      .querySelector<HTMLButtonElement>(".ss-agent-activity [aria-pressed]")!
+      .click(),
+  );
+  await ui.emit({
+    type: "agentStatus",
+    status: { ...status, sequence: 2, target: { slideId: "p2" } },
+  });
+  assert.equal(moves.at(-1)?.behavior, "smooth");
+  assert.match(moves.at(-1)?.label ?? "", /^2 · /);
+  reduce = true;
+  await ui.emit({
+    type: "agentStatus",
+    status: { ...status, sequence: 3, target: { slideId: "p" } },
+  });
+  assert.equal(moves.at(-1)?.behavior, "instant");
+  assert.match(moves.at(-1)?.label ?? "", /^1 · /);
+  const element = ui.stage('[data-overlay-id="label"]');
+  const pointer = (type: string, x: number) =>
+    new ui.win.PointerEvent(type, {
+      bubbles: true,
+      isPrimary: true,
+      pointerId: 2,
+      clientX: x,
+      clientY: 220,
+    });
+  // Happy DOM does not implement pointer capture. Simulate that browser
+  // boundary while exercising the actual FreeEditLayer drag handlers.
+  const paper = element.closest(".ss-paper")!;
+  let captured = false;
+  Object.assign(paper, {
+    setPointerCapture() {
+      captured = true;
+    },
+    hasPointerCapture() {
+      return captured;
+    },
+    releasePointerCapture() {
+      captured = false;
+    },
+  });
+  await act(async () => {
+    element.dispatchEvent(pointer("pointerdown", 270));
+    element.dispatchEvent(pointer("pointermove", 330));
+  });
+  assert.ok(captured);
+  await ui.emit({
+    type: "agentStatus",
+    status: { ...status, sequence: 4, target: { slideId: "p2" } },
+  });
+  assert.equal(ui.stage(".zmd-slides-page").dataset.slideId, "p");
+  await ui.emit({ type: "agentCommit", base: "r1", revision: "r2" });
+  assert.ok(!ui.requests.includes("reload"));
+  await act(async () => {
+    element.dispatchEvent(pointer("pointerup", 330));
+  });
+  assert.equal(captured, false);
+  assert.ok(
+    !ui.container.querySelector('.ss-agent-activity [aria-pressed="true"]'),
+  );
 });

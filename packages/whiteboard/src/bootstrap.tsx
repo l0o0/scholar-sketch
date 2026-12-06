@@ -126,6 +126,7 @@ function applyDocumentAppearance(next: WhiteboardAppearance) {
     next.backgroundColor || (theme === "dark" ? "#1a1d24" : "#fbfbfc");
 }
 
+let committingSavedBatch = false;
 let pendingAgentPresence: CanvasAgentPresence | null = null;
 
 function handleParentMessage(data: ParentToWhiteboardMessage) {
@@ -204,16 +205,21 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       break;
     }
     case "canvasCardCommand":
-      postToParent({
-        type: "canvasCardReply",
-        payload: {
-          requestId: data.payload.requestId,
-          result: runtime?.applyCardCommand(
-            data.payload.generation,
-            data.payload.input,
-          ) ?? { status: "failed", code: "CANVAS_CHANGED" },
-        },
-      });
+      committingSavedBatch =
+        data.payload.input.command === "finishAgentBatch" &&
+        data.payload.input.commit;
+      try {
+        const result = runtime?.applyCardCommand(
+          data.payload.generation,
+          data.payload.input,
+        ) ?? { status: "failed" as const, code: "CANVAS_CHANGED" as const };
+        postToParent({
+          type: "canvasCardReply",
+          payload: { requestId: data.payload.requestId, result },
+        });
+      } finally {
+        committingSavedBatch = false;
+      }
       break;
     case "command":
       if (data.payload.command === "undo") runtime?.undo();
@@ -309,7 +315,8 @@ function boot() {
         }}
         onChange={(nextRev) => {
           rev = nextRev;
-          postToParent({ type: "change", payload: { rev } });
+          if (!committingSavedBatch)
+            postToParent({ type: "change", payload: { rev } });
         }}
         onSave={() => postToParent({ type: "save" })}
         onSyncAttachment={() => postToParent({ type: "syncAttachment" })}

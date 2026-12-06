@@ -105,7 +105,12 @@ export type SlidesEvent =
   | { type: "exitShow" }
   | { type: "reviewClosed" }
   | { type: "citations"; citations: ManuscriptCitation[] }
-  | { type: "goTo"; slideId: string; blockId?: string }
+  | {
+      type: "goTo";
+      slideId: string;
+      blockId?: string;
+      preserveReviewFocus?: boolean;
+    }
   | { type: "sync"; status?: "pending" | "synced" }
   | {
       type: "snapshot";

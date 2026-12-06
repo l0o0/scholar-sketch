@@ -6,10 +6,11 @@ import {
 } from "../../../packages/whiteboard/src/model/agent-operations";
 import {
   beginAgentEditCommit,
+  failAgentEdit,
   withdrawAgentEdit,
   withAgentPreviewRead,
 } from "../agent-edit-activity";
-import { requireEditable } from "../research-package/repository";
+import { randomID, requireEditable } from "../research-package/repository";
 import {
   ArtifactError,
   hashId,
@@ -22,6 +23,7 @@ import { persistCanvasAttachment } from "../whiteboard/persist";
 import {
   liveCanvasSession,
   whiteboardRegistry,
+  type WhiteboardSession,
 } from "../whiteboard/session-registry";
 import { previewStep } from "./status";
 
@@ -32,6 +34,153 @@ function conflict(revision: string) {
     true,
     revision,
   );
+}
+
+type CanvasBatch = ReturnType<typeof applyCanvasOperations>;
+
+async function replaceCanvas(
+  item: Zotero.Item,
+  base: { content: string },
+  document: CanvasBatch["document"],
+  check: () => void,
+) {
+  let replaced = false;
+  try {
+    await persistCanvasAttachment(item, document, {
+      revision: base,
+      migrateAssets: false,
+      waitForSync: false,
+      async writeUTF8(path, content, options) {
+        check();
+        const written = await IOUtils.writeUTF8(path, content, options);
+        replaced = true;
+        return written;
+      },
+    });
+    return {};
+  } catch (error) {
+    // File replacement precedes upload registration. The bytes already on disk are authoritative.
+    if (replaced) {
+      Zotero.logError(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+      return { syncPending: true };
+    }
+    const code = (error as { code?: string })?.code;
+    if (
+      code === "ATTACHMENT_SYNC_CONFLICT" ||
+      code === "ATTACHMENT_SYNC_BUSY" ||
+      code === "WRITE_CONFLICT"
+    )
+      throw new ArtifactError(
+        "WRITE_CONFLICT",
+        "Canvas saving is blocked by an attachment change. Reconcile the saved revision before retrying.",
+        true,
+      );
+    throw error;
+  }
+}
+
+async function commitOpenBatch(
+  item: Zotero.Item,
+  session: WhiteboardSession,
+  base: { content: string },
+  operations: CanvasAgentOperation[],
+  expectedRevision: string,
+  checkAccess: () => void,
+) {
+  const editor = session.editor,
+    coordinator = session.saveCoordinator;
+  if (!editor || !coordinator) throw conflict(expectedRevision);
+  return coordinator.transact(async () => {
+    const generation = session.sourceGeneration,
+      epoch = editor.epoch,
+      original = base.content;
+    const expectedRev = coordinator.savedRev;
+    const batchId = randomID(),
+      expiresAt = Date.now() + 30_000;
+    const check = () => {
+      checkAccess();
+      if (
+        !liveCanvasSession(session) ||
+        !generation ||
+        session.sourceGeneration !== generation ||
+        editor.epoch !== epoch ||
+        session.fileRevision?.content !== original ||
+        coordinator.dirty ||
+        Date.now() >= expiresAt
+      )
+        throw conflict(expectedRevision);
+    };
+    check();
+    if (!generation) throw conflict(expectedRevision);
+    const finish = (commit: boolean) =>
+      editor.requestCardCommand(generation, {
+        command: "finishAgentBatch",
+        batchId,
+        commit,
+      });
+    let applied = false;
+    try {
+      const prepare = await editor
+        .requestCardCommand(generation, {
+          command: "agentBatch",
+          batchId,
+          operations,
+          expectedRev,
+          expiresAt,
+        })
+        .catch(() => {
+          throw conflict(expectedRevision);
+        });
+      if (prepare.status === "failed" && prepare.code === "READ_ONLY")
+        throw new ArtifactError("READ_ONLY", "The canvas editor is read-only.");
+      if (
+        prepare.status !== "placed" ||
+        prepare.transaction?.rev !== expectedRev + 1
+      )
+        throw conflict(expectedRevision);
+      check();
+      const result = await replaceCanvas(
+        item,
+        base,
+        prepare.transaction.document,
+        check,
+      );
+
+      // A lost acknowledgement may follow a successful application. Completion is
+      // idempotent for this batch ID and only the original iframe may acknowledge it.
+      for (
+        let attempt = 0;
+        attempt < 2 && !applied && editor.epoch === epoch;
+        attempt++
+      ) {
+        const reply = await finish(true).catch(() => undefined);
+        applied = reply?.status === "placed";
+        if (reply?.status === "failed") break;
+      }
+      if (
+        applied &&
+        session.sourceGeneration === generation &&
+        editor.epoch === epoch &&
+        session.fileRevision?.content === original
+      ) {
+        session.fileRevision.content = base.content;
+        coordinator.confirmAgentSnapshot(prepare.transaction);
+        return result;
+      }
+      // Keep the old editor base: saving a stale open view must conflict with the
+      // newly saved file, including when rollover/close races this acknowledgement.
+      if (session.fileRevision) session.editor?.setSaveState("error");
+      return { ...result, viewNeedsReopen: true };
+    } finally {
+      if (!applied && editor.epoch === epoch) {
+        // The host may have missed the preparation reply. An abort changes no document
+        // data and the iframe also releases its reservation at its deadline.
+        void finish(false).catch(() => undefined);
+      }
+    }
+  });
 }
 
 export async function runCanvasAgentTool(
@@ -101,66 +250,38 @@ export async function runCanvasAgentTool(
   if (!isCanvasOperations(operations)) invalid("canvas operations");
   return whiteboardRegistry.withItemLock(item.id, async () => {
     checkAccess();
-    const finish = beginAgentEditCommit(item.id, meta, owner);
+    const { result, saved } = await read(operations).catch((error) => {
+      if (error instanceof ArtifactError && error.code === "WRITE_CONFLICT")
+        failAgentEdit(item.id, meta, owner);
+      throw error;
+    });
+    checkAccess();
+    const finish = beginAgentEditCommit(item.id, meta, owner, expectedRevision);
     let revision: string | undefined;
-    let affected: string[] | undefined;
     try {
-      const { result, saved } = await read(operations);
-      affected = result.affectedNodeIds;
       const session = whiteboardRegistry.findByItem(item.id);
       const base = { content: saved.source };
-      checkAccess();
-      if (session) {
-        const editor = session.editor,
-          coordinator = session.saveCoordinator;
-        if (!editor || !coordinator) throw conflict(expectedRevision);
-        await coordinator.transact(async () => {
-          const generation = session.sourceGeneration;
-          if (
-            !liveCanvasSession(session) ||
-            !generation ||
-            session.fileRevision?.content !== saved.source ||
-            coordinator.dirty
-          )
-            throw conflict(expectedRevision);
-          checkAccess();
-          const reply = await editor.requestCardCommand(generation, {
-            command: "agentBatch",
+      const outcome = session
+        ? await commitOpenBatch(
+            item,
+            session,
+            base,
             operations,
-            expectedRev: coordinator.savedRev,
-            expiresAt: Date.now() + 8000,
-          });
-          if (reply.status === "failed" && reply.code === "READ_ONLY")
-            throw new ArtifactError(
-              "READ_ONLY",
-              "The canvas editor is read-only.",
-            );
-          if (reply.status !== "placed" || !reply.transaction)
-            throw conflict(expectedRevision);
-          return reply.transaction;
-        });
-        if (!session.fileRevision) throw conflict(expectedRevision);
-        base.content = session.fileRevision.content;
-      } else {
-        await persistCanvasAttachment(item, result.document, {
-          revision: base,
-          migrateAssets: false,
-          writeUTF8(path, content, options) {
-            checkAccess();
-            return IOUtils.writeUTF8(path, content, options);
-          },
-        });
-      }
+            expectedRevision,
+            checkAccess,
+          )
+        : await replaceCanvas(item, base, result.document, checkAccess);
       revision = await canvasFileHash(base.content);
       return {
         revision,
         createdNodeIds: result.createdNodeIds,
         affectedNodeIds: result.affectedNodeIds,
+        ...outcome,
       };
     } finally {
       finish(
         revision,
-        revision && affected ? { nodeIds: affected } : undefined,
+        revision ? { nodeIds: result.affectedNodeIds } : undefined,
       );
     }
   });

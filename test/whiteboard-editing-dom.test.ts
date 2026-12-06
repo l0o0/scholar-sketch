@@ -169,6 +169,7 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     assert.equal(
       api.applyCardCommand(api.getSelectionState().generation, {
         command: "agentBatch",
+        batchId: "busy",
         expectedRev: revisions.at(-1) ?? 0,
         expiresAt: Date.now() + 10000,
         operations: [{ op: "updateNote", id: "note", content: "Overwrite" }],
@@ -671,6 +672,7 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     const generation = api.getSelectionState().generation;
     const batch = {
       command: "agentBatch" as const,
+      batchId: "saved",
       expectedRev: revisions.at(-1) ?? 0,
       expiresAt: Date.now() + 10000,
       operations: [
@@ -701,6 +703,61 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     await act(async () => {
       assert.equal(api.applyCardCommand(generation, batch).status, "placed");
     });
+    assert.deepEqual(
+      api.getSnapshot(),
+      base,
+      "preparation leaves canonical data unchanged",
+    );
+    assert.equal(
+      api.applyCardCommand(generation, {
+        command: "finishAgentBatch",
+        batchId: batch.batchId,
+        commit: false,
+      }).status,
+      "placed",
+    );
+    assert.deepEqual(
+      api.getSnapshot(),
+      base,
+      "an aborted save cannot later autosave",
+    );
+    await act(async () => api.setSelection([]));
+    const presence = {
+      sessionId: "activity",
+      state: "working" as const,
+      sequence: 0,
+      label: "Editing",
+      followLabel: "Follow",
+      stopLabel: "Stop",
+      pauseLabel: "Pause",
+      resumeLabel: "Resume",
+      dismissLabel: "Dismiss",
+      dirty: false,
+      target: [],
+      ghosts: [],
+    };
+    await act(async () => api.setAgentPresence(presence));
+    const follow = () =>
+      container.querySelector<HTMLButtonElement>(
+        ".zmd-board-agent button[aria-pressed]",
+      );
+    await act(async () => follow()?.click());
+    assert.equal(follow()?.getAttribute("aria-pressed"), "true");
+    assert.equal(api.applyCardCommand(generation, batch).status, "placed");
+    const confirm = {
+      command: "finishAgentBatch" as const,
+      batchId: batch.batchId,
+      commit: true,
+    };
+    await act(async () => {
+      assert.equal(api.applyCardCommand(generation, confirm).status, "placed");
+      assert.equal(api.applyCardCommand(generation, confirm).status, "placed");
+      api.setAgentPresence({
+        ...presence,
+        state: "done",
+        target: ["agent-note"],
+      });
+    });
     assert.equal(api.getSnapshot().nodes.length, base.nodes.length + 2);
     assert.ok(
       container.querySelector(
@@ -715,8 +772,65 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       "failed",
       "a stale local revision cannot reapply",
     );
+    const dismiss = () =>
+      container.querySelector<HTMLButtonElement>(
+        '.zmd-board-agent button[aria-label="Dismiss"]',
+      );
+    await act(async () => dismiss()?.click());
+    assert.equal(dismiss(), null);
+    await act(async () => api.setAgentPresence(presence));
+    assert.equal(
+      follow()?.getAttribute("aria-pressed"),
+      "true",
+      "follow continues across same-session commits",
+    );
+    await act(async () =>
+      container
+        .querySelector(".zmd-board-host")!
+        .dispatchEvent(new window.Event("wheel", { bubbles: true })),
+    );
+    assert.equal(follow()?.getAttribute("aria-pressed"), "false");
+    await act(async () => api.setAgentPresence({ ...presence, state: "done" }));
+    assert.ok(
+      dismiss(),
+      "a subsequent direct write can show a new terminal banner",
+    );
+
+    const edgeElement = container.querySelector<HTMLElement>(
+      '.react-flow__edge[data-id="agent-edge"]',
+    )!;
+    await doubleClick(edgeElement);
+    const edgeEditor = container.querySelector<HTMLTextAreaElement>(
+      ".zmd-board-connection-editor textarea",
+    );
+    assert.ok(edgeEditor);
+    const styleButton = container.querySelector<HTMLButtonElement>(
+      ".zmd-board-style-bar.is-text button",
+    );
+    assert.ok(styleButton);
+    await act(async () => styleButton.focus());
+    assert.ok(
+      edgeEditor.isConnected,
+      "the formatting toolbar keeps the connection editor open",
+    );
+    assert.equal(
+      api.applyCardCommand(generation, {
+        ...batch,
+        batchId: "edit-edge",
+        expectedRev: revisions.at(-1)!,
+        operations: [{ op: "removeConnection", id: "agent-edge" }],
+      }).status,
+      "failed",
+      "active edge text is protected when the text area loses focus",
+    );
+    await act(async () =>
+      edgeEditor.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
     await act(async () => api.undo());
     assert.deepEqual(api.getSnapshot(), base);
+    assert.equal(container.querySelector(".zmd-agent-landing"), null);
   } finally {
     await act(async () => root.unmount());
     await server.close();

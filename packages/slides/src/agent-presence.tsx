@@ -19,7 +19,7 @@ export function SlideAgentPresence({
   msg,
   following,
   toggleFollow,
-  pause,
+  previewAction,
   viewQuestion,
   dismiss,
 }: {
@@ -28,7 +28,7 @@ export function SlideAgentPresence({
   msg: SlidesMessages;
   following: boolean;
   toggleFollow?: () => void;
-  pause?: () => void;
+  previewAction?: { label: string; run: () => void };
   viewQuestion: () => void;
   dismiss: () => void;
 }) {
@@ -78,7 +78,9 @@ export function SlideAgentPresence({
       )}
       {state === "working" && (
         <>
-          {pause && <button onClick={pause}>{msg.pausePreview}</button>}
+          {previewAction && (
+            <button onClick={previewAction.run}>{previewAction.label}</button>
+          )}
           {toggleFollow && (
             <button aria-pressed={following} onClick={toggleFollow}>
               {following ? msg.stopFollowing : msg.followAgent}

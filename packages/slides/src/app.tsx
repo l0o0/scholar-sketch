@@ -63,6 +63,13 @@ import "./editor.css";
 
 const slideControlTheme = editorControlThemeCss(":root");
 
+function isInputControl(element: EventTarget | null) {
+  return (
+    element instanceof Element &&
+    !!element.closest("textarea,input,select,[contenteditable=true]")
+  );
+}
+
 function subscribeViewport(resize: () => void) {
   window.addEventListener("resize", resize);
   return () => window.removeEventListener("resize", resize);
@@ -260,6 +267,7 @@ export function SlidesApp({
   const [located, setLocated] = useState<{
     slideId: string;
     blockId: string;
+    preserveReviewFocus?: boolean;
   } | null>(null);
   const [field, setField] = useState<EditField | null>(null),
     [fieldValue, setFieldValue] = useState("");
@@ -411,7 +419,6 @@ export function SlidesApp({
     if (leaveGrid) setGrid(false);
     setOverflow(false);
     run(port.request("select", { slideId: id }));
-    if (review) run(port.request("review", { open: true, slideId: id }));
   }
   function selectIndex(i: number) {
     const page =
@@ -633,9 +640,19 @@ export function SlidesApp({
   useEffect(() => {
     if (busyViewing || editor.dirty) setFollowing(null);
   }, [busyViewing, editor.dirty]);
+  const humanEditing = interacting || editor.dirty;
+  const previousActivity = useRef({ humanEditing, terminalKey });
   useEffect(() => {
-    if ((interacting || editor.dirty) && terminalKey) setDismissed(terminalKey);
-  }, [interacting, editor.dirty, terminalKey]);
+    const previous = previousActivity.current;
+    if (
+      humanEditing &&
+      !previous.humanEditing &&
+      terminalKey &&
+      previous.terminalKey === terminalKey
+    )
+      setDismissed(terminalKey);
+    previousActivity.current = { humanEditing, terminalKey };
+  }, [humanEditing, terminalKey]);
   useEffect(() => {
     if (!agentUpdated) return;
     const timeout = setTimeout(() => setAgentUpdated(undefined), 1500);
@@ -660,9 +677,7 @@ export function SlidesApp({
             !canAcceptCommit.current ||
             editor.dirty ||
             editor.revision !== commit.base ||
-            document.activeElement?.closest(
-              "textarea,input,select,[contenteditable=true]",
-            )
+            isInputControl(document.activeElement)
           )
             return;
           await editor.revisionAction(
@@ -718,7 +733,13 @@ export function SlidesApp({
       if (e.type === "goTo") {
         setFollowing(null);
         setLocated(
-          e.blockId ? { slideId: e.slideId, blockId: e.blockId } : null,
+          e.blockId
+            ? {
+                slideId: e.slideId,
+                blockId: e.blockId,
+                preserveReviewFocus: e.preserveReviewFocus,
+              }
+            : null,
         );
         end();
         setGrid(false);
@@ -868,7 +889,7 @@ export function SlidesApp({
         `[data-slide-id="${CSS.escape(located!.slideId)}"] [data-block-id="${CSS.escape(located!.blockId)}"]`,
       );
       if (!row) return false;
-      row.focus({ preventScroll: true });
+      if (!located!.preserveReviewFocus) row.focus({ preventScroll: true });
       row.dataset.located = "";
       return true;
     }
@@ -1073,12 +1094,8 @@ export function SlidesApp({
         onDragStartCapture={() => setDragging(true)}
         onDragEndCapture={() => setDragging(false)}
         onDropCapture={() => setDragging(false)}
-        onFocusCapture={(e) =>
-          setInputFocused(
-            !!e.target.closest("textarea,input,select,[contenteditable=true]"),
-          )
-        }
-        onBlurCapture={() => setInputFocused(false)}
+        onFocusCapture={(e) => setInputFocused(isInputControl(e.target))}
+        onBlurCapture={(e) => setInputFocused(isInputControl(e.relatedTarget))}
         onClickCapture={(e) => {
           if (editor.locked) {
             e.preventDefault();
@@ -1382,7 +1399,19 @@ export function SlidesApp({
                       }
                     : undefined
                 }
-                pause={live ? pauseAgent : undefined}
+                previewAction={
+                  live
+                    ? { label: msg.pausePreview, run: pauseAgent }
+                    : canWatch &&
+                        editor.status === "saved" &&
+                        activity &&
+                        pausedAgent === activity.sessionId
+                      ? {
+                          label: msg.resumePreview,
+                          run: () => setPausedAgent(null),
+                        }
+                      : undefined
+                }
                 viewQuestion={() => {
                   const id =
                     activityPage && target?.slideId ? target.slideId : slide.id;

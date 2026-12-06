@@ -168,3 +168,145 @@ test("blocked, failed, revoked and created documents have independent lifetimes"
   assert.equal(currentAgentStatus(4), null);
   assert.equal(currentAgentStatus(3), null);
 });
+
+test("withdrawing a finished preview clears the banner for current and later subscribers", (t) => {
+  t.after(() => clearAgentEdits());
+  const states: (string | null)[] = [];
+  t.after(
+    subscribeAgentStatus(3, (status) => states.push(status?.state ?? null)),
+  );
+  publishAgentEdit(3, preview, "writer");
+  beginAgentEditCommit(3, preview, "writer")("saved");
+  withdrawAgentEdit(3, { ...preview, sequence: 2 }, "writer");
+  assert.equal(currentAgentStatus(3), null);
+  assert.equal(states.at(-1), null);
+});
+
+test("a withdrawn older revision cannot evict the newly verified draft even with a higher sequence", (t) => {
+  t.after(() => clearAgentEdits());
+  publishAgentEdit(3, preview, "writer");
+  const latest = { ...preview, expectedRevision: "new-base", sequence: 5 };
+  publishAgentEdit(3, latest, "writer");
+  for (const sequence of [1, 8]) {
+    assert.throws(
+      () => withdrawAgentEdit(3, { ...preview, sequence }, "writer"),
+      { code: "WRITE_CONFLICT" },
+    );
+    assert.equal(currentAgentEdit(3), latest);
+  }
+});
+
+test("a verified newer revision takes over a stale draft but not an ongoing save", (t) => {
+  t.after(() => clearAgentEdits());
+  publishAgentEdit(3, preview, "first");
+  const latest = {
+    ...preview,
+    sessionId: "other",
+    expectedRevision: "new-base",
+  };
+  assert.throws(() => beginAgentEditCommit(3, latest, "second"), {
+    code: "WRITE_CONFLICT",
+  });
+  const finish = beginAgentEditCommit(
+    3,
+    latest,
+    "second",
+    latest.expectedRevision,
+  );
+  assert.equal(currentAgentEdit(3), null);
+  assert.throws(
+    () =>
+      publishAgentEdit(3, { ...preview, expectedRevision: "third" }, "third"),
+    { code: "WRITE_CONFLICT" },
+  );
+  finish("saved");
+  publishAgentEdit(3, { ...preview, sequence: 2 }, "first");
+  publishAgentEdit(3, latest, "second");
+  assert.equal(currentAgentEdit(3), latest);
+});
+
+test("a new question after commit keeps its session even when another grant checks the current revision", (t) => {
+  t.after(() => clearAgentEdits());
+  publishAgentEdit(3, preview, "first");
+  const finish = beginAgentEditCommit(
+    3,
+    preview,
+    "first",
+    preview.expectedRevision,
+  );
+  finish("saved");
+  publishAgentStatus(
+    3,
+    {
+      agent: preview.agent,
+      sessionId: preview.sessionId,
+      sequence: 2,
+      state: "blocked",
+      kind: "question",
+    },
+    "first",
+  );
+  assert.throws(
+    () =>
+      publishAgentEdit(
+        3,
+        { ...preview, sessionId: "other", expectedRevision: "saved" },
+        "other",
+      ),
+    { code: "WRITE_CONFLICT" },
+  );
+  assert.equal(currentAgentStatus(3)?.kind, "question");
+});
+
+test("full presence capacity still permits a protected real save and preserves replay watermarks", (t) => {
+  t.after(() => clearAgentEdits());
+  for (let item = 1; item <= 128; item++)
+    publishAgentEdit(item, preview, "writer");
+  assert.throws(() => publishAgentEdit(200, preview, "writer"), {
+    code: "LIMIT_EXCEEDED",
+  });
+  const finish = beginAgentEditCommit(200, preview, "writer");
+  assert.throws(() => beginAgentEditCommit(200, preview, "other"), {
+    code: "WRITE_CONFLICT",
+  });
+  finish("saved");
+  assert.equal(currentAgentEdit(1), preview);
+  assert.throws(() => publishAgentEdit(1, preview, "writer"), {
+    code: "WRITE_CONFLICT",
+  });
+});
+test("unsequenced terminal saves release their slots when their banners expire", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => clearAgentEdits());
+  for (let item = 1; item <= 128; item++)
+    beginAgentEditCommit(item, preview, "writer")("saved");
+  t.mock.timers.tick(15001);
+  publishAgentEdit(200, preview, "writer");
+  assert.equal(currentAgentEdit(200), preview);
+});
+
+test("a hook can yield to ordinary same-grant activity using its own sequence and cannot hide a real draft", (t) => {
+  t.after(() => clearAgentEdits());
+  const hook = {
+    agent: "CLI",
+    sessionId: "automatic",
+    state: "working" as const,
+    sequence: 300,
+  };
+  publishAgentStatus(3, hook, "writer", true);
+  const incoming = { ...preview, sessionId: "automatic" };
+  publishAgentEdit(3, incoming, "writer");
+  publishAgentStatus(
+    3,
+    { ...hook, state: "done", sequence: 301 },
+    "writer",
+    true,
+  );
+  assert.equal(currentAgentEdit(3), incoming);
+  assert.equal(currentAgentStatus(3)?.state, "working");
+  clearAgentEdits();
+  publishAgentStatus(3, hook, "writer", true);
+  const finish = beginAgentEditCommit(3, preview, "writer");
+  finish("saved");
+  assert.equal(currentAgentStatus(3)?.agent, preview.agent);
+});

@@ -133,6 +133,11 @@ export const mcpTools = {
       sequence: { type: "integer", minimum: 1 },
       expectedRevision: rev,
       state: { enum: ["working", "blocked", "done", "error", "clear"] },
+      advisory: {
+        type: "boolean",
+        description:
+          "Optional CLI lifecycle hint. Uses its own sequence and yields to explicit edits from this grant.",
+      },
       kind: { enum: ["question", "permission", "auth"] },
       progress: stepFields.progress,
       title: { type: "string", maxLength: 120 },
@@ -141,13 +146,16 @@ export const mcpTools = {
         oneOf: [
           fields({ from: integer, to: integer }, ["from", "to"]),
           fields({ slideId: str, blockId: str }, ["slideId"]),
-          fields(
-            {
-              frameId: str,
-              nodeIds: { ...list(str), minItems: 1, maxItems: 64 },
-            },
-            [],
-          ),
+          {
+            ...fields(
+              {
+                frameId: str,
+                nodeIds: { ...list(str), minItems: 1, maxItems: 64 },
+              },
+              [],
+            ),
+            minProperties: 1,
+          },
         ],
       },
     },

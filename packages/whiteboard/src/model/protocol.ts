@@ -570,10 +570,12 @@ export interface CanvasSelectionPaste {
 export type CanvasCardCommand =
   | {
       command: "agentBatch";
+      batchId: string;
       expectedRev: number;
       expiresAt: number;
       operations: CanvasAgentOperation[];
     }
+  | { command: "finishAgentBatch"; batchId: string; commit: boolean }
   | { command: "paste"; pasteId: string; expiresAt: number }
   | { command: "ask"; question: string; nodeIds: string[] };
 
@@ -1934,14 +1936,22 @@ function isCanvasGeneration(value: unknown): boolean {
 
 function isCanvasCardCommand(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
+  if (value.command === "finishAgentBatch")
+    return (
+      hasExactKeys(value, ["command", "batchId", "commit"]) &&
+      isNonEmptyString(value.batchId) &&
+      typeof value.commit === "boolean"
+    );
   if (value.command === "agentBatch")
     return (
       hasExactKeys(value, [
         "command",
         "expectedRev",
+        "batchId",
         "expiresAt",
         "operations",
       ]) &&
+      isNonEmptyString(value.batchId) &&
       Number.isSafeInteger(value.expiresAt) &&
       typeof value.expectedRev === "number" &&
       Number.isSafeInteger(value.expectedRev) &&

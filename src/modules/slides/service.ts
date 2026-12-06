@@ -503,6 +503,7 @@ async function creationTarget(options: SlidePackageTarget) {
 async function createSlides(
   options: CreateSlidesOptions,
   assertAtCommit?: () => void,
+  onValidated?: () => void,
 ) {
   return safe(async () => {
     record(
@@ -521,6 +522,7 @@ async function createSlides(
       resources.assets,
       options.source === undefined ? undefined : parseSource(options.source),
     );
+    onValidated?.();
     const key = await reserveItemKey(libraryID);
     const destination = Zotero.Attachments.getStorageDirectoryByLibraryAndKey(
       libraryID,
@@ -601,6 +603,7 @@ async function updateSlides(
   identifier: ArtifactIdentifier,
   options: UpdateSlidesOptions,
   assertAtCommit?: () => void,
+  onValidated?: (revision: string) => void,
 ) {
   record(
     options,
@@ -627,6 +630,7 @@ async function updateSlides(
     },
     assertAtCommit,
     "external",
+    onValidated,
   );
 }
 
@@ -677,6 +681,7 @@ async function publishSlideChange(
   change: (current: SlideDeck) => SlideDeck,
   assertAtCommit?: () => void,
   author?: "local" | "external",
+  onValidated?: (revision: string) => void,
 ) {
   return safe(async () => {
     const expected = hashId(
@@ -740,6 +745,7 @@ async function publishSlideChange(
           feedbackIds,
           visualReview,
         );
+        onValidated?.(current.revision);
         const staging = await IOUtils.createUniqueDirectory(
           directory,
           ".slides-update",

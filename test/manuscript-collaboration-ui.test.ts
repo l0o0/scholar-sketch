@@ -13,6 +13,8 @@ import {
   withdrawAgentEdit,
 } from "../src/modules/agent-edit-activity.ts";
 import {
+  agentNavigation,
+  reportAgentInput,
   agentCommittedDecorations,
   showAgentRange,
   showAgentDraft,
@@ -437,6 +439,18 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
   assert.equal(card.querySelector("i"), null);
   assert.equal(view.state.doc.toString(), source);
   assert.equal(undoDepth(view.state), 0);
+  // Selection in another Zotero panel leaves the reading surface available.
+  const other = doc.createElement("div");
+  other.textContent = "Library selection";
+  doc.body.append(other);
+  const selection = doc.getSelection()!;
+  const range = doc.createRange();
+  range.selectNodeContents(other);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  doc.dispatchEvent(new doc.defaultView!.Event("selectionchange"));
+  assert.equal(follow.disabled, false);
+  selection.removeAllRanges();
   withdrawAgentEdit(itemID, { ...event, sequence: 3 }, owner);
   assert.equal(badge.hidden, true);
   assert.equal(article.querySelector(".zmd-agent-draft"), null);
@@ -465,12 +479,13 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
       sequence: 6,
       state: "working",
       expectedRevision: revision,
-      title: "Final check",
+      title: "<b>步骤</b>",
       progress: 70,
     },
     owner,
   );
-  assert.match(capsule.textContent!, /Final check/);
+  assert.ok(capsule.textContent?.includes("<b>步骤</b>"));
+  assert.equal(capsule.querySelector("b"), null);
   assert.match(capsule.textContent!, /70%/);
   const finish = beginAgentEditCommit(
     itemID,
@@ -516,4 +531,114 @@ test("committed Markdown highlights exactly the new text, expires, and leaves se
   showAgentRange(view, { from: 5, to: 20, committed: true, follow: true });
   assert.equal(view.dom.querySelector(".zmd-agent-updated"), null);
   assert.equal(view.state.selection.main.to, 3);
+});
+
+test("a Markdown session retains follow or explicit pause across intermediate commits", async (t) => {
+  const source = "original",
+    revision = await reviewRevision(source);
+  const view = makeEditor(t, source, []),
+    doc = view.dom.ownerDocument;
+  const region = doc.createElement("div"),
+    anchor = doc.createElement("span");
+  doc.body.append(region, anchor);
+  const item = 99351,
+    owner = "follow-across-commit";
+  const session = {
+    sessionId: "one",
+    agent: "Writer",
+    expectedRevision: revision,
+  };
+  let shown: string | null = null;
+  const surface = mountMarkdownAgentDraft(
+    item,
+    {
+      getValue: () => source,
+      isComposing: () => false,
+      revealPosition: () => {},
+      showAgentRange: () => {},
+      setAgentDraft: (draft) => {
+        shown = draft?.text ?? null;
+      },
+    },
+    region,
+    anchor,
+    { before: region, isDirty: () => false, openQuestion: () => {} },
+  );
+  t.after(() => {
+    surface.dispose();
+    clearAgentEdits(owner);
+  });
+  const draft = async (sequence: number) => {
+    publishAgentEdit(
+      item,
+      {
+        ...session,
+        kind: "markdown",
+        sequence,
+        from: 0,
+        to: 8,
+        quote: source,
+        text: "v" + sequence,
+      },
+      owner,
+    );
+    await reviewRevision(source);
+    await flush();
+  };
+  await draft(1);
+  const follow = doc.querySelector<HTMLButtonElement>(
+      '[data-action="follow"]',
+    )!,
+    pause = doc.querySelector<HTMLButtonElement>('[data-action="pause"]')!;
+  follow.click();
+  beginAgentEditCommit(item, session, owner)(revision);
+  await draft(2);
+  assert.equal(follow.getAttribute("aria-pressed"), "true");
+  pause.click();
+  beginAgentEditCommit(item, session, owner)(revision);
+  await draft(3);
+  assert.equal(shown, null);
+  pause.click();
+  await reviewRevision(source);
+  await flush();
+  assert.equal(shown, "v3");
+});
+
+test("an ordinary pointer click leaves Markdown preview available, while selecting text interrupts follow", (t) => {
+  const activity: boolean[] = [];
+  const view = makeEditor(t, "select text", [
+    agentNavigation,
+    reportAgentInput.of((active) => activity.push(active)),
+  ]);
+  const win = view.dom.ownerDocument.defaultView!;
+  view.contentDOM.dispatchEvent(
+    new win.PointerEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+      clientX: 4,
+      clientY: 4,
+    }),
+  );
+  win.dispatchEvent(
+    new win.PointerEvent("pointerup", { button: 0, clientX: 4, clientY: 4 }),
+  );
+  assert.deepEqual(activity, []);
+  view.dispatch({ selection: { anchor: 0, head: 6 } });
+  assert.deepEqual(activity, [true]);
+});
+
+test("an edit which removes the commit mark cancels its outstanding timer", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let transactions = 0;
+  const view = makeEditor(t, "a phrase", [
+    agentCommittedDecorations,
+    EditorView.updateListener.of(
+      (update) => (transactions += update.transactions.length),
+    ),
+  ]);
+  showAgentRange(view, { from: 0, to: 1, committed: true, follow: false });
+  view.dispatch({ changes: { from: 0, to: 1, insert: "b" } });
+  const after = transactions;
+  t.mock.timers.tick(1500);
+  assert.equal(transactions, after);
 });

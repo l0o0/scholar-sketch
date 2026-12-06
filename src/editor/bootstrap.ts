@@ -1,6 +1,8 @@
 import {
   reportAgentInput,
   agentNavigation,
+  agentWidgetBusy,
+  clearAgentOverlays,
   agentCommittedDecorations,
   agentDraftDecorations,
   showAgentDraft,
@@ -1149,6 +1151,7 @@ function bindComposition(view: EditorView) {
     window.clearTimeout(endTimer);
     if (runtime.composing) return;
     runtime.composing = true;
+    view.plugin(agentNavigation)?.stop();
     clearTimeout(viewStateTimer);
     if (runtime.outlineTimer != null) {
       window.clearTimeout(runtime.outlineTimer);
@@ -1173,6 +1176,8 @@ function bindComposition(view: EditorView) {
       endTimer = undefined;
       if (runtime.view !== view) return;
       runtime.composing = false;
+      view.plugin(agentNavigation)?.refreshInput();
+      if (!view.compositionStarted) clearAgentOverlays(view);
       postToParent({ type: "composition", payload: { active: false } });
       scheduleOutlineUpdate(view);
       scheduleViewState(view);
@@ -1590,6 +1595,7 @@ function buildExtensions(
     agentDraftDecorations,
     agentCommittedDecorations,
     agentNavigation,
+    agentWidgetBusy.of(() => !!runtime.activeTableCell || runtime.composing),
     reportAgentInput.of((active) =>
       postToParent({ type: "agentInputProtection", payload: { active } }),
     ),
@@ -2219,28 +2225,32 @@ function handleParentMessage(data: ParentToEditorMessage) {
       break;
     }
     case "showAgentRange": {
-      if (
-        runtime.view &&
+      const view = runtime.view;
+      if (!view) break;
+      if (data.payload.range === null) view.plugin(agentNavigation)?.stop();
+      else if (
         !runtime.composing &&
+        !runtime.activeTableCell &&
         data.payload.rev === runtime.docRev
       )
-        showAgentRange(runtime.view, data.payload.range);
+        showAgentRange(view, data.payload.range);
       break;
     }
     case "setAgentDraft": {
       const view = runtime.view;
-      if (view && data.payload.rev === runtime.docRev) {
-        view.dispatch({
-          effects: showAgentDraft(
-            view.state.doc,
-            runtime.composing ||
-              view.compositionStarted ||
-              view.plugin(agentNavigation)?.active
-              ? null
-              : data.payload.draft,
-          ),
-        });
-      }
+      if (
+        !view ||
+        data.payload.rev !== runtime.docRev ||
+        runtime.composing ||
+        view.compositionStarted ||
+        runtime.activeTableCell
+      )
+        break;
+      const draft = view.plugin(agentNavigation)?.active
+        ? null
+        : data.payload.draft;
+      if (draft || view.state.field(agentDraftDecorations).size)
+        view.dispatch({ effects: showAgentDraft(view.state.doc, draft) });
       break;
     }
     case "setReviewRanges": {

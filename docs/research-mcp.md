@@ -21,7 +21,7 @@ Agent 可以在正式提交前，连续发送一段 Markdown 或一页幻灯片�
 
 调用方使用 `markdown_preview` 或 `slides_preview`，需要目标文档的写入授权。一次预览针对一个文字范围、一页或一个内容块，每次发送该处的完整草稿。两分钟内没有后续更新，预览会自动消失。预览不进入文件或修订历史；正式变更分别通过 `markdown_edit` 和 `slides_update` 提交。只调用正式提交工具的客户端不会显示中间草稿。
 
-在第一段草稿出现前，Agent 可以调用 `research_status`，传入 `uri`、`source`、递增的 `sequence` 和 `state`。例如在 `working` 时传入 `title: "梳理第 2 页证据"` 和 `progress: 25`。从零创建时先在演示或手稿父条目上报步骤，选中父条目即可查看。创建完成后改用返回的附件 URI。Markdown 和幻灯片预览也可附带 `stepTitle` 与 `progress`。同一文档、连接、会话中的状态与草稿共用序号，即使提交、撤回或失败，下一次也继续递增。
+在第一段草稿出现前，Agent 可以调用 `research_status`，传入 `uri`、`source`、递增的 `sequence` 和 `state`。例如在 `working` 时传入 `title: "梳理第 2 页证据"` 和 `progress: 25`。从零创建时先在演示或手稿父条目上报步骤，选中父条目即可查看。创建完成后改用返回的附件 URI。Markdown、幻灯片和白板预览也可附带 `stepTitle` 与 `progress`。同一文档、连接、会话中的状态与草稿共用序号，即使提交、撤回或失败，下一次也继续递增。可选 CLI 挂钩通过 `advisory: true` 使用独立的状态序号，优先显示同一授权发起的正式编辑。
 
 需要研究者决定时，先用 `research_question` 提交问题，再上报 `blocked`、`kind: "question"` 及相同目标。等待授权或登录时使用 `permission` 或 `auth`。提交成功显示完成，失败显示异常；也可主动上报 `done` 或 `error` 并附简短摘要。终态保留约 15 秒，可手动关闭。工作和等待状态在最后一次更新的两分钟后过期，撤销授权会立即清除状态。
 

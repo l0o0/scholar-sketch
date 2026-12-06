@@ -10,7 +10,7 @@ import {
   slidePresets,
   selectedSlidePreset,
 } from "../../../src/modules/slides/style-settings";
-import { slidesWebMessages } from "./locale";
+import { slidesWebMessages, type SlidesMessages } from "./locale";
 import type {
   SlideDraft,
   SlidesEvent,
@@ -92,19 +92,18 @@ interface Snapshot {
   revision: string;
   deck: SlideDeck;
 }
-function stored(): Snapshot {
+function stored(msg: SlidesMessages): Snapshot {
   const raw = localStorage.getItem(deckKey);
   if (!raw) return { revision: "sample-v1", deck: sample };
   const value = JSON.parse(raw) as Snapshot;
   if (typeof value.revision !== "string" || !value.revision)
-    throw Error("Invalid saved revision");
+    throw Error(msg.invalidSavedRevision);
   return { revision: value.revision, deck: parseSlideDeck(value.deck) };
 }
-function conflict() {
-  return Object.assign(
-    new Error("This presentation has changed in another tab."),
-    { code: "WRITE_CONFLICT" },
-  );
+function conflict(msg: SlidesMessages) {
+  return Object.assign(new Error(msg.otherTabChanged), {
+    code: "WRITE_CONFLICT",
+  });
 }
 function changedPages(oldDeck: SlideDeck, next: SlideDeck) {
   const before = new Map(
@@ -138,7 +137,7 @@ function imageURL(file: Blob) {
     reader.readAsDataURL(file);
   });
 }
-async function saveImage() {
+async function saveImage(msg: SlidesMessages) {
   const file = await pickFile();
   if (!file) return null;
   const ext = (
@@ -148,7 +147,7 @@ async function saveImage() {
     >
   )[file.type];
   if (!ext || file.size > SLIDES_LIMITS.imageBytes)
-    throw Error("Choose a PNG, JPEG or WebP image up to 15 MiB.");
+    throw Error(msg.imageFileLimit);
   const hash = Array.from(
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
@@ -177,7 +176,7 @@ export async function browserWorkspace(
       throw Error(msg.invalidBrowserThemeSettings);
     return value;
   }
-  let opened = stored();
+  let opened = stored(msg);
   let selected = opened.deck.slides[0].id;
   let pending: SlideDraft | undefined;
   let flush: (() => Promise<void>) | undefined;
@@ -188,8 +187,8 @@ export async function browserWorkspace(
   async function save(value: SlideDraft) {
     const deck = parseSlideDeck(value.deck);
     return navigator.locks.request(deckKey, () => {
-      const previous = stored();
-      if (previous.revision !== value.expectedRevision) throw conflict();
+      const previous = stored(msg);
+      if (previous.revision !== value.expectedRevision) throw conflict(msg);
       const revision = sid();
       localStorage.setItem(deckKey, JSON.stringify({ deck, revision }));
       opened = { deck, revision };
@@ -255,7 +254,7 @@ export async function browserWorkspace(
       if (!value) throw Error(msg.missingImage);
       return value;
     },
-    insertImage: saveImage,
+    insertImage: () => saveImage(msg),
     pickCitation: unavailable,
     openLink({ href }) {
       const url = new URL(href);
@@ -323,7 +322,7 @@ export async function browserWorkspace(
     },
     sync: unavailable,
     reload() {
-      opened = stored();
+      opened = stored(msg);
       pending = undefined;
       sessionStorage.removeItem(draftKey);
       emit({ type: "snapshot", initial: initial() });
@@ -331,7 +330,7 @@ export async function browserWorkspace(
   };
   window.addEventListener("storage", (e) => {
     if (e.storageArea !== localStorage || e.key !== deckKey) return;
-    const next = stored();
+    const next = stored(msg);
     emit({
       type: "external",
       revision: next.revision,
@@ -353,7 +352,7 @@ export async function browserWorkspace(
           if (listeners.has(fn))
             fn({
               type: "external",
-              revision: stored().revision,
+              revision: stored(msg).revision,
               changedPages: [],
             });
         });

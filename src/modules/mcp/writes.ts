@@ -1,5 +1,6 @@
 import {
   beginAgentEditCommit,
+  failAgentEdit,
   type AgentActivityTarget,
 } from "../agent-edit-activity";
 import {
@@ -8,6 +9,7 @@ import {
   type AssetWriteInput,
 } from "../research-package/repository";
 import {
+  ArtifactError,
   array,
   hashId,
   invalid,
@@ -43,10 +45,28 @@ export async function writeResearchTool(
   if (name === "markdown_preview" || name === "slides_preview") {
     return publishPreview(name, item, input, source, assertTarget, grant.id);
   }
+  requireEditable(item.libraryID);
+  const creating = name === "slides_create" || name === "markdown_create";
+  const expectedRevision = creating
+    ? ""
+    : hashId(input.expectedRevision, "expected revision");
+  const session = {
+    agent: source.agent,
+    sessionId: source.sessionId,
+    expectedRevision,
+    notifyRevisionChange: name === "slides_update",
+  };
+  let finish: ReturnType<typeof beginAgentEditCommit> | undefined;
+  let savedRevision: string | undefined;
   let changed: AgentActivityTarget | undefined;
   let createdID: number | undefined;
-  const write = () =>
-    withWorkspaceAssets(
+  const onValidated = (revision?: string) => {
+    assertTarget();
+    requireEditable(item.libraryID);
+    finish = beginAgentEditCommit(item.id, session, grant.id, revision);
+  };
+  try {
+    const result = await withWorkspaceAssets(
       input.assets,
       grant.workspaceRoots ?? [],
       assertTarget,
@@ -59,6 +79,7 @@ export async function writeResearchTool(
           assertTarget,
           source,
           files,
+          onValidated,
           (anchor, created) => {
             changed = anchor;
             createdID = created;
@@ -66,31 +87,19 @@ export async function writeResearchTool(
         ),
       grant.workspaceAliases ?? {},
     );
-  const creating = name === "slides_create" || name === "markdown_create";
-  if (!creating && name !== "slides_update" && name !== "markdown_edit")
-    return write();
-
-  requireEditable(item.libraryID);
-  const expectedRevision = creating
-    ? ""
-    : hashId(input.expectedRevision, "expected revision");
-  const finish = beginAgentEditCommit(
-    item.id,
-    {
-      agent: source.agent,
-      sessionId: source.sessionId,
-      expectedRevision,
-      notifyRevisionChange: name === "slides_update",
-    },
-    grant.id,
-  );
-  let savedRevision: string | undefined;
-  try {
-    const result = await write();
     savedRevision = result.revision;
     return result;
+  } catch (error) {
+    if (
+      !finish &&
+      error instanceof ArtifactError &&
+      error.code === "WRITE_CONFLICT" &&
+      name !== "markdown_summary"
+    )
+      failAgentEdit(item.id, session, grant.id);
+    throw error;
   } finally {
-    finish(savedRevision, changed, createdID);
+    finish?.(savedRevision, changed, createdID);
   }
 }
 
@@ -102,6 +111,7 @@ async function writeWithAssets(
   assertTarget: () => void,
   source: ReturnType<typeof parseCollabSource>,
   files: AssetWriteInput[] | undefined,
+  onValidated: (revision?: string) => void,
   committed: (target?: AgentActivityTarget, createdItemID?: number) => void,
 ) {
   switch (name) {
@@ -116,7 +126,7 @@ async function writeWithAssets(
       const document = await createManuscriptAttachment(
         { title: text(input.title, "title", 300), content, source },
         true,
-        { item, assertAtCommit: assertTarget },
+        { item, assertAtCommit: assertTarget, onValidated },
       );
       committed(undefined, document.id);
       return {
@@ -134,6 +144,7 @@ async function writeWithAssets(
           assets: files,
         },
         assertTarget,
+        onValidated,
       );
       committed(undefined, result.itemID);
       return {
@@ -162,6 +173,7 @@ async function writeWithAssets(
           ...(patch ? { patch } : { deck: parseSlideDeck(input.deck) }),
         },
         assertTarget,
+        onValidated,
       );
       committed(
         patch ? { slideId: patch.slideId, blockId: patch.blockId } : undefined,
@@ -221,6 +233,7 @@ async function writeWithAssets(
         },
         false,
         assertTarget,
+        onValidated,
       );
       if (result.kind === "applied") {
         const { from, to } = result.contribution.anchor;

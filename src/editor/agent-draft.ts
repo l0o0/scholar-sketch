@@ -16,11 +16,21 @@ import {
   updateAgentDraftCard,
 } from "../modules/markdown/agent-draft-display";
 
+// Live-preview cells own a native editable surface outside CodeMirror’s content DOM.
+export const agentWidgetBusy = Facet.define<() => boolean>();
+function widgetBusy(view: EditorView) {
+  return view.state.facet(agentWidgetBusy).some((check) => check());
+}
 const setDraft = StateEffect.define<DecorationSet>();
 export const agentDraftDecorations = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
-    if (tr.docChanged) return Decoration.none;
+    if (
+      tr.docChanged ||
+      (value.size &&
+        tr.startState.facet(agentWidgetBusy).some((check) => check()))
+    )
+      return Decoration.none;
     for (const effect of tr.effects)
       if (effect.is(setDraft)) return effect.value;
     return value;
@@ -75,7 +85,12 @@ const commitMark = StateEffect.define<DecorationSet>();
 const committedRanges = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
-    if (tr.docChanged) return Decoration.none;
+    if (
+      tr.docChanged ||
+      (value.size &&
+        tr.startState.facet(agentWidgetBusy).some((check) => check()))
+    )
+      return Decoration.none;
     for (const effect of tr.effects)
       if (effect.is(commitMark)) return effect.value;
     return value;
@@ -86,25 +101,31 @@ const expireCommittedRange = ViewPlugin.fromClass(
   class {
     timer?: ReturnType<typeof setTimeout>;
     update(update: ViewUpdate) {
-      if (
-        !update.transactions.some((tr) =>
-          tr.effects.some((e) => e.is(commitMark)),
-        )
-      )
-        return;
+      const ranges = update.state.field(committedRanges);
+      if (ranges === update.startState.field(committedRanges)) return;
       clearTimeout(this.timer);
-      if (update.state.field(committedRanges).size)
-        this.timer = setTimeout(
-          () =>
-            update.view.dispatch({ effects: commitMark.of(Decoration.none) }),
-          1500,
-        );
+      this.timer = undefined;
+      if (!ranges.size) return;
+      const view = update.view;
+      this.timer = setTimeout(() => {
+        this.timer = undefined;
+        if (!view.compositionStarted && !widgetBusy(view))
+          view.dispatch({ effects: commitMark.of(Decoration.none) });
+      }, 1500);
     }
     destroy() {
       clearTimeout(this.timer);
     }
   },
 );
+export function clearAgentOverlays(view: EditorView) {
+  const effects = [];
+  if (view.state.field(agentDraftDecorations).size)
+    effects.push(setDraft.of(Decoration.none));
+  if (view.state.field(committedRanges).size)
+    effects.push(commitMark.of(Decoration.none));
+  if (effects.length) view.dispatch({ effects });
+}
 export const agentCommittedDecorations = [
   committedRanges,
   expireCommittedRange,
@@ -116,27 +137,42 @@ export const reportAgentInput = Facet.define<(active: boolean) => void>();
 class AgentNavigation {
   private frame = 0;
   private target?: number;
-  pointer = false;
+  private pressed?: { x: number; y: number };
+  private dragging = false;
   active = false;
   constructor(readonly view: EditorView) {
     view.dom.addEventListener("pointerdown", this.start, true);
     const win = view.dom.ownerDocument.defaultView!;
+    win.addEventListener("pointermove", this.move, true);
     win.addEventListener("pointerup", this.end, true);
     win.addEventListener("pointercancel", this.end, true);
     win.addEventListener("blur", this.end);
-    this.publish();
+    this.refreshInput();
   }
-  private start = () => {
-    this.pointer = true;
-    this.publish();
+  private start = (event: PointerEvent) => {
+    this.stop();
+    this.pressed = { x: event.clientX, y: event.clientY };
+  };
+  private move = (event: PointerEvent) => {
+    if (
+      this.pressed &&
+      !this.dragging &&
+      (this.pressed.x !== event.clientX || this.pressed.y !== event.clientY)
+    ) {
+      this.dragging = true;
+      this.refreshInput();
+    }
   };
   private end = () => {
-    this.pointer = false;
-    this.publish();
+    this.pressed = undefined;
+    this.dragging = false;
+    this.refreshInput();
   };
-  private publish() {
+  refreshInput() {
     const active =
-      this.pointer || this.view.state.selection.ranges.some((r) => !r.empty);
+      this.dragging ||
+      widgetBusy(this.view) ||
+      this.view.state.selection.ranges.some((r) => !r.empty);
     if (active !== this.active) {
       this.active = active;
       if (active) this.stop();
@@ -146,7 +182,7 @@ class AgentNavigation {
   }
   update(update: ViewUpdate) {
     if (update.docChanged) this.stop();
-    if (update.selectionSet || update.docChanged) this.publish();
+    this.refreshInput();
   }
   stop() {
     this.view.dom.ownerDocument.defaultView!.cancelAnimationFrame(this.frame);
@@ -154,7 +190,7 @@ class AgentNavigation {
     this.target = undefined;
   }
   follow(position: number) {
-    if (this.target === position) return;
+    if (this.pressed || this.target === position) return;
     this.stop();
     const { view } = this;
     const { scrollDOM } = view;
@@ -170,7 +206,7 @@ class AgentNavigation {
     const reduced = win.matchMedia("(prefers-reduced-motion: reduce)")?.matches;
     this.target = position;
     const step = (now: number) => {
-      if (this.active || view.compositionStarted) {
+      if (this.active || view.compositionStarted || widgetBusy(view)) {
         this.stop();
         return;
       }
@@ -197,6 +233,7 @@ class AgentNavigation {
     this.stop();
     this.view.dom.removeEventListener("pointerdown", this.start, true);
     const win = this.view.dom.ownerDocument.defaultView!;
+    win.removeEventListener("pointermove", this.move, true);
     win.removeEventListener("pointerup", this.end, true);
     win.removeEventListener("pointercancel", this.end, true);
     win.removeEventListener("blur", this.end);

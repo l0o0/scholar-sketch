@@ -24,7 +24,11 @@ export interface CreateManuscriptOptions {
 export async function createManuscriptAttachment(
   options: CreateManuscriptOptions,
   externalDraft = false,
-  destinationParent?: { item: Zotero.Item; assertAtCommit: () => void },
+  destinationParent?: {
+    item: Zotero.Item;
+    assertAtCommit: () => void;
+    onValidated?: () => void;
+  },
 ): Promise<Zotero.Item> {
   record(
     options,
@@ -67,6 +71,7 @@ export async function createManuscriptAttachment(
       invalid("manuscript collection");
   };
   checkTarget();
+  destinationParent?.onValidated?.();
 
   const key = await reserveItemKey(libraryID);
   const destination = Zotero.Attachments.getStorageDirectoryByLibraryAndKey(

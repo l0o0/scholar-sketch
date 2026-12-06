@@ -29,6 +29,7 @@ export async function persistCanvasAttachment(
     revision: FileRevision;
     writeUTF8?: AtomicWriteUTF8;
     migrateAssets?: boolean;
+    waitForSync?: boolean;
     deletedAssets?: DeletedImageAssets;
     canDeleteAssets?: () => boolean;
     mustMigrate?: boolean;
@@ -134,6 +135,7 @@ export async function persistCanvasAttachment(
         return target;
       },
       preserveDraft,
+      { waitForSync: options.waitForSync },
     );
   } catch (error) {
     if ((error as { code?: string })?.code === "ATTACHMENT_SYNC_CONFLICT") {

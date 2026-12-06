@@ -1519,3 +1519,32 @@ test("agent batches are atomic, protect opaque and managed assets, and preserve 
     false,
   );
 });
+
+test("the iframe only admits agent transactions with bound batch IDs and valid operations", () => {
+  const channel = "canvas-edit-protocol";
+  const check = (input: unknown) =>
+    isParentToWhiteboardMessageForChannel(
+      {
+        v: WHITEBOARD_PROTOCOL_VERSION,
+        source: WHITEBOARD_MESSAGE_SOURCE,
+        channel,
+        type: "canvasCardCommand",
+        payload: { generation: 1, requestId: "req", input },
+      },
+      channel,
+    );
+  const valid = {
+    command: "agentBatch",
+    batchId: "batch",
+    expectedRev: 0,
+    expiresAt: Date.now() + 5000,
+    operations: [{ op: "addNote", id: "note", x: 0, y: 0, content: "A" }],
+  };
+  assert.ok(check(valid));
+  assert.equal(check({ ...valid, batchId: "" }), false);
+  assert.equal(check({ ...valid, operations: [] }), false);
+  assert.ok(
+    check({ command: "finishAgentBatch", batchId: "batch", commit: false }),
+  );
+  assert.equal(check({ command: "finishAgentBatch", commit: true }), false);
+});

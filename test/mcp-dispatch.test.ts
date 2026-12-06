@@ -231,7 +231,24 @@ test("MCP can stream a slide block before the tab opens and commit a single revi
     call("slides_preview", preview("Draft", 1), { ...grant, scopes: ["read"] }),
     { code: "SCOPE_DENIED" },
   );
-  await call("slides_preview", preview("Draft", 1));
+  await call("research_status", {
+    state: "working",
+    advisory: true,
+    sequence: 100,
+  });
+  await call("slides_preview", {
+    ...preview("Draft", 1),
+    stepTitle: "Drafting slide",
+    progress: 25,
+  });
+  assert.equal(currentAgentStatus(original.itemID)?.title, "Drafting slide");
+  assert.equal(currentAgentStatus(original.itemID)?.progress, 25);
+  await call("research_status", {
+    state: "done",
+    advisory: true,
+    sequence: 101,
+  });
+  assert.equal(currentAgentStatus(original.itemID)?.state, "working");
   let visible: string | null = null;
   t.after(
     subscribeAgentEdit(original.itemID, (p) => {
@@ -253,6 +270,18 @@ test("MCP can stream a slide block before the tab opens and commit a single revi
     }),
     { code: "INVALID_ARGUMENT" },
   );
+  const prior = currentAgentEdit(original.itemID);
+  for (const invalid of [
+    { patch: { slideId: "missing", value: sampleDeck.slides[0] } },
+    { deck: { ...sampleDeck, slides: [] } },
+    { deck: sampleDeck, assets: [{ bad: true }] },
+  ]) {
+    await assert.rejects(call("slides_update", invalid), {
+      code: "INVALID_ARGUMENT",
+    });
+    assert.equal(currentAgentEdit(original.itemID), prior);
+    assert.equal(currentAgentStatus(original.itemID)?.state, "working");
+  }
   host.library.filesEditable = false;
   await assert.rejects(
     call("research_status", { state: "blocked", sequence: 5 }),
@@ -480,6 +509,8 @@ test("research_status enforces scoped writable targets, ranges and sequence befo
   assert.equal(currentAgentStatus(item.id)?.title, "Planning");
   for (const value of [
     { state: "busy" },
+    { state: "clear", title: "keep" },
+    { advisory: "yes" },
     { progress: 101 },
     { progress: -1 },
     { progress: 0.5 },
@@ -621,4 +652,79 @@ test("a closed canvas preview leaves the file intact and a saved batch can be re
   );
   assert.equal(read.nextCanvasOffset, null);
   await assert.rejects(call("canvas_edit", args), { code: "WRITE_CONFLICT" });
+});
+
+test("invalid Markdown write arguments leave the visible preview and status untouched", async (t) => {
+  const { call, item } = await markdownPreviewFixture(t);
+  const span = { from: 3, to: 11, quote: "Findings" };
+  await call("markdown_preview", {
+    ...span,
+    text: "Draft",
+    sequence: 1,
+    stepTitle: "Editing",
+    progress: 42,
+  });
+  const initial = currentAgentEdit(item.id),
+    status = currentAgentStatus(item.id);
+  assert.equal(status?.title, "Editing");
+  assert.equal(status?.progress, 42);
+  for (const input of [
+    { candidates: [] },
+    {
+      candidates: [{ replacement: "one", reason: "" }],
+      assets: [{ bad: true }],
+    },
+  ]) {
+    await assert.rejects(call("markdown_edit", { ...span, ...input }), {
+      code: "INVALID_ARGUMENT",
+    });
+    assert.equal(currentAgentEdit(item.id), initial);
+    assert.equal(currentAgentStatus(item.id), status);
+  }
+});
+
+test("container planning uses the write scope; linked canvases cannot publish activity", async (t) => {
+  await setupSlides(t);
+  t.after(() => clearAgentEdits("planner"));
+  const item = new Zotero.Item("presentation");
+  Object.assign(item, { itemType: "presentation" });
+  const linked = new Zotero.Item("attachment");
+  linked.attachmentFilename = "Linked.canvas";
+  linked.attachmentLinkMode = 2;
+  await Zotero.DB.executeTransaction(async () => {
+    await item.save();
+    await linked.save();
+  });
+  const parent = { kind: "container", ref: itemRef(item) } as const;
+  const canvas = { kind: "canvas", ref: itemRef(linked) } as const;
+  const call = (
+    target: typeof parent | typeof canvas,
+    scopes: McpGrant["scopes"],
+    args: Record<string, unknown> = {},
+  ) =>
+    dispatchMcp(
+      { id: "planner", name: "Planner", targets: [target], scopes },
+      {
+        operation: "tool",
+        name: "research_status",
+        arguments: {
+          uri: targetURI(target),
+          source: sampleSource,
+          state: "working",
+          sequence: 1,
+          ...args,
+        },
+      },
+      () => {},
+    );
+  await assert.rejects(call(parent, ["read"]), { code: "SCOPE_DENIED" });
+  await assert.rejects(call(canvas, ["write"]), { code: "TARGET_UNAVAILABLE" });
+  assert.equal(currentAgentStatus(linked.id), null);
+  await call(parent, ["write"], { title: "Plan a deck" });
+  assert.equal(currentAgentStatus(item.id)?.title, "Plan a deck");
+  await assert.rejects(
+    call(parent, ["write"], { sequence: 2, target: { slideId: "missing" } }),
+    { code: "INVALID_ARGUMENT" },
+  );
+  assert.equal(currentAgentStatus(item.id)?.sequence, 1);
 });

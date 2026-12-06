@@ -4,6 +4,10 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import {
+  currentAgentStatus,
+  currentAgentEdit,
+} from "../src/modules/agent-edit-activity.ts";
 import { slidesService } from "../src/modules/slides/service.ts";
 import { workspaceHost } from "./helpers/mcp-workspace.ts";
 import { sampleDeck, sampleSource } from "./helpers/slides-fixture.ts";
@@ -492,6 +496,46 @@ async function slidesHttpHost(t: TestContext) {
   t.after(stopLocalMcp);
   return { ...fixture, port, endpoints, target, deck };
 }
+
+test("rotating, revoking and stopping a live HTTP grant clear its published draft and status", async (t) => {
+  const { port, endpoints, target, deck } = await slidesHttpHost(t);
+  for (const action of ["rotate", "revoke", "stop"]) {
+    const { clientConfig, grant } = await grantLocalMcp({
+      name: "Presence",
+      targets: [target],
+      scopes: ["read", "write"],
+    });
+    const result = await httpRequest(
+      port,
+      endpoints[MCP_HTTP_PATH],
+      clientConfig.token,
+      "tools/call",
+      {
+        name: "slides_preview",
+        arguments: {
+          uri: targetURI(target),
+          source: sampleSource,
+          expectedRevision: deck.revision,
+          sequence: 1,
+          patch: {
+            slideId: "s-one",
+            blockId: "heading",
+            value: { id: "heading", type: "heading", text: "Current draft" },
+          },
+        },
+      },
+    );
+    assert.ok(!result.body.result.isError, JSON.stringify(result.body.result));
+    assert.equal(currentAgentStatus(deck.itemID)?.state, "working");
+    assert.equal(currentAgentEdit(deck.itemID)?.kind, "slides");
+    if (action === "rotate") await rotateLocalMcpCredential(grant.id);
+    else if (action === "revoke") await revokeLocalMcp(grant.id);
+    else await stopLocalMcp();
+    assert.equal(currentAgentStatus(deck.itemID), null);
+    assert.equal(currentAgentEdit(deck.itemID), null);
+    if (action === "rotate") await revokeLocalMcp(grant.id);
+  }
+});
 
 test(
   "an admitted workspace import drains on directory removal and shutdown, with committed bytes and no staging left",

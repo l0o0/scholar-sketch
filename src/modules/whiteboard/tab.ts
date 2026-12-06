@@ -2052,6 +2052,8 @@ function disposeWhiteboardSession(session: WhiteboardSession) {
   session.closing = true;
   session.editor?.releaseFileImports?.();
   try {
+    session.agentPresence?.dispose();
+    session.agentPresence = undefined;
     // Mount can fail before registration; the registry cannot clean that session.
     const unbindVisibility = session.unbindSourceVisibility;
     session.unbindSourceVisibility = undefined;
