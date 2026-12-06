@@ -27,6 +27,8 @@ Agent 可以在正式提交前，连续发送一段 Markdown 或一页幻灯片�
 
 点击「跟随 Agent」可查看当前段落或幻灯片。开始本地编辑、选择或拖动时会停止跟随。Agent 主笔模式中的 Markdown 正式修改，以及演示稿中的已更新内容，会短暂高亮；人主笔模式的修改进入审阅建议。
 
+允许使用客户端挂钩时，可让 Codex 或 Claude Code 在工具执行、等待许可和轮次结束时自动上报状态。示例在独立进程中发送请求，使用当前连接显式授权的文档。[客户端 Hook 配置与示例](../examples/mcp/README.md)
+
 ## 工作目录与文件
 
 在连接中选择允许读取的工作目录。将工具支持的 `assets[].path` 指向目录中的绝对路径，或用 `base64` 提交字节。宿主为目标创建副本，工作目录中的原文件保留。请使用可见的输出目录（如 `~/Documents/Research/out`），隐藏目录不接受导入。使用 `research_capabilities` 返回值中的 `mcp.workspaceFileImport` 确认路径导入是否可用。macOS 和 Linux 提供本机路径读取，Windows 及无共享目录的远程客户端使用 base64。
