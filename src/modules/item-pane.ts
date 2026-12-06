@@ -1,3 +1,5 @@
+import { subscribeAgentStatus } from "./agent-edit-activity";
+import { formatAgentStatus } from "./markdown/agent-presence";
 import { getLocaleID } from "../utils/locale";
 import { isMarkdownAttachment } from "./markdown/detect";
 import { createMarkdownSidebar } from "./markdown/sidebar";
@@ -36,6 +38,53 @@ class ScholarSketchSidebar {
   private wasCollapsible = true;
   private item: Zotero.Item | null = null;
   private editable = false;
+  private stopContainerStatus?: () => void;
+  private containerStatus?: HTMLElement;
+  private containerID?: number;
+
+  select(item: Zotero.Item | null, setEnabled: (enabled: boolean) => void) {
+    this.stopContainerStatus?.();
+    this.stopContainerStatus = undefined;
+    this.containerID = undefined;
+    this.containerStatus?.remove();
+    this.containerStatus = undefined;
+    if (viewForItem(item)) {
+      setEnabled(true);
+      return;
+    }
+    this.render(null, false, () => {});
+    if (
+      !item ||
+      (item.itemType !== "presentation" && item.itemType !== "manuscript")
+    ) {
+      setEnabled(false);
+      return;
+    }
+    // Before a first attachment exists the selected parent owns the planning status.
+    this.containerID = item.id;
+    const label = this.body.ownerDocument.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      "p",
+    );
+    label.setAttribute("role", "status");
+    this.containerStatus = label;
+    this.body.append(label);
+    this.stopContainerStatus = subscribeAgentStatus(item.id, (status) => {
+      label.textContent = status ? formatAgentStatus(status) : "";
+      setEnabled(!!status);
+    });
+  }
+
+  enabled(item: Zotero.Item | null) {
+    return (
+      !!viewForItem(item) ||
+      !!(
+        item &&
+        this.containerID === item.id &&
+        this.containerStatus?.textContent
+      )
+    );
+  }
   private summary: (value: string) => void = () => {};
   private disposed = false;
   private closePromise?: Promise<void>;
@@ -120,6 +169,8 @@ class ScholarSketchSidebar {
   destroy(): Promise<void> {
     if (this.closePromise) return this.closePromise;
     this.disposed = true;
+    this.stopContainerStatus?.();
+    this.containerStatus?.remove();
     for (const { controller } of this.views.values())
       controller.setActive(false);
     this.restoreNativeSection();
@@ -166,13 +217,12 @@ export function registerItemPane() {
       controllers.bind(win, body, new ScholarSketchSidebar(win, body));
     },
     onItemChange: ({ body, item, setEnabled }) => {
-      const enabled = !!viewForItem(item);
-      if (!enabled) controllers.get(body)?.render(null, false, () => {});
-      setEnabled(enabled);
+      controllers.get(body)?.select(item, setEnabled);
     },
     onRender: ({ body, item, editable, setSectionSummary, setEnabled }) => {
-      controllers.get(body)?.render(item, editable, setSectionSummary);
-      setEnabled(!!viewForItem(item));
+      const controller = controllers.get(body);
+      controller?.render(item, editable, setSectionSummary);
+      setEnabled(controller?.enabled(item) ?? false);
     },
     onDestroy: ({ doc, body }) => {
       const controller = controllers.release(doc.defaultView!, body);

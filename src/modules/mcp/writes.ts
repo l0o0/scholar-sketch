@@ -1,4 +1,7 @@
-import { beginAgentEditCommit } from "../agent-edit-activity";
+import {
+  beginAgentEditCommit,
+  type AgentActivityTarget,
+} from "../agent-edit-activity";
 import {
   itemRef,
   requireEditable,
@@ -40,22 +43,45 @@ export async function writeResearchTool(
   if (name === "markdown_preview" || name === "slides_preview") {
     return publishPreview(name, item, input, source, assertTarget, grant.id);
   }
+  let changed: AgentActivityTarget | undefined;
+  let createdID: number | undefined;
   const write = () =>
     withWorkspaceAssets(
       input.assets,
       grant.workspaceRoots ?? [],
       assertTarget,
       (files) =>
-        writeWithAssets(name, item, target, input, assertTarget, source, files),
+        writeWithAssets(
+          name,
+          item,
+          target,
+          input,
+          assertTarget,
+          source,
+          files,
+          (anchor, created) => {
+            changed = anchor;
+            createdID = created;
+          },
+        ),
       grant.workspaceAliases ?? {},
     );
-  if (name !== "slides_update" && name !== "markdown_edit") return write();
+  const creating = name === "slides_create" || name === "markdown_create";
+  if (!creating && name !== "slides_update" && name !== "markdown_edit")
+    return write();
 
   requireEditable(item.libraryID);
-  const expectedRevision = hashId(input.expectedRevision, "expected revision");
+  const expectedRevision = creating
+    ? ""
+    : hashId(input.expectedRevision, "expected revision");
   const finish = beginAgentEditCommit(
     item.id,
-    { sessionId: source.sessionId, expectedRevision },
+    {
+      agent: source.agent,
+      sessionId: source.sessionId,
+      expectedRevision,
+      notifyRevisionChange: name === "slides_update",
+    },
     grant.id,
   );
   let savedRevision: string | undefined;
@@ -64,7 +90,7 @@ export async function writeResearchTool(
     savedRevision = result.revision;
     return result;
   } finally {
-    finish(savedRevision);
+    finish(savedRevision, changed, createdID);
   }
 }
 
@@ -75,7 +101,8 @@ async function writeWithAssets(
   input: Record<string, unknown>,
   assertTarget: () => void,
   source: ReturnType<typeof parseCollabSource>,
-  files?: AssetWriteInput[],
+  files: AssetWriteInput[] | undefined,
+  committed: (target?: AgentActivityTarget, createdItemID?: number) => void,
 ) {
   switch (name) {
     case "markdown_create": {
@@ -91,6 +118,7 @@ async function writeWithAssets(
         true,
         { item, assertAtCommit: assertTarget },
       );
+      committed(undefined, document.id);
       return {
         uri: targetURI({ kind: "markdown", ref: itemRef(document) }),
         revision: await reviewRevision(content),
@@ -107,6 +135,7 @@ async function writeWithAssets(
         },
         assertTarget,
       );
+      committed(undefined, result.itemID);
       return {
         uri: targetURI({ kind: "slides", ref: result.ref }),
         revision: result.revision,
@@ -118,6 +147,8 @@ async function writeWithAssets(
     case "slides_update": {
       if ((input.deck === undefined) === (input.patch === undefined))
         invalid("slide update");
+      const patch =
+        input.patch === undefined ? undefined : parseSlidePatch(input.patch);
       const result = await slidesService.update(
         target.ref,
         {
@@ -128,11 +159,12 @@ async function writeWithAssets(
               ? undefined
               : parseSlideFeedbackIds(input.feedbackIds),
           assets: files,
-          ...(input.deck === undefined
-            ? { patch: parseSlidePatch(input.patch) }
-            : { deck: parseSlideDeck(input.deck) }),
+          ...(patch ? { patch } : { deck: parseSlideDeck(input.deck) }),
         },
         assertTarget,
+      );
+      committed(
+        patch ? { slideId: patch.slideId, blockId: patch.blockId } : undefined,
       );
       return { uri: targetURI(target), revision: result.revision };
     }
@@ -190,6 +222,10 @@ async function writeWithAssets(
         false,
         assertTarget,
       );
+      if (result.kind === "applied") {
+        const { from, to } = result.contribution.anchor;
+        committed({ from, to });
+      }
       return {
         kind: result.kind,
         revision: result.revision,

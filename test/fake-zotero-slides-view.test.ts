@@ -24,6 +24,7 @@ import {
 } from "../src/modules/slides/service.ts";
 import {
   publishAgentEdit,
+  publishAgentStatus,
   beginAgentEditCommit,
   clearAgentEdits,
 } from "../src/modules/agent-edit-activity";
@@ -674,6 +675,8 @@ test("opening in the middle of a slide preview replays the patch and only adopts
   const tab = await openTestWorkspace(t, win, item, initial);
   t.after(() => tab.view.dispose());
   const shown = tab.initial();
+  assert.equal(shown.agentStatus?.state, "working");
+  assert.equal(shown.agentStatus?.target?.blockId, "heading");
   assert.equal(shown.agentPreview?.page.blocks[0].id, "heading");
   assert.deepEqual(shown.agentPreview?.page.blocks[0], patch("Typing").value);
   assert.deepEqual(shown.deck, sampleDeck);
@@ -700,7 +703,8 @@ test("opening in the middle of a slide preview replays the patch and only adopts
     source: sampleSource,
     patch: patch("Committed"),
   });
-  finish(saved.revision);
+  const target = { slideId: "s-one", blockId: "heading" };
+  finish(saved.revision, target);
   await t.waitFor(() =>
     assert.ok(
       tab.events.some(
@@ -713,12 +717,97 @@ test("opening in the middle of a slide preview replays the patch and only adopts
   });
   assert.equal(tab.initial().revision, initial.revision);
   await tab.request("reload", {
-    agentCommit: { base: initial.revision, revision: saved.revision },
+    agentCommit: { base: initial.revision, revision: saved.revision, target },
   });
   assert.equal(tab.initial().revision, saved.revision);
+  assert.deepEqual(
+    tab.events.findLast((e) => e.type === "snapshot")?.agentCommit?.target,
+    target,
+  );
+  assert.equal(tab.initial().agentStatus?.state, "done");
+  publishAgentStatus(
+    item.id,
+    {
+      ...base,
+      expectedRevision: saved.revision,
+      sequence: 3,
+      state: "blocked",
+      kind: "question",
+      target,
+    },
+    owner,
+  );
+  await t.waitFor(() =>
+    assert.ok(
+      tab.events.some(
+        (e) => e.type === "agentStatus" && e.status?.kind === "question",
+      ),
+    ),
+  );
+  clearAgentEdits(owner);
+  await t.waitFor(() =>
+    assert.ok(
+      tab.events.some((e) => e.type === "agentStatus" && e.status === null),
+    ),
+  );
   assert.equal(tab.initial().agentPreview, null);
   assert.deepEqual(
     tab.initial().deck.slides[0].blocks[0],
     patch("Committed").value,
   );
+});
+
+test("two agent revisions arriving before reload can be adopted together without admitting an unrelated revision", async (t) => {
+  await setupSlides(t);
+  const owner = "slides-fast-agent";
+  t.after(() => clearAgentEdits(owner));
+  const initial = await slidesService.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  const item = await Zotero.Items.getAsync(initial.itemID);
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const tab = await openTestWorkspace(t, win, item, initial);
+  t.after(() => tab.view.dispose());
+  async function patch(base: string, text: string) {
+    const target = { slideId: "s-one", blockId: "heading" };
+    const finish = beginAgentEditCommit(
+      item.id,
+      { ...sampleSource, expectedRevision: base },
+      owner,
+    );
+    const saved = await slidesService.update(item.id, {
+      expectedRevision: base,
+      source: sampleSource,
+      patch: { ...target, value: { id: "heading", type: "heading", text } },
+    });
+    finish(saved.revision, target);
+    return saved.revision;
+  }
+  const first = await patch(initial.revision, "Step 1");
+  const second = await patch(first, "Step 2");
+  await t.waitFor(() =>
+    assert.ok(
+      tab.events.some(
+        (e) =>
+          e.type === "agentCommit" &&
+          e.base === initial.revision &&
+          e.revision === second,
+      ),
+    ),
+  );
+  await tab.request("reload", {
+    agentCommit: { base: initial.revision, revision: first },
+  });
+  assert.equal(tab.initial().revision, initial.revision);
+  await tab.request("reload", {
+    agentCommit: { base: initial.revision, revision: second },
+  });
+  assert.equal(tab.initial().revision, second);
+  assert.deepEqual(tab.initial().deck.slides[0].blocks[0], {
+    id: "heading",
+    type: "heading",
+    text: "Step 2",
+  });
 });

@@ -11,6 +11,7 @@ import {
 import {
   clearAgentEdits,
   currentAgentEdit,
+  currentAgentStatus,
   subscribeAgentEdit,
   subscribeAgentEditCommit,
 } from "../src/modules/agent-edit-activity.ts";
@@ -28,6 +29,7 @@ import {
 
 test("MCP read and whole-deck write round-trip a bound deck without sending or erasing its CSS", async (t) => {
   await setupSlides(t);
+  t.after(() => clearAgentEdits("author"));
   const initial = await slidesApi.create({ deck: sampleDeck });
   const bound = await slidesService.setStyle(initial.ref, {
     expectedRevision: initial.revision,
@@ -53,6 +55,12 @@ test("MCP read and whole-deck write round-trip a bound deck without sending or e
       },
       () => {},
     );
+  const commits: string[] = [];
+  t.after(
+    subscribeAgentEditCommit(initial.itemID, (revision) =>
+      commits.push(revision),
+    ),
+  );
   const read = (await call("research_read")) as {
     revision: string;
     deck: typeof sampleDeck;
@@ -70,6 +78,7 @@ test("MCP read and whole-deck write round-trip a bound deck without sending or e
     deck: { ...read.deck, title: "Revised title" },
   });
   const next = await slidesApi.read(initial.ref);
+  assert.deepEqual(commits, [next.revision]);
   assert.equal(next.deck.title, "Revised title");
   assert.deepEqual(next.deck.style, bound.deck.style);
 });
@@ -246,6 +255,10 @@ test("MCP can stream a slide block before the tab opens and commit a single revi
   );
   host.library.filesEditable = false;
   await assert.rejects(
+    call("research_status", { state: "blocked", sequence: 5 }),
+    { code: "READ_ONLY" },
+  );
+  await assert.rejects(
     call("slides_update", { patch: preview("Results", 3).patch }),
     { code: "READ_ONLY" },
   );
@@ -399,6 +412,29 @@ test("Markdown previews validate LF UTF-16 ranges, withdraw without sidecars and
   assert.equal(await fs.readFile(path, "utf8"), source);
 });
 
+test("a status read that straddles a human-mode submission cannot revive a finished step", async (t) => {
+  const { call, path, item } = await markdownPreviewFixture(t);
+  const { entered, release } = delayNextRead(t, path);
+  const late = call("research_status", {
+    sequence: 9,
+    state: "working",
+    title: "Earlier step",
+  });
+  await entered.promise;
+  try {
+    await call("markdown_edit", {
+      from: 3,
+      to: 11,
+      quote: "Findings",
+      candidates: [{ replacement: "Results", reason: "Use a shorter heading" }],
+    });
+  } finally {
+    release.resolve();
+  }
+  await assert.rejects(late, { code: "WRITE_CONFLICT" });
+  assert.equal(currentAgentStatus(item.id)?.state, "done");
+});
+
 test("an older delayed preview cannot displace the draft based on a newer human save", async (t) => {
   const { call, path, item } = await markdownPreviewFixture(t);
   const { entered, release } = delayNextRead(t, path);
@@ -427,4 +463,58 @@ test("an older delayed preview cannot displace the draft based on a newer human 
   release.resolve();
   await assert.rejects(delayed, { code: "WRITE_CONFLICT" });
   assert.deepEqual(currentAgentEdit(item.id), latest);
+});
+
+test("research_status enforces scoped writable targets, ranges and sequence before publishing", async (t) => {
+  const { call, item, path, source } = await markdownPreviewFixture(t);
+  const args = {
+    state: "working",
+    title: "Planning",
+    progress: 25,
+    sequence: 1,
+  };
+  assert.deepEqual(await call("research_status", args), {
+    state: "working",
+    sequence: 1,
+  });
+  assert.equal(currentAgentStatus(item.id)?.title, "Planning");
+  for (const value of [
+    { state: "busy" },
+    { progress: 101 },
+    { progress: -1 },
+    { progress: 0.5 },
+    { title: "x".repeat(121) },
+    { message: "x".repeat(401) },
+    { kind: "question" },
+    { state: "done", progress: 50 },
+    { target: { slideId: "bad" } },
+    { target: { from: 3, to: 1 } },
+  ]) {
+    await assert.rejects(
+      call("research_status", { ...args, sequence: 2, ...value }),
+      { code: "INVALID_ARGUMENT" },
+    );
+  }
+  await assert.rejects(call("research_status", args), {
+    code: "WRITE_CONFLICT",
+  });
+  await assert.rejects(
+    call("research_status", {
+      ...args,
+      sequence: 2,
+      expectedRevision: "a".repeat(64),
+    }),
+    { code: "WRITE_CONFLICT" },
+  );
+  assert.equal(currentAgentStatus(item.id)?.sequence, 1);
+  await call("research_status", {
+    state: "blocked",
+    kind: "question",
+    sequence: 2,
+    target: { from: 3, to: 11 },
+  });
+  assert.deepEqual(currentAgentStatus(item.id)?.target, { from: 3, to: 11 });
+  await call("research_status", { state: "clear", sequence: 3 });
+  assert.equal(currentAgentStatus(item.id), null);
+  assert.equal(await fs.readFile(path, "utf8"), source);
 });

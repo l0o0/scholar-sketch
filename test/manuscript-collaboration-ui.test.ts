@@ -7,10 +7,14 @@ import { EditorView } from "@codemirror/view";
 import { history, undoDepth } from "@codemirror/commands";
 import {
   publishAgentEdit,
+  publishAgentStatus,
+  beginAgentEditCommit,
   clearAgentEdits,
   withdrawAgentEdit,
 } from "../src/modules/agent-edit-activity.ts";
 import {
+  agentCommittedDecorations,
+  showAgentRange,
   showAgentDraft,
   agentDraftDecorations,
 } from "../src/editor/agent-draft.ts";
@@ -356,6 +360,12 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
   const status = doc.createElement("span");
   doc.body.append(preview, status);
   let located = -1;
+  const passive: {
+    from: number;
+    to: number;
+    follow: boolean;
+    committed: boolean;
+  }[] = [];
   let resolvePaint: (() => void) | undefined;
   const painted = () =>
     new Promise<void>((resolve) => {
@@ -366,6 +376,9 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
     itemID,
     {
       getValue: () => view.state.doc.toString(),
+      showAgentRange: (range) => {
+        if (range) passive.push(range);
+      },
       isComposing: () => false,
       revealPosition: (pos) => {
         located = pos;
@@ -377,9 +390,19 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
     },
     preview,
     status,
+    { before: preview, isDirty: () => false, openQuestion: () => {} },
   );
   t.after(() => surface.dispose());
   await firstPaint;
+  const capsule = doc.querySelector<HTMLElement>(".zmd-agent-presence")!;
+  const follow = capsule.querySelector<HTMLButtonElement>(
+    '[data-action="follow"]',
+  )!;
+  assert.equal(capsule.dataset.state, "working");
+  assert.equal(passive.length, 0);
+  follow.click();
+  assert.equal(passive.at(-1)?.follow, true);
+  assert.equal(located, -1);
   const badge = status.previousElementSibling as HTMLButtonElement;
   assert.equal(badge.hidden, false);
   badge.click();
@@ -432,4 +455,65 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
   assert.equal(badge.hidden, true);
   assert.equal(article.querySelector(".zmd-agent-draft"), null);
   assert.equal(view.state.doc.toString(), source + "!");
+  surface.showPreview(null);
+  const revision = await reviewRevision(source + "!");
+  publishAgentStatus(
+    itemID,
+    {
+      agent: event.agent,
+      sessionId: event.sessionId,
+      sequence: 6,
+      state: "working",
+      expectedRevision: revision,
+      title: "Final check",
+      progress: 70,
+    },
+    owner,
+  );
+  assert.match(capsule.textContent!, /Final check/);
+  assert.match(capsule.textContent!, /70%/);
+  const finish = beginAgentEditCommit(
+    itemID,
+    {
+      agent: event.agent,
+      sessionId: event.sessionId,
+      expectedRevision: revision,
+    },
+    owner,
+  );
+  finish(revision, { from: 0, to: 3 });
+  await flush();
+  await reviewRevision(source + "!");
+  await flush();
+  assert.equal(capsule.dataset.state, "done");
+  assert.deepEqual(passive.at(-1), {
+    from: 0,
+    to: 3,
+    follow: false,
+    committed: true,
+  });
+  capsule.querySelector<HTMLButtonElement>('[data-action="dismiss"]')!.click();
+  assert.equal(capsule.hidden, true);
+});
+
+test("committed Markdown highlights exactly the new text, expires, and leaves selection and undo intact", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const view = makeEditor(t, "old, verified phrase, rest", [
+    history(),
+    agentCommittedDecorations,
+  ]);
+  const initial = view.state.selection.toJSON();
+  showAgentRange(view, { from: 5, to: 20, committed: true, follow: false });
+  assert.equal(
+    view.dom.querySelector(".zmd-agent-updated")?.textContent,
+    "verified phrase",
+  );
+  assert.deepEqual(view.state.selection.toJSON(), initial);
+  assert.equal(undoDepth(view.state), 0);
+  t.mock.timers.tick(1500);
+  assert.equal(view.dom.querySelector(".zmd-agent-updated"), null);
+  view.dispatch({ selection: { anchor: 0, head: 3 } });
+  showAgentRange(view, { from: 5, to: 20, committed: true, follow: true });
+  assert.equal(view.dom.querySelector(".zmd-agent-updated"), null);
+  assert.equal(view.state.selection.main.to, 3);
 });

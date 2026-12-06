@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { Stage } from "./stage";
 import { Thumbnail } from "./navigation";
-import { lm, slidesWebMessages } from "./locale";
+import { slidesWebMessages } from "./locale";
 const noStrokes: number[][] = [];
 export type ShowMode = "presenter" | "show";
 function Ink({
@@ -115,8 +115,7 @@ export function Presenter({
     ),
     root = useRef<HTMLDivElement>(null),
     i = deck.slides.indexOf(slide);
-  const msg = slidesWebMessages(locale),
-    t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
+  const msg = slidesWebMessages(locale);
   const wake = () => {
     setIdle(false);
     clearTimeout(idleTimer.current);
@@ -228,9 +227,7 @@ export function Presenter({
                 }
               }}
             >
-              {start === null
-                ? t("Start", "开始", "Старт")
-                : t("Pause", "暂停", "Пауза")}
+              {start === null ? msg.start : msg.pause}
             </button>
             <button
               onClick={() => {
@@ -238,7 +235,7 @@ export function Presenter({
                 setElapsed(0);
               }}
             >
-              {t("Reset", "重置", "Сброс")}
+              {msg.reset}
             </button>
           </>
         )}
@@ -260,13 +257,13 @@ export function Presenter({
           ›
         </button>
         <button aria-pressed={pen} onClick={() => setPen((v) => !v)}>
-          {t("Pen", "画笔", "Перо")}
+          {msg.pen}
         </button>
         <button
           disabled={!strokes[slide.id]?.length}
           onClick={() => setStrokes((all) => ({ ...all, [slide.id]: [] }))}
         >
-          {t("Clear ink", "清空笔迹", "Очистить")}
+          {msg.clearInk}
         </button>
         {mode === "show" && (
           <button aria-pressed={notes} onClick={() => setNotes((v) => !v)}>

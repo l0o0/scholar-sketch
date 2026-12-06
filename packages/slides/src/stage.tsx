@@ -18,7 +18,7 @@ import type {
   SlideDeck,
 } from "../../../src/modules/slides/schema";
 import type { ManuscriptCitation } from "../../../src/modules/markdown/paper/citations";
-import { lm, slidesWebMessages } from "./locale";
+import { slidesWebMessages } from "./locale";
 
 export type PageOptions = {
   locale: string;
@@ -257,6 +257,7 @@ export function Stage({
   slide,
   interactive,
   agentHighlight,
+  agentUpdated,
   onField,
   onReview,
   children,
@@ -266,6 +267,7 @@ export function Stage({
   slide: Slide;
   interactive?: boolean;
   agentHighlight?: { blockId?: string };
+  agentUpdated?: string[];
   onField?: (field: EditField) => void;
   onReview?: (pin: { x: number; y: number }, blockId?: string) => void;
   children?: ReactNode;
@@ -283,15 +285,29 @@ export function Stage({
     return () => observer.disconnect();
   }, []);
   const scale = Math.min(size.w / 1280, size.h / 720);
+  function markAgentBlocks(page: HTMLElement) {
+    for (const [attr, ids] of [
+      [
+        "data-agent-highlight",
+        agentHighlight?.blockId ? [agentHighlight.blockId] : [],
+      ],
+      ["data-agent-updated", agentUpdated ?? []],
+    ] as const) {
+      for (const row of page.querySelectorAll(`[${attr}]`))
+        row.removeAttribute(attr);
+      for (const id of ids)
+        page
+          .querySelector(`[data-block-id="${CSS.escape(id)}"]`)
+          ?.setAttribute(attr, "");
+    }
+  }
+  useLayoutEffect(() => {
+    if (paper.current) markAgentBlocks(paper.current);
+  }, [agentHighlight, agentUpdated]);
   const measure = (page: HTMLElement) => {
     const alive = () => page.isConnected && paper.current?.contains(page);
     if (!alive()) return;
-    if (agentHighlight?.blockId) {
-      const target = page.querySelector<HTMLElement>(
-        `[data-block-id="${CSS.escape(agentHighlight.blockId)}"]`,
-      );
-      target?.setAttribute("data-agent-highlight", "");
-    }
+    markAgentBlocks(page);
     onOverflow?.(slideOverflows(page));
     const late = () => {
       if (alive()) onOverflow?.(slideOverflows(page));
@@ -304,6 +320,7 @@ export function Stage({
     <div
       className="ss-stage"
       ref={ref}
+      data-agent-updated={agentUpdated ? "" : undefined}
       data-agent-page={
         agentHighlight && !agentHighlight.blockId ? "" : undefined
       }
@@ -412,7 +429,7 @@ export function InlineInput({
       className="ss-inline-input"
       ref={ref}
       value={value}
-      aria-label={lm(locale, "Edit text", "编辑内容", "Редактировать текст")}
+      aria-label={slidesWebMessages(locale).editContent}
       style={{
         left: field.x,
         top: field.y,

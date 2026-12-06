@@ -1,3 +1,4 @@
+import type { SlidesMessages } from "./locale";
 import {
   useEffect,
   useLayoutEffect,
@@ -25,7 +26,7 @@ import type {
   SlideOverlay,
   OverlayStyle,
 } from "../../../src/modules/slides/schema";
-import { lm } from "./locale";
+import { slidesWebMessages } from "./locale";
 import { sid } from "./editor-state";
 import { blockPlacement } from "../../../src/modules/slides/visuals";
 import {
@@ -57,7 +58,7 @@ export interface FreeEditProps {
 const selector = "[data-block-id],[data-overlay-id]";
 const nameOf = (el: Element) =>
   el.getAttribute("data-overlay-id") ?? el.getAttribute("data-block-id");
-type Labels = readonly [string, string, string];
+type Labels = keyof SlidesMessages;
 
 function FloatingElementToolbar(props: {
   getAnchor: () => DOMRect | undefined;
@@ -134,16 +135,16 @@ function FloatingElementToolbar(props: {
 }
 
 const layoutNames: Record<SlideLayout, Labels> = {
-  title: ["Title", "封面", "Титульный"],
-  section: ["Section", "章节", "Раздел"],
-  content: ["Content", "正文", "Содержание"],
-  statement: ["Statement", "论点", "Тезис"],
-  fact: ["Key figure", "关键指标", "Показатель"],
-  "two-column": ["Two columns", "双栏", "Две колонки"],
-  "image-left": ["Image left", "左图右文", "Изображение слева"],
-  "image-right": ["Image right", "左文右图", "Изображение справа"],
-  quote: ["Quotation", "引言", "Цитата"],
-  blank: ["Blank", "空白", "Пустой"],
+  title: "title",
+  section: "section",
+  content: "content",
+  statement: "statement",
+  fact: "keyFigure",
+  "two-column": "columns",
+  "image-left": "imageLeft",
+  "image-right": "imageRight",
+  quote: "quotation",
+  blank: "blank",
 };
 function stageBoxes(root: HTMLElement) {
   const bounds = root.getBoundingClientRect();
@@ -248,7 +249,7 @@ export function FreeEditLayer(props: FreeEditProps) {
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [error, setError] = useState("");
   const { slide, panelHost, locale } = props;
-  const t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
+  const msg = slidesWebMessages(locale);
   const selectedOverlay = slide.overlays?.find((o) => o.id === selected);
   const selectedBlock = slide.blocks.find((o) => o.id === selected);
   const placement =
@@ -684,19 +685,12 @@ export function FreeEditLayer(props: FreeEditProps) {
     ink: pageStyle?.getPropertyValue("--ink").trim() || "#242a35",
     accent: pageStyle?.getPropertyValue("--accent").trim() || "#25549a",
     updateStyle,
-    t,
+    msg,
   };
-  const slideLabel = t("Slide", "幻灯片", "Слайд");
-  const closeLabel = t(
-    "Close properties panel",
-    "关闭调整面板",
-    "Закрыть панель свойств",
-  );
+  const slideLabel = msg.single;
+  const closeLabel = msg.closePropertiesPanel;
   const panel = (
-    <aside
-      className="slides-free-panel"
-      aria-label={t("Adjust", "调整", "Настроить")}
-    >
+    <aside className="slides-free-panel" aria-label={msg.adjust}>
       <header className="slides-panel-header">
         {selected && formatProps ? (
           <>
@@ -711,7 +705,7 @@ export function FreeEditLayer(props: FreeEditProps) {
               {slideLabel}
             </button>
             <span aria-hidden="true">/</span>
-            <h3>{t(...elementNames[formatProps.kind])}</h3>
+            <h3>{msg[elementNames[formatProps.kind]]}</h3>
           </>
         ) : (
           <h3>{slideLabel}</h3>
@@ -732,10 +726,10 @@ export function FreeEditLayer(props: FreeEditProps) {
           {selectedOverlay && "from" in selectedOverlay && (
             <div className="slides-free-switch">
               <button onClick={() => flipArrow("x")}>
-                {t("Flip horizontally", "水平翻转", "По горизонтали")}
+                {msg.flipHorizontally}
               </button>
               <button onClick={() => flipArrow("y")}>
-                {t("Flip vertically", "垂直翻转", "По вертикали")}
+                {msg.flipVertically}
               </button>
             </div>
           )}
@@ -743,7 +737,7 @@ export function FreeEditLayer(props: FreeEditProps) {
             <ElementGeometry
               box={bounds}
               line={Boolean(selectedOverlay && "from" in selectedOverlay)}
-              t={t}
+              msg={msg}
               onChange={(box) =>
                 commit(moveElement(slide, selected, box, boxes()))
               }
@@ -753,7 +747,7 @@ export function FreeEditLayer(props: FreeEditProps) {
       ) : (
         <>
           <label>
-            {t("Layout", "版式", "Макет")}
+            {msg.layout}
             <select
               value={slide.layout}
               onChange={(e) =>
@@ -765,7 +759,7 @@ export function FreeEditLayer(props: FreeEditProps) {
             >
               {Object.entries(layoutNames).map(([id, label]) => (
                 <option key={id} value={id}>
-                  {t(...label)}
+                  {msg[label]}
                 </option>
               ))}
             </select>
@@ -775,7 +769,7 @@ export function FreeEditLayer(props: FreeEditProps) {
               slide.layout,
             ) && (
               <label className="slides-column-ratio">
-                {t("Left column width", "左栏宽度", "Ширина левой колонки")}
+                {msg.leftColumnWidth}
                 <output>{Math.round((slide.columnRatio ?? 0.5) * 100)}%</output>
                 <input
                   type="range"
@@ -808,7 +802,7 @@ export function FreeEditLayer(props: FreeEditProps) {
           <div
             role="group"
             className="slides-free-switch"
-            aria-label={t("Positioning", "摆放", "Размещение")}
+            aria-label={msg.positioning}
           >
             <button
               aria-pressed={slide.positioning !== "free"}
@@ -816,7 +810,7 @@ export function FreeEditLayer(props: FreeEditProps) {
                 if (slide.positioning === "free") commit(toLayout(slide));
               }}
             >
-              {t("Automatic", "版式", "Авто")}
+              {msg.automatic}
             </button>
             <button
               aria-pressed={slide.positioning === "free"}
@@ -825,12 +819,12 @@ export function FreeEditLayer(props: FreeEditProps) {
                   commit(toFree(slide, boxes()));
               }}
             >
-              {t("Free", "自由", "Свободно")}
+              {msg.free}
             </button>
           </div>
         </>
       )}
-      <h3>{t("Layers", "图层", "Слои")}</h3>
+      <h3>{msg.layers}</h3>
       <ol className="slides-free-layers">
         {layers
           .slice()
@@ -861,7 +855,7 @@ export function FreeEditLayer(props: FreeEditProps) {
                 }}
               >
                 <span aria-hidden="true">⠿</span>{" "}
-                {t(...elementNames[entry.type])}
+                {msg[elementNames[entry.type]]}
                 {entry.text && " · " + entry.text.slice(0, 48)}
               </button>
             </li>
@@ -875,13 +869,13 @@ export function FreeEditLayer(props: FreeEditProps) {
       getAnchor={() => outline.current?.getBoundingClientRect()}
       scaledPaper={layer.current?.closest(".ss-paper-space")}
       focusSelection={() => layer.current?.focus({ preventScroll: true })}
-      label={t("Element format", "元素格式", "Формат элемента")}
+      label={msg.elementFormat}
     >
       <ElementFormat {...formatProps} />
       <button
         type="button"
-        title={t("Bring to front", "置于顶层", "На передний план")}
-        aria-label={t("Bring to front", "置于顶层", "На передний план")}
+        title={msg.bringToFront}
+        aria-label={msg.bringToFront}
         disabled={layers.at(-1)?.id === selected}
         onClick={() => changeOrder(selected, layers.length - 1)}
       >
@@ -889,8 +883,8 @@ export function FreeEditLayer(props: FreeEditProps) {
       </button>
       <button
         type="button"
-        title={t("Send to back", "置于底层", "На задний план")}
-        aria-label={t("Send to back", "置于底层", "На задний план")}
+        title={msg.sendToBack}
+        aria-label={msg.sendToBack}
         disabled={layers[0]?.id === selected}
         onClick={() => changeOrder(selected, 0)}
       >
@@ -898,8 +892,8 @@ export function FreeEditLayer(props: FreeEditProps) {
       </button>
       <button
         type="button"
-        title={t("Delete", "删除", "Удалить")}
-        aria-label={t("Delete", "删除", "Удалить")}
+        title={msg.delete}
+        aria-label={msg.delete}
         onClick={remove}
       >
         <IconTrash />
@@ -937,7 +931,7 @@ export function FreeEditLayer(props: FreeEditProps) {
               data-slide-control
               autoFocus
               className="slides-free-editor"
-              aria-label={t("Edit text", "编辑文本", "Изменить текст")}
+              aria-label={msg.editText}
               style={{
                 left: bounds.x,
                 top: bounds.y,

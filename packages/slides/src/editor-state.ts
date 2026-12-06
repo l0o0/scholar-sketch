@@ -1,8 +1,43 @@
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { slidesWebMessages } from "./locale";
-import type { SlidesInitial, SlidesPort } from "./protocol";
+import type { SlidesInitial, SlidesPort, SlideCommit } from "./protocol";
 
 export type SaveStatus = "saved" | "dirty" | "saving" | "failed" | "external";
+
+// A patch already names the edited block. For whole-deck replacements, compare
+// the accepted versions so unchanged slides never flash.
+export function committedSlideBlocks(
+  before: SlideDeck,
+  after: SlideDeck,
+  target: SlideCommit["target"],
+) {
+  const changed = new Map<string, string[]>();
+  if (target?.slideId) {
+    changed.set(target.slideId, target.blockId ? [target.blockId] : []);
+    return changed;
+  }
+  const previous = new Map(
+    before.slides.map((page, index) => [page.id, { page, index }]),
+  );
+  for (const [index, page] of after.slides.entries()) {
+    const old = previous.get(page.id);
+    if (
+      old?.index === index &&
+      JSON.stringify(old.page) === JSON.stringify(page)
+    )
+      continue;
+    const oldBlocks = new Map(
+      old?.page.blocks.map((b) => [b.id, JSON.stringify(b)]),
+    );
+    changed.set(
+      page.id,
+      page.blocks
+        .filter((b) => oldBlocks.get(b.id) !== JSON.stringify(b))
+        .map((b) => b.id),
+    );
+  }
+  return changed;
+}
 
 export class SlideEditorState {
   deck: SlideDeck;

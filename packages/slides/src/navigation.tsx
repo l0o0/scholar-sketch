@@ -9,7 +9,7 @@ import React, {
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { Page } from "./stage";
 import { pageTitle } from "./editor-state";
-import { lm, slidesWebMessages } from "./locale";
+import { slidesWebMessages } from "./locale";
 import {
   IconCopy,
   IconMore,
@@ -146,13 +146,8 @@ function ThumbnailRail({
   function scrollButton(previous: boolean) {
     if (grid || !edges.overflow) return null;
     const label = previous
-      ? lm(
-          locale,
-          "Previous thumbnails",
-          "向前浏览缩略图",
-          "Предыдущие миниатюры",
-        )
-      : lm(locale, "Next thumbnails", "向后浏览缩略图", "Следующие миниатюры");
+      ? slidesWebMessages(locale).previousThumbnails
+      : slidesWebMessages(locale).nextThumbnails;
     return (
       <button
         type="button"
@@ -231,6 +226,8 @@ export function Navigation({
   deck,
   active,
   agentPageId,
+  updatedPages,
+  followPageId,
   dock,
   grid,
   locale,
@@ -245,6 +242,8 @@ export function Navigation({
   deck: SlideDeck;
   active: string;
   agentPageId?: string;
+  updatedPages?: ReadonlyMap<string, string[]>;
+  followPageId?: string | null;
   dock: "bottom" | "left";
   grid: boolean;
   locale: string;
@@ -261,35 +260,38 @@ export function Navigation({
     dragging = useRef("");
   const [menu, setMenu] = useState<(MenuAnchor & { id: string }) | null>(null);
   const menuId = useId();
-  const menuLabel = lm(
-    locale,
-    "Slide actions",
-    "页面操作",
-    "Действия со слайдом",
-  );
+  const menuLabel = msg.slideActions;
   useLayoutEffect(() => {
     if (menu && !menu.trigger.isConnected) setMenu(null);
   }, [menu, deck.slides, editable]);
   useEffect(() => {
     nav.current
       ?.querySelector<HTMLElement>('[aria-current="page"]')
-      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [active, grid, dock]);
+      ?.scrollIntoView?.({
+        block: "nearest",
+        inline: "nearest",
+        behavior:
+          active === followPageId &&
+          !window.matchMedia("(prefers-reduced-motion: reduce)")?.matches
+            ? "smooth"
+            : "instant",
+      });
+  }, [active, grid, dock, followPageId]);
   const ops = [
     { action: "new", label: msg.addSlide, icon: <SlideIcon name="addPage" /> },
     {
       action: "copy",
-      label: lm(locale, "Duplicate slide", "复制此页", "Дублировать слайд"),
+      label: msg.duplicateSlide,
       icon: <IconCopy />,
     },
     {
       action: "split",
-      label: lm(locale, "Split slide", "拆分为两页", "Разделить слайд"),
+      label: msg.splitSlide,
       icon: <SlideIcon name="split" />,
     },
     {
       action: "section",
-      label: lm(locale, "Make section", "设为章节页", "Начать раздел"),
+      label: msg.makeSection,
       icon: <SlideIcon name="section" />,
     },
     {
@@ -312,6 +314,7 @@ export function Navigation({
             <div
               key={slide.id}
               className="ss-thumb"
+              data-agent-updated={updatedPages?.has(slide.id) ? "" : undefined}
               data-agent-page={slide.id === agentPageId ? "" : undefined}
               draggable={editable}
               onDragStart={(e) => {
@@ -363,12 +366,7 @@ export function Navigation({
               {n > 0 && (
                 <span
                   className="ss-comment-count"
-                  title={lm(
-                    locale,
-                    "Unresolved comments",
-                    "未解决评论",
-                    "Открытые комментарии",
-                  )}
+                  title={msg.unresolvedComments}
                 >
                   {n}
                 </span>
@@ -430,12 +428,7 @@ export function Navigation({
         (editable ? (
           <DeckTitle
             title={deck.title}
-            label={lm(
-              locale,
-              "Presentation title",
-              "演示文稿标题",
-              "Название презентации",
-            )}
+            label={msg.deckTitle}
             onChange={onTitleChange}
             onBlur={onTitleBlur}
           />

@@ -881,7 +881,7 @@ body,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ss-agent-activity [role="status"]::before,
+.ss-agent-activity[data-state="working"] .ss-agent-symbol,
 .ss-thumb[data-agent-page] .ss-thumb-caption::after {
   content: "";
   display: inline-block;
@@ -890,6 +890,25 @@ body,
   margin-inline-end: 7px;
   border-radius: 50%;
   background: var(--selected);
+}
+.ss-agent-symbol {
+  flex: none;
+  font-weight: 700;
+  color: var(--selected);
+}
+.ss-agent-activity[data-state="working"] .ss-agent-symbol {
+  margin: 0;
+}
+.ss-agent-activity[data-state="blocked"] .ss-agent-symbol {
+  color: light-dark(#965e09, #f6c16c);
+}
+.ss-agent-activity[data-state="error"] .ss-agent-symbol {
+  color: light-dark(#b34043, #f29c9f);
+}
+.ss-agent-activity progress {
+  width: clamp(30px, 8vw, 90px);
+  height: 4px;
+  accent-color: var(--selected);
 }
 .ss-agent-activity button {
   padding: 3px 6px;
@@ -923,6 +942,40 @@ body,
       box-shadow: 0 0 0 5px var(--selected-wash);
     }
     to {
+      box-shadow: 0 0 0 0 transparent;
+    }
+  }
+}
+
+.ss-stage[data-agent-updated] .ss-paper-space,
+.ss-stage [data-block-id][data-agent-updated],
+.ss-thumb[data-agent-updated] .ss-thumb-frame {
+  outline: 2px solid var(--selected);
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ss-agent-activity[data-state="working"] .ss-agent-symbol,
+  .ss-thumb[data-agent-page] .ss-thumb-caption::after {
+    animation: ss-agent-pulse 1.5s ease-in-out infinite alternate;
+  }
+  @keyframes ss-agent-pulse {
+    to {
+      opacity: 0.5;
+    }
+  }
+  .ss-stage[data-agent-updated] .ss-paper-space,
+  .ss-stage [data-block-id][data-agent-updated],
+  .ss-thumb[data-agent-updated] .ss-thumb-frame {
+    animation: ss-agent-updated 1.5s ease-out both;
+  }
+  @keyframes ss-agent-updated {
+    0%,
+    30% {
+      outline-color: var(--selected);
+      box-shadow: 0 0 0 4px var(--selected-wash);
+    }
+    100% {
+      outline-color: transparent;
       box-shadow: 0 0 0 0 transparent;
     }
   }

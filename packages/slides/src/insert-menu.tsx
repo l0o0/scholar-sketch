@@ -1,3 +1,4 @@
+import type { SlidesMessages } from "./locale";
 import {
   IconArrow,
   IconEllipse,
@@ -11,7 +12,7 @@ import {
 } from "../../whiteboard/src/whiteboard/icons";
 import type { Slide, SlideOverlay } from "../../../src/modules/slides/schema";
 import type { SlidesOperations } from "./protocol";
-import { lm, slidesWebMessages } from "./locale";
+import { slidesWebMessages } from "./locale";
 import { MenuItem, SlideMenu } from "./menu";
 import { SlideIcon } from "./slide-icons";
 import { sid } from "./editor-state";
@@ -19,19 +20,18 @@ import { sid } from "./editor-state";
 export type ContentTool = "heading" | "text" | "math" | "table" | "image";
 export type CanvasTool = SlideOverlay["type"] | "double-arrow" | "excerpt-card";
 type ItemType = CanvasTool | Slide["blocks"][number]["type"];
-export const elementNames: Record<ItemType, readonly [string, string, string]> =
-  {
-    rect: ["Rectangle", "矩形", "Прямоугольник"],
-    ellipse: ["Ellipse", "椭圆", "Эллипс"],
-    line: ["Line", "直线", "Линия"],
-    arrow: ["Arrow", "箭头", "Стрелка"],
-    "double-arrow": ["Double arrow", "双向箭头", "Двойная стрелка"],
-    text: ["Text", "文本", "Текст"],
-    image: ["Image", "图片", "Изображение"],
-    "citation-card": ["Citation", "文献卡", "Карточка источника"],
-    "excerpt-card": ["PDF excerpt", "PDF 摘录卡", "Цитата из PDF"],
-    heading: ["Heading", "标题", "Заголовок"],
-  };
+export const elementNames: Record<ItemType, keyof SlidesMessages> = {
+  rect: "rectangle",
+  ellipse: "ellipse",
+  line: "line",
+  arrow: "arrow",
+  "double-arrow": "doubleArrow",
+  text: "plainText",
+  image: "image",
+  "citation-card": "citation",
+  "excerpt-card": "pdfExcerpt",
+  heading: "heading",
+};
 const canvasTools = [
   ["text", <IconText />],
   ["rect", <IconRect />],
@@ -55,15 +55,14 @@ export function InsertMenu({
   canvas(tool: CanvasTool): void;
   addSlide(): void;
 }) {
-  const t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
   const msg = slidesWebMessages(locale);
-  const pageLabel = t("Page content", "页面内容", "Содержимое слайда");
-  const canvasLabel = t("Free elements", "自由元素", "Свободные элементы");
+  const pageLabel = msg.pageContent;
+  const canvasLabel = msg.freeElements;
   return (
     <SlideMenu
       className="ss-insert-menu"
       icon={<SlideIcon name="plus" />}
-      label={t("Insert", "插入", "Вставить")}
+      label={msg.insert}
     >
       <div
         role="group"
@@ -79,18 +78,10 @@ export function InsertMenu({
         {(
           [
             ["heading", msg.heading, <SlideIcon name="heading" />],
-            ["text", t("Body text", "正文", "Основной текст"), <IconText />],
-            [
-              "math",
-              t("Equation", "公式", "Формула"),
-              <SlideIcon name="math" />,
-            ],
-            [
-              "table",
-              t("Table", "表格", "Таблица"),
-              <SlideIcon name="table" />,
-            ],
-            ["image", t("Image", "图片", "Изображение"), <IconImage />],
+            ["text", msg.bodyText, <IconText />],
+            ["math", msg.equation, <SlideIcon name="math" />],
+            ["table", msg.table, <SlideIcon name="table" />],
+            ["image", msg.image, <IconImage />],
           ] as const
         ).map(([kind, label, icon]) => (
           <MenuItem key={kind} icon={icon} onClick={() => content(kind)}>
@@ -116,10 +107,10 @@ export function InsertMenu({
         {canvasTools.map(([type, icon]) => (
           <MenuItem key={type} icon={icon} onClick={() => canvas(type)}>
             {type === "text"
-              ? t("Text box", "文本框", "Текстовое поле")
+              ? msg.textBox
               : type === "image"
-                ? t("Free image", "自由图片", "Свободное изображение")
-                : t(...elementNames[type])}
+                ? msg.freeImage
+                : msg[elementNames[type]]}
           </MenuItem>
         ))}
       </div>

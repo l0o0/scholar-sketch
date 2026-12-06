@@ -25,11 +25,17 @@ Use `research_read` to read the current content and revision before changing it.
 
 ### Show work in an open editor
 
-When editing a manuscript or slide deck, use `markdown_preview` or `slides_preview` as you develop a change. Send a complete draft for the current text range, slide or block whenever a meaningful part is ready. Use the same `source.sessionId` and `expectedRevision`, increasing `sequence` for each call. A renderer can replay the latest draft when the researcher opens their document mid-edit. Preview operations are temporary and require write access.
+Before planning or editing, send `research_status` on the authorized document with `state: "working"`, a short `title` and `progress: 0`. For a new deck or manuscript, use the authorized parent URI until the create tool returns the attachment URI. A status describes work in progress and lives only in memory.
+
+Use a single increasing `sequence` across status and preview calls for each document and session, including retries, withdrawals, and subsequent saved revisions. Use `title` (up to 120 characters) for a step and `message` (up to 400) for its outcome. Report progress as an integer from 0 to 100 while working or blocked.
+
+When editing a manuscript or slide deck, use `markdown_preview` or `slides_preview` as you develop a change. Send a complete draft for the current text range, slide or block whenever a meaningful part is ready. Use the same `source.sessionId` and `expectedRevision`, increasing `sequence` for each call. Include optional `stepTitle` and `progress` in a preview. Work paragraph by paragraph or slide by slide, alternating previews and submissions, and use each returned revision as the next baseline. A renderer can replay the latest draft when the researcher opens their document mid-edit. Preview operations are temporary and require write access.
 
 - For Markdown, send `from`, `to`, the exact `quote`, and the current replacement `text`. To abandon it, send `text: null`.
 - For slides, send a stable `patch`, for example `{"slideId":"summary","blockId":"body","value":{"id":"body","type":"text","text":"Three trials met the criteria."}}`. To build up several changes on one page, send the complete page with its earlier draft changes included. Use assets already in the saved revision. To abandon it, send `patch: null`.
 - Finish with `markdown_edit` or `slides_update` using the same session and baseline. Only that final operation submits the suggestion or saves a revision. A preview expires after two minutes of inactivity. After a withdrawal or failed submission, keep increasing the sequence if retrying in the same session and revision. On a revision conflict, read the latest content again.
+
+If a decision is needed, post a `research_question` on the manuscript or deck, then send `research_status` with `state: "blocked"`, `kind: "question"` and the same range or slide anchor. Use `permission` or `auth` for the other waiting states. When the task ends, send `done` with a short summary, or `error` with a safe explanation if it stops early. A terminal status remains visible for 15 seconds. Use `clear` to withdraw your session’s status immediately.
 
 ## Files and completion
 

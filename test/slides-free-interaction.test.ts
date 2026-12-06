@@ -14,6 +14,7 @@ import type {
 async function mountWorkspace(
   t: TestContext,
   prepare?: (initial: SlidesInitial) => void,
+  onReload?: () => Promise<void>,
 ) {
   const win = new Window({ url: "https://example.test" });
   Object.defineProperty(win.document, "compatMode", { value: "CSS1Compat" });
@@ -121,6 +122,7 @@ async function mountWorkspace(
   const port = {
     async request(op: string, body: SlideDraft) {
       requests.push(op);
+      if (op === "reload") return onReload?.();
       if (op === "image")
         return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9FoS8AAAAASUVORK5CYII=";
       if (op === "draft") draft = body.deck;
@@ -317,4 +319,147 @@ test("live agent slides highlight streamed blocks, follow on request and leave t
   assert.ok(!ui.stage("[data-agent-highlight]"));
   await ui.emit({ type: "agentCommit", revision: "r2", base: "r1" });
   assert.ok(!ui.requests.includes("reload"));
+});
+
+test("slide presence follows page changes through a hot commit and exposes blocked and terminal actions", async (t) => {
+  const status = {
+    agent: "Codex",
+    sessionId: "s",
+    expectedRevision: "r1",
+    state: "working" as const,
+    sequence: 1,
+    updatedAt: 1,
+    title: "Preparing diagrams",
+    progress: 25,
+  };
+  const ui = await mountWorkspace(t, (initial) => {
+    initial.locale = "ja-JP";
+    initial.agentStatus = status;
+  });
+  const bar = () => ui.container.querySelector(".ss-agent-activity")!;
+  const press = (label: string) =>
+    act(async () =>
+      [...bar().querySelectorAll("button")]
+        .find(
+          (b) =>
+            b.textContent === label || b.getAttribute("aria-label") === label,
+        )!
+        .click(),
+    );
+  assert.match(bar().textContent!, /Preparing diagrams/);
+  assert.equal(bar().querySelector("progress")?.value, 25);
+  await press("エージェントをフォロー");
+  const target = { slideId: "p2", blockId: "h" };
+  await ui.emit({
+    type: "agentStatus",
+    status: { ...status, target, sequence: 2 },
+  });
+  assert.equal(ui.stage(".zmd-slides-page").dataset.slideId, "p2");
+  await ui.emit({ type: "agentCommit", base: "r1", revision: "r2", target });
+  assert.ok(ui.requests.includes("reload"));
+  await ui.emit({
+    type: "snapshot",
+    initial: {
+      ...ui.initial,
+      revision: "r2",
+      slideId: "p2",
+      deck: {
+        ...ui.initial.deck,
+        slides: ui.initial.deck.slides.map((page) =>
+          page.id === target.slideId
+            ? {
+                ...page,
+                blocks: [
+                  { id: "h", type: "heading", text: "Committed heading" },
+                ],
+              }
+            : page,
+        ),
+      },
+      agentStatus: null,
+    },
+    agentCommit: { base: "r1", revision: "r2", target },
+  });
+  assert.ok(ui.stage('[data-block-id="h"][data-agent-updated]'));
+  await ui.emit({
+    type: "agentStatus",
+    status: {
+      ...status,
+      target: { slideId: "p" },
+      expectedRevision: "r2",
+      sequence: 3,
+    },
+  });
+  assert.equal(ui.stage(".zmd-slides-page").dataset.slideId, "p");
+  await ui.emit({
+    type: "agentStatus",
+    status: {
+      ...status,
+      expectedRevision: "r2",
+      target,
+      sequence: 4,
+      state: "blocked",
+      kind: "question",
+      message: "Retain figure?",
+    },
+  });
+  assert.match(bar().textContent!, /Retain figure/);
+  await press("質問を表示");
+  assert.equal(ui.stage(".zmd-slides-page").dataset.slideId, "p2");
+  assert.ok(ui.requests.includes("review"));
+  await ui.emit({
+    type: "agentStatus",
+    status: {
+      ...status,
+      expectedRevision: "r2",
+      state: "error",
+      sequence: 5,
+      message: "Changed revision",
+    },
+  });
+  await press("閉じる");
+  assert.equal(bar(), null);
+});
+
+test("a whole-deck commit without a preview reloads a clean workspace and marks only the changed content", async (t) => {
+  const ui = await mountWorkspace(t);
+  const agentCommit = { base: "r1", revision: "r2" };
+  await ui.emit({ type: "agentCommit", ...agentCommit });
+  assert.ok(ui.requests.includes("reload"));
+  const deck = structuredClone(ui.initial.deck);
+  deck.slides[0].blocks[0] = {
+    id: "h",
+    type: "heading",
+    text: "Whole-deck update",
+  };
+  await ui.emit({
+    type: "snapshot",
+    initial: { ...ui.initial, revision: "r2", deck },
+    agentCommit,
+  });
+  assert.equal(
+    ui.stage('[data-block-id="h"][data-agent-updated]')?.textContent,
+    "Whole-deck update",
+  );
+  assert.equal(
+    ui.container.querySelectorAll(".ss-thumb[data-agent-updated]").length,
+    1,
+  );
+  assert.ok(!ui.stage('[data-block-id="photo"][data-agent-updated]'));
+});
+
+test("the editor retries the newer agent revision after an in-flight reload", async (t) => {
+  let release!: () => void;
+  let loads = 0;
+  const ui = await mountWorkspace(t, undefined, async () => {
+    if (++loads === 1)
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+  });
+  await ui.emit({ type: "agentCommit", base: "r1", revision: "r2" });
+  await ui.emit({ type: "agentCommit", base: "r1", revision: "r3" });
+  assert.equal(loads, 1);
+  await act(async () => release());
+  assert.equal(loads, 2);
 });

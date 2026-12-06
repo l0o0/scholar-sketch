@@ -536,6 +536,7 @@ function bindSessionDocumentSync(session: OpenSession) {
     adopt(disk, dirty) {
       session.fileRevision = { content: disk };
       session.save.adoptRangeEdit(dirty);
+      session.agentDraft?.refreshProtection();
       documentSyncRegistry.markSaved(sourceID);
       session.updateTitle();
       if (session.mode === "preview") void showReadOnlyPreview(session);
@@ -1569,12 +1570,14 @@ function mountEditorUI(
       session.outlineActiveID = activeID;
       session.outlineSidebar?.setActive(activeID);
     },
+    onAgentInputProtection: (active) => session.agentDraft?.selection(active),
     onCompositionChange: (active) => {
       if (active) {
         session.agentDraft?.contentChanged();
         pauseDocumentTimers(session);
         cancelMetaUpdate(session);
       } else if (!session.closing) {
+        session.agentDraft?.refreshProtection();
         scheduleMetaUpdate(session);
         if (session.titleSyncPending) scheduleTitleSync(session);
         if (session.save.dirty) scheduleAutosave(session);
@@ -1582,11 +1585,11 @@ function mountEditorUI(
     },
     onSuggestionAction: review.suggestionAction,
     onDocumentReplace: (value) => {
-      session.agentDraft?.contentChanged();
+      session.agentDraft?.contentChanged(false);
       review.replaced(value);
     },
-    onChange: (value, deletedImages, changes) => {
-      session.agentDraft?.contentChanged();
+    onChange: (value, deletedImages, changes, reserved) => {
+      session.agentDraft?.contentChanged(!reserved);
       review.edited(value, changes);
       linkPreview.hide();
       if (deletedImages?.length) session.deletedImages?.record(deletedImages);
@@ -1658,6 +1661,11 @@ function mountEditorUI(
     session.editor,
     view.previewEl,
     view.saveStatusEl,
+    {
+      before: root.querySelector<HTMLElement>(".zotero-markdown-body")!,
+      isDirty: () => session.save.dirty,
+      openQuestion: review.openAgentQuestion,
+    },
   );
   void session.editor.ready.then(review.refresh);
   toolbarVisibilities.set(
@@ -3460,6 +3468,7 @@ export type SaveStatusKind = "saved" | "dirty" | "saving" | "error" | "info";
  * which would break as soon as translations are wired in.
  */
 function setStatus(session: OpenSession, kind: SaveStatusKind, text: string) {
+  session.agentDraft?.refreshProtection();
   if (kind === "info") session.statusFeedback?.begin(text).succeed(text);
   else session.statusFeedback?.setSave(kind, text);
 }

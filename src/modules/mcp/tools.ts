@@ -28,7 +28,12 @@ const source = fields(
   },
   ["agent", "sessionId", "at"],
 );
+const stepFields = {
+  progress: { type: "integer", minimum: 0, maximum: 100 },
+  stepTitle: { type: "string", maxLength: 120 },
+};
 const previewFields = {
+  ...stepFields,
   expectedRevision: rev,
   source,
   sequence: { type: "integer", minimum: 1 },
@@ -112,6 +117,35 @@ export const mcpTools = {
       source,
     },
     [...Object.keys(receipt), "expectedRevision", "body", "source"],
+  ),
+  research_status: tool(
+    "write",
+    ["markdown", "slides", "canvas", "container"],
+    "Report an agent step, a question or permission wait, a completion summary, or an error. Use increasing sequence numbers for the same session and document; clear withdraws it.",
+    {
+      source,
+      sequence: { type: "integer", minimum: 1 },
+      expectedRevision: rev,
+      state: { enum: ["working", "blocked", "done", "error", "clear"] },
+      kind: { enum: ["question", "permission", "auth"] },
+      progress: stepFields.progress,
+      title: { type: "string", maxLength: 120 },
+      message: { type: "string", maxLength: 400 },
+      target: {
+        oneOf: [
+          fields({ from: integer, to: integer }, ["from", "to"]),
+          fields({ slideId: str, blockId: str }, ["slideId"]),
+          fields(
+            {
+              frameId: str,
+              nodeIds: { ...list(str), minItems: 1, maxItems: 64 },
+            },
+            [],
+          ),
+        ],
+      },
+    },
+    ["source", "sequence", "state"],
   ),
   research_read: tool(
     "read",

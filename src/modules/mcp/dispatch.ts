@@ -1,6 +1,15 @@
+import {
+  publishAgentStatus,
+  withAgentActivityRead,
+} from "../agent-edit-activity";
+import { parseAgentStatus } from "./status";
 import { requestAttachmentSync } from "../attachment-sync";
 import { getCapabilities } from "../collaboration-api";
-import { itemForRef, digestJSON } from "../research-package/repository";
+import {
+  itemForRef,
+  digestJSON,
+  requireEditable,
+} from "../research-package/repository";
 import {
   ArtifactError,
   array,
@@ -225,6 +234,29 @@ async function invokeTool(
   assertTarget: () => void,
 ) {
   switch (name) {
+    case "research_status": {
+      requireEditable(item.libraryID);
+      const status = parseAgentStatus(input, target.kind);
+      const publish = () => publishAgentStatus(item.id, status, grant.id);
+      const base = status.expectedRevision;
+      if (base) {
+        if (target.kind === "container") invalid("container revision");
+        await withAgentActivityRead(item.id, async (checked) => {
+          const saved = await savedResource(target, item);
+          if (!("revision" in saved) || saved.revision !== base)
+            throw new ArtifactError(
+              "WRITE_CONFLICT",
+              "The document revision has changed",
+              true,
+              "revision" in saved ? saved.revision : undefined,
+            );
+          assertTarget();
+          requireEditable(item.libraryID);
+          checked(base, publish);
+        });
+      } else publish();
+      return { state: status.state, sequence: status.sequence };
+    }
     case "research_read":
       return savedResource(
         target,

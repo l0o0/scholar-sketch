@@ -14,15 +14,22 @@ import type {
   SlideOverlay,
 } from "../../../src/modules/slides/schema";
 import { slideLayout } from "../../../src/modules/slides/styles";
-import type { SlidesInitial, SlidesPort, SlidePin } from "./protocol";
-import { lm, slidesWebMessages } from "./locale";
+import type {
+  SlidesInitial,
+  SlidesPort,
+  SlidePin,
+  SlideCommit,
+} from "./protocol";
+import { slidesWebMessages } from "./locale";
 import {
   SlideEditorState,
+  committedSlideBlocks,
   replaceSlide,
   sid,
   splitSlide,
 } from "./editor-state";
 import { InlineInput, PageContext, Stage, type EditField } from "./stage";
+import { SlideAgentPresence, type SlidePresence } from "./agent-presence";
 import { Navigation, type PageAction } from "./navigation";
 import { Presenter, type ShowMode } from "./presenter";
 import { FreeEditLayer } from "./free-edit";
@@ -201,12 +208,7 @@ function Pins({
               left: Math.min(1258, Math.max(12, point.x)),
               top: Math.min(696, Math.max(12, point.y)),
             }}
-            title={lm(
-              locale,
-              "Open comment",
-              "打开评论",
-              "Открыть комментарий",
-            )}
+            title={slidesWebMessages(locale).openComment}
             onClick={() => select(p)}
           >
             {i + 1}
@@ -246,6 +248,10 @@ export function SlidesApp({
     [error, setError] = useState(""),
     [previewId, setPreview] = useState<string | null>(null);
   const [agentPreview, setAgentPreview] = useState(initial.agentPreview);
+  const [agentStatus, setAgentStatus] = useState(initial.agentStatus);
+  const [dismissed, setDismissed] = useState<string>();
+  const [agentUpdated, setAgentUpdated] = useState<Map<string, string[]>>();
+  const [dragging, setDragging] = useState(false);
   const [following, setFollowing] = useState<string | null>(null);
   const [pausedAgent, setPausedAgent] = useState<string | null>(null);
   const [elementSelected, setElementSelected] = useState(false);
@@ -276,21 +282,44 @@ export function SlidesApp({
     images = useRef(new Map<string, Promise<string>>());
   const activeRef = useRef(active);
   activeRef.current = active;
-  const msg = slidesWebMessages(info.locale),
-    t = (en: string, zh: string, ru: string) => lm(info.locale, en, zh, ru);
+  const msg = slidesWebMessages(info.locale);
   const deck = editor.deck,
     slide = deck.slides.find((s) => s.id === active) ?? deck.slides[0],
     index = deck.slides.indexOf(slide),
     editable = info.editable;
   const activity =
     agentPreview?.expectedRevision === editor.revision ? agentPreview : null;
-  const activityPage = activity
-    ? deck.slides.findIndex((s) => s.id === activity.page.id) + 1
+  const status: SlidePresence | null =
+    agentStatus ??
+    (activity
+      ? {
+          state: "working",
+          agent: activity.agent,
+          sessionId: activity.sessionId,
+          target: { slideId: activity.page.id, blockId: activity.blockId },
+        }
+      : null);
+  const terminalKey =
+    agentStatus &&
+    (agentStatus.state === "done" || agentStatus.state === "error")
+      ? JSON.stringify([
+          agentStatus.sessionId,
+          agentStatus.state,
+          agentStatus.sequence,
+          agentStatus.updatedAt,
+        ])
+      : undefined;
+  const statusDismissed =
+    terminalKey !== undefined && dismissed === terminalKey;
+  const target = status?.target;
+  const activityPage = target?.slideId
+    ? deck.slides.findIndex((s) => s.id === target.slideId) + 1
     : 0;
+  const activeAgentPage =
+    status?.state === "working" ? target?.slideId : undefined;
+  const interacting = !!(field || elementSelected || inputFocused || dragging);
   const busyViewing = !!(
-    field ||
-    elementSelected ||
-    inputFocused ||
+    interacting ||
     show ||
     confirm ||
     review ||
@@ -301,6 +330,7 @@ export function SlidesApp({
   const canWatch = !busyViewing && !editor.dirty && !editor.locked;
   const live =
     activity &&
+    status?.state === "working" &&
     canWatch &&
     editor.status === "saved" &&
     pausedAgent !== activity.sessionId
@@ -313,9 +343,9 @@ export function SlidesApp({
   const livePage = live?.page.id === slide.id ? live : null;
   const canAcceptCommit = useRef(false);
   canAcceptCommit.current =
-    canWatch &&
+    !busyViewing &&
     (editor.status === "saved" || editor.status === "external") &&
-    (!activity || pausedAgent !== activity.sessionId);
+    (!status || pausedAgent !== status.sessionId);
   const counts = useMemo(() => {
     const out = new Map<string, number>();
     for (const p of info.pins)
@@ -368,6 +398,7 @@ export function SlidesApp({
   }
   function toggleGrid() {
     end();
+    setFollowing(null);
     setGrid((value) => !value);
   }
   function select(id: string, leaveGrid = true, fromAgent = false) {
@@ -502,7 +533,7 @@ export function SlidesApp({
     return image;
   }
   function pauseAgent() {
-    if (activity) setPausedAgent(activity.sessionId);
+    if (status) setPausedAgent(status.sessionId);
     setFollowing(null);
   }
   function enterEditMode() {
@@ -536,7 +567,7 @@ export function SlidesApp({
         createCanvasElement(
           tool,
           slide.overlays?.length ?? 0,
-          t("Text", "文本", "Текст"),
+          msg.plainText,
           pickImage,
           (kind) => port.request("pickCitation", { kind }),
         ),
@@ -564,11 +595,7 @@ export function SlidesApp({
         }),
       );
     }
-    const table = t(
-      "| Measure | Value |\n| --- | ---: |\n| A | 1 |",
-      "| 指标 | 数值 |\n| --- | ---: |\n| A | 1 |",
-      "| Показатель | Значение |\n| --- | ---: |\n| A | 1 |",
-    );
+    const table = msg.tableExample;
     appendBlock({
       id: sid(),
       type: kind === "heading" ? "heading" : "text",
@@ -579,52 +606,96 @@ export function SlidesApp({
             ? table
             : kind === "heading"
               ? msg.heading
-              : t("Text", "正文", "Текст"),
+              : msg.bodyPlaceholder,
     });
   }
   function copyDraft() {
     run(port.request("exportDraft", { deck: editor.deck }));
   }
   const followPageId =
-    live && following === live.sessionId ? live.page.id : null;
+    canWatch &&
+    editor.status === "saved" &&
+    status &&
+    following === status.sessionId
+      ? (activeAgentPage ??
+        (status.state === "done" &&
+        agentStatus?.expectedRevision === editor.revision
+          ? (status.target?.slideId ??
+            (agentUpdated?.size === 1
+              ? agentUpdated.keys().next().value
+              : undefined))
+          : null))
+      : null;
   useEffect(() => {
     if (followPageId && followPageId !== active)
       select(followPageId, true, true);
   }, [followPageId, active]);
   useEffect(() => {
-    if (!activity || busyViewing) setFollowing(null);
-  }, [activity?.sessionId, busyViewing]);
+    if (busyViewing || editor.dirty) setFollowing(null);
+  }, [busyViewing, editor.dirty]);
+  useEffect(() => {
+    if ((interacting || editor.dirty) && terminalKey) setDismissed(terminalKey);
+  }, [interacting, editor.dirty, terminalKey]);
+  useEffect(() => {
+    if (!agentUpdated) return;
+    const timeout = setTimeout(() => setAgentUpdated(undefined), 1500);
+    return () => clearTimeout(timeout);
+  }, [agentUpdated]);
   const hadFullscreen = useRef(false);
   useEffect(() => {
     editor.activate();
     const unsub = editor.subscribe(refresh),
       flush = port.onFlush(editor.flush);
-    const off = port.subscribe((e) => {
-      if (e.type === "agentPreview") setAgentPreview(e.preview);
-      if (
-        e.type === "agentCommit" &&
-        canAcceptCommit.current &&
-        editor.revision === e.base &&
-        !editor.dirty &&
-        !editor.locked &&
-        !document.activeElement?.closest(
-          "textarea,input,select,[contenteditable=true]",
-        )
-      ) {
-        run(
-          editor.revisionAction(
-            () =>
-              port.request("reload", {
-                agentCommit: { revision: e.revision, base: e.base },
-              }),
+    let queuedCommit: SlideCommit | undefined;
+    let reloading = false;
+    let subscribed = true;
+    async function reloadAgentCommits() {
+      if (reloading || editor.locked) return;
+      reloading = true;
+      try {
+        while (subscribed && queuedCommit) {
+          const commit = queuedCommit;
+          queuedCommit = undefined;
+          if (
+            !canAcceptCommit.current ||
+            editor.dirty ||
+            editor.revision !== commit.base ||
+            document.activeElement?.closest(
+              "textarea,input,select,[contenteditable=true]",
+            )
+          )
+            return;
+          await editor.revisionAction(
+            () => port.request("reload", { agentCommit: commit }),
             false,
-          ),
-        );
+          );
+        }
+      } finally {
+        reloading = false;
+      }
+    }
+    const off = port.subscribe((e) => {
+      if (e.type === "agentStatus") setAgentStatus(e.status);
+      if (e.type === "agentPreview") setAgentPreview(e.preview);
+      if (e.type === "agentCommit" && (!editor.locked || reloading)) {
+        queuedCommit = { base: e.base, revision: e.revision, target: e.target };
+        run(reloadAgentCommits());
       }
       if (e.type === "snapshot") {
+        const previousDeck = editor.deck;
         if (!editor.reset(e.initial, e.expectedEditRev)) return;
         setInfo(e.initial);
         setAgentPreview(e.initial.agentPreview);
+        setAgentStatus(e.initial.agentStatus);
+        setAgentUpdated(
+          e.agentCommit
+            ? committedSlideBlocks(
+                previousDeck,
+                e.initial.deck,
+                e.agentCommit.target,
+              )
+            : undefined,
+        );
         setDock(e.initial.railDock ?? "bottom");
         end();
         setPreview(null);
@@ -682,6 +753,7 @@ export function SlidesApp({
       }
     });
     return () => {
+      subscribed = false;
       unsub();
       flush();
       off();
@@ -814,22 +886,22 @@ export function SlidesApp({
           dirty: { label: msg.pending, icon: <IconSave /> },
           saving: { label: msg.saving, icon: <IconRefresh /> },
           failed: {
-            label: t("Save failed", "保存失败", "Ошибка сохранения"),
+            label: msg.saveFailed,
             icon: <SlideIcon name="warning" />,
             issue: msg.saveError,
           },
           external: {
-            label: t("Revision conflict", "修订冲突", "Конфликт версий"),
+            label: msg.revisionConflict,
             icon: <SlideIcon name="warning" />,
             issue: msg.conflict,
           },
         }[editor.status]
       : { label: msg.readOnly, icon: <IconFile /> };
-  const status = saveStatus.issue ?? saveStatus.label;
+  const saveStatusLabel = saveStatus.issue ?? saveStatus.label;
   const secondaryMenus = [
     {
       id: "theme",
-      label: t("Theme", "主题", "Тема"),
+      label: msg.theme,
       icon: <IconPalette />,
       children: (
         <>
@@ -860,7 +932,7 @@ export function SlidesApp({
               run(port.request("previewTheme", { css: null }));
             }}
           >
-            {t("End preview", "结束试用", "Завершить просмотр")}
+            {msg.endPreview}
           </MenuItem>
           {editable && (
             <>
@@ -880,11 +952,7 @@ export function SlidesApp({
                   );
                 }}
               >
-                {t(
-                  "Apply to deck",
-                  "应用到此演示文稿",
-                  "Применить к презентации",
-                )}
+                {msg.applyToDeck}
               </MenuItem>
               <MenuItem
                 icon={<IconRefresh />}
@@ -898,11 +966,7 @@ export function SlidesApp({
                   );
                 }}
               >
-                {t(
-                  "Use local default",
-                  "跟随本机默认",
-                  "Использовать локальную тему",
-                )}
+                {msg.useLocalDefault}
               </MenuItem>
             </>
           )}
@@ -911,47 +975,23 @@ export function SlidesApp({
             disabled={!deck.style}
             onClick={() => run(port.request("theme", { action: "saveLocal" }))}
           >
-            {t(
-              "Save as local preset…",
-              "另存为本机预设…",
-              "Сохранить локальную тему…",
-            )}
+            {msg.saveAsLocalPreset}
           </MenuItem>
         </>
       ),
     },
     {
       id: "export",
-      label: t("Export", "导出", "Экспорт"),
+      label: msg.export,
       icon: <IconExport />,
       children: (
         <>
           {(
             [
               ["pdf", "PDF…", <IconPdf />],
-              [
-                "png",
-                t(
-                  "Export all slides as PNG…",
-                  "导出每页 PNG…",
-                  "Все слайды в PNG…",
-                ),
-                <IconImage />,
-              ],
-              [
-                "package",
-                t("Slide package…", "演示文稿包…", "Пакет презентации…"),
-                <IconArchive />,
-              ],
-              [
-                "attachPdf",
-                t(
-                  "Attach PDF to item…",
-                  "将 PDF 附加到条目…",
-                  "Прикрепить PDF к записи…",
-                ),
-                <IconFile />,
-              ],
+              ["png", msg.exportAllPng, <IconImage />],
+              ["package", msg.slidePackage, <IconArchive />],
+              ["attachPdf", msg.attachPdf, <IconFile />],
             ] as const
           )
             .filter(([format]) => format !== "attachPdf" || info.canAttachPdf)
@@ -985,11 +1025,11 @@ export function SlidesApp({
   const targetDock = narrow ? dock : otherDock;
   const dockLabel = narrow
     ? railVisible
-      ? t("Hide thumbnails", "收起缩略图", "Скрыть миниатюры")
-      : t("Show thumbnails", "展开缩略图", "Показать миниатюры")
+      ? msg.hideThumbnails
+      : msg.showThumbnails
     : targetDock === "left"
-      ? t("Dock slides left", "缩略图停靠左侧", "Миниатюры слева")
-      : t("Dock slides below", "缩略图停靠底部", "Миниатюры снизу");
+      ? msg.dockSlidesLeft
+      : msg.dockSlidesBelow;
   function switchRail() {
     if (narrow) {
       setRailExpanded((expanded) => !expanded);
@@ -1005,7 +1045,9 @@ export function SlidesApp({
     <Navigation
       dock={dock}
       deck={liveDeck}
-      agentPageId={activity?.page.id}
+      agentPageId={activeAgentPage}
+      updatedPages={agentUpdated}
+      followPageId={followPageId}
       active={slide.id}
       counts={counts}
       grid={grid}
@@ -1028,6 +1070,9 @@ export function SlidesApp({
         data-dock={dock}
         lang={info.locale}
         aria-busy={editor.locked}
+        onDragStartCapture={() => setDragging(true)}
+        onDragEndCapture={() => setDragging(false)}
+        onDropCapture={() => setDragging(false)}
         onFocusCapture={(e) =>
           setInputFocused(
             !!e.target.closest("textarea,input,select,[contenteditable=true]"),
@@ -1099,13 +1144,13 @@ export function SlidesApp({
                   <>
                     <Tool
                       icon={<IconUndo />}
-                      label={t("Undo", "撤销", "Отменить")}
+                      label={msg.undo}
                       disabled={!editor.canUndo}
                       onClick={undoEdit}
                     />
                     <Tool
                       icon={<IconRedo />}
-                      label={t("Redo", "重做", "Повторить")}
+                      label={msg.redo}
                       disabled={!editor.canRedo}
                       onClick={redoEdit}
                     />
@@ -1122,7 +1167,7 @@ export function SlidesApp({
                 {!tightToolbar && (
                   <Tool
                     icon={<SlideIcon name="comment" />}
-                    label={t("Comments", "评论", "Комментарии")}
+                    label={msg.comments}
                     pressed={review}
                     showLabel
                     onClick={() => toggleReview(!review)}
@@ -1133,7 +1178,7 @@ export function SlidesApp({
                     showLabel
                     ref={adjustButton}
                     icon={<IconProperties />}
-                    label={t("Adjust", "调整", "Настройка")}
+                    label={msg.adjustments}
                     pressed={adjust}
                     onClick={() => {
                       if (review) toggleReview(false);
@@ -1146,11 +1191,7 @@ export function SlidesApp({
               <div
                 className="ss-tool-group ss-actions"
                 role="group"
-                aria-label={t(
-                  "Presentation actions",
-                  "演示操作",
-                  "Действия с презентацией",
-                )}
+                aria-label={msg.presentationActions}
               >
                 <SlideMenu
                   icon={saveStatus.icon}
@@ -1161,7 +1202,7 @@ export function SlidesApp({
                   }
                   label={saveStatus.label}
                 >
-                  <span role="status">{status}</span>
+                  <span role="status">{saveStatusLabel}</span>
                   {info.syncStatus && (
                     <MenuItem
                       icon={<IconRefresh />}
@@ -1170,16 +1211,8 @@ export function SlidesApp({
                       }
                     >
                       {info.syncStatus === "pending"
-                        ? t(
-                            "Sync pending · Sync now",
-                            "待同步 · 立即同步",
-                            "Ожидает синхронизации · Синхронизировать",
-                          )
-                        : t(
-                            "Synced · Sync now",
-                            "已同步 · 立即同步",
-                            "Синхронизировано · Синхронизировать",
-                          )}
+                        ? msg.syncPendingSyncNow
+                        : msg.syncedSyncNow}
                     </MenuItem>
                   )}
                   {editable && (
@@ -1199,7 +1232,7 @@ export function SlidesApp({
                   icon={<IconMore />}
                   iconOnly
                   className="ss-more"
-                  label={t("More", "更多", "Ещё")}
+                  label={msg.more}
                   sections={compactToolbar ? secondaryMenus : undefined}
                 >
                   {tightToolbar && (
@@ -1211,14 +1244,14 @@ export function SlidesApp({
                             disabled={!editor.canUndo}
                             onClick={undoEdit}
                           >
-                            {t("Undo", "撤销", "Отменить")}
+                            {msg.undo}
                           </MenuItem>
                           <MenuItem
                             icon={<IconRedo />}
                             disabled={!editor.canRedo}
                             onClick={redoEdit}
                           >
-                            {t("Redo", "重做", "Повторить")}
+                            {msg.redo}
                           </MenuItem>
                         </>
                       )}
@@ -1228,7 +1261,7 @@ export function SlidesApp({
                         checked={review}
                         onClick={() => toggleReview(!review)}
                       >
-                        {t("Comments", "评论", "Комментарии")}
+                        {msg.comments}
                       </MenuItem>
                       <hr />
                     </>
@@ -1248,7 +1281,7 @@ export function SlidesApp({
                     icon={<SlideIcon name="speaker" />}
                     onClick={() => startShow("presenter")}
                   >
-                    {t("Presenter view", "演讲者模式", "Режим докладчика")}
+                    {msg.presenterView}
                   </MenuItem>
                   <hr />
                   <MenuItem
@@ -1261,7 +1294,7 @@ export function SlidesApp({
                       )
                     }
                   >
-                    {t("Revision history", "修订历史", "История версий")}
+                    {msg.revisionHistory}
                   </MenuItem>
                 </SlideMenu>
                 <div ref={showButton}>
@@ -1289,24 +1322,12 @@ export function SlidesApp({
                     saveStatus.issue + " "}
                   {error ||
                     (editor.status === "external" || editor.status === "failed"
-                      ? status
+                      ? saveStatusLabel
                       : info.issue
-                        ? t(
-                            "This deck has unavailable content.",
-                            "此演示文稿有不可用的内容。",
-                            "Часть содержимого недоступна.",
-                          )
+                        ? msg.unavailableContent
                         : info.styleIssue
-                          ? t(
-                              "The theme could not be loaded.",
-                              "无法加载主题。",
-                              "Не удалось загрузить тему.",
-                            )
-                          : t(
-                              "The slide text changed. Check annotations and positions.",
-                              "本页正文已由外部更新，请核对标注与位置。",
-                              "Текст слайда изменён. Проверьте расположение объектов.",
-                            ))}
+                          ? msg.themeLoadError
+                          : msg.checkPositions)}
                 </span>
                 {(editor.dirty || editor.status === "external") && (
                   <button onClick={copyDraft}>{msg.copy}</button>
@@ -1320,11 +1341,7 @@ export function SlidesApp({
                   <button
                     onClick={() => {
                       setConfirm({
-                        prompt: t(
-                          "Replace the displayed version with the latest revision?",
-                          "载入最新修订并替换当前显示的版本？",
-                          "Заменить отображаемую версию последней редакцией?",
-                        ),
+                        prompt: msg.reloadQuestion,
                         label: msg.reload,
                         run: () =>
                           run(
@@ -1346,45 +1363,43 @@ export function SlidesApp({
                 )}
               </div>
             )}
-            {activity && activityPage > 0 && (
-              <div className="ss-agent-activity">
-                <span role="status">
-                  {t(
-                    `${activity.agent} is editing slide ${activityPage}`,
-                    `${activity.agent} 正在编辑第 ${activityPage} 页`,
-                    `${activity.agent} редактирует слайд ${activityPage}`,
-                  )}
-                </span>
-                {canWatch && editor.status === "saved" && (
-                  <>
-                    {live && (
-                      <button onClick={pauseAgent}>
-                        {t(
-                          "Pause preview",
-                          "暂停预览",
-                          "Приостановить просмотр",
-                        )}
-                      </button>
-                    )}
-                    <button
-                      aria-pressed={following === activity.sessionId}
-                      onClick={() => {
-                        if (following === activity.sessionId)
-                          setFollowing(null);
+            {status && !statusDismissed && (
+              <SlideAgentPresence
+                status={status}
+                pageNumber={activityPage}
+                msg={msg}
+                following={following === status.sessionId}
+                toggleFollow={
+                  canWatch && editor.status === "saved"
+                    ? () => {
+                        if (following === status.sessionId) setFollowing(null);
                         else {
                           setPausedAgent(null);
-                          setFollowing(activity.sessionId);
-                          select(activity.page.id, true, true);
+                          setFollowing(status.sessionId);
+                          if (activityPage && activeAgentPage)
+                            select(activeAgentPage, true, true);
                         }
-                      }}
-                    >
-                      {following === activity.sessionId
-                        ? t("Stop following", "停止跟随", "Прекратить слежение")
-                        : t("Follow agent", "跟随 Agent", "Следить за агентом")}
-                    </button>
-                  </>
-                )}
-              </div>
+                      }
+                    : undefined
+                }
+                pause={live ? pauseAgent : undefined}
+                viewQuestion={() => {
+                  const id =
+                    activityPage && target?.slideId ? target.slideId : slide.id;
+                  select(id);
+                  setAdjust(false);
+                  setReview(true);
+                  run(
+                    port.request("review", {
+                      open: true,
+                      slideId: id,
+                      blockId: target?.blockId,
+                      question: { sessionId: status.sessionId, target },
+                    }),
+                  );
+                }}
+                dismiss={() => setDismissed(terminalKey)}
+              />
             )}
             <div
               ref={workspace}
@@ -1403,6 +1418,7 @@ export function SlidesApp({
                       deck={liveDeck}
                       slide={livePage?.page ?? slide}
                       agentHighlight={livePage ?? undefined}
+                      agentUpdated={agentUpdated?.get(slide.id)}
                       interactive={editable && !review && !livePage}
                       onOverflow={setOverflow}
                       onField={(f) => {
@@ -1483,11 +1499,7 @@ export function SlidesApp({
                         className="ss-overflow-note"
                         onClick={() => pageOp("split", slide.id)}
                       >
-                        {t(
-                          "Content overflow · Split slide",
-                          "内容超限 · 拆页",
-                          "Переполнение · Разделить слайд",
-                        )}
+                        {msg.contentOverflowSplitSlide}
                       </button>
                     )}
                   </div>
@@ -1554,7 +1566,7 @@ export function SlidesApp({
             <p>{confirm.prompt}</p>
             <footer>
               <button autoFocus onClick={() => confirmDialog.current?.close()}>
-                {t("Cancel", "取消", "Отмена")}
+                {msg.cancel}
               </button>
               <button
                 data-primary

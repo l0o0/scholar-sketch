@@ -61,7 +61,10 @@ export const markdownAgentDraftCss = `
 .zmd-agent-range {
   background-color: color-mix(in srgb, var(--zmd-accent, #7398ff) 17%, transparent);
 }
+.zmd-agent-updated { background-color: color-mix(in srgb, var(--zmd-accent, #7398ff) 22%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
+  .zmd-agent-updated { animation: zmd-agent-commit 1.5s ease-out forwards; }
+  @keyframes zmd-agent-commit { 30% { background-color: color-mix(in srgb, var(--zmd-accent, #7398ff) 22%, transparent); } to { background-color: transparent; } }
   .zmd-agent-draft { animation: zmd-agent-arrive 180ms ease-out; }
   .zmd-agent-draft-change { animation: zmd-agent-ink 650ms ease-out; }
   @keyframes zmd-agent-ink {

@@ -1,3 +1,4 @@
+import type { AgentActivityStatus } from "../agent-edit-activity";
 import { FeedbackAwaitingAcknowledgment } from "../mcp/feedback-receipts";
 import { mountCollaboration } from "./collab-panel";
 import { ChangeSet } from "@codemirror/state";
@@ -702,6 +703,29 @@ export function mountMarkdownReview(options: {
     editable,
     setPaperCitations: cited.update,
     openComment,
+    async openAgentQuestion(status: AgentActivityStatus) {
+      options.open();
+      await refresh();
+      if (!isCurrent() || panel.hidden || panel.parentElement?.hidden) return;
+      const { from, to } = status.target ?? {};
+      const thread = [...threads].reverse().find((thread) => {
+        const source = thread.messages[0]?.source;
+        return (
+          thread.kind === "question" &&
+          !thread.resolved &&
+          source?.sessionId === status.sessionId &&
+          source.agent === status.agent &&
+          (from === undefined ||
+            (thread.anchor.from === from && thread.anchor.to === to))
+        );
+      });
+      if (!thread) return;
+      const card = Array.from(
+        list.querySelectorAll<HTMLElement>("[data-thread-id]"),
+      ).find((node) => node.dataset.threadId === thread.id);
+      card?.scrollIntoView({ block: "nearest" });
+      card?.focus({ preventScroll: true });
+    },
     shown() {
       if (supported) void refresh();
       render();

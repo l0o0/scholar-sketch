@@ -1,3 +1,4 @@
+import type { SlidesMessages } from "./locale";
 import { useState } from "react";
 import { PAGE_H, PAGE_W, type Box } from "./free-geometry";
 
@@ -55,25 +56,23 @@ function Dimension({
 export function ElementGeometry({
   box,
   line,
-  t,
+  msg,
   onChange,
 }: {
   box: Box;
   line: boolean;
-  t(en: string, zh: string, ru: string): string;
+  msg: SlidesMessages;
   onChange(box: Box): void;
 }) {
   return (
     <fieldset className="slides-geometry">
-      <legend>
-        {t("Position and size", "位置与尺寸", "Положение и размер")}
-      </legend>
+      <legend>{msg.positionAndSize}</legend>
       {(
         [
           ["x", "X", 0, PAGE_W - box.width],
           ["y", "Y", 0, PAGE_H - box.height],
-          ["width", t("Width", "宽", "Ширина"), line ? 0 : 1, PAGE_W - box.x],
-          ["height", t("Height", "高", "Высота"), line ? 0 : 1, PAGE_H - box.y],
+          ["width", msg.width, line ? 0 : 1, PAGE_W - box.x],
+          ["height", msg.height, line ? 0 : 1, PAGE_H - box.y],
         ] as const
       ).map(([key, label, min, max]) => (
         <Dimension

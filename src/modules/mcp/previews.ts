@@ -1,3 +1,4 @@
+import { previewStep } from "./status";
 import {
   withdrawAgentEdit,
   withAgentPreviewRead,
@@ -61,6 +62,7 @@ export async function publishPreview(
   const expectedRevision = hashId(input.expectedRevision, "expected revision");
   const sequence = positiveID(input.sequence, "preview sequence");
   const meta = {
+    ...previewStep(input),
     expectedRevision,
     sequence,
     sessionId: source.sessionId,

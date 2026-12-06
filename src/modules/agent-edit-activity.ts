@@ -6,10 +6,43 @@ interface Session {
   expectedRevision: string;
 }
 
-export type AgentEditPreview = Session & {
+export type AgentRunState = "working" | "blocked" | "done" | "error" | "clear";
+export type AgentBlockedKind = "permission" | "question" | "auth";
+export interface AgentActivityTarget {
+  slideId?: string;
+  blockId?: string;
+  from?: number;
+  to?: number;
+  frameId?: string;
+  nodeIds?: string[];
+}
+export interface AgentActivityStatus {
   agent: string;
+  sessionId: string;
+  expectedRevision?: string;
   sequence: number;
-} & (
+  state: Exclude<AgentRunState, "clear">;
+  kind?: AgentBlockedKind;
+  progress?: number;
+  title?: string;
+  message?: string;
+  target?: AgentActivityTarget;
+  updatedAt: number;
+}
+export type AgentStatusInput = Omit<
+  AgentActivityStatus,
+  "state" | "updatedAt"
+> & { state: AgentRunState };
+interface Step {
+  progress?: number;
+  stepTitle?: string;
+}
+
+export type AgentEditPreview = Session &
+  Step & {
+    agent: string;
+    sequence: number;
+  } & (
     | {
         kind: "markdown";
         from: number;
@@ -24,12 +57,16 @@ interface Stream {
   itemID: number;
   owner: string;
   sequence: number;
+  base?: string;
+  explicit: boolean;
+  status: AgentActivityStatus | null;
   preview: AgentEditPreview | null;
   writes: number;
   timer?: ReturnType<typeof setTimeout>;
 }
 
 const expiry = 120_000;
+const terminalExpiry = 15_000;
 const streams = new Map<string, Stream>();
 interface PreviewReads {
   pending: number;
@@ -42,9 +79,13 @@ const views = new Map<
   number,
   Set<(preview: AgentEditPreview | null) => void>
 >();
+const statuses = new Map<
+  number,
+  Set<(status: AgentActivityStatus | null) => void>
+>();
 const commits = new Map<
   number,
-  Set<(revision: string, base: string) => void>
+  Set<(revision: string, base: string, target?: AgentActivityTarget) => void>
 >();
 
 function listen<T>(map: Map<number, Set<T>>, itemID: number, listener: T) {
@@ -90,26 +131,148 @@ export function subscribeAgentEdit(
 
 export function subscribeAgentEditCommit(
   itemID: number,
-  listener: (revision: string, baseRevision: string) => void,
+  listener: (
+    revision: string,
+    baseRevision: string,
+    target?: AgentActivityTarget,
+  ) => void,
 ) {
   return listen(commits, itemID, listener);
 }
 
-function streamKey(itemID: number, owner: string, session: Session) {
-  return JSON.stringify([
-    itemID,
-    owner,
-    session.sessionId,
-    session.expectedRevision,
-  ]);
+export function currentAgentStatus(itemID: number): AgentActivityStatus | null {
+  for (const stream of streams.values()) {
+    if (stream.itemID === itemID && stream.status) return stream.status;
+  }
+  return null;
 }
 
-function expire(key: string, stream: Stream) {
+export function subscribeAgentStatus(
+  itemID: number,
+  listener: (status: AgentActivityStatus | null) => void,
+) {
+  const stop = listen(statuses, itemID, listener);
+  listener(currentAgentStatus(itemID));
+  return stop;
+}
+
+function terminal(status: AgentActivityStatus | null) {
+  return status?.state === "done" || status?.state === "error";
+}
+
+function getStream(itemID: number, owner: string, sessionId: string) {
+  const key = JSON.stringify([itemID, owner, sessionId]);
+  let stream = streams.get(key);
+  if (!stream) {
+    if (streams.size >= 128)
+      throw new ArtifactError(
+        "LIMIT_EXCEEDED",
+        "Too many active agent sessions",
+        true,
+      );
+    stream = {
+      itemID,
+      owner,
+      sequence: 0,
+      preview: null,
+      status: null,
+      explicit: false,
+      writes: 0,
+    };
+    streams.set(key, stream);
+  }
+  return { key, stream };
+}
+
+function hide(stream: Stream) {
+  const { preview, status } = stream;
+  stream.preview = null;
+  stream.status = null;
+  if (preview) deliver(views.get(stream.itemID), null);
+  if (status) deliver(statuses.get(stream.itemID), null);
+}
+
+function expire(key: string, stream: Stream, delay = expiry) {
   clearTimeout(stream.timer);
-  stream.timer = setTimeout(() => {
-    streams.delete(key);
-    if (stream.preview) deliver(views.get(stream.itemID), null);
-  }, expiry);
+  if (stream.writes) return;
+  const showTerminal = terminal(stream.status);
+  stream.timer = setTimeout(
+    () => {
+      hide(stream);
+      if (showTerminal) expire(key, stream, expiry - terminalExpiry);
+      else streams.delete(key);
+    },
+    showTerminal ? terminalExpiry : delay,
+  );
+}
+
+function claim(itemID: number, owner: string, sessionId: string) {
+  const key = JSON.stringify([itemID, owner, sessionId]);
+  for (const [otherKey, other] of streams) {
+    if (otherKey === key || other.itemID !== itemID) continue;
+    if (
+      other.writes ||
+      other.preview ||
+      (other.status && !terminal(other.status))
+    )
+      throw new ArtifactError(
+        "WRITE_CONFLICT",
+        "Another agent session is active on this document",
+        true,
+      );
+  }
+}
+
+function hideOldTerminal(stream: Stream) {
+  for (const other of streams.values()) {
+    if (
+      other !== stream &&
+      other.itemID === stream.itemID &&
+      terminal(other.status)
+    )
+      hide(other);
+  }
+}
+
+function assertSequence(stream: Stream, sequence: number, base?: string) {
+  // Existing preview-only clients can start at one on a different saved revision.
+  const newBase =
+    !stream.explicit && base && stream.base && base !== stream.base;
+  if (stream.writes || (!newBase && sequence <= stream.sequence))
+    throw new ArtifactError(
+      "WRITE_CONFLICT",
+      "Agent sequence is no longer current",
+      true,
+    );
+}
+
+export function publishAgentStatus(
+  itemID: number,
+  input: AgentStatusInput,
+  owner: string,
+) {
+  if (input.state !== "clear") claim(itemID, owner, input.sessionId);
+  const { key, stream } = getStream(itemID, owner, input.sessionId);
+  assertSequence(stream, input.sequence);
+  stream.sequence = input.sequence;
+  stream.explicit = true;
+  if (input.state === "clear") {
+    hide(stream);
+  } else {
+    hideOldTerminal(stream);
+    if (input.expectedRevision) stream.base = input.expectedRevision;
+    if (
+      (input.state !== "working" ||
+        (stream.preview && stream.preview.expectedRevision !== stream.base)) &&
+      stream.preview
+    ) {
+      stream.preview = null;
+      deliver(views.get(itemID), null);
+    }
+    stream.status = { ...input, state: input.state, updatedAt: Date.now() };
+    deliver(statuses.get(itemID), stream.status);
+  }
+  expire(key, stream);
 }
 
 function update(
@@ -118,48 +281,38 @@ function update(
   preview: AgentEditPreview | null,
   owner: string,
 ) {
-  const key = streamKey(itemID, owner, session);
-  const previous = streams.get(key);
-  const sequence = session.sequence;
-  if (previous && (sequence <= previous.sequence || previous.writes))
-    throw new ArtifactError(
-      "WRITE_CONFLICT",
-      "Preview sequence is no longer current",
-      true,
-    );
-  if (!previous && streams.size >= 128)
-    throw new ArtifactError(
-      "LIMIT_EXCEEDED",
-      "Too many active preview sessions",
-      true,
-    );
-  if (preview) {
-    for (const other of streams.values()) {
-      if (other === previous || other.itemID !== itemID || !other.preview)
-        continue;
-      if (other.preview.expectedRevision === session.expectedRevision)
-        throw new ArtifactError(
-          "WRITE_CONFLICT",
-          "Another session is previewing this document",
-          true,
-        );
-      // The caller has validated a newer saved baseline.
-      other.preview = null;
-    }
-  }
-  const stream = previous ?? {
-    itemID,
-    owner,
-    sequence,
-    preview: null,
-    writes: 0,
-  };
-  const changed = !!(preview || stream.preview);
-  stream.sequence = sequence;
+  if (preview) claim(itemID, owner, session.sessionId);
+  const { key, stream } = getStream(itemID, owner, session.sessionId);
+  assertSequence(stream, session.sequence, session.expectedRevision);
+  stream.sequence = session.sequence;
+  stream.base = session.expectedRevision;
+  const previous = stream.preview;
   stream.preview = preview;
-  streams.set(key, stream);
+  if (preview) {
+    hideOldTerminal(stream);
+    const preceding = stream.status?.state === "working" ? stream.status : null;
+    const target =
+      preview.kind === "markdown"
+        ? { from: preview.from, to: preview.to }
+        : { slideId: preview.patch.slideId, blockId: preview.patch.blockId };
+    stream.status = {
+      agent: preview.agent,
+      sessionId: preview.sessionId,
+      expectedRevision: preview.expectedRevision,
+      sequence: preview.sequence,
+      state: "working",
+      target,
+      title: preview.stepTitle ?? preceding?.title,
+      progress: preview.progress ?? preceding?.progress,
+      message: preceding?.message,
+      updatedAt: Date.now(),
+    };
+  } else if (!stream.explicit) stream.status = null;
+  if (preview || previous) {
+    deliver(views.get(itemID), preview);
+    deliver(statuses.get(itemID), stream.status);
+  }
   expire(key, stream);
-  if (changed) deliver(views.get(itemID), preview);
 }
 
 export function publishAgentEdit(
@@ -180,10 +333,25 @@ export function withdrawAgentEdit(
 
 // A human-mode suggestion can finish without changing the document hash. A
 // preview whose disk read straddles that submit must not revive the old draft.
-export async function withAgentPreviewRead<T>(
+export function withAgentPreviewRead<T>(
   itemID: number,
   owner: string,
   work: (publish: (preview: AgentEditPreview) => void) => Promise<T>,
+): Promise<T> {
+  return withAgentActivityRead(itemID, (checked) =>
+    work((preview) =>
+      checked(preview.expectedRevision, () =>
+        publishAgentEdit(itemID, preview, owner),
+      ),
+    ),
+  );
+}
+
+export async function withAgentActivityRead<T>(
+  itemID: number,
+  work: (
+    checked: (revision: string, publish: () => void) => void,
+  ) => Promise<T>,
 ): Promise<T> {
   const conflict = () =>
     new ArtifactError(
@@ -199,16 +367,16 @@ export async function withAgentPreviewRead<T>(
   reads.set(itemID, read);
   read.pending++;
   try {
-    return await work((preview) => {
+    return await work((revision, publish) => {
       if (
         reads.get(itemID) !== read ||
-        (order < read.published && preview.expectedRevision !== read.revision)
+        (order < read.published && revision !== read.revision)
       )
         throw conflict();
-      publishAgentEdit(itemID, preview, owner);
+      publish();
       if (order > read.published) {
         read.published = order;
-        read.revision = preview.expectedRevision;
+        read.revision = revision;
       }
     });
   } finally {
@@ -219,33 +387,85 @@ export async function withAgentPreviewRead<T>(
 
 export function beginAgentEditCommit(
   itemID: number,
-  session: Session,
+  session: Session & Step & { agent?: string; notifyRevisionChange?: boolean },
   owner: string,
 ) {
+  claim(itemID, owner, session.sessionId);
+  const { key, stream } = getStream(itemID, owner, session.sessionId);
   reads.delete(itemID);
-  const key = streamKey(itemID, owner, session);
-  const stream = streams.get(key) ?? {
-    itemID,
-    owner,
-    sequence: 0,
-    preview: null,
-    writes: 0,
-  };
-  streams.set(key, stream);
   clearTimeout(stream.timer);
   stream.writes++;
-  return (revision?: string) => {
+  const existing = terminal(stream.status) ? null : stream.status;
+  const watched = !!stream.preview || !!(existing && !terminal(existing));
+  const agent = session.agent ?? existing?.agent;
+  if (agent) {
+    hideOldTerminal(stream);
+    stream.status = {
+      agent,
+      sessionId: session.sessionId,
+      expectedRevision: session.expectedRevision || undefined,
+      state: "working",
+      sequence: stream.sequence,
+      title: session.stepTitle ?? existing?.title,
+      progress: session.progress ?? existing?.progress,
+      target: existing?.target,
+      updatedAt: Date.now(),
+    };
+    deliver(statuses.get(itemID), stream.status);
+  }
+  return (
+    revision?: string,
+    target?: AgentActivityTarget,
+    createdItemID?: number,
+  ) => {
     if (streams.get(key) !== stream) return;
     stream.writes--;
-    if (stream.preview && (revision || !stream.writes)) {
+    if (revision || (!stream.writes && stream.status?.state !== "done")) {
+      const preview = stream.preview;
       stream.preview = null;
-      if (revision)
-        deliver(commits.get(itemID), revision, session.expectedRevision);
-      deliver(views.get(itemID), null);
+      if (agent) {
+        stream.status = {
+          agent,
+          sessionId: session.sessionId,
+          expectedRevision: revision || session.expectedRevision || undefined,
+          sequence: stream.sequence,
+          state: revision ? "done" : "error",
+          title: session.stepTitle ?? existing?.title,
+          target: target ?? existing?.target,
+          updatedAt: Date.now(),
+        };
+        deliver(statuses.get(itemID), stream.status);
+      }
+      if (
+        createdItemID &&
+        stream.status &&
+        revision &&
+        !currentAgentStatus(createdItemID) &&
+        streams.size < 128
+      ) {
+        const child = getStream(createdItemID, owner, session.sessionId);
+        child.stream.status = { ...stream.status, sequence: 0 };
+        deliver(statuses.get(createdItemID), child.stream.status);
+        expire(child.key, child.stream);
+      }
+      if (
+        revision &&
+        session.expectedRevision &&
+        (watched ||
+          target ||
+          (session.notifyRevisionChange &&
+            revision !== session.expectedRevision))
+      )
+        deliver(
+          commits.get(itemID),
+          revision,
+          session.expectedRevision,
+          target,
+        );
+      if (preview) deliver(views.get(itemID), null);
     }
     if (!stream.writes) {
-      // Retain an actual stream's high-water mark so delayed packets cannot revive it.
-      if (stream.sequence) expire(key, stream);
+      if (stream.sequence || stream.status) expire(key, stream);
       else streams.delete(key);
     }
   };
@@ -256,6 +476,6 @@ export function clearAgentEdits(owner?: string) {
     if (owner !== undefined && stream.owner !== owner) continue;
     clearTimeout(stream.timer);
     streams.delete(key);
-    if (stream.preview) deliver(views.get(stream.itemID), null);
+    hide(stream);
   }
 }

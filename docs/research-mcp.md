@@ -21,6 +21,12 @@ Agent 可以在正式提交前，连续发送一段 Markdown 或一页幻灯片�
 
 调用方使用 `markdown_preview` 或 `slides_preview`，需要目标文档的写入授权。一次预览针对一个文字范围、一页或一个内容块，每次发送该处的完整草稿。两分钟内没有后续更新，预览会自动消失。预览不进入文件或修订历史；正式变更分别通过 `markdown_edit` 和 `slides_update` 提交。只调用正式提交工具的客户端不会显示中间草稿。
 
+在第一段草稿出现前，Agent 可以调用 `research_status`，传入 `uri`、`source`、递增的 `sequence` 和 `state`。例如在 `working` 时传入 `title: "梳理第 2 页证据"` 和 `progress: 25`。从零创建时先在演示或手稿父条目上报步骤，选中父条目即可查看。创建完成后改用返回的附件 URI。Markdown 和幻灯片预览也可附带 `stepTitle` 与 `progress`。同一文档、连接、会话中的状态与草稿共用序号，即使提交、撤回或失败，下一次也继续递增。
+
+需要研究者决定时，先用 `research_question` 提交问题，再上报 `blocked`、`kind: "question"` 及相同目标。等待授权或登录时使用 `permission` 或 `auth`。提交成功显示完成，失败显示异常；也可主动上报 `done` 或 `error` 并附简短摘要。终态保留约 15 秒，可手动关闭。工作和等待状态在最后一次更新的两分钟后过期，撤销授权会立即清除状态。
+
+点击「跟随 Agent」可查看当前段落或幻灯片。开始本地编辑、选择或拖动时会停止跟随。Agent 主笔模式中的 Markdown 正式修改，以及演示稿中的已更新内容，会短暂高亮；人主笔模式的修改进入审阅建议。
+
 ## 工作目录与文件
 
 在连接中选择允许读取的工作目录。将工具支持的 `assets[].path` 指向目录中的绝对路径，或用 `base64` 提交字节。宿主为目标创建副本，工作目录中的原文件保留。请使用可见的输出目录（如 `~/Documents/Research/out`），隐藏目录不接受导入。使用 `research_capabilities` 返回值中的 `mcp.workspaceFileImport` 确认路径导入是否可用。macOS 和 Linux 提供本机路径读取，Windows 及无共享目录的远程客户端使用 base64。

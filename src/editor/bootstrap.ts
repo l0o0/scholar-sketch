@@ -1,4 +1,11 @@
-import { agentDraftDecorations, showAgentDraft } from "./agent-draft";
+import {
+  reportAgentInput,
+  agentNavigation,
+  agentCommittedDecorations,
+  agentDraftDecorations,
+  showAgentDraft,
+  showAgentRange,
+} from "./agent-draft";
 import { markdownAgentDraftCss } from "../modules/markdown/agent-draft-display";
 import { showSuggestions, suggestionDecorations } from "./suggestion-widgets";
 import {
@@ -1218,6 +1225,7 @@ function postToParent(message: {
     | "applyResult"
     | "rangeEditSnapshot"
     | "rangeEditCommitted"
+    | "agentInputProtection"
     | "composition"
     | "viewState"
     | "snapshot"
@@ -1580,6 +1588,11 @@ function buildExtensions(
     editorEditableCompartment.of(EditorView.editable.of(!init.readOnly)),
     reviewDecorations,
     agentDraftDecorations,
+    agentCommittedDecorations,
+    agentNavigation,
+    reportAgentInput.of((active) =>
+      postToParent({ type: "agentInputProtection", payload: { active } }),
+    ),
     paperCitationDecorations,
     suggestionDecorations,
     EditorView.baseTheme({
@@ -2205,11 +2218,27 @@ function handleParentMessage(data: ParentToEditorMessage) {
         );
       break;
     }
+    case "showAgentRange": {
+      if (
+        runtime.view &&
+        !runtime.composing &&
+        data.payload.rev === runtime.docRev
+      )
+        showAgentRange(runtime.view, data.payload.range);
+      break;
+    }
     case "setAgentDraft": {
       const view = runtime.view;
       if (view && data.payload.rev === runtime.docRev) {
         view.dispatch({
-          effects: showAgentDraft(view.state.doc, data.payload.draft),
+          effects: showAgentDraft(
+            view.state.doc,
+            runtime.composing ||
+              view.compositionStarted ||
+              view.plugin(agentNavigation)?.active
+              ? null
+              : data.payload.draft,
+          ),
         });
       }
       break;
@@ -2497,6 +2526,7 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "prefixLine",
   "revealPosition",
   "setAgentDraft",
+  "showAgentRange",
   "setReviewRanges",
   "setSuggestionRanges",
 

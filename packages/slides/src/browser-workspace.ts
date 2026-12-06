@@ -10,7 +10,7 @@ import {
   slidePresets,
   selectedSlidePreset,
 } from "../../../src/modules/slides/style-settings";
-import { lm } from "./locale";
+import { slidesWebMessages } from "./locale";
 import type {
   SlideDraft,
   SlidesEvent,
@@ -164,15 +164,9 @@ async function saveImage() {
 export async function browserWorkspace(
   locale: string,
 ): Promise<{ initial: SlidesInitial; port: SlidesPort }> {
-  const t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
+  const msg = slidesWebMessages(locale);
   const unavailable = () => {
-    throw Error(
-      t(
-        "Open this presentation in Zotero to use this command.",
-        "请在 Zotero 中打开演示文稿以使用此功能。",
-        "Эта команда доступна в Zotero.",
-      ),
-    );
+    throw Error(msg.openInZotero);
   };
   const themeKey = deckKey + ".themes";
   function localStyles() {
@@ -180,13 +174,7 @@ export async function browserWorkspace(
     if (text === null) return defaultSlideStyleSettings();
     const value: unknown = JSON.parse(text);
     if (!isSlideStyleSettings(value))
-      throw Error(
-        t(
-          "Invalid browser theme settings.",
-          "浏览器主题设置无效。",
-          "Некорректные настройки тем.",
-        ),
-      );
+      throw Error(msg.invalidBrowserThemeSettings);
     return value;
   }
   let opened = stored();
@@ -264,10 +252,7 @@ export async function browserWorkspace(
     },
     image({ asset }) {
       const value = localStorage.getItem(deckKey + "." + asset);
-      if (!value)
-        throw Error(
-          t("Image unavailable", "图片不可用", "Изображение недоступно"),
-        );
+      if (!value) throw Error(msg.missingImage);
       return value;
     },
     insertImage: saveImage,
@@ -284,12 +269,7 @@ export async function browserWorkspace(
       if (action === "saveLocal") {
         const bound = opened.deck.style;
         if (!bound) return;
-        const name = window
-          .prompt(
-            t("Preset name", "预设名称", "Название темы"),
-            bound.name ?? "",
-          )
-          ?.trim();
+        const name = window.prompt(msg.presetName, bound.name ?? "")?.trim();
         if (!name) return;
         await navigator.locks.request(themeKey, () => {
           const settings = localStyles();
@@ -297,14 +277,7 @@ export async function browserWorkspace(
             ...settings,
             presets: [...settings.presets, { id: sid(), name, css: bound.css }],
           };
-          if (!isSlideStyleSettings(updated))
-            throw Error(
-              t(
-                "Use a name up to 80 characters and keep up to 32 presets.",
-                "名称最多 80 字，可保留最多 32 个预设。",
-                "Не более 80 символов и 32 тем.",
-              ),
-            );
+          if (!isSlideStyleSettings(updated)) throw Error(msg.presetNameLimit);
           localStorage.setItem(themeKey, JSON.stringify(updated));
         });
         const data = initial();
@@ -318,8 +291,7 @@ export async function browserWorkspace(
       }
       const { style: _style, ...deck } = opened.deck;
       const match = slidePresets(localStyles()).find((s) => s.id === presetId);
-      if (action === "apply" && !match)
-        throw Error(t("Theme unavailable", "主题不可用", "Тема недоступна"));
+      if (action === "apply" && !match) throw Error(msg.themeUnavailable);
       const next =
         match && action === "apply"
           ? {

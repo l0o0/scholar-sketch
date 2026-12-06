@@ -1,5 +1,8 @@
 import {
   subscribeAgentEdit,
+  subscribeAgentEditCommit,
+  subscribeAgentStatus,
+  type AgentActivityStatus,
   type AgentEditPreview,
 } from "../agent-edit-activity";
 import { getString } from "../../utils/locale";
@@ -9,6 +12,7 @@ import {
   createAgentDraftCard,
   updateAgentDraftCard,
 } from "./agent-draft-display";
+import { mountAgentPresence } from "./agent-presence";
 import { stripFrontmatter } from "./frontmatter";
 import { reviewRevision } from "./review-model";
 
@@ -18,10 +22,19 @@ export function mountMarkdownAgentDraft(
   itemID: number,
   editor: Pick<
     MarkdownEditorHandle,
-    "getValue" | "setAgentDraft" | "revealPosition" | "isComposing"
+    | "getValue"
+    | "setAgentDraft"
+    | "showAgentRange"
+    | "revealPosition"
+    | "isComposing"
   >,
   preview: HTMLElement,
   statusAnchor: HTMLElement,
+  options: {
+    before: HTMLElement;
+    isDirty(): boolean;
+    openQuestion(status: AgentActivityStatus): void;
+  },
 ) {
   const doc = preview.ownerDocument;
   const button = doc.createElementNS(
@@ -41,6 +54,169 @@ export function mountMarkdownAgentDraft(
   let cached:
     { raw: string; source: string; hash: Promise<string> } | undefined;
 
+  let status: AgentActivityStatus | null = null;
+  let latest: Draft | null = null;
+  let following = false,
+    paused = false,
+    selected = false;
+  let commitRequest = 0;
+  let readingCommit:
+    { raw: string; from: number; to: number; followed: boolean } | undefined;
+  let commitTimer: ReturnType<typeof setTimeout> | undefined;
+  const root = options.before.closest(".zotero-markdown-root") ?? preview;
+  function hostInput(node: EventTarget | null) {
+    const el = node as Element | null;
+    return (
+      !!el?.closest?.("input, textarea, select, [contenteditable=true]") &&
+      root.contains(el)
+    );
+  }
+  let formActive = hostInput(doc.activeElement);
+  function onHostFocus(event: Event) {
+    const focus = event as FocusEvent;
+    formActive = hostInput(
+      focus.type === "focusin" ? focus.target : focus.relatedTarget,
+    );
+    if (formActive) onLocalInteraction();
+    else render();
+  }
+  function protectedInput() {
+    return (
+      options.isDirty() ||
+      selected ||
+      formActive ||
+      editor.isComposing() ||
+      Boolean(reading && doc.getSelection()?.isCollapsed === false)
+    );
+  }
+  function stopFollowing() {
+    if (following) editor.showAgentRange(null);
+    following = false;
+  }
+  const capsule = mountAgentPresence(options.before, {
+    follow() {
+      if (following) stopFollowing();
+      else following = !protectedInput();
+      if (following) {
+        paused = false;
+        if (visible) locateRange(visible, false);
+        else accept(latest);
+      }
+      render();
+    },
+    pause() {
+      paused = !paused;
+      stopFollowing();
+      accept(latest);
+      render();
+    },
+    question() {
+      if (status?.state === "blocked" && status.kind === "question")
+        options.openQuestion(status);
+    },
+    dismiss() {
+      status = null;
+      render();
+    },
+  });
+  function render() {
+    capsule.render(status, !!latest, following, paused, protectedInput());
+  }
+  function onLocalInteraction() {
+    if (!status && !latest && !readingCommit && !following) return;
+    if (status?.state === "done" || status?.state === "error") status = null;
+    if (latest || following || status?.state === "working") paused = true;
+    stopFollowing();
+    ++version;
+    ++commitRequest;
+    display(null);
+    clearCommit();
+    render();
+  }
+  function selectionChanged() {
+    if (
+      reading !== null &&
+      doc.getSelection()?.isCollapsed === false &&
+      preview.contains(doc.getSelection()?.anchorNode ?? null)
+    )
+      onLocalInteraction();
+    else render();
+  }
+  root.addEventListener("focusin", onHostFocus, true);
+  root.addEventListener("focusout", onHostFocus, true);
+  root.addEventListener("beforeinput", onLocalInteraction, true);
+  root.addEventListener("compositionstart", onLocalInteraction, true);
+  root.addEventListener("dragstart", onLocalInteraction, true);
+  doc.addEventListener("selectionchange", selectionChanged);
+
+  function clearCommit() {
+    if (!readingCommit) return;
+    clearTimeout(commitTimer);
+    readingCommit = undefined;
+    for (const node of preview.querySelectorAll(".zmd-agent-updated"))
+      node.classList.remove("zmd-agent-updated");
+  }
+  function blockAt(source: string, position: number) {
+    const body = stripFrontmatter(source).body;
+    const pos = position - (source.length - body.length);
+    const line = pos < 0 ? -1 : body.slice(0, pos).split("\n").length - 1;
+    const blocks = preview.querySelectorAll<HTMLElement>(
+      ".zotero-markdown-preview-inner [data-zmd-source-lines]",
+    );
+    let block: HTMLElement | undefined, next: HTMLElement | undefined;
+    for (const candidate of blocks) {
+      const [start, end] = candidate.dataset
+        .zmdSourceLines!.split(":")
+        .map(Number);
+      if (line >= start && line < end) block = candidate;
+      else if (start > line) {
+        next = candidate;
+        break;
+      }
+    }
+    return { block, next };
+  }
+  function locateRange(
+    range: { from: number; to: number },
+    committed: boolean,
+  ) {
+    if (protectedInput()) return;
+    if (
+      !committed &&
+      reading !== null &&
+      reading === cached?.source &&
+      following
+    )
+      scrollReading(reading, range.from);
+    editor.showAgentRange({
+      from: range.from,
+      to: range.to,
+      committed,
+      follow: reading === null && following,
+    });
+  }
+  function scrollReading(source: string, from: number) {
+    const { block, next } = blockAt(source, from);
+    (block ?? next)?.scrollIntoView({
+      block: "nearest",
+      behavior: doc.defaultView?.matchMedia("(prefers-reduced-motion: reduce)")
+        ?.matches
+        ? "instant"
+        : "smooth",
+    });
+  }
+  function paintReadingCommit() {
+    if (!readingCommit || reading === null || readingCommit.raw !== reading)
+      return;
+    if (readingCommit.to > readingCommit.from)
+      blockAt(reading, readingCommit.from).block?.classList.add(
+        "zmd-agent-updated",
+      );
+    if (following && !readingCommit.followed && !protectedInput()) {
+      scrollReading(reading, readingCommit.from);
+      readingCommit.followed = true;
+    }
+  }
   function clearReading() {
     marked?.classList.remove("zmd-agent-range");
     marked = undefined;
@@ -58,25 +234,7 @@ export function mountMarkdownAgentDraft(
       clearReading();
       return;
     }
-    const body = stripFrontmatter(reading).body;
-    const pos = visible.from - (reading.length - body.length);
-    const line = pos < 0 ? -1 : body.slice(0, pos).split("\n").length - 1;
-    // Keep the live card outside Markdown lists, tables and review anchors.
-    const blocks = article.querySelectorAll<HTMLElement>(
-      "[data-zmd-source-lines]",
-    );
-    let block: HTMLElement | undefined;
-    let next: HTMLElement | undefined;
-    for (const candidate of blocks) {
-      const [start, end] = candidate.dataset
-        .zmdSourceLines!.split(":")
-        .map(Number);
-      if (line >= start && line < end) block = candidate;
-      else if (start > line) {
-        next = candidate;
-        break;
-      }
-    }
+    const { block, next } = blockAt(reading, visible.from);
     if (marked !== block) {
       marked?.classList.remove("zmd-agent-range");
       block?.classList.add("zmd-agent-range");
@@ -105,7 +263,7 @@ export function mountMarkdownAgentDraft(
   }
   function accept(draft: Draft | null) {
     const request = ++version;
-    if (!draft || editor.isComposing()) {
+    if (!draft || paused || protectedInput()) {
       cached = undefined;
       display(null);
       return;
@@ -118,7 +276,12 @@ export function mountMarkdownAgentDraft(
     const { source, hash } = cached;
     void hash
       .then((revision) => {
-        if (request !== version || editor.getValue() !== raw) return;
+        if (
+          request !== version ||
+          editor.getValue() !== raw ||
+          protectedInput()
+        )
+          return;
         if (
           revision !== draft.expectedRevision ||
           draft.to > source.length ||
@@ -137,6 +300,7 @@ export function mountMarkdownAgentDraft(
           text: draft.text,
           label,
         });
+        if (following) locateRange(draft, false);
       })
       .catch((error) => {
         if (request !== version) return;
@@ -147,8 +311,57 @@ export function mountMarkdownAgentDraft(
         );
       });
   }
-  const stop = subscribeAgentEdit(itemID, (entry) =>
-    accept(entry?.kind === "markdown" ? entry : null),
+  const stopStatus = subscribeAgentStatus(itemID, (next) => {
+    if (
+      !next ||
+      status?.sessionId !== next.sessionId ||
+      ((status?.state === "done" || status?.state === "error") &&
+        next.state === "working")
+    ) {
+      stopFollowing();
+      paused = false;
+    }
+    status = next;
+    render();
+  });
+  const stop = subscribeAgentEdit(itemID, (entry) => {
+    latest = entry?.kind === "markdown" ? entry : null;
+    accept(latest);
+    render();
+  });
+  const stopCommit = subscribeAgentEditCommit(
+    itemID,
+    (revision, _base, target) => {
+      if (
+        target?.from === undefined ||
+        target.to === undefined ||
+        protectedInput()
+      )
+        return;
+      const { from, to } = target;
+      const request = ++commitRequest;
+      const raw = editor.getValue();
+      const source = raw.replace(/\r\n?/g, "\n");
+      void reviewRevision(source)
+        .then((hash) => {
+          if (
+            request !== commitRequest ||
+            hash !== revision ||
+            raw !== editor.getValue() ||
+            to > source.length ||
+            protectedInput()
+          )
+            return;
+          clearCommit();
+          readingCommit = { raw: source, from, to, followed: false };
+          locateRange({ from, to }, true);
+          paintReadingCommit();
+          commitTimer = setTimeout(clearCommit, 1500);
+        })
+        .catch((error) =>
+          ztoolkit.log("Could not match committed Markdown range", error),
+        );
+    },
   );
   button.addEventListener("click", () => {
     if (!visible) return;
@@ -156,18 +369,37 @@ export function mountMarkdownAgentDraft(
     else editor.revealPosition(visible.from);
   });
   return {
-    contentChanged() {
+    contentChanged(local = true) {
+      if (local) onLocalInteraction();
       ++version;
       cached = undefined;
       display(null);
     },
+    selection(active: boolean) {
+      selected = active;
+      if (active) onLocalInteraction();
+      else render();
+    },
+    refreshProtection: render,
     showPreview(value: string | null) {
       reading = value === null ? null : value.replace(/\r\n?/g, "\n");
       paintReading();
+      paintReadingCommit();
     },
     dispose() {
       ++version;
+      ++commitRequest;
+      clearCommit();
       stop();
+      stopStatus();
+      stopCommit();
+      capsule.dispose();
+      root.removeEventListener("focusin", onHostFocus, true);
+      root.removeEventListener("focusout", onHostFocus, true);
+      root.removeEventListener("beforeinput", onLocalInteraction, true);
+      root.removeEventListener("compositionstart", onLocalInteraction, true);
+      root.removeEventListener("dragstart", onLocalInteraction, true);
+      doc.removeEventListener("selectionchange", selectionChanged);
       display(null);
       button.remove();
     },

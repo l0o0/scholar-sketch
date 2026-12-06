@@ -1,3 +1,4 @@
+import type { SlidesMessages } from "./locale";
 import { useRef, useState } from "react";
 import { ColorPicker } from "../../whiteboard/src/chrome/ColorPicker";
 import { colorPalette } from "../../whiteboard/src/chrome/color";
@@ -15,11 +16,11 @@ import type {
   OverlayStyle,
 } from "../../../src/modules/slides/schema";
 import { sid } from "./editor-state";
-type Labels = readonly [string, string, string];
+type Labels = keyof SlidesMessages;
 const fontLabels: Record<(typeof slideFontFamilies)[number], Labels> = {
-  "sans-serif": ["Sans serif", "无衬线", "Без засечек"],
-  serif: ["Serif", "衬线", "С засечками"],
-  monospace: ["Monospace", "等宽", "Моноширинный"],
+  "sans-serif": "sansSerif",
+  serif: "serif",
+  monospace: "monospace",
 } as const;
 const strokeWidths = [1, 2, 3, 4, 6, 8] as const;
 const radii = [0, 4, 8, 16] as const;
@@ -28,19 +29,19 @@ function ElementColorControl(props: {
   inline?: boolean;
   value?: string;
   defaultColor: string;
-  t: (...labels: Labels) => string;
+  msg: SlidesMessages;
   onChange: (color?: string, group?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const colorGesture = useRef<string | undefined>(undefined);
-  const { target, t } = props;
+  const { target, msg } = props;
   const value = props.value ?? props.defaultColor;
   const title =
     target === "fill"
-      ? t("Fill", "填充", "Заливка")
+      ? msg.fill
       : target === "stroke"
-        ? t("Stroke color", "线条颜色", "Цвет линии")
-        : t("Text color", "文字颜色", "Цвет текста");
+        ? msg.strokeColor
+        : msg.textColor;
   const swatch = (
     <span
       aria-hidden="true"
@@ -65,11 +66,11 @@ function ElementColorControl(props: {
       compact
       title={title}
       labels={{
-        commonColors: t("Common colors", "常用颜色", "Основные цвета"),
-        transparent: t("Transparent", "透明", "Прозрачно"),
-        resetColor: t("Reset color", "恢复默认颜色", "Сбросить цвет"),
-        customColor: t("Custom color", "自定义颜色", "Свой цвет"),
-        opacity: t("Opacity", "不透明度", "Непрозрачность"),
+        commonColors: msg.commonColors,
+        transparent: msg.transparent,
+        resetColor: msg.resetColor,
+        customColor: msg.customColor,
+        opacity: msg.opacity,
       }}
       color={value}
       defaultColor={props.defaultColor}
@@ -136,7 +137,7 @@ interface FormatProps {
   accent: string;
   updateStyle(patch: OverlayStyle, group?: string): void;
   panel?: boolean;
-  t: (...labels: Labels) => string;
+  msg: SlidesMessages;
 }
 export function ElementFormat({
   kind,
@@ -149,7 +150,7 @@ export function ElementFormat({
   accent,
   updateStyle,
   panel,
-  t,
+  msg,
 }: FormatProps) {
   const [strokeMenu, setStrokeMenu] = useState(false);
   const hasText = kind === "text" || kind === "heading";
@@ -163,7 +164,7 @@ export function ElementFormat({
     <>
       {hasText && panel && (
         <label className="slides-property-row">
-          {t("Font family", "字体", "Шрифт")}
+          {msg.fontFamily}
           <select
             value={style.fontFamily ?? ""}
             onChange={(event) =>
@@ -174,12 +175,10 @@ export function ElementFormat({
               })
             }
           >
-            <option value="">
-              {t("Theme font", "主题字体", "Шрифт темы")}
-            </option>
+            <option value="">{msg.themeFont}</option>
             {slideFontFamilies.map((font) => (
               <option key={font} value={font}>
-                {t(...fontLabels[font])}
+                {msg[fontLabels[font]]}
               </option>
             ))}
           </select>
@@ -190,11 +189,11 @@ export function ElementFormat({
           <label
             className={panel ? "slides-property-row" : "zmd-board-style-group"}
           >
-            {panel && t("Font size", "字号", "Размер шрифта")}
+            {panel && msg.fontSize}
             <select
               value={editFont}
-              title={t("Font size", "字号", "Размер шрифта")}
-              aria-label={t("Font size", "字号", "Размер шрифта")}
+              title={msg.fontSize}
+              aria-label={msg.fontSize}
               onChange={(e) => updateStyle({ fontSize: +e.target.value })}
             >
               {[...new Set([16, 20, 24, 28, 32, 40, 48, 64, 80, editFont])]
@@ -206,14 +205,14 @@ export function ElementFormat({
           </label>
           <button
             type="button"
-            title={t("Bold", "粗体", "Полужирный")}
-            aria-label={t("Bold", "粗体", "Полужирный")}
+            title={msg.bold}
+            aria-label={msg.bold}
             aria-pressed={bold}
             className={bold ? "is-active" : undefined}
             onClick={() => updateStyle({ fontWeight: bold ? 400 : 700 })}
           >
             <IconBold />
-            {panel && t("Bold", "粗体", "Полужирный")}
+            {panel && msg.bold}
           </button>
         </>
       )}
@@ -225,7 +224,7 @@ export function ElementFormat({
             target={hasStroke ? "stroke" : "color"}
             value={hasStroke ? style.stroke : (style.color ?? textColor)}
             defaultColor={hasStroke ? accent : ink}
-            t={t}
+            msg={msg}
             onChange={(value, group) =>
               updateStyle(
                 hasStroke ? { stroke: value } : { color: value },
@@ -236,7 +235,7 @@ export function ElementFormat({
           {hasStroke &&
             (panel ? (
               <label className="slides-property-row">
-                {t("Stroke width", "线宽", "Толщина линии")}
+                {msg.strokeWidth}
                 <select
                   value={style.strokeWidth ?? 3}
                   onChange={(event) =>
@@ -254,7 +253,7 @@ export function ElementFormat({
               </label>
             ) : (
               <StyleMenu
-                label={t("Stroke width", "线宽", "Толщина линии")}
+                label={msg.strokeWidth}
                 icon={<IconStrokeWeight />}
                 open={strokeMenu}
                 onOpenChange={setStrokeMenu}
@@ -278,13 +277,13 @@ export function ElementFormat({
               target="fill"
               value={style.fill}
               defaultColor="transparent"
-              t={t}
+              msg={msg}
               onChange={(fill, group) => updateStyle({ fill }, group)}
             />
           )}
           {panel && kind === "rect" && (
             <label className="slides-property-row">
-              {t("Corner radius", "圆角", "Радиус углов")}
+              {msg.cornerRadius}
               <select
                 value={style.radius ?? 0}
                 onChange={(event) =>
@@ -301,14 +300,14 @@ export function ElementFormat({
           )}
           <button
             type="button"
-            title={t("Mute", "弱化", "Приглушить")}
-            aria-label={t("Mute", "弱化", "Приглушить")}
+            title={msg.mute}
+            aria-label={msg.mute}
             aria-pressed={muted}
             className={muted ? "is-active" : undefined}
             onClick={() => updateStyle({ opacity: muted ? 1 : 0.5 })}
           >
             <IconOpacity />
-            {panel && t("Mute", "弱化", "Приглушить")}
+            {panel && msg.mute}
           </button>
         </>
       )}

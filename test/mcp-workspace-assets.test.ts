@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { afterEach } from "node:test";
+import { clearAgentEdits } from "../src/modules/agent-edit-activity.ts";
 import { prepareAsset } from "../src/modules/research-package/repository.ts";
 import { collabService } from "../src/modules/markdown/collab-service.ts";
 import { reviewRevision } from "../src/modules/markdown/review-model.ts";
@@ -18,6 +19,8 @@ import {
 } from "./helpers/slides-fixture.ts";
 
 import { workspaceHost } from "./helpers/mcp-workspace.ts";
+
+afterEach(() => clearAgentEdits());
 
 const posixWorkspace = {
   skip: process.platform === "win32" && "Windows uses inline MCP assets",

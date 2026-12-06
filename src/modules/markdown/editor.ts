@@ -1,5 +1,6 @@
 import type {
   EditorAgentDraft,
+  EditorAgentRange,
   EditorDocChange,
   EditorReviewRange,
 } from "./editor-protocol";
@@ -98,6 +99,7 @@ export interface MarkdownEditorHandle {
   wrapSelection: (before: string, after?: string) => void;
   prefixLine: (prefix: string) => void;
   revealPosition: (position: number) => void;
+  showAgentRange: (range: EditorAgentRange | null) => void;
   setAgentDraft: (draft: EditorAgentDraft | null) => void;
   setReviewRanges: (ranges: EditorReviewRange[]) => void;
   setSuggestionRanges: (ranges: EditorSuggestionRange[]) => void;
@@ -150,6 +152,7 @@ type PendingCommand = Extract<
       | "wrapSelection"
       | "prefixLine"
       | "revealPosition"
+      | "showAgentRange"
       | "setAgentDraft"
       | "setReviewRanges"
       | "setPaperCitations"
@@ -212,9 +215,11 @@ export function createMarkdownEditor(
       value: string,
       deletedImages: string[] | undefined,
       changes: readonly EditorDocChange[],
+      reserved: boolean,
     ) => void;
     onDocumentReplace?: (value: string) => void;
     onPaperCitations?: (references: ManuscriptCitation[]) => void;
+    onAgentInputProtection?: (active: boolean) => void;
     onCompositionChange?: (active: boolean) => void;
     onOutline?: (
       items: readonly EditorOutlineItem[],
@@ -475,6 +480,7 @@ export function createMarkdownEditor(
           }
         }
       } else if (
+        message.type === "showAgentRange" ||
         message.type === "setAgentDraft" ||
         message.type === "setTheme" ||
         message.type === "setTopInset" ||
@@ -575,6 +581,9 @@ export function createMarkdownEditor(
           options.onSuggestionAction?.(data.payload.action);
         break;
       }
+      case "agentInputProtection":
+        options.onAgentInputProtection?.(data.payload.active);
+        break;
       case "composition": {
         if (composing !== data.payload.active) {
           composing = data.payload.active;
@@ -708,7 +717,12 @@ export function createMarkdownEditor(
         onTextSelection?.(null);
         lastValue = applyDocChanges(current, changes);
         lastStats = undefined;
-        onChange?.(lastValue, data.payload.deletedImages, data.payload.changes);
+        onChange?.(
+          lastValue,
+          data.payload.deletedImages,
+          data.payload.changes,
+          !!rangeEdit?.committed,
+        );
         citations?.schedule();
         break;
       }
@@ -1231,6 +1245,13 @@ export function createMarkdownEditor(
         source: EDITOR_MESSAGE_SOURCE,
         type: "revealPosition",
         payload: { position },
+      });
+    },
+    showAgentRange: (range) => {
+      sendOrQueue({
+        source: EDITOR_MESSAGE_SOURCE,
+        type: "showAgentRange",
+        payload: { rev: lastRevision, range },
       });
     },
     setAgentDraft: (draft) => {

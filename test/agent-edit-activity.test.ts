@@ -4,6 +4,9 @@ import {
   beginAgentEditCommit,
   clearAgentEdits,
   currentAgentEdit,
+  currentAgentStatus,
+  publishAgentStatus,
+  subscribeAgentStatus,
   publishAgentEdit,
   subscribeAgentEdit,
   subscribeAgentEditCommit,
@@ -84,4 +87,84 @@ test("an abandoned preview expires, and a different connection cannot replace or
   assert.equal(currentAgentEdit(1), preview);
   clearAgentEdits("a");
   assert.equal(currentAgentEdit(1), null);
+});
+
+test("planning, drafts and commits share a sequence and keep a replayable terminal for 15 seconds", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => clearAgentEdits());
+  const step = {
+    agent: "Editor",
+    sessionId: "draft",
+    sequence: 1,
+    state: "working" as const,
+    title: "Plan slides",
+    progress: 25,
+  };
+  publishAgentStatus(8, step, "a");
+  assert.equal(currentAgentEdit(8), null);
+  const seen: string[] = [];
+  t.after(
+    subscribeAgentStatus(8, (status) => seen.push(status?.state ?? "clear")),
+  );
+  assert.throws(() => publishAgentEdit(8, preview, "a"), {
+    code: "WRITE_CONFLICT",
+  });
+  assert.throws(() => publishAgentStatus(8, step, "b"), {
+    code: "WRITE_CONFLICT",
+  });
+  publishAgentEdit(
+    8,
+    { ...preview, sequence: 2, stepTitle: "Writing", progress: 75 },
+    "a",
+  );
+  assert.equal(currentAgentStatus(8)?.title, "Writing");
+  assert.equal(currentAgentStatus(8)?.progress, 75);
+  const finish = beginAgentEditCommit(8, preview, "a");
+  t.after(
+    subscribeAgentEditCommit(8, (_rev, _base, target) => {
+      assert.equal(currentAgentStatus(8)?.state, "done");
+      assert.equal(currentAgentEdit(8), null);
+      assert.deepEqual(target, { from: 0, to: 9 });
+    }),
+  );
+  finish("new", { from: 0, to: 9 });
+  t.mock.timers.tick(14999);
+  assert.equal(currentAgentStatus(8)?.state, "done");
+  t.mock.timers.tick(1);
+  assert.equal(currentAgentStatus(8), null);
+  assert.throws(() => publishAgentStatus(8, step, "a"), {
+    code: "WRITE_CONFLICT",
+  });
+  assert.deepEqual(seen, ["working", "working", "working", "done", "clear"]);
+});
+
+test("blocked, failed, revoked and created documents have independent lifetimes", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => clearAgentEdits());
+  const step = {
+    agent: "Editor",
+    sessionId: "draft",
+    sequence: 1,
+    state: "blocked" as const,
+    kind: "question" as const,
+  };
+  publishAgentStatus(3, step, "a");
+  t.mock.timers.tick(120000);
+  assert.equal(currentAgentStatus(3), null);
+  publishAgentEdit(3, preview, "a");
+  beginAgentEditCommit(3, preview, "a")();
+  assert.equal(currentAgentEdit(3), null);
+  assert.equal(currentAgentStatus(3)?.state, "error");
+  beginAgentEditCommit(3, { ...preview, expectedRevision: "" }, "b")(
+    "new",
+    undefined,
+    4,
+  );
+  assert.equal(currentAgentStatus(4)?.expectedRevision, "new");
+  publishAgentStatus(4, step, "b");
+  clearAgentEdits("a");
+  assert.equal(currentAgentStatus(4)?.state, "blocked");
+  clearAgentEdits("b");
+  assert.equal(currentAgentStatus(4), null);
+  assert.equal(currentAgentStatus(3), null);
 });
