@@ -72,6 +72,7 @@ test("addon reload reads new translations without reusing Zotero's shared Fluent
     "en-US",
     "zh-CN",
     "ru-RU",
+    "ja-JP",
   ]);
 });
 

@@ -33,7 +33,7 @@ Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connec
 
 Markdown and whiteboard features support **Zotero 9 / 10 / 11 for desktop**. The HTTP MCP integration targets the latest stable Zotero release.
 
-The interface follows Zotero’s language and supports English, Simplified Chinese, and Russian.
+The interface follows Zotero’s language and supports English, Simplified Chinese, Russian, and Japanese. The slide editor uses English when Zotero is set to Japanese.
 
 1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest).
 2. In Zotero, open **Tools → Plugins → gear → Install Plugin From File…** and select the downloaded file.

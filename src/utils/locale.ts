@@ -26,7 +26,7 @@ function initLocale() {
     new FileSourceCtor(
       config.addonRef,
       "app",
-      ["en-US", "zh-CN", "ru-RU"],
+      ["en-US", "zh-CN", "ru-RU", "ja-JP"],
       `${rootURI}locale/{locale}/`,
     ),
   ]);
