@@ -300,3 +300,12 @@ test("reportError false suppresses the creation failure window", async (t) => {
   );
   assert.equal(globals.progressWindows(), 0);
 });
+
+test("MCP canvas revisions remain compatible and cover large existing board files", async () => {
+  const { canvasFileHash } = await import("../src/modules/whiteboard/file-io");
+  const { digestJSON } =
+    await import("../src/modules/research-package/repository");
+  const source = '{"text":"\\n📚"}';
+  assert.equal(await canvasFileHash(source), await digestJSON(source));
+  assert.match(await canvasFileHash(source.repeat(600000)), /^[a-f0-9]{64}$/);
+});

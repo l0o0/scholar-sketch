@@ -1,3 +1,4 @@
+import type { CanvasAgentPresence } from "./model/agent-view";
 import { defaultWhiteboardShortcuts } from "./model/shortcuts";
 /**
  * iframe-side whiteboard: React + @xyflow/react.
@@ -125,6 +126,8 @@ function applyDocumentAppearance(next: WhiteboardAppearance) {
     next.backgroundColor || (theme === "dark" ? "#1a1d24" : "#fbfbfc");
 }
 
+let pendingAgentPresence: CanvasAgentPresence | null = null;
+
 function handleParentMessage(data: ParentToWhiteboardMessage) {
   if (forwardAcademicParentMessage(runtime, data)) return;
   switch (data.type) {
@@ -220,6 +223,10 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       fileImports.get(data.payload.requestId)?.(data.payload.results);
       fileImports.delete(data.payload.requestId);
       break;
+    case "agentPresence":
+      pendingAgentPresence = data.payload;
+      runtime?.setAgentPresence(pendingAgentPresence);
+      break;
     case "saveState":
       runtime?.setSaveState(data.payload.state);
       break;
@@ -296,6 +303,7 @@ function boot() {
         onReady={(next) => {
           const firstMount = runtime === null;
           runtime = next;
+          if (firstMount) next.setAgentPresence(pendingAgentPresence);
           deferredLabels.attach(next);
           if (firstMount) postToParent({ type: "ready" });
         }}

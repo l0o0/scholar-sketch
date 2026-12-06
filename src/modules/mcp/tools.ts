@@ -1,3 +1,4 @@
+import { canvasOperationSchema } from "../../../packages/whiteboard/src/model/agent-operations";
 import type { McpScope, McpTargetKind } from "./contract";
 
 const str = { type: "string" };
@@ -37,6 +38,11 @@ const previewFields = {
   expectedRevision: rev,
   source,
   sequence: { type: "integer", minimum: 1 },
+};
+const canvasOperations = {
+  ...list(canvasOperationSchema),
+  minItems: 1,
+  maxItems: 64,
 };
 const slidePatch = fields({ slideId: str, blockId: str, value: obj }, [
   "slideId",
@@ -151,7 +157,14 @@ export const mcpTools = {
     "read",
     ["markdown", "slides", "canvas", "container"],
     "Read a saved research document explicitly, including the available Canvas frames. Omit revision for the current version.",
-    { revision: str },
+    {
+      revision: str,
+      canvasOffset: {
+        ...integer,
+        description:
+          "Canvas only. Set to zero to list saved nodes and edges; continue with nextCanvasOffset and the same revision.",
+      },
+    },
   ),
   research_question: tool(
     "review",
@@ -260,6 +273,28 @@ export const mcpTools = {
     "Read an image from a saved slide revision using its assets/ path.",
     { asset: str, revision: str },
     ["asset"],
+  ),
+  canvas_preview: tool(
+    "write",
+    ["canvas"],
+    "Show proposed card positions in an open canvas. Send null to withdraw the preview.",
+    {
+      ...previewFields,
+      operations: { anyOf: [canvasOperations, { type: "null" }] },
+    },
+    ["source", "expectedRevision", "sequence", "operations"],
+  ),
+  canvas_edit: tool(
+    "write",
+    ["canvas"],
+    "Apply one atomic batch to the saved board. Supply stable new IDs for cards, frames and connections. An open board records one undo step.",
+    {
+      ...stepFields,
+      source,
+      expectedRevision: rev,
+      operations: canvasOperations,
+    },
+    ["source", "expectedRevision", "operations"],
   ),
   canvas_questions: tool(
     "read",

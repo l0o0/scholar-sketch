@@ -1,3 +1,4 @@
+import type { CanvasAgentPresence } from "../../../packages/whiteboard/src/model/agent-view";
 import type {
   CanvasCardAction,
   CanvasPlacementResult,
@@ -62,6 +63,7 @@ interface MessageWaiter<T> {
 
 export interface WhiteboardHandle {
   ready: Promise<void>;
+  setAgentPresence: (presence: CanvasAgentPresence | null) => void;
   focus: (selectedNodeIds?: string[]) => void;
   destroy: () => void;
   releaseFileImports: () => void;
@@ -371,6 +373,7 @@ type PendingCommand = Extract<
   {
     type:
       | "init"
+      | "agentPresence"
       | "setTheme"
       | "setSidebarFocus"
       | "setAppearance"
@@ -568,6 +571,7 @@ export function createWhiteboardEditor(
     if (!iframeReady) {
       if (
         message.type === "init" ||
+        message.type === "agentPresence" ||
         message.type === "setTheme" ||
         message.type === "setSidebarFocus" ||
         message.type === "setAppearance" ||
@@ -598,7 +602,14 @@ export function createWhiteboardEditor(
       case "ready": {
         // The ready handshake identifies the loaded whiteboard document;
         // the iframe can initially expose a complete about:blank document.
-        if (iframeReady) releaseFileImports();
+        if (iframeReady) {
+          releaseFileImports();
+          for (const waiter of cardWaiters.values()) {
+            ownerWin?.clearTimeout(waiter.timeoutId);
+            waiter.reject(new Error("Canvas editor reloaded"));
+          }
+          cardWaiters.clear();
+        }
         attachDropListeners();
         iframeReady = true;
         post({
@@ -964,6 +975,13 @@ export function createWhiteboardEditor(
 
   return {
     ready,
+    setAgentPresence(presence) {
+      sendOrQueue({
+        source: WHITEBOARD_MESSAGE_SOURCE,
+        type: "agentPresence",
+        payload: presence,
+      });
+    },
     focus(selectedNodeIds) {
       sendOrQueue({
         source: WHITEBOARD_MESSAGE_SOURCE,
@@ -1076,11 +1094,20 @@ export function createWhiteboardEditor(
           reject,
         };
         cardWaiters.set(requestId, waiter);
-        post({
-          source: WHITEBOARD_MESSAGE_SOURCE,
-          type: "canvasCardCommand",
-          payload: { requestId, generation, input },
-        });
+        if (
+          !post({
+            source: WHITEBOARD_MESSAGE_SOURCE,
+            type: "canvasCardCommand",
+            payload: { requestId, generation, input },
+          })
+        ) {
+          cardWaiters.delete(requestId);
+          reject(new Error("Canvas editor is unavailable"));
+          return;
+        }
+        // An admitted transaction may already be visible and undoable. Its acknowledgement
+        // (or destruction of this iframe) owns completion, even after its delivery deadline.
+        if (input.command === "agentBatch") return;
         waiter.timeoutId = ownerWin?.setTimeout?.(() => {
           if (cardWaiters.delete(requestId))
             reject(new Error("Canvas command timeout"));

@@ -3,7 +3,11 @@ import type { CanvasPoint } from "./core";
 import type { CanvasDocument } from "./document";
 
 export type CanvasPlacementResult =
-  | { status: "placed"; nodeIds: string[] }
+  | {
+      status: "placed";
+      nodeIds: string[];
+      transaction?: { rev: number; document: CanvasDocument };
+    }
   | {
       status: "failed";
       code:

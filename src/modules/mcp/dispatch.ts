@@ -2,14 +2,11 @@ import {
   publishAgentStatus,
   withAgentActivityRead,
 } from "../agent-edit-activity";
+import { runCanvasAgentTool } from "./canvas-edits";
 import { parseAgentStatus } from "./status";
 import { requestAttachmentSync } from "../attachment-sync";
 import { getCapabilities } from "../collaboration-api";
-import {
-  itemForRef,
-  digestJSON,
-  requireEditable,
-} from "../research-package/repository";
+import { itemForRef, requireEditable } from "../research-package/repository";
 import {
   ArtifactError,
   array,
@@ -27,6 +24,7 @@ import { assertCleanEditors } from "../markdown/live-editors";
 import { parseSlidePoint } from "../slides/schema";
 import { slidesReview } from "../slides/review";
 import { slidesApi } from "../slides/api";
+import { canvasFileHash } from "../whiteboard/file-io";
 import { canvasApi } from "../whiteboard/api";
 import {
   grantCoversItem,
@@ -127,6 +125,7 @@ async function savedResource(
   target: McpTarget,
   item: Zotero.Item,
   revision?: string,
+  canvasOffset?: number,
 ) {
   switch (target.kind) {
     case "markdown": {
@@ -158,7 +157,7 @@ async function savedResource(
     }
     case "canvas": {
       const { canvas, revision: raw } = await canvasApi.read(item.id);
-      const rev = await digestJSON(raw);
+      const rev = await canvasFileHash(raw);
       assertCurrent(revision, rev);
       return {
         revision: rev,
@@ -166,6 +165,41 @@ async function savedResource(
           .filter((n) => n.type === "group")
           .map(({ id, label }) => ({ id, label })),
         nodeCount: canvas.nodes.length,
+        ...(canvasOffset !== undefined && {
+          nodes: canvas.nodes
+            .slice(canvasOffset, canvasOffset + 64)
+            .map(({ id, type, x, y, width, height, text, label, bamboo }) => ({
+              id,
+              type,
+              x,
+              y,
+              width,
+              height,
+              frameId: bamboo?.frameId,
+              kind:
+                typeof bamboo?.node?.kind === "string"
+                  ? bamboo.node.kind
+                  : undefined,
+              ...(bamboo?.node?.kind === "note" &&
+              typeof text === "string" &&
+              text.length <= 24000
+                ? { content: text, noteType: bamboo.node.noteType }
+                : { excerpt: (text ?? label)?.slice(0, 400) }),
+            })),
+          edges: canvas.edges
+            .slice(canvasOffset, canvasOffset + 64)
+            .map(({ id, fromNode, toNode, label }) => ({
+              id,
+              source: fromNode,
+              target: toNode,
+              label: label?.slice(0, 240),
+            })),
+          nextCanvasOffset:
+            canvasOffset + 64 <
+            Math.max(canvas.nodes.length, canvas.edges.length)
+              ? canvasOffset + 64
+              : null,
+        }),
       };
     }
     case "container": {
@@ -257,12 +291,36 @@ async function invokeTool(
       } else publish();
       return { state: status.state, sequence: status.sequence };
     }
-    case "research_read":
+    case "canvas_edit":
+    case "canvas_preview":
+      return {
+        uri: targetURI(target),
+        ...(await runCanvasAgentTool(
+          name,
+          item,
+          input,
+          parseCollabSource(input.source),
+          assertTarget,
+          grant.id,
+        )),
+      };
+    case "research_read": {
+      const offset = input.canvasOffset;
+      if (
+        offset !== undefined &&
+        (target.kind !== "canvas" ||
+          typeof offset !== "number" ||
+          !Number.isSafeInteger(offset) ||
+          offset < 0)
+      )
+        invalid("canvas offset");
       return savedResource(
         target,
         item,
         optionalString(input.revision, "revision"),
+        offset,
       );
+    }
     case "feedback_list":
       return mcpFeedback.list(grant.id, target, {
         sinceRevision: optionalString(input.sinceRevision, "previous revision"),

@@ -166,6 +166,15 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     };
 
     await setText("First draft");
+    assert.equal(
+      api.applyCardCommand(api.getSelectionState().generation, {
+        command: "agentBatch",
+        expectedRev: revisions.at(-1) ?? 0,
+        expiresAt: Date.now() + 10000,
+        operations: [{ op: "updateNote", id: "note", content: "Overwrite" }],
+      }).status,
+      "failed",
+    );
     const pdfMarkdown =
       "> Selected passage\n\n[Source](zotero://open-pdf/library/items/PDF12345?page=2&position=%7B%22pageIndex%22%3A1%2C%22rects%22%3A%5B%5B10%2C20%2C30%2C40%5D%5D%7D)";
     textarea.setSelectionRange(0, "First draft".length);
@@ -657,6 +666,57 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
         `[Second source](${secondHref})`,
       ),
     );
+    await act(async () => api.setEditable(true));
+    const base = api.getSnapshot();
+    const generation = api.getSelectionState().generation;
+    const batch = {
+      command: "agentBatch" as const,
+      expectedRev: revisions.at(-1) ?? 0,
+      expiresAt: Date.now() + 10000,
+      operations: [
+        {
+          op: "addFrame" as const,
+          id: "agent-frame",
+          x: 900,
+          y: 0,
+          title: "Evidence",
+        },
+        {
+          op: "addNote" as const,
+          id: "agent-note",
+          x: 950,
+          y: 40,
+          frameId: "agent-frame",
+          content: "Agent note",
+        },
+        {
+          op: "addConnection" as const,
+          id: "agent-edge",
+          source: "markdown-note",
+          target: "agent-note",
+        },
+      ],
+    };
+    assert.equal(api.applyCardCommand(generation - 1, batch).status, "failed");
+    await act(async () => {
+      assert.equal(api.applyCardCommand(generation, batch).status, "placed");
+    });
+    assert.equal(api.getSnapshot().nodes.length, base.nodes.length + 2);
+    assert.ok(
+      container.querySelector(
+        '.zmd-agent-landing[data-agent-node="agent-note"]',
+      ),
+    );
+    assert.ok(
+      container.querySelector('.react-flow__edge[data-id="agent-edge"]'),
+    );
+    assert.equal(
+      api.applyCardCommand(generation, batch).status,
+      "failed",
+      "a stale local revision cannot reapply",
+    );
+    await act(async () => api.undo());
+    assert.deepEqual(api.getSnapshot(), base);
   } finally {
     await act(async () => root.unmount());
     await server.close();

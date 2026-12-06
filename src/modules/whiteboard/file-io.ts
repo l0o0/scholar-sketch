@@ -1,3 +1,4 @@
+import { digest } from "../research-package/repository";
 import {
   writeProtectedFile,
   type FileRevision,
@@ -16,6 +17,10 @@ const CANVAS_FILTER: [string, string] = [
   "*.canvas",
 ];
 
+/** Keep the existing MCP revision representation. Canvas files use their own storage limits. */
+export function canvasFileHash(source: string): Promise<string> {
+  return digest(new TextEncoder().encode(JSON.stringify(source)));
+}
 export type AtomicWriteUTF8 = (
   path: string,
   value: string,

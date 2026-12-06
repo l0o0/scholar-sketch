@@ -1,3 +1,14 @@
+import {
+  AgentPresenceOverlay,
+  isAgentCameraMove,
+  type AgentCamera,
+} from "../chrome/AgentPresenceOverlay";
+import type { CanvasAgentPresence } from "../model/agent-view";
+import {
+  applyCanvasOperations,
+  CanvasOperationError,
+  type CanvasAgentPreview,
+} from "../model/agent-operations";
 import { hasOpaqueCanvasNode } from "../model/canvas-file";
 import { inferAttachmentContentType } from "../model/file-attachment";
 import { useCanvasAsset } from "./canvas-assets";
@@ -674,6 +685,7 @@ export interface WhiteboardRuntime {
   getSnapshot: () => CanvasDocument;
   setSelection: (ids: string[]) => void;
   getSelectionState: () => CanvasSelectionState;
+  setAgentPresence: (presence: CanvasAgentPresence | null) => void;
   applyCardCommand: (
     generation: number,
     input: CanvasCardCommand,
@@ -1060,6 +1072,13 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     fitPendingViewRef.current = false;
     void flowRef.current.fitView({ padding: 0.15, maxZoom: 1 });
   }, []);
+  const [agentPresence, setAgentPresence] =
+    useState<CanvasAgentPresence | null>(null);
+  const [agentLanding, setAgentLanding] = useState<CanvasAgentPreview["nodes"]>(
+    [],
+  );
+  const noticesRef = useRef<HTMLDivElement>(null);
+  const followingCamera = useRef<AgentCamera>({ active: false });
   const resizingRef = useRef(false);
   const exportBusyRef = useRef(false);
   const [exportStatus, setExportStatus] = useState<"busy" | "error" | null>(
@@ -4337,6 +4356,70 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       if (!editableRef.current) return { status: "failed", code: "READ_ONLY" };
       if (drawRef.current) return { status: "failed", code: "CANVAS_CHANGED" };
 
+      if (input.command === "agentBatch") {
+        if (
+          documentHistory.revision !== input.expectedRev ||
+          Date.now() >= input.expiresAt ||
+          editingRef.current ||
+          isEditableTarget(window.document.activeElement) ||
+          resizingRef.current ||
+          frameDragRef.current?.phase === "active" ||
+          nodesRef.current.some((node) => node.dragging) ||
+          !mountedRef.current
+        )
+          return { status: "failed", code: "CANVAS_CHANGED" };
+        try {
+          const result = applyCanvasOperations(
+            workingSnapshot(),
+            input.operations,
+          );
+          const flow = canvasDocumentToFlow(result.document);
+          const affected = new Set(result.affectedNodeIds);
+          const previous = new Map(
+            nodesRef.current.map((node) => [node.id, node]),
+          );
+          const oldEdges = new Map(
+            edgesRef.current.map((edge) => [edge.id, edge]),
+          );
+          pushHistory();
+          setNodes(
+            flow.nodes.map((node) => {
+              const existing = previous.get(node.id);
+              if (!existing) return node;
+              return affected.has(node.id)
+                ? { ...existing, position: node.position, data: node.data }
+                : existing;
+            }),
+          );
+          const changedEdges = new Set(
+            input.operations.flatMap((op) =>
+              op.op === "addConnection" ? [op.id] : [],
+            ),
+          );
+          setEdges(
+            flow.edges.map((edge) =>
+              changedEdges.has(edge.id)
+                ? { ...edge, className: "zmd-agent-edge" }
+                : (oldEdges.get(edge.id) ?? edge),
+            ),
+          );
+          setAgentLanding(result.preview.nodes);
+          bump();
+          return {
+            status: "placed",
+            nodeIds: result.affectedNodeIds,
+            transaction: {
+              rev: documentHistory.revision,
+              document: snapshotNow(),
+            },
+          };
+        } catch (error) {
+          if (error instanceof CanvasOperationError)
+            return { status: "failed", code: "CANVAS_CHANGED" };
+          throw error;
+        }
+      }
+
       if (input.command === "paste") {
         const selection = pendingSelectionPastes.current.get(input.pasteId);
         if (!selection || Date.now() >= input.expiresAt || !mountedRef.current)
@@ -4391,7 +4474,18 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       bump();
       return { status: "placed", nodeIds: [id] };
     },
-    [bump, nodesRef, pasteSelection, pushHistory, setNodes, workingSnapshot],
+    [
+      bump,
+      documentHistory,
+      nodesRef,
+      edgesRef,
+      pasteSelection,
+      pushHistory,
+      setNodes,
+      setEdges,
+      snapshotNow,
+      workingSnapshot,
+    ],
   );
 
   useEffect(() => {
@@ -4664,6 +4758,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             .map((node) => node.id),
         };
       },
+      setAgentPresence,
       applyCardCommand,
     };
     runtimeRef.current = runtime;
@@ -5235,7 +5330,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             }}
           />
         ) : null}
-        <div className="zmd-board-notice-stack">
+        <div ref={noticesRef} className="zmd-board-notice-stack">
           {exportStatus ? (
             <Notice
               tone={exportStatus === "error" ? "error" : "progress"}
@@ -5718,7 +5813,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           }}
           onNodeDragStart={beginNodeDrag}
           onNodeDragStop={finishNodeDrag}
-          onMoveEnd={(_, viewport) => {
+          onMoveEnd={(event, viewport) => {
+            if (isAgentCameraMove(followingCamera.current, event, viewport))
+              return;
             const previous = viewportRef.current;
             if (
               previous.x === viewport.x &&
@@ -5735,6 +5832,22 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         >
           <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
           <Controls showInteractive={false} position="bottom-right" />
+          <AgentPresenceOverlay
+            presence={agentPresence}
+            notices={noticesRef.current}
+            focusQuestion={focusSearchNode}
+            landing={agentLanding}
+            camera={followingCamera}
+            protectedInput={Boolean(
+              editing ||
+              editingEdge ||
+              agentPresence?.dirty ||
+              nodes.some((node) => node.selected || node.dragging) ||
+              edges.some((edge) => edge.selected) ||
+              saveState === "error",
+            )}
+            revision={documentHistory.revision}
+          />
           <ViewportPortal>
             <SmartGuides
               guides={smartGuides.guides}

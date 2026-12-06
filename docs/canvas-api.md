@@ -104,3 +104,24 @@ Failures throw `CanvasApiError` with a stable `code`: `INVALID_ARGUMENT`, `ITEM_
 ## Create slides from an outline
 
 Use `api.canvas.outline(itemID)` to read the live grouped Markdown outline (or the saved canvas when closed). The response contains `itemID`, `libraryID`, `title` and `markdown`. See [Slide decks](slides-api.md) for creating a presentation from this outline.
+
+## MCP editing and live previews
+
+A client with write access to a Canvas can read its current revision with `research_read`, then submit `canvas_preview` and `canvas_edit` with that revision, its `source`, and an ordered batch of 1–64 operations. In one batch you can create a frame, place notes in it, and connect them using the IDs you assigned.
+
+| Operation          | Fields                                                                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `addFrame`         | `id`, `title`, absolute `x` and `y`; optional `width` and `height`                                                                                   |
+| `addNote`          | `id`, `content`, absolute `x` and `y`; optional `width`, `height`, `frameId`, and `noteType` (`note`, `question`, `claim`, `evidence`, or `summary`) |
+| `updateNote`       | Existing note `id`, replacement `content`, optional `noteType`                                                                                       |
+| `moveNodes`        | `nodeIds` and a translation `dx`, `dy`. A frame moves its members once, including members explicitly selected.                                       |
+| `addConnection`    | New edge `id`, source node ID `source`, target node ID `target`, optional `label`                                                                    |
+| `removeConnection` | Edge `id`                                                                                                                                            |
+
+For an existing board, call `research_read` with `canvasOffset: 0` to discover node and edge IDs. Continue with the returned offset and revision for subsequent pages.
+
+Each operation uses the `op` discriminator. A preview also takes a strictly increasing `sequence`. It draws temporary outlines in the open board, expires after two minutes and can be withdrawn with `operations: null`. For the sequence and status lifecycle, see [local MCP access](research-mcp.md).
+
+When a board is open, the activity indicator appears below the toolbar. Following moves the viewport to the target cards. Scrolling, dragging or selecting a card stops following. Pause and resume the outlines independently. When a question targets a question card, **View question** selects that card.
+
+An edit on an open board appears as a single undoable change and completes when that batch has been saved. On a closed board it uses the protected attachment writer. The result contains the new saved `revision`, `createdNodeIds`, and `affectedNodeIds`. If the board has changed or contains uncommitted human edits, wait for saving to finish, reread it and reconcile the batch. The whole batch is validated before modifying the board. Unknown extension nodes remain intact. These operations can reuse managed assets already referenced on the board.

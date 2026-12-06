@@ -38,6 +38,7 @@ export interface WhiteboardSession {
   unbindAttachmentSync?: () => void;
   unbindFeatureUpdates?: () => void;
   unbindSourceVisibility?: () => void;
+  agentPresence?: { changed: () => void; dispose: () => void };
   unsubscribeTemplates?: () => void;
 }
 
@@ -117,6 +118,8 @@ export class WhiteboardSessionRegistry {
     session.unbindSourceVisibility?.();
     session.unbindSourceVisibility = undefined;
     session.sourceScheduler?.dispose();
+    session.agentPresence?.dispose();
+    session.agentPresence = undefined;
     session.unsubscribeTemplates?.();
     this.byTab.delete(tabID);
     this.byItem.delete(session.itemID);

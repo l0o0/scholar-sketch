@@ -1,3 +1,4 @@
+import type { CanvasAgentPreview } from "../../packages/whiteboard/src/model/agent-operations";
 import { ArtifactError } from "./research-package/schema";
 import type { SlidePatch } from "./slides/schema";
 
@@ -50,6 +51,7 @@ export type AgentEditPreview = Session &
         quote: string;
         text: string;
       }
+    | CanvasAgentPreview
     | { kind: "slides"; patch: SlidePatch }
   );
 
@@ -294,7 +296,9 @@ function update(
     const target =
       preview.kind === "markdown"
         ? { from: preview.from, to: preview.to }
-        : { slideId: preview.patch.slideId, blockId: preview.patch.blockId };
+        : preview.kind === "canvas"
+          ? { nodeIds: preview.affectedNodeIds }
+          : { slideId: preview.patch.slideId, blockId: preview.patch.blockId };
     stream.status = {
       agent: preview.agent,
       sessionId: preview.sessionId,

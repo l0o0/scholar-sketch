@@ -1,3 +1,4 @@
+import { bindCanvasAgentPresence } from "./agent-presence";
 import { rememberRecentDocument } from "../recent-documents";
 import {
   getAttachmentSyncStatus,
@@ -1114,6 +1115,7 @@ function mountWhiteboardUI(
     },
     onStateChange: (state) => {
       session.editor?.setSaveState(state);
+      session.agentPresence?.changed();
       refreshTabTitle(session);
     },
   });
@@ -1496,6 +1498,7 @@ function mountWhiteboardUI(
     },
     onChange(rev) {
       session.saveCoordinator?.markChanged(rev);
+      session.agentPresence?.changed();
       refreshTabTitle(session);
       if (!session.transitioning) scheduleAutosave(session);
     },
@@ -1710,6 +1713,7 @@ function mountWhiteboardUI(
       void handleExportFile(session, payload);
     },
   });
+  session.agentPresence = bindCanvasAgentPresence(session);
   session.unsubscribeTemplates = templateRepository.subscribe(() => {
     session.editor?.setTemplates(templateRepository.list());
   });

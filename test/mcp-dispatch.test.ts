@@ -518,3 +518,107 @@ test("research_status enforces scoped writable targets, ranges and sequence befo
   assert.equal(currentAgentStatus(item.id), null);
   assert.equal(await fs.readFile(path, "utf8"), source);
 });
+
+test("a closed canvas preview leaves the file intact and a saved batch can be rediscovered by ID", async (t) => {
+  const f = await setupSlides(t);
+  t.after(() => clearAgentEdits("board-writer"));
+  Object.assign(Zotero.Items, { get: (id: number) => f.items.get(id) });
+  const board = new Zotero.Item("attachment");
+  board.attachmentFilename = "Planning.canvas";
+  board.attachmentContentType = "application/json";
+  await Zotero.DB.executeTransaction(async () => {
+    await board.save();
+  });
+  const saved = serializeCanvasDocument(emptyCanvasDocument());
+  await fs.mkdir(Zotero.Attachments.getStorageDirectory(board).path, {
+    recursive: true,
+  });
+  const path = await board.getFilePathAsync();
+  assert.ok(path);
+  await fs.writeFile(path, saved);
+  const target = { kind: "canvas", ref: itemRef(board) } as const,
+    uri = targetURI(target);
+  const grant: McpGrant = {
+    id: "board-writer",
+    name: "Writer",
+    scopes: ["read", "write"],
+    targets: [target],
+  };
+  const call = (name: string, args: Record<string, unknown>) =>
+    dispatchMcp(
+      grant,
+      { operation: "tool", name, arguments: { uri, ...args } },
+      () => {},
+    );
+  const { revision } = (await call("research_read", {})) as {
+    revision: string;
+  };
+  const operations = [
+    { op: "addFrame", id: "part", title: "Argument", x: 0, y: 0 },
+    {
+      op: "addNote",
+      id: "claim",
+      content: "First claim",
+      noteType: "claim",
+      frameId: "part",
+      x: 24,
+      y: 48,
+    },
+    {
+      op: "addNote",
+      id: "support",
+      content: "Evidence",
+      noteType: "evidence",
+      x: 500,
+      y: 0,
+    },
+    { op: "addConnection", id: "argument", source: "support", target: "claim" },
+  ];
+  const args = { source: sampleSource, expectedRevision: revision, operations };
+  await call("canvas_preview", { ...args, sequence: 1, progress: 25 });
+  assert.equal(currentAgentEdit(board.id)?.kind, "canvas");
+  assert.equal(await fs.readFile(path, "utf8"), saved);
+  await call("canvas_preview", { ...args, operations: null, sequence: 2 });
+  assert.equal(currentAgentEdit(board.id), null);
+  f.library.filesEditable = false;
+  await assert.rejects(call("canvas_edit", args), { code: "READ_ONLY" });
+  f.library.filesEditable = true;
+  await assert.rejects(
+    call("canvas_edit", {
+      ...args,
+      operations: [...operations, { op: "raw", type: "file" }],
+    }),
+    { code: "INVALID_ARGUMENT" },
+  );
+  assert.equal(await fs.readFile(path, "utf8"), saved);
+  const result = (await call("canvas_edit", args)) as {
+    uri: string;
+    revision: string;
+    createdNodeIds: string[];
+  };
+  assert.equal(result.uri, uri);
+  assert.deepEqual(result.createdNodeIds, ["part", "claim", "support"]);
+  assert.notEqual(result.revision, revision);
+  const read = (await call("research_read", {
+    canvasOffset: 0,
+    revision: result.revision,
+  })) as {
+    nodes: { id: string; content?: string }[];
+    edges: { id: string }[];
+    nextCanvasOffset: number | null;
+  };
+  assert.deepEqual(
+    read.nodes.map((n) => n.id),
+    ["part", "claim", "support"],
+  );
+  assert.equal(
+    read.nodes.find((n) => n.id === "claim")?.content,
+    "First claim",
+  );
+  assert.deepEqual(
+    read.edges.map((e) => e.id),
+    ["argument"],
+  );
+  assert.equal(read.nextCanvasOffset, null);
+  await assert.rejects(call("canvas_edit", args), { code: "WRITE_CONFLICT" });
+});

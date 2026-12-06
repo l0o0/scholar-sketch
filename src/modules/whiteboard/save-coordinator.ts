@@ -84,6 +84,47 @@ export class WhiteboardSaveCoordinator {
     return save;
   }
 
+  /** Reserve the save queue before admission so an immediately following undo or edit
+   * cannot replace the acknowledged transaction's snapshot before it reaches disk. */
+  transact(apply: () => Promise<WhiteboardSaveSnapshot>): Promise<void> {
+    const commit = this.tail.then(async () => {
+      const snapshot = await apply();
+      this.writing = true;
+      this.options.onStateChange?.("saving");
+      try {
+        await this.persist(snapshot);
+        this.options.onStateChange?.(this.dirty ? "saving" : "saved");
+      } catch (error) {
+        this.lastError =
+          error instanceof Error ? error : new Error(String(error));
+        this.options.onStateChange?.("error");
+        throw this.lastError;
+      } finally {
+        this.writing = false;
+      }
+    });
+    this.tail = commit.catch(() => undefined);
+    return commit;
+  }
+
+  private async persist(snapshot: WhiteboardSaveSnapshot) {
+    this.currentRev = Math.max(this.currentRev, snapshot.rev);
+    const fingerprint = documentFingerprint(snapshot.document);
+    if (
+      !this.compareDocuments ||
+      this.lastError ||
+      fingerprint !== this.savedFingerprint
+    ) {
+      // A document may change before a revision notification, or in a new epoch.
+      // Preserve an unsaved state even if this write fails with rev === savedRev.
+      this.savedRev = Math.min(this.savedRev, snapshot.rev - 1);
+      await this.options.write(snapshot);
+      this.savedFingerprint = fingerprint;
+      this.lastError = undefined;
+    }
+    this.savedRev = Math.max(this.savedRev, snapshot.rev);
+  }
+
   whenIdle(): Promise<void> {
     return this.tail;
   }
@@ -100,21 +141,7 @@ export class WhiteboardSaveCoordinator {
     try {
       do {
         const snapshot = await this.options.getSnapshot();
-        this.currentRev = Math.max(this.currentRev, snapshot.rev);
-        const fingerprint = documentFingerprint(snapshot.document);
-        if (
-          !this.compareDocuments ||
-          this.lastError ||
-          fingerprint !== this.savedFingerprint
-        ) {
-          // A document may change before a revision notification, or in a new epoch.
-          // Preserve an unsaved state even if this write fails with rev === savedRev.
-          this.savedRev = Math.min(this.savedRev, snapshot.rev - 1);
-          await this.options.write(snapshot);
-          this.savedFingerprint = fingerprint;
-          this.lastError = undefined;
-        }
-        this.savedRev = Math.max(this.savedRev, snapshot.rev);
+        await this.persist(snapshot);
         force = false;
       } while (this.dirty);
       this.lastError = undefined;

@@ -315,3 +315,26 @@ test("adopting persisted data does not lower the current iframe revision", async
   await save.request({ force: true });
   assert.equal(save.dirty, false);
 });
+
+test("an admitted agent transaction saves its own snapshot before an immediate human undo", async () => {
+  const saved: string[] = [];
+  const reply = deferred();
+  const coordinator = new WhiteboardSaveCoordinator({
+    initialDocument: note("Before"),
+    getSnapshot: () => ({ rev: 2, document: note("Before") }),
+    write: async ({ document }) => {
+      const node = document.nodes[0];
+      if (node.kind === "note") saved.push(node.content);
+    },
+  });
+  const pending = coordinator.transact(async () => {
+    await reply.promise;
+    return { rev: 1, document: note("Agent revision") };
+  });
+  coordinator.markChanged(2);
+  const undo = coordinator.request();
+  reply.resolve();
+  await Promise.all([pending, undo]);
+  assert.deepEqual(saved, ["Agent revision", "Before"]);
+  assert.equal(coordinator.savedRev, 2);
+});
