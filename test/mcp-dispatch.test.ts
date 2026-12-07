@@ -362,7 +362,11 @@ async function markdownPreviewFixture(t: TestContext) {
     targets: [target],
   };
   const revision = await reviewRevision(source);
-  const call = (name: string, args: Record<string, unknown>) =>
+  const call = (
+    name: string,
+    args: Record<string, unknown>,
+    assertActive = () => {},
+  ) =>
     dispatchMcp(
       grant,
       {
@@ -375,7 +379,7 @@ async function markdownPreviewFixture(t: TestContext) {
           ...args,
         },
       },
-      () => {},
+      assertActive,
     );
   return { call, path, source, dir, item };
 }
@@ -440,6 +444,104 @@ test("Markdown previews validate LF UTF-16 ranges, withdraw without sidecars and
   assert.equal(currentAgentEdit(item.id), null);
   assert.equal(await fs.readFile(path, "utf8"), source);
 });
+
+test("a failed Markdown edit only clears the draft belonging to that request", async (t) => {
+  const { call, path, source, dir, item } = await markdownPreviewFixture(t);
+  const range = { from: 3, to: 11, quote: "Findings" };
+  const invalidEdit = {
+    ...range,
+    quote: "Outcomes",
+    candidates: [{ replacement: "Results", reason: "Clarify the heading" }],
+  };
+  await call("markdown_preview", {
+    ...range,
+    sequence: 1,
+    text: "First draft",
+  });
+  let active = true;
+  const assertActive = () => {
+    if (!active) throw new Error("Request expired");
+  };
+  const { entered, release } = delayNextRead(t, path);
+  const pending = assert.rejects(
+    call("markdown_edit", invalidEdit, assertActive),
+    { message: "Request expired" },
+  );
+  await entered.promise;
+  try {
+    active = false;
+    // The host clears the previous connection's activity when replacing it.
+    clearAgentEdits("writer");
+    await call("markdown_preview", {
+      ...range,
+      sequence: 1,
+      text: "New draft",
+    });
+  } finally {
+    release.resolve();
+    await pending;
+  }
+  const draft = currentAgentEdit(item.id);
+  assert.ok(draft?.kind === "markdown");
+  assert.equal(draft.text, "New draft");
+  assert.equal(currentAgentStatus(item.id)?.state, "working");
+  assert.equal(await fs.readFile(path, "utf8"), source);
+  assert.deepEqual(await fs.readdir(dir), ["Notes.md"]);
+
+  // An active request still clears its own stale draft and reports the conflict.
+  await assert.rejects(call("markdown_edit", invalidEdit), {
+    code: "WRITE_CONFLICT",
+  });
+  assert.equal(currentAgentEdit(item.id), null);
+  assert.equal(currentAgentStatus(item.id)?.state, "error");
+  assert.equal(await fs.readFile(path, "utf8"), source);
+  assert.deepEqual(await fs.readdir(dir), ["Notes.md"]);
+});
+
+for (const nextDraft of ["Revised draft", null]) {
+  const action = nextDraft === null ? "withdrawal" : "replacement";
+  test(`a preview ${action} in the same session survives an earlier edit conflict`, async (t) => {
+    const { call, path, item } = await markdownPreviewFixture(t);
+    const range = { from: 3, to: 11, quote: "Findings" };
+    await call("research_status", {
+      state: "working",
+      title: "Editing",
+      sequence: 1,
+    });
+    await call("markdown_preview", {
+      ...range,
+      sequence: 2,
+      text: "First draft",
+    });
+    const { entered, release } = delayNextRead(t, path);
+    const pending = assert.rejects(
+      call("markdown_edit", {
+        ...range,
+        quote: "Outcomes",
+        candidates: [{ replacement: "Results", reason: "Clarify the heading" }],
+      }),
+      { code: "WRITE_CONFLICT" },
+    );
+    await entered.promise;
+    try {
+      await call("markdown_preview", {
+        ...range,
+        sequence: 3,
+        text: nextDraft,
+      });
+    } finally {
+      release.resolve();
+      await pending;
+    }
+    const draft = currentAgentEdit(item.id);
+    if (nextDraft === null) assert.equal(draft, null);
+    else {
+      assert.ok(draft?.kind === "markdown");
+      assert.equal(draft.text, nextDraft);
+    }
+    assert.equal(currentAgentStatus(item.id)?.state, "working");
+  });
+}
 
 test("a status read that straddles a human-mode submission cannot revive a finished step", async (t) => {
   const { call, path, item } = await markdownPreviewFixture(t);

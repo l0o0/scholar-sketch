@@ -6,7 +6,7 @@ import {
 } from "../../../packages/whiteboard/src/model/agent-operations";
 import {
   beginAgentEditCommit,
-  failAgentEdit,
+  captureAgentEditConflict,
   withdrawAgentEdit,
   withAgentPreviewRead,
 } from "../agent-edit-activity";
@@ -248,11 +248,16 @@ export async function runCanvasAgentTool(
     return { revision: expectedRevision, sequence };
   }
   if (!isCanvasOperations(operations)) invalid("canvas operations");
+  const onConflict = captureAgentEditConflict(
+    item.id,
+    meta,
+    owner,
+    checkAccess,
+  );
   return whiteboardRegistry.withItemLock(item.id, async () => {
     checkAccess();
     const { result, saved } = await read(operations).catch((error) => {
-      if (error instanceof ArtifactError && error.code === "WRITE_CONFLICT")
-        failAgentEdit(item.id, meta, owner);
+      onConflict(error);
       throw error;
     });
     checkAccess();

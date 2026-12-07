@@ -1,6 +1,6 @@
 import {
   beginAgentEditCommit,
-  failAgentEdit,
+  captureAgentEditConflict,
   type AgentActivityTarget,
 } from "../agent-edit-activity";
 import {
@@ -9,7 +9,6 @@ import {
   type AssetWriteInput,
 } from "../research-package/repository";
 import {
-  ArtifactError,
   array,
   hashId,
   invalid,
@@ -60,9 +59,16 @@ export async function writeResearchTool(
   let savedRevision: string | undefined;
   let changed: AgentActivityTarget | undefined;
   let createdID: number | undefined;
-  const onValidated = (revision?: string) => {
+  const checkAccess = () => {
     assertTarget();
     requireEditable(item.libraryID);
+  };
+  const onConflict =
+    name === "markdown_summary"
+      ? undefined
+      : captureAgentEditConflict(item.id, session, grant.id, checkAccess);
+  const onValidated = (revision?: string) => {
+    checkAccess();
     finish = beginAgentEditCommit(item.id, session, grant.id, revision);
   };
   try {
@@ -90,13 +96,7 @@ export async function writeResearchTool(
     savedRevision = result.revision;
     return result;
   } catch (error) {
-    if (
-      !finish &&
-      error instanceof ArtifactError &&
-      error.code === "WRITE_CONFLICT" &&
-      name !== "markdown_summary"
-    )
-      failAgentEdit(item.id, session, grant.id);
+    if (!finish) onConflict?.(error);
     throw error;
   } finally {
     finish?.(savedRevision, changed, createdID);

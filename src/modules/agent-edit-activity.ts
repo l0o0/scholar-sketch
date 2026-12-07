@@ -565,18 +565,47 @@ export function clearAgentEdits(owner?: string) {
   }
 }
 
-// A stale submission can fail before the domain admits it. Only retire the
-// actual submitting session's visible draft, on its original baseline.
-export function failAgentEdit(itemID: number, session: Session, owner: string) {
-  const stream = streams.get(
-    streamKey(itemID, owner, session.sessionId, false),
-  );
-  if (
-    stream?.writes ||
-    !stream?.status ||
-    terminal(stream.status) ||
-    stream.base !== session.expectedRevision
-  )
-    return;
-  beginAgentEditCommit(itemID, session, owner)();
+// A validation failure may retire only the activity visible when this write started.
+export function captureAgentEditConflict(
+  itemID: number,
+  session: Session & Step & { agent: string },
+  owner: string,
+  assertAccess: () => void,
+) {
+  const key = streamKey(itemID, owner, session.sessionId, false);
+  const stream = streams.get(key);
+  const status = stream?.status;
+  // Withdrawing an explicit working draft advances the sequence but retains its status.
+  const sequence = stream?.sequence;
+  return (error: unknown) => {
+    if (!(error instanceof ArtifactError) || error.code !== "WRITE_CONFLICT")
+      return;
+    assertAccess();
+    if (
+      !stream ||
+      !status ||
+      terminal(status) ||
+      streams.get(key) !== stream ||
+      stream.status !== status ||
+      stream.sequence !== sequence ||
+      stream.writes ||
+      stream.base !== session.expectedRevision
+    )
+      return;
+    const preview = stream.preview;
+    stream.preview = null;
+    stream.status = {
+      agent: session.agent,
+      sessionId: session.sessionId,
+      expectedRevision: session.expectedRevision || undefined,
+      sequence: stream.sequence,
+      state: "error",
+      title: session.stepTitle ?? status.title,
+      target: status.target,
+      updatedAt: Date.now(),
+    };
+    deliver(statuses.get(itemID), stream.status);
+    if (preview) deliver(views.get(itemID), null);
+    expire(key, stream);
+  };
 }
