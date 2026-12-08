@@ -30,6 +30,7 @@ export async function persistCanvasAttachment(
     writeUTF8?: AtomicWriteUTF8;
     migrateAssets?: boolean;
     waitForSync?: boolean;
+    assertAtCommit?: () => void;
     deletedAssets?: DeletedImageAssets;
     canDeleteAssets?: () => boolean;
     mustMigrate?: boolean;

@@ -244,7 +244,11 @@ async function call(
     target,
     item,
     assertTarget,
-  );
+  ).catch((error: unknown) => {
+    // A domain service may have sanitized a failed commit guard while awaiting storage.
+    active();
+    throw error;
+  });
   if (spec.scope === "read") assertTarget();
   return result;
 }

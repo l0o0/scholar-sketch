@@ -20,6 +20,7 @@ whiteboard-save = 保存
 whiteboard-undo = 元に戻す
 whiteboard-redo = やり直し
 whiteboard-saved = ホワイトボードを保存しました
+whiteboard-reopen-updated = 保存された変更を表示するには、ホワイトボードを開き直してください。
 whiteboard-save-failed = 保存できませんでした
 whiteboard-import-package = Canvas パッケージをインポート…
 whiteboard-export-package = Canvas パッケージをエクスポート…

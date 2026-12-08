@@ -27,7 +27,7 @@ async function nextSequence() {
   const db = new DatabaseSync(join(folder, "hook-sequence.sqlite"));
   try {
     db.exec(
-      "PRAGMA busy_timeout = 50; CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL)",
+      "PRAGMA busy_timeout = 500; CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL)",
     );
     return db
       .prepare(

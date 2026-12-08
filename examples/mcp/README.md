@@ -52,6 +52,6 @@
 
 本例在工具即将执行时显示工作中，需要许可时显示等待，当前轮结束时显示完成。若希望 Claude Code 在权限通知出现时上报，可将 `PermissionRequest` 换成 `Notification`，并使用 `"matcher": "permission_prompt"`。针对研究内容的问题仍由 Agent 调用 `research_question`。这些事件无法推断模型在工具调用前的思考进度或一次文件提交是否成功。[Claude Code 通知事件](https://code.claude.com/docs/en/hooks#notification)
 
-挂钩和直接编辑的 Agent 使用同一授权和目标即可。挂钩以 `advisory: true` 上报，有独立的递增序号；Agent 仍可从 1 开始发送正式状态和预览。当前文档一旦有正式编辑，显示以正式编辑为准。示例把一个共享计数器保存在 `$XDG_STATE_HOME/scholar-sketch/hook-sequence.sqlite`（默认位于 `~/.local/state` 下），并发调用按分配序号排序。切换处理对象时用新目标和会话启动 CLI。
+挂钩和直接编辑的 Agent 使用同一授权和目标即可。挂钩以 `advisory: true` 上报，有独立的递增序号；Agent 仍可从 1 开始发送正式状态和预览。正式编辑期间优先显示编辑状态。提交结束后，下一步工作或权限请求会立即显示；迟到的结束通知会保留原来的完成摘要或错误。示例把一个共享计数器保存在 `$XDG_STATE_HOME/scholar-sketch/hook-sequence.sqlite`（默认位于 `~/.local/state` 下），并发调用按分配序号排序，计数器被占用时最多等待 500 毫秒。切换处理对象时用新目标和会话启动 CLI。
 
 脚本只向指定的 IPv4 环回端点发送状态、目标和来源，忽略标准输入，不读取终端、工具参数或会话记录。网络请求在独立进程中执行，1.5 秒超时，失败时静默退出。示例只负责上报，文档的正式保存仍由编辑工具确认。

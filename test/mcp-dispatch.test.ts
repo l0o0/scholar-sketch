@@ -17,6 +17,7 @@ import {
 } from "../src/modules/agent-edit-activity.ts";
 import { reviewRevision } from "../src/modules/markdown/review-model.ts";
 import { itemRef } from "../src/modules/research-package/repository.ts";
+import { McpHttpAccessError } from "../src/modules/mcp/http-protocol.ts";
 import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
 import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
@@ -383,6 +384,76 @@ async function markdownPreviewFixture(t: TestContext) {
     );
   return { call, path, source, dir, item };
 }
+
+test("a grant that expires during Markdown or slide validation retains its access error", async (t) => {
+  const markdown = await markdownPreviewFixture(t);
+  const slides = await slidesApi.create({ deck: sampleDeck });
+  const target = { kind: "slides", ref: slides.ref } as const;
+  const slidePath = (await (
+    await Zotero.Items.getAsync(slides.itemID)
+  ).getFilePathAsync())!;
+  let checkedPath: string | undefined;
+  const read = IOUtils.read.bind(IOUtils),
+    readText = IOUtils.readUTF8.bind(IOUtils);
+  t.mock.method(IOUtils, "read", (...args: Parameters<typeof read>) => {
+    if (args[0] === slidePath) checkedPath = slidePath;
+    return read(...args);
+  });
+  t.mock.method(IOUtils, "readUTF8", (...args: Parameters<typeof readText>) => {
+    if (args[0] === markdown.path) checkedPath = markdown.path;
+    return readText(...args);
+  });
+  async function check(
+    path: string,
+    write: (active: () => void) => Promise<unknown>,
+  ) {
+    const before = await fs.readFile(path, "utf8");
+    await assert.rejects(
+      write(() => {
+        if (checkedPath === path)
+          throw new McpHttpAccessError(401, "UNAUTHORIZED");
+      }),
+      (error) =>
+        error instanceof McpHttpAccessError &&
+        error.status === 401 &&
+        error.reason === "UNAUTHORIZED",
+    );
+    assert.equal(await fs.readFile(path, "utf8"), before);
+  }
+  await check(markdown.path, (active) =>
+    markdown.call(
+      "markdown_edit",
+      {
+        from: 3,
+        to: 11,
+        quote: "Findings",
+        candidates: [{ replacement: "Results", reason: "Clarify" }],
+      },
+      active,
+    ),
+  );
+  await check(slidePath, (active) =>
+    dispatchMcp(
+      {
+        id: "slides-review",
+        name: "Slides",
+        targets: [target],
+        scopes: ["write"],
+      },
+      {
+        operation: "tool",
+        name: "slides_update",
+        arguments: {
+          uri: targetURI(target),
+          expectedRevision: slides.revision,
+          source: sampleSource,
+          deck: { ...sampleDeck, title: "Edited" },
+        },
+      },
+      active,
+    ),
+  );
+});
 
 test("Markdown previews validate LF UTF-16 ranges, withdraw without sidecars and finish as human-mode suggestions", async (t) => {
   const { call, path, source, dir, item } = await markdownPreviewFixture(t);

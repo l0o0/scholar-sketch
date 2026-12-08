@@ -20,6 +20,7 @@ whiteboard-save = Save
 whiteboard-undo = Undo
 whiteboard-redo = Redo
 whiteboard-saved = Board saved
+whiteboard-reopen-updated = Reopen the board to see the saved changes.
 whiteboard-save-failed = Save failed
 whiteboard-import-package = Import canvas package…
 whiteboard-export-package = Export canvas package…

@@ -23,6 +23,7 @@ whiteboard-save = Сохранить
 whiteboard-undo = Отменить
 whiteboard-redo = Повторить
 whiteboard-saved = Доска сохранена
+whiteboard-reopen-updated = Откройте доску заново, чтобы увидеть сохранённые изменения.
 whiteboard-save-failed = Ошибка сохранения
 whiteboard-import-package = Импортировать пакет доски…
 whiteboard-export-package = Экспортировать пакет доски…

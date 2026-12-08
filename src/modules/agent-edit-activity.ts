@@ -161,7 +161,7 @@ export function subscribeAgentStatus(
   return stop;
 }
 
-function terminal(status: AgentActivityStatus | null) {
+function terminal(status: Pick<AgentStatusInput, "state"> | null) {
   return status?.state === "done" || status?.state === "error";
 }
 
@@ -244,7 +244,7 @@ function canClaim(
   key: string,
   owner: string,
   verifiedRevision?: string,
-  advisory = false,
+  advisory?: AgentStatusInput,
 ) {
   for (const [otherKey, other] of entries()) {
     if (otherKey === key || other.itemID !== itemID) continue;
@@ -252,7 +252,8 @@ function canClaim(
       advisory &&
       !other.advisory &&
       other.owner === owner &&
-      (other.status || other.writes)
+      (other.writes ||
+        (other.status && (!terminal(other.status) || terminal(advisory))))
     )
       return false;
     // The sequence watermark may refer to a draft that has already been saved.
@@ -310,7 +311,13 @@ export function publishAgentStatus(
   const key = streamKey(itemID, owner, input.sessionId, advisory);
   const visible =
     input.state === "clear" ||
-    canClaim(itemID, key, owner, input.expectedRevision, advisory);
+    canClaim(
+      itemID,
+      key,
+      owner,
+      input.expectedRevision,
+      advisory ? input : undefined,
+    );
   const { stream } = getStream(itemID, owner, key, advisory);
   assertSequence(stream, input.sequence);
   stream.sequence = input.sequence;

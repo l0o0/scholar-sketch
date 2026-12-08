@@ -77,6 +77,7 @@ export async function writeCanvasFile(
     revision?: FileRevision;
     item?: HistoryItem;
     recoveryContent?: () => string;
+    assertAtCommit?: () => void;
   } = {},
 ): Promise<string> {
   const target = ensureCanvasExtension(path);
@@ -100,7 +101,12 @@ export async function writeCanvasFile(
       options.item,
       write,
       options.recoveryContent,
+      undefined,
+      options.assertAtCommit,
     );
-  } else await write(content);
+  } else {
+    options.assertAtCommit?.();
+    await write(content);
+  }
   return target;
 }

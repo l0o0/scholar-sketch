@@ -122,7 +122,8 @@ export function AgentPresenceOverlay({
   }, [guarded, presence?.state, presence?.sessionId, followSession]);
   useEffect(() => {
     if (!following) return;
-    const board = ref.current?.closest(".zmd-board-host");
+    const board = notices?.closest(".zmd-board-host");
+    const doc = board?.ownerDocument;
     const stop = (event: Event) => {
       if (ref.current?.contains(event.target as Node)) return;
       if (camera.current.active) void flow.setViewport(flow.getViewport());
@@ -130,13 +131,13 @@ export function AgentPresenceOverlay({
     };
     board?.addEventListener("pointerdown", stop, true);
     board?.addEventListener("wheel", stop, true);
-    board?.addEventListener("keydown", stop, true);
+    doc?.addEventListener("keydown", stop, true);
     return () => {
       board?.removeEventListener("pointerdown", stop, true);
       board?.removeEventListener("wheel", stop, true);
-      board?.removeEventListener("keydown", stop, true);
+      doc?.removeEventListener("keydown", stop, true);
     };
-  }, [camera, following, flow]);
+  }, [camera, following, flow, notices]);
   const ghosts = presence?.ghosts;
   const destination =
     presence?.state === "done" && landing.length ? landing : ghosts;

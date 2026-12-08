@@ -50,8 +50,8 @@ async function replaceCanvas(
       revision: base,
       migrateAssets: false,
       waitForSync: false,
+      assertAtCommit: check,
       async writeUTF8(path, content, options) {
-        check();
         const written = await IOUtils.writeUTF8(path, content, options);
         replaced = true;
         return written;
@@ -171,7 +171,8 @@ async function commitOpenBatch(
       }
       // Keep the old editor base: saving a stale open view must conflict with the
       // newly saved file, including when rollover/close races this acknowledgement.
-      if (session.fileRevision) session.editor?.setSaveState("error");
+      if (session.fileRevision?.content === original)
+        coordinator.markViewUnconfirmed();
       return { ...result, viewNeedsReopen: true };
     } finally {
       if (!applied && editor.epoch === epoch) {

@@ -310,3 +310,38 @@ test("a hook can yield to ordinary same-grant activity using its own sequence an
   finish("saved");
   assert.equal(currentAgentStatus(3)?.agent, preview.agent);
 });
+
+test("the next CLI step or permission wait can immediately replace a finished explicit edit", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => clearAgentEdits());
+  for (const [item, result, state] of [
+    [3, "saved", "working"],
+    [4, undefined, "blocked"],
+  ] as const) {
+    const hook = {
+      agent: "CLI",
+      sessionId: "hook",
+      state,
+      ...(state === "blocked" && { kind: "permission" as const }),
+    };
+    const finish = beginAgentEditCommit(item, preview, "writer");
+    publishAgentStatus(item, { ...hook, sequence: 1 }, "writer", true);
+    assert.equal(currentAgentStatus(item)?.agent, preview.agent);
+    finish(result);
+    const summary = currentAgentStatus(item);
+    assert.equal(summary?.state, result ? "done" : "error");
+    publishAgentStatus(
+      item,
+      { ...hook, state: "done", sequence: 2, kind: undefined },
+      "writer",
+      true,
+    );
+    assert.equal(currentAgentStatus(item), summary);
+    publishAgentStatus(item, { ...hook, sequence: 3 }, "writer", true);
+    const next = currentAgentStatus(item);
+    assert.equal(next?.state, state);
+    assert.equal(next?.kind, hook.kind);
+    t.mock.timers.tick(15_001);
+    assert.equal(currentAgentStatus(item), next);
+  }
+});

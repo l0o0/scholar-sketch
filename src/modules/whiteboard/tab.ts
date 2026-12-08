@@ -977,6 +977,10 @@ async function saveSession(
   if (!isDirty(session) && opts.silent) return true;
   try {
     await saveCoordinator.request({ force: !opts.silent });
+    if (saveCoordinator.viewNeedsReopen) {
+      if (!opts.silent) toast(getString("whiteboard-reopen-updated"));
+      return false;
+    }
     if (opts.sync && !session.closing)
       requestAttachmentSync(Zotero.Items.get(session.itemID));
     else if (!opts.silent) toast(getString("whiteboard-saved"), "success");

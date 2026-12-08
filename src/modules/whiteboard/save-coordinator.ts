@@ -39,6 +39,7 @@ export class WhiteboardSaveCoordinator {
   lastError: Error | undefined;
 
   private tail: Promise<void> = Promise.resolve();
+  private unconfirmedView = false;
   private compareDocuments: boolean;
   private savedFingerprint: string | undefined;
 
@@ -51,6 +52,15 @@ export class WhiteboardSaveCoordinator {
 
   get dirty(): boolean {
     return this.currentRev > this.savedRev;
+  }
+
+  get viewNeedsReopen(): boolean {
+    return this.unconfirmedView;
+  }
+
+  markViewUnconfirmed(): void {
+    this.unconfirmedView = true;
+    this.options.onStateChange?.("error");
   }
 
   markChanged(rev: number): void {
@@ -67,6 +77,7 @@ export class WhiteboardSaveCoordinator {
 
   /** Call after loading a document read from disk into the replacement iframe. */
   adoptPersistedSnapshot(snapshot: WhiteboardSaveSnapshot): void {
+    this.unconfirmedView = false;
     this.compareDocuments = true;
     this.savedFingerprint = documentFingerprint(snapshot.document);
     this.currentRev = Math.max(this.currentRev, snapshot.rev);
@@ -95,6 +106,7 @@ export class WhiteboardSaveCoordinator {
   }
 
   confirmAgentSnapshot(snapshot: WhiteboardSaveSnapshot) {
+    this.unconfirmedView = false;
     this.savedFingerprint = documentFingerprint(snapshot.document);
     this.compareDocuments = true;
     this.savedRev = snapshot.rev;
@@ -115,6 +127,7 @@ export class WhiteboardSaveCoordinator {
       // Preserve an unsaved state even if this write fails with rev === savedRev.
       this.savedRev = Math.min(this.savedRev, snapshot.rev - 1);
       await this.options.write(snapshot);
+      this.unconfirmedView = false;
       this.savedFingerprint = fingerprint;
       this.lastError = undefined;
     }
@@ -141,7 +154,7 @@ export class WhiteboardSaveCoordinator {
         force = false;
       } while (this.dirty);
       this.lastError = undefined;
-      this.options.onStateChange?.("saved");
+      this.options.onStateChange?.(this.unconfirmedView ? "error" : "saved");
     } catch (error) {
       this.lastError =
         error instanceof Error ? error : new Error(String(error));

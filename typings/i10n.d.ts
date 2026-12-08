@@ -1126,6 +1126,7 @@ export type FluentMessageId =
   | 'whiteboard-relation-supports'
   | 'whiteboard-remove-from-group'
   | 'whiteboard-rename-template'
+  | 'whiteboard-reopen-updated'
   | 'whiteboard-save'
   | 'whiteboard-save-as-template'
   | 'whiteboard-save-failed'

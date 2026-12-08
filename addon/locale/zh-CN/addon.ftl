@@ -20,6 +20,7 @@ whiteboard-save = 保存
 whiteboard-undo = 撤销
 whiteboard-redo = 重做
 whiteboard-saved = 白板已保存
+whiteboard-reopen-updated = 重新打开白板以查看已保存的更改。
 whiteboard-save-failed = 保存失败
 whiteboard-import-package = 导入白板包…
 whiteboard-export-package = 导出白板包…

@@ -8,6 +8,8 @@ import {
   serializeCanvasDocument,
 } from "../packages/whiteboard/src/model/canvas-file.ts";
 import { emptyCanvasDocument } from "../packages/whiteboard/src/model/document.ts";
+import { readFileVersions } from "../src/modules/file-safety.ts";
+import { getAttachmentSyncStatus } from "../src/modules/attachment-sync.ts";
 import { clearAgentEdits } from "../src/modules/agent-edit-activity.ts";
 import { runCanvasAgentTool } from "../src/modules/mcp/canvas-edits.ts";
 import type { WhiteboardHandle } from "../src/modules/whiteboard/editor.ts";
@@ -40,7 +42,9 @@ async function openBoard(t: TestContext) {
     applyCount = 0,
     lostConfirm = 0;
   let beforeReply: (() => void) | undefined;
+  const states: string[] = [];
   const coordinator = new WhiteboardSaveCoordinator({
+    onStateChange: (state) => states.push(state),
     initialDocument: initial,
     getSnapshot: () => ({ rev: coordinator.currentRev, document: live }),
     write: async ({ document }) => {
@@ -54,7 +58,9 @@ async function openBoard(t: TestContext) {
     "epoch" | "requestCardCommand" | "setSaveState"
   > = {
     epoch: 1,
-    setSaveState: () => {},
+    setSaveState: (state) => {
+      states.push(state);
+    },
     async requestCardCommand(_generation, input) {
       if (input.command === "agentBatch") {
         prepared = applyCanvasOperations(live, input.operations).document;
@@ -123,6 +129,7 @@ async function openBoard(t: TestContext) {
     edit,
     path,
     before,
+    states,
     f,
     human,
     live: () => live,
@@ -150,12 +157,57 @@ test("open agent edit persists before applying, and a lost confirmation cannot a
   assert.deepEqual(parseStoredCanvas(disk).document.nodes, b.live().nodes);
 });
 
+test("an agent batch invalidated while checkpointing never enters conflict history", async (t) => {
+  const b = await openBoard(t);
+  b.f.beforeWrite(async (filename) => {
+    if (filename.endsWith("-saved.json")) b.human();
+  });
+  await assert.rejects(b.edit(), { code: "WRITE_CONFLICT", retryable: true });
+  assert.equal(await fs.readFile(b.path, "utf8"), b.before);
+  assert.equal(b.count(), 0);
+  const history = await readFileVersions(b.board);
+  assert.ok(history.every((version) => version.content === b.before));
+  await b.coordinator.flush();
+  assert.deepEqual(
+    parseStoredCanvas(await fs.readFile(b.path, "utf8")).document.nodes.map(
+      (n) => n.id,
+    ),
+    ["human"],
+  );
+});
+
+test("a download conflict rejects a canvas batch and upload registration failure returns the saved revision", async (t) => {
+  const b = await openBoard(t);
+  b.board.attachmentSyncState = 5;
+  await assert.rejects(b.edit(), { code: "WRITE_CONFLICT", retryable: true });
+  assert.equal(await fs.readFile(b.path, "utf8"), b.before);
+  assert.equal(b.count(), 0);
+  b.board.attachmentSyncState = 2;
+  t.mock.method(b.board, "saveTx", async () => {
+    throw Error("registration offline");
+  });
+  const saved = await b.edit();
+  assert.ok("syncPending" in saved && saved.syncPending);
+  const actual = await fs.readFile(b.path, "utf8");
+  assert.equal(saved.revision, await canvasFileHash(actual));
+  assert.deepEqual(parseStoredCanvas(actual).document.nodes, b.live().nodes);
+  assert.equal(getAttachmentSyncStatus(b.board), "pending");
+});
+
 test("failed agent replacement cannot leak via a later human autosave", async (t) => {
   const b = await openBoard(t);
   b.f.beforeWrite(async (path) => {
     if (path === b.path) throw Error("read-only disk");
   });
   await assert.rejects(b.edit(), /read-only disk/);
+  const recovery = (await readFileVersions(b.board)).find(
+    (v) => v.kind === "conflict",
+  );
+  assert.ok(recovery);
+  assert.deepEqual(
+    parseStoredCanvas(recovery.content).document.nodes.map((n) => n.id),
+    ["claim"],
+  );
   assert.equal(b.count(), 0);
   assert.equal(b.coordinator.dirty, false);
   await b.coordinator.flush();
@@ -211,6 +263,34 @@ test("human revisions, closing, iframe reloads, missing replies and active sync 
     ),
     ["human"],
   );
+});
+
+test("a stale editor after a rejected finish keeps its error on explicit save and recovers on reload", async (t) => {
+  const b = await openBoard(t);
+  const command = b.editor.requestCardCommand.bind(b.editor);
+  t.mock.method(b.editor, "requestCardCommand", (generation, input) => {
+    if (input.command === "finishAgentBatch" && input.commit)
+      return Promise.resolve({ status: "failed", code: "CANVAS_CHANGED" });
+    return command(generation, input);
+  });
+  const saved = await b.edit();
+  assert.ok("viewNeedsReopen" in saved && saved.viewNeedsReopen);
+  assert.equal(b.count(), 0);
+  assert.equal(b.states.at(-1), "error");
+  await b.coordinator.request({ force: true });
+  assert.equal(b.states.at(-1), "error");
+  assert.equal(b.coordinator.dirty, false);
+  const actual = await fs.readFile(b.path, "utf8");
+  assert.equal(saved.revision, await canvasFileHash(actual));
+  assert.deepEqual(
+    parseStoredCanvas(actual).document.nodes.map((n) => n.id),
+    ["claim"],
+  );
+  b.coordinator.adoptPersistedSnapshot({
+    rev: 0,
+    document: parseStoredCanvas(actual).document,
+  });
+  assert.equal(b.states.at(-1), "saved");
 });
 
 test("if a saved editor acknowledgement is irrecoverable, report the actual saved revision and protect newer human content", async (t) => {

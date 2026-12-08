@@ -1077,6 +1077,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   const [agentLanding, setAgentLanding] = useState<CanvasAgentPreview["nodes"]>(
     [],
   );
+  const agentSessionRef = useRef<string | undefined>(undefined);
   const noticesRef = useRef<HTMLDivElement>(null);
   const reservedBatch = useRef<{
     id: string;
@@ -1086,6 +1087,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       CanvasCardCommand,
       { command: "agentBatch" }
     >["operations"];
+    showLanding: boolean;
     timer: number;
   } | null>(null);
   const lastCommittedBatch = useRef<{ id: string; nodeIds: string[] } | null>(
@@ -3567,6 +3569,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   useEffect(() => {
     const allowed = (event: ClipboardEvent) =>
+      !reservedBatch.current &&
       !imageViewer &&
       !editing &&
       !editingEdge &&
@@ -4229,7 +4232,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const onCanvasKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      if (markdownExportOpen) return;
+      if (reservedBatch.current || markdownExportOpen) return;
       if (
         formatPainterRef.current &&
         whiteboardShortcutMatches(event, "cancel", shortcuts)
@@ -4439,7 +4442,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                 : (oldEdges.get(edge.id) ?? edge),
             ),
           );
-          setAgentLanding(result.preview.nodes);
+          if (reserved.showLanding) setAgentLanding(result.preview.nodes);
           bump();
           lastCommittedBatch.current = {
             id: input.batchId,
@@ -4475,6 +4478,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           reservedBatch.current = {
             id: input.batchId,
             rev: input.expectedRev,
+            showLanding: true,
             result,
             operations: input.operations,
             timer: window.setTimeout(
@@ -4837,7 +4841,15 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             .map((node) => node.id),
         };
       },
-      setAgentPresence,
+      setAgentPresence(presence) {
+        if (!presence || presence.sessionId !== agentSessionRef.current) {
+          setAgentLanding([]);
+          // A saved batch may still be awaiting confirmation after its session ended.
+          if (reservedBatch.current) reservedBatch.current.showLanding = false;
+        }
+        agentSessionRef.current = presence?.sessionId;
+        setAgentPresence(presence);
+      },
       applyCardCommand,
     };
     runtimeRef.current = runtime;
