@@ -46,7 +46,7 @@ import {
   writeSlidePackage,
   type SlidePackageTarget,
 } from "./package";
-import { assertPublishedSlideFeedback } from "./review";
+import { assertPublishedSlideFeedback, slideRevisionHasReview } from "./review";
 import {
   SLIDES_FILENAME,
   SLIDES_LIMITS,
@@ -426,16 +426,20 @@ async function writeRevision(
   revision: SlidesRevision,
   prepared: PreparedAsset[],
   created?: string[],
+  replacing?: string,
 ) {
   const revisions = PathUtils.join(directory, "revisions");
   await makeDirectory(revisions);
   const path = revisionFile(directory, revision.revision);
+  const replaced = replacing && revisionFile(directory, replacing);
   const files = await IOUtils.getChildren(revisions);
   const exists = files.includes(path);
   if (
     !exists &&
-    files.filter((path) =>
-      /\/[a-f0-9]{64}\.json$/.test(path.replace(/\\/g, "/")),
+    files.filter(
+      (path) =>
+        path !== replaced &&
+        /\/[a-f0-9]{64}\.json$/.test(path.replace(/\\/g, "/")),
     ).length >= SLIDES_LIMITS.revisions
   )
     throw new ArtifactError("LIMIT_EXCEEDED", "Slides revision limit reached");
@@ -670,6 +674,51 @@ async function setSlideStyle(
   });
 }
 
+/**
+ * Reader autosaves replace the head written earlier by the same editing
+ * session, so a long session does not exhaust the synced revision limit.
+ * A head that started a history, linked feedback or anchored a review keeps
+ * its identity. Clients holding it get the ordinary WRITE_CONFLICT.
+ */
+async function isReplaceableEditorHead(
+  item: Zotero.Item,
+  head: SlidesRevision,
+  source: ArtifactSource | undefined,
+) {
+  if (
+    !head.parentRevision ||
+    !source ||
+    head.source?.agent !== source.agent ||
+    head.source.sessionId !== source.sessionId ||
+    head.feedbackIds.length
+  )
+    return false;
+  try {
+    return !(await slideRevisionHasReview(item, head.revision));
+  } catch (error) {
+    // Unreadable review data must not block saving; keep the head instead.
+    ztoolkit.log("Could not check slide review before replacing", error);
+    return false;
+  }
+}
+
+/** Runs after publication; a failure leaves only an unreferenced file. */
+async function removeReplacedRevision(
+  item: Zotero.Item,
+  directory: string,
+  published: SlidesRevision,
+  replaced: SlidesRevision,
+) {
+  try {
+    // A downloaded package may have adopted the old head as a parent.
+    const { current } = await readCurrent(item);
+    if (current.revision !== published.revision) return;
+    await IOUtils.remove(revisionFile(directory, replaced.revision));
+  } catch (error) {
+    ztoolkit.log("Could not remove a replaced slide revision", error);
+  }
+}
+
 async function publishSlideChange(
   identifier: ArtifactIdentifier,
   options: {
@@ -737,11 +786,16 @@ async function publishSlideChange(
             );
           })
           .map((slide) => slide.id);
+        const replaced =
+          author === "local" &&
+          (await isReplaceableEditorHead(item, current, options.source))
+            ? current
+            : undefined;
         const revision = await buildRevision(
           resources.deck,
           resources.assets,
           options.source,
-          current.revision,
+          replaced ? replaced.parentRevision : current.revision,
           feedbackIds,
           visualReview,
         );
@@ -782,6 +836,7 @@ async function publishSlideChange(
                 revision,
                 resources.prepared,
                 created,
+                replaced?.revision,
               );
               assertEditable();
               await readRevision(directory, revision.revision);
@@ -833,6 +888,8 @@ async function publishSlideChange(
         } finally {
           await removeOwnedPaths([staging], true);
         }
+        if (replaced)
+          await removeReplacedRevision(item, directory, revision, replaced);
         try {
           await markAttachmentForUpload(item, { packageChanged: true });
         } catch (error) {

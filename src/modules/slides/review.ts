@@ -189,6 +189,21 @@ export async function readPublishedSlideFeedbackIds(
   );
 }
 
+/**
+ * Submitted threads and this account's private drafts both keep their base
+ * revision readable for export and for external tools that load the context.
+ */
+export async function slideRevisionHasReview(
+  item: Zotero.Item,
+  revision: string,
+): Promise<boolean> {
+  const { threads } = await storage.readPublishedReview(item);
+  if (threads.some(({ baseRevision }) => baseRevision === revision))
+    return true;
+  const drafts = await storage.readReviewDrafts(item, currentReviewAuthor());
+  return drafts.some(({ baseRevision }) => baseRevision === revision);
+}
+
 /** The revision writer already owns the attachment lock. */
 export async function assertPublishedSlideFeedback(
   item: Zotero.Item,

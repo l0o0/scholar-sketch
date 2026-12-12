@@ -10,7 +10,7 @@ Open **Adjust** to see properties for the current selection. With the slide back
 
 The **+ Insert** menu groups content that follows the page layout (headings, body text, equations, tables and images) separately from elements you can place anywhere (text boxes, shapes, arrows, images, literature cards and linked PDF excerpts). Selecting an element also opens its floating toolbar. Changing the geometry or formatting of a semantic block switches that page to free placement. Headings and body text grow vertically until you set their height explicitly. Use the arrow keys to move a selection by one logical pixel or hold Shift for eight. Press Delete or Backspace to remove the selected element. Choose **Automatic** to restore layout-driven positions and formatting. Undo and redo also cover this switch.
 
-Edits save to a new revision automatically. If another session publishes first, the editor keeps your local draft and shows a conflict. Export the draft before choosing **Reload** to replace it with the latest revision. Read-only libraries can open, review the displayed content and export decks.
+Edits save automatically. While a tab stays open, its saves update that tab's latest revision in place, so revision history keeps one entry per editing session. A version that already has a comment or question, or that another session or tool published, stays in history. If another session publishes first, the editor keeps your local draft and shows a conflict. Export the draft before choosing **Reload** to replace it with the latest revision. Read-only libraries can open, review the displayed content and export decks.
 
 Undo and redo are available beside **Insert**. Open **More** (⋮) for speaker notes, presenter view and revision history. In smaller windows, **Theme** and **Export** move to **More**. In the narrowest layout, **More** also contains undo, redo and comments. Save errors remain visible above the slide. In **Revision history**, choose a previous version to read it, or choose **Restore as new revision…** to publish that version’s slides and images as a new latest revision. Existing versions and review threads remain in history. If the latest revision changes before the restore finishes, review the update and try again. Restore is a reader action confirmed by the researcher. Plugins continue to publish changes through `slides.update` with their own source metadata.
 
@@ -91,7 +91,10 @@ attachment types return `UNSUPPORTED_ATTACHMENT`. Errors expose a stable
 `INVALID_ARGUMENT`, `READ_ONLY`, `WRITE_CONFLICT`, `INVALID_STATE`,
 `REVISION_NOT_FOUND`, `ASSET_NOT_FOUND`, `FEEDBACK_NOT_FOUND`,
 `INCOMPLETE_PACKAGE`, and `LIMIT_EXCEEDED`. After `WRITE_CONFLICT`, read the
-current deck and review the changes before retrying. When a package is
+current deck and review the changes before retrying. A revision saved by an
+open reader tab can be replaced by that tab's next save unless a review thread
+refers to it. Reading the replaced ID then returns `REVISION_NOT_FOUND`;
+anchor comments and questions to the revision you read. When a package is
 incomplete, let Zotero finish downloading its files before retrying.
 
 A source includes `agent`, `sessionId`, `at` and an optional `model`. Use submitted message IDs in `feedbackIds` to link a new revision to the feedback it addresses. See the [slide review example](../examples/slides/review-workflow.js).
