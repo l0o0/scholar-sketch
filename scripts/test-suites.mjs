@@ -113,6 +113,7 @@ export const testSuites = {
       "test/markdown-transfer.test.ts",
       "test/markdown-window-registry.test.ts",
       "test/markdown-window.test.ts",
+      "test/iframe-bundle-isolation.test.ts",
       "test/mermaid-build.test.ts",
       "test/mermaid-handshake.test.ts",
       "test/mermaid-preview.test.ts",
