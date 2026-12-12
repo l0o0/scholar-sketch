@@ -505,6 +505,15 @@ export function mountSlidesWorkspace(
     actions.className = "zmd-slides-history-actions";
     actions.append(peek, restore);
     dialog.append(select, actions);
+    if (entries.at(-1)?.parentRevision) {
+      const truncated = element(
+        doc,
+        "p",
+        getString("revision-history-truncated"),
+      );
+      truncated.className = "zmd-slides-history-truncated";
+      dialog.append(truncated);
+    }
     for (const d of drafts) {
       const node = button(
         doc,

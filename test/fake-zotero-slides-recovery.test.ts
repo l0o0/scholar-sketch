@@ -312,3 +312,29 @@ test("restoring a recovery copy does not replace edits delivered during its writ
     await win.happyDOM.close();
   }
 });
+
+test("revision history says when the oldest revisions were pruned", async (t) => {
+  const fixture = await setupSlides(t);
+  const fresh = await slidesService.create({ deck: sampleDeck });
+  let latest = await slidesService.create({ deck: sampleDeck });
+  for (let index = 0; index < 205; index++)
+    latest = await slidesService.saveEdits(latest.itemID, {
+      deck: { ...latest.deck, title: `Version ${index}` },
+      expectedRevision: latest.revision,
+      source: { ...sampleSource, sessionId: `session-${index}` },
+    });
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const note = async (snapshot: typeof latest) => {
+    const item = fixture.item(snapshot.itemID) as unknown as Zotero.Item;
+    const tab = await openTestWorkspace(t, win, item, snapshot);
+    try {
+      await tab.request("history", {});
+      return tab.host.querySelector(".zmd-slides-history-truncated");
+    } finally {
+      await tab.view.dispose();
+    }
+  };
+  assert.ok(await note(latest), "pruned history is labelled");
+  assert.equal(await note(fresh), null);
+});

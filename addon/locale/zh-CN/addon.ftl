@@ -1462,6 +1462,7 @@ revision-history-title = 修订历史
 revision-history-restore = 恢复为新修订…
 revision-history-confirm = 使用所选版本创建新修订？已有修订和反馈均会保留。
 revision-history-stale = 当前修订已变化。请核对后重试恢复。
+revision-history-truncated = 为保持在 200 个修订的上限内，较早的修订已被移除。带有评论或提问的版本仍可供审阅工具读取。
 revision-history-failed = 无法恢复旧修订。
 revision-history-load-failed = 无法加载修订历史。
 

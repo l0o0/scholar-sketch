@@ -974,3 +974,50 @@ test("autosave keeps revisions from other sessions and revisions referenced by r
     ],
   );
 });
+
+test("a deck at the revision limit prunes its oldest unreferenced revisions and keeps recent history restorable", async (t) => {
+  const f = await setupSlides(t);
+  const base = await slidesService.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  // A submitted question keeps its base revision readable after pruning.
+  await slidesApi.postQuestion(base.ref, {
+    expectedRevision: base.revision,
+    anchor: { slideId: base.deck.slides[0].id },
+    body: "Which source supports this?",
+    source: sampleSource,
+  });
+  const revisionsPath = path.join(
+    path.dirname(await f.item(base.itemID).getFilePathAsync()),
+    "revisions",
+  );
+  const saved: string[] = [];
+  let snapshot: Awaited<ReturnType<typeof editorSave>> = base;
+  for (let index = 0; index < 230; index++) {
+    snapshot = await editorSave(snapshot, `session-${index}`, `V${index}`);
+    saved.push(snapshot.revision);
+    const files = (await fs.readdir(revisionsPath)).filter((name) =>
+      /^[a-f0-9]{64}\.json$/.test(name),
+    );
+    assert.ok(files.length <= 200, `${files.length} revision files`);
+  }
+
+  const history = (await slidesService.listSourceRevisions(base.itemID)).map(
+    ({ revision }) => revision,
+  );
+  assert.ok(history.length > 100 && history.length < 200);
+  assert.deepEqual(history, saved.slice(-history.length).reverse());
+  await assert.rejects(slidesService.read(base.ref, saved[0]), {
+    code: "REVISION_NOT_FOUND",
+  });
+  assert.equal(
+    (await slidesService.read(base.ref, base.revision)).deck.title,
+    sampleDeck.title,
+  );
+  const restored = await slidesService.restoreRevision(base.ref, {
+    revisionId: history.at(-1)!,
+    expectedRevision: snapshot.revision,
+  });
+  assert.equal(restored.deck.title, `V${230 - history.length}`);
+});

@@ -1460,6 +1460,7 @@ revision-history-title = リビジョン履歴
 revision-history-restore = 新しいリビジョンとして復元…
 revision-history-confirm = 選択したバージョンから新しいリビジョンを作成しますか？ 既存のリビジョンとフィードバックはすべて履歴に残ります。
 revision-history-stale = 最新のリビジョンが変わりました。最新のリビジョンを確認してから、もう一度復元してください。
+revision-history-truncated = 200 リビジョンの上限を超えないよう、古いリビジョンを削除しました。コメントや質問が付いたバージョンは、レビューツールから引き続き読み取れます。
 revision-history-failed = 過去のリビジョンを復元できませんでした。
 revision-history-load-failed = リビジョン履歴を読み込めませんでした。
 

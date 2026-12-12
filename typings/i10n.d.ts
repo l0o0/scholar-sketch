@@ -569,6 +569,7 @@ export type FluentMessageId =
   | 'revision-history-restore'
   | 'revision-history-stale'
   | 'revision-history-title'
+  | 'revision-history-truncated'
   | 'selection-translate-action'
   | 'selection-translate-close'
   | 'selection-translate-default-service'

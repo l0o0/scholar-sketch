@@ -13,6 +13,7 @@ import {
   requireEditable,
   reserveItemKey,
   serialized,
+  tryReadJSON,
   writeExclusive,
   writeJSON,
   type PreparedAsset,
@@ -46,7 +47,11 @@ import {
   writeSlidePackage,
   type SlidePackageTarget,
 } from "./package";
-import { assertPublishedSlideFeedback, slideRevisionHasReview } from "./review";
+import {
+  assertPublishedSlideFeedback,
+  slideReviewBaseRevisions,
+  slideRevisionHasReview,
+} from "./review";
 import {
   SLIDES_FILENAME,
   SLIDES_LIMITS,
@@ -146,6 +151,35 @@ function mainContent(revision: SlidesRevision) {
 
 function revisionFile(directory: string, revision: string) {
   return PathUtils.join(directory, "revisions", `${revision}.json`);
+}
+
+function revisionIdOf(path: string) {
+  return /[/\\]([a-f0-9]{64})\.json$/.exec(path)?.[1];
+}
+
+/**
+ * Pruning removes the oldest part of the revision chain. This synced marker
+ * names the oldest retained revision, so a missing parent beyond it means
+ * pruned history rather than a partially downloaded package.
+ */
+function historyStartFile(directory: string) {
+  return PathUtils.join(directory, "revisions", "history-start.json");
+}
+
+async function readHistoryStart(directory: string) {
+  const file = await tryReadJSON(historyStartFile(directory));
+  if (!file) return undefined;
+  try {
+    const value = record(
+      file.value,
+      ["schemaVersion", "revision"],
+      "slide history start",
+    );
+    if (value.schemaVersion !== 1) invalid("slide history start version");
+    return hashId(value.revision, "slide history start");
+  } catch {
+    return incomplete("Slide revision history start is invalid");
+  }
 }
 
 async function assertDirectory(path: string) {
@@ -426,21 +460,19 @@ async function writeRevision(
   revision: SlidesRevision,
   prepared: PreparedAsset[],
   created?: string[],
-  replacing?: string,
+  retiring: ReadonlySet<string> = new Set(),
 ) {
   const revisions = PathUtils.join(directory, "revisions");
   await makeDirectory(revisions);
   const path = revisionFile(directory, revision.revision);
-  const replaced = replacing && revisionFile(directory, replacing);
   const files = await IOUtils.getChildren(revisions);
   const exists = files.includes(path);
   if (
     !exists &&
-    files.filter(
-      (path) =>
-        path !== replaced &&
-        /\/[a-f0-9]{64}\.json$/.test(path.replace(/\\/g, "/")),
-    ).length >= SLIDES_LIMITS.revisions
+    files.filter((path) => {
+      const id = revisionIdOf(path);
+      return id !== undefined && !retiring.has(id);
+    }).length >= SLIDES_LIMITS.revisions
   )
     throw new ArtifactError("LIMIT_EXCEEDED", "Slides revision limit reached");
   if (revision.assets.length) {
@@ -682,6 +714,7 @@ async function setSlideStyle(
  */
 async function isReplaceableEditorHead(
   item: Zotero.Item,
+  directory: string,
   head: SlidesRevision,
   source: ArtifactSource | undefined,
 ) {
@@ -690,7 +723,9 @@ async function isReplaceableEditorHead(
     !source ||
     head.source?.agent !== source.agent ||
     head.source.sessionId !== source.sessionId ||
-    head.feedbackIds.length
+    head.feedbackIds.length ||
+    // Its parent was pruned; a replacement would point at a missing file.
+    head.revision === (await readHistoryStart(directory))
   )
     return false;
   try {
@@ -702,20 +737,96 @@ async function isReplaceableEditorHead(
   }
 }
 
-/** Runs after publication; a failure leaves only an unreferenced file. */
-async function removeReplacedRevision(
+/** Pruning frees this many files at once so later saves skip the chain walk. */
+const RETAINED_AFTER_PRUNE = SLIDES_LIMITS.revisions - 20;
+
+interface RevisionPrune {
+  remove: string[];
+  /** Oldest retained chain revision after older chain revisions go. */
+  start?: string;
+}
+
+/**
+ * Makes room for one more revision at the limit. Files outside the current
+ * chain go first, then the oldest chain revisions. Revisions that linked
+ * feedback or anchor a review stay readable by ID outside the listed history.
+ * The head and the new revision's parent always remain.
+ */
+async function planRevisionPrune(
+  item: Zotero.Item,
+  directory: string,
+  head: SlidesRevision,
+  parent: string | undefined,
+  replaced: string | undefined,
+): Promise<RevisionPrune | undefined> {
+  const folder = PathUtils.join(directory, "revisions");
+  if (!(await IOUtils.exists(folder))) return undefined;
+  const files = (await IOUtils.getChildren(folder))
+    .map(revisionIdOf)
+    .filter((id): id is string => id !== undefined && id !== replaced);
+  if (files.length < SLIDES_LIMITS.revisions) return undefined;
+  let referenced: Set<string>;
+  try {
+    referenced = await slideReviewBaseRevisions(item);
+  } catch (error) {
+    // Without review data nothing is provably unreferenced.
+    ztoolkit.log("Could not read slide review before pruning", error);
+    return undefined;
+  }
+  const chain: SlidesRevision[] = [];
+  for await (const revision of sourceRevisions(directory, head))
+    chain.push(revision);
+  const kept = new Set([
+    head.revision,
+    ...(parent ? [parent] : []),
+    ...referenced,
+    ...chain.filter((r) => r.feedbackIds.length).map((r) => r.revision),
+  ]);
+  const onChain = new Set(chain.map(({ revision }) => revision));
+  const target = files.length + 1 - RETAINED_AFTER_PRUNE;
+  const remove = files
+    .filter((id) => !onChain.has(id) && !kept.has(id))
+    .slice(0, target);
+  let start: string | undefined;
+  const oldestFirst = chain.reverse();
+  for (let index = 0; remove.length < target; index++) {
+    const { revision } = oldestFirst[index];
+    const next = oldestFirst[index + 1];
+    if (!next || revision === parent || revision === head.revision) break;
+    if (!kept.has(revision)) remove.push(revision);
+    start = next.revision;
+  }
+  if (files.length - remove.length >= SLIDES_LIMITS.revisions) return undefined;
+  return { remove, start };
+}
+
+/**
+ * Runs after publication, only while this revision is still current. The
+ * history start is written before older parents disappear. A failure leaves
+ * only unreferenced files, which a later prune removes.
+ */
+async function retireRevisions(
   item: Zotero.Item,
   directory: string,
   published: SlidesRevision,
-  replaced: SlidesRevision,
+  replaced: string | undefined,
+  prune: RevisionPrune | undefined,
 ) {
   try {
-    // A downloaded package may have adopted the old head as a parent.
+    // A downloaded package may still use these revisions.
     const { current } = await readCurrent(item);
     if (current.revision !== published.revision) return;
-    await IOUtils.remove(revisionFile(directory, replaced.revision));
+    if (replaced) await IOUtils.remove(revisionFile(directory, replaced));
+    if (!prune) return;
+    if (prune.start)
+      await writeJSON(historyStartFile(directory), {
+        schemaVersion: 1,
+        revision: prune.start,
+      });
+    for (const id of prune.remove)
+      await IOUtils.remove(revisionFile(directory, id));
   } catch (error) {
-    ztoolkit.log("Could not remove a replaced slide revision", error);
+    ztoolkit.log("Could not remove retired slide revisions", error);
   }
 }
 
@@ -788,14 +899,33 @@ async function publishSlideChange(
           .map((slide) => slide.id);
         const replaced =
           author === "local" &&
-          (await isReplaceableEditorHead(item, current, options.source))
+          (await isReplaceableEditorHead(
+            item,
+            directory,
+            current,
+            options.source,
+          ))
             ? current
             : undefined;
+        const parentRevision = replaced
+          ? replaced.parentRevision
+          : current.revision;
+        const prune = await planRevisionPrune(
+          item,
+          directory,
+          current,
+          parentRevision,
+          replaced?.revision,
+        );
+        const retiring = new Set([
+          ...(replaced ? [replaced.revision] : []),
+          ...(prune?.remove ?? []),
+        ]);
         const revision = await buildRevision(
           resources.deck,
           resources.assets,
           options.source,
-          replaced ? replaced.parentRevision : current.revision,
+          parentRevision,
           feedbackIds,
           visualReview,
         );
@@ -836,7 +966,7 @@ async function publishSlideChange(
                 revision,
                 resources.prepared,
                 created,
-                replaced?.revision,
+                retiring,
               );
               assertEditable();
               await readRevision(directory, revision.revision);
@@ -888,8 +1018,14 @@ async function publishSlideChange(
         } finally {
           await removeOwnedPaths([staging], true);
         }
-        if (replaced)
-          await removeReplacedRevision(item, directory, revision, replaced);
+        if (retiring.size)
+          await retireRevisions(
+            item,
+            directory,
+            revision,
+            replaced?.revision,
+            prune,
+          );
         try {
           await markAttachmentForUpload(item, { packageChanged: true });
         } catch (error) {
@@ -925,6 +1061,7 @@ async function publishSlideChange(
 }
 
 async function* sourceRevisions(directory: string, current: SlidesRevision) {
+  const start = await readHistoryStart(directory);
   const seen = new Set<string>();
   let revision = current;
   for (;;) {
@@ -932,7 +1069,7 @@ async function* sourceRevisions(directory: string, current: SlidesRevision) {
       incomplete("Slide revision history is invalid");
     seen.add(revision.revision);
     yield revision;
-    if (!revision.parentRevision) return;
+    if (!revision.parentRevision || revision.revision === start) return;
     revision = await readRevision(directory, revision.parentRevision);
   }
 }
@@ -1145,13 +1282,18 @@ async function importSlidesPackage(
 async function listSourceRevisions(itemID: number) {
   const item = await readSlidesItem(itemID);
   const { current, directory } = await readCurrent(item);
-  const entries: Pick<SlidesRevision, "revision" | "source" | "createdAt">[] =
-    [];
-  for await (const { revision, source, createdAt } of sourceRevisions(
-    directory,
-    current,
-  )) {
-    entries.push({ revision, source, createdAt });
+  // The oldest entry keeps its parent when earlier revisions were pruned.
+  const entries: Pick<
+    SlidesRevision,
+    "revision" | "source" | "createdAt" | "parentRevision"
+  >[] = [];
+  for await (const {
+    revision,
+    source,
+    createdAt,
+    parentRevision,
+  } of sourceRevisions(directory, current)) {
+    entries.push({ revision, source, createdAt, parentRevision });
   }
   return entries;
 }

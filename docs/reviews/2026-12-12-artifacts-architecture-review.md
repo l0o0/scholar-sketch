@@ -235,3 +235,29 @@
 - AA-06：等待真实宿主中的测量结果。
 - AA-07：迁移到 Fluent。
 - AA-08：命名清理，计划与 AA-02 的提取一起做。
+
+---
+
+## 八、AA-01 第二步：达到上限时回收旧修订（2026-12-12）
+
+维护者选择了“回收最旧的无引用修订”方案。行为与限制见 [architecture.md](../architecture.md#产物持久化契约) 和 [slides-api.md](../slides-api.md)。
+
+- **实现**（[service.ts](../../src/modules/slides/service.ts)）：
+  - `planRevisionPrune` 在修订文件即将超过 200 个时生成计划：一次腾出约 20 个位置，先选不在当前链上的文件，再选链上最旧的部分。被审阅引用或带 `feedbackIds` 的修订、头修订、新修订的父修订都不删除。
+  - `retireRevisions` 在发布成功、并确认头修订仍是本次发布的那个之后执行：先写 `revisions/history-start.json`，再删除文件。
+  - `sourceRevisions` 遍历到 history-start 标记的修订就停止。
+  - 合并（第一步）不再替代已经作为 history-start 的头修订，因为它的父修订已被删除，替代后新修订会指向一个不存在的文件。
+  - 历史列表返回每项的 `parentRevision`；如果最旧一项仍有父修订，历史对话框会显示“较早的修订已移除”，新增文案 `revision-history-truncated` 已覆盖四种语言。
+- **测试**：
+  - [slides-domain.test.ts](../../test/slides-domain.test.ts) 用 230 个不同会话连续保存。修复前在第 200 个修订处报 `LIMIT_EXCEEDED`；修复后每一步修订文件都不超过 200 个，历史列表是最新的连续一段，被提问引用的创建修订仍可按 ID 读取，已删除的修订返回 `REVISION_NOT_FOUND`，列表中最旧的一个可以恢复。
+  - 两项变异检查都让该测试失败：不保留被审阅引用的修订；遍历时忽略 history-start 标记。
+  - [fake-zotero-slides-recovery.test.ts](../../test/fake-zotero-slides-recovery.test.ts) 检查历史对话框：截断后显示提示，普通演示稿不显示。修复前该测试失败。
+- **本次执行**：
+  - `pnpm run test:unit`：2,461 项，2,455 通过，0 失败，6 跳过（与之前相同）。
+  - `pnpm run test:fake-zotero`：76 通过。
+  - `tsc --noEmit`、对改动文件的 eslint 和 prettier 检查均通过。
+  - `pnpm run build` 通过。构建时重新生成的 `typings/i10n.d.ts` 还重排了与本次无关的 `markdown-agent-*` 键，这是此前就存在的顺序漂移，已撤回，只保留新增的一行。
+- **未验证与限制**：
+  - 没有在真实 Zotero 中验证，也没有验证跨设备同步。
+  - 旧版插件读取截断后的历史时会报告历史无效，但仍能打开和保存演示稿；文档已提示需要升级所有设备。
+  - 被删除修订单独引用的图片仍然不会回收，会继续占用 120 MiB 的图片配额。
