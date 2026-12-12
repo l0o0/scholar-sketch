@@ -261,3 +261,20 @@
   - 没有在真实 Zotero 中验证，也没有验证跨设备同步。
   - 旧版插件读取截断后的历史时会报告历史无效，但仍能打开和保存演示稿；文档已提示需要升级所有设备。
   - 被删除修订单独引用的图片仍然不会回收，会继续占用 120 MiB 的图片配额。
+
+## 九、AA-04 第一步：从白板 tab.ts 拆出纯逻辑（2026-12-12）
+
+本步只移动代码，不改变行为，单独提交。
+
+- `src/modules/whiteboard/tab.ts` 从 2,178 行减到 1,867 行。
+  - 新增 `native-drop.ts`：Zotero 原生拖放的类型优先级、条目 ID 解析，以及注释和条目来源的解析（`parseDroppedItemIDs`、`resolveNativeAcademicDrop`）。这部分只有类型导入，不依赖宿主运行时，可以直接单测。
+  - 新增 `embedded-file-open.ts`：嵌入文件的临时路径生成和打开或另存流程（`openEmbeddedFile`）。
+  - 新增 `toast.ts`：`tab.ts` 和 `embedded-file-open.ts` 都用到的提示框。
+- 函数体逐行比对，与原代码一致，只有 import 列表不同。[whiteboard-save-integration.test.ts](../../test/whiteboard-save-integration.test.ts) 改为从 `native-drop.ts` 导入这两个函数。
+- **本次执行**：
+  - `pnpm run test:unit`：2,461 项，2,455 通过，0 失败，6 跳过。
+  - `pnpm run test:fake-zotero`：76 通过。
+  - `tsc`、eslint、prettier 检查和 `pnpm run build` 均通过。
+- **后续可选**：
+  - 学术来源的获取和刷新处理（`handleDropAcademicSources`、`handleRefreshZoteroNote`、`handleListLiteratureAnnotations`）以及 `mountWhiteboardUI` 仍在 `tab.ts` 中。
+  - 下一步可以把会话生命周期（挂载、转移、关闭）和消息处理表分开，需要先补充针对 surface 转移的行为测试。

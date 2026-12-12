@@ -4,9 +4,11 @@ import test from "node:test";
 import {
   acquireAcademicItems,
   dataUrlToBytes,
+} from "../src/modules/whiteboard/tab.ts";
+import {
   parseDroppedItemIDs,
   resolveNativeAcademicDrop,
-} from "../src/modules/whiteboard/tab.ts";
+} from "../src/modules/whiteboard/native-drop.ts";
 import * as tabModule from "../src/modules/whiteboard/tab.ts";
 
 const tab = readFileSync(
