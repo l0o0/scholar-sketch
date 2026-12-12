@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { ArtifactError } from "../src/modules/research-package/schema.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
-import { slidesService } from "../src/modules/slides/service.ts";
+import { slidesService, SLIDES_LIMITS } from "../src/modules/slides/service.ts";
 import { slidesReview } from "../src/modules/slides/review.ts";
 import { parseSlide, type SlideDeck } from "../src/modules/slides/schema.ts";
 import {
@@ -1061,4 +1061,77 @@ test("an editor reads a stored image by content hash and refuses changed or unad
   await assert.rejects(
     slidesService.readStoredImage(saved.itemID, block.asset),
   );
+});
+
+test("images held only by replaced revisions free their storage when the image quota is reached", async (t) => {
+  const f = await setupSlides(t);
+  const size = 14 * 1024 * 1024;
+  const image = (index: number) => {
+    const bytes = Buffer.alloc(size);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes);
+    Buffer.from("IHDR").copy(bytes, 12);
+    bytes.writeUInt32BE(index + 1, 40);
+    return {
+      id: `figure-${index}`,
+      filename: `figure-${index}.png`,
+      mimeType: "image/png" as const,
+      base64: bytes.toString("base64"),
+    };
+  };
+  const deckWith = (filename: string, title: string): SlideDeck => ({
+    ...sampleDeck,
+    title,
+    slides: [
+      {
+        ...sampleDeck.slides[0],
+        blocks: [{ id: "figure", type: "image", asset: `assets/${filename}` }],
+      },
+    ],
+  });
+  const source = (sessionId: string) => ({
+    agent: "Scholar Sketch",
+    sessionId,
+    at: new Date().toISOString(),
+  });
+  const created = await slidesService.create({ deck: sampleDeck });
+  const kept = image(0);
+  // Another session's revision keeps its image for the whole test.
+  let latest = await slidesService.saveEdits(created.itemID, {
+    deck: deckWith(kept.filename, "Kept"),
+    expectedRevision: created.revision,
+    assets: [kept],
+    source: source("other"),
+  });
+  const keptRevision = latest;
+  for (let index = 1; index <= 8; index++) {
+    const next = image(index);
+    latest = await slidesService.saveEdits(created.itemID, {
+      deck: deckWith(next.filename, `Figure ${index}`),
+      expectedRevision: latest.revision,
+      assets: [next],
+      source: source("editing"),
+    });
+  }
+  const directory = path.dirname(
+    await f.item(created.itemID).getFilePathAsync(),
+  );
+  const folder = path.join(directory, "assets");
+  let stored = 0;
+  for (const name of await fs.readdir(folder))
+    stored += (await fs.stat(path.join(folder, name))).size;
+  assert.ok(stored <= SLIDES_LIMITS.storedAssetBytes);
+  for (const snapshot of [latest, keptRevision]) {
+    const block = snapshot.deck.slides[0].blocks[0];
+    assert.ok(block.type === "image");
+    assert.equal(
+      (
+        await slidesService.getAsset(
+          created.itemID,
+          block.asset,
+          snapshot.revision,
+        )
+      ).size,
+      size,
+    );
+  }
 });

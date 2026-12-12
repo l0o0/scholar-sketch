@@ -455,6 +455,56 @@ async function buildRevision(
   return parseSlidesRevision({ revision, ...body });
 }
 
+async function storedImageBytes(folder: string) {
+  let bytes = 0;
+  for (const path of await IOUtils.getChildren(folder)) {
+    const meta = await IOUtils.stat(path);
+    if (meta.type === "regular") bytes += meta.size ?? 0;
+  }
+  return bytes;
+}
+
+/**
+ * Frees image quota held only by replaced or pruned revisions. Images of every
+ * revision file on disk, including ones this save will retire, and of the
+ * revision being written stay. One unreadable revision stops the cleanup
+ * because its images are unknown. Runs only when the quota would block a
+ * save: until then an open editor's undo can still read a removed image.
+ */
+async function removeUnreferencedImages(
+  directory: string,
+  writing: SlidesRevision,
+) {
+  const referenced = new Set(writing.assets.map(slideAssetPath));
+  for (const path of await IOUtils.getChildren(
+    PathUtils.join(directory, "revisions"),
+  )) {
+    const id = revisionIdOf(path);
+    if (id === undefined) continue;
+    try {
+      for (const asset of (await readRevision(directory, id)).assets)
+        referenced.add(slideAssetPath(asset));
+    } catch (error) {
+      ztoolkit.log("Kept slide images: a revision is unreadable", error);
+      return false;
+    }
+  }
+  let removed = false;
+  for (const path of await IOUtils.getChildren(
+    PathUtils.join(directory, "assets"),
+  )) {
+    const relative = `assets/${PathUtils.filename(path)}`;
+    if (
+      !/^assets\/[a-f0-9]{64}\.(?:png|jpg|webp)$/.test(relative) ||
+      referenced.has(relative)
+    )
+      continue;
+    await IOUtils.remove(path);
+    removed = true;
+  }
+  return removed;
+}
+
 async function writeRevision(
   directory: string,
   revision: SlidesRevision,
@@ -481,11 +531,18 @@ async function writeRevision(
     const inputs = new Map(
       prepared.map((asset) => [slideAssetPath(asset.descriptor), asset.bytes]),
     );
-    let usedBytes = 0;
-    for (const assetPath of await IOUtils.getChildren(folder)) {
-      const meta = await IOUtils.stat(assetPath);
-      if (meta.type === "regular") usedBytes += meta.size ?? 0;
+    let usedBytes = await storedImageBytes(folder);
+    let incoming = 0;
+    for (const descriptor of revision.assets) {
+      const relative = slideAssetPath(descriptor);
+      if (!(await IOUtils.exists(PathUtils.join(directory, relative))))
+        incoming += inputs.get(relative)?.length ?? 0;
     }
+    if (
+      usedBytes + incoming > SLIDES_LIMITS.storedAssetBytes &&
+      (await removeUnreferencedImages(directory, revision))
+    )
+      usedBytes = await storedImageBytes(folder);
     for (const descriptor of revision.assets) {
       const relative = slideAssetPath(descriptor);
       const path = PathUtils.join(folder, relative.slice("assets/".length));

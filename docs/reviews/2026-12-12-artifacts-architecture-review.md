@@ -291,3 +291,14 @@
   - [fake-zotero-slides-recovery.test.ts](../../test/fake-zotero-slides-recovery.test.ts) 复现了“改标题、删除图片、撤销”的流程，修复前失败。
   - [slides-domain.test.ts](../../test/slides-domain.test.ts) 检查非内容寻址路径、不存在的哈希和被篡改的字节都会被拒绝。
   - 两项变异检查都让对应测试失败：去掉哈希校验；去掉工作区的兜底读取。
+
+### 图片配额：回收只被已删除修订引用的图片
+
+- **问题**：第六节的合并和第八节的回收会删除修订文件，但只被这些修订引用的图片仍然留在 `assets/` 中，并计入每份演示稿 120 MiB 的图片配额。孤立图片攒满后，任何带新图片的保存都会报 `LIMIT_EXCEEDED`，问题类型与 AA-01 相同。
+- **修复**（[service.ts](../../src/modules/slides/service.ts) `removeUnreferencedImages`）：
+  - `writeRevision` 判断本次新增的图片会超出配额时，才删除不被任何现存修订文件引用的内容寻址图片，然后重新计算配额。现存修订包括本次将退役、但还没删除的修订，以及正在写入的修订。
+  - 任一修订文件不可读时不删除任何图片，按原逻辑报告超限。
+  - 只在配额不足时回收，是为了让上一节的撤销兜底在平时继续有效。配额不足时回收之后，打开中的标签页撤销已删除的图片会失败。这一限制已写入 [slides-api.md](../slides-api.md) 和 [architecture.md](../architecture.md#产物持久化契约)。
+- **测试**：
+  - [slides-domain.test.ts](../../test/slides-domain.test.ts) 中，另一会话的修订持有一张 14 MiB 图片，本会话连续 8 次各换一张 14 MiB 图片。修复前第 8 次保存失败；修复后图片目录不超过配额，当前修订和另一会话修订的图片都可读。
+  - 变异检查：忽略其他修订的引用后，保留的图片被误删，测试失败。
