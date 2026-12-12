@@ -302,3 +302,14 @@
 - **测试**：
   - [slides-domain.test.ts](../../test/slides-domain.test.ts) 中，另一会话的修订持有一张 14 MiB 图片，本会话连续 8 次各换一张 14 MiB 图片。修复前第 8 次保存失败；修复后图片目录不超过配额，当前修订和另一会话修订的图片都可读。
   - 变异检查：忽略其他修订的引用后，保留的图片被误删，测试失败。
+
+### AA-03 第 3 步：白板特权 iframe 决策记录
+
+[architecture.md](../architecture.md) 新增“决策记录：白板继续使用 chrome 特权 iframe”，内容包括：
+
+- 依赖同源文档访问的两项功能：原生拖放、PDF 选区读取，以及粘贴命令控制器。
+- 现有补偿措施：消息来源和通道校验、`html: false`、宿主独占数据访问、产物隔离测试。
+- 已知不足：`mountRenderedMarkdown` 不做清理，白板页面没有 CSP。
+- 三个重新评估的条件，以及一个需要在真实 Zotero 中验证的 CSP 候选方案。
+
+所有事实都核对过 `editor.ts`（`attachDropListeners` 使用 `iframe.contentDocument`）、`protocol.ts`（`readWhiteboardToParentMessageEvent`）和 `nodes/markdown.tsx`。本步没有修改代码。
