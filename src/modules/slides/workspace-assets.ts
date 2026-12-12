@@ -154,11 +154,14 @@ export class WorkspaceSlideImages {
     if (pending) return pending;
     const revision = this.revisions.get(path);
     if (!revision) invalid("unreferenced slide image");
-    const { base64, mimeType } = await slidesService.getAsset(
-      this.itemID,
-      path,
-      revision,
-    );
+    const { base64, mimeType } = await slidesService
+      .getAsset(this.itemID, path, revision)
+      .catch((error) => {
+        // A later save from this session may have replaced that revision.
+        if ((error as { code?: unknown })?.code !== "REVISION_NOT_FOUND")
+          throw error;
+        return slidesService.readStoredImage(this.itemID, path);
+      });
     const filename = path.slice("assets/".length);
     return { id: filename.split(".")[0], filename, mimeType, base64 };
   }

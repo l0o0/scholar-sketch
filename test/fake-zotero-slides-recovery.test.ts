@@ -338,3 +338,76 @@ test("revision history says when the oldest revisions were pruned", async (t) =>
   assert.ok(await note(latest), "pruned history is labelled");
   assert.equal(await note(fresh), null);
 });
+
+test("undo restores an image whose last revision this session already replaced", async (t) => {
+  const fixture = await setupSlides(t);
+  const base64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=";
+  const withImage = {
+    ...sampleDeck,
+    slides: [
+      {
+        ...sampleDeck.slides[0],
+        blocks: [
+          ...sampleDeck.slides[0].blocks,
+          { id: "figure", type: "image" as const, asset: "assets/chart.png" },
+        ],
+      },
+    ],
+  };
+  const original = await slidesService.create({
+    deck: withImage,
+    assets: [
+      { id: "chart", filename: "chart.png", mimeType: "image/png", base64 },
+    ],
+  });
+  const item = fixture.item(original.itemID) as unknown as Zotero.Item;
+  const win = new Window();
+  const tab = await openTestWorkspace(t, win, item, original);
+  const editor = new SlideEditorState(
+    {
+      request: tab.request,
+      subscribe: () => () => {},
+      onFlush: () => () => {},
+    },
+    tab.initial(),
+  );
+  try {
+    const renamed = { ...original.deck, title: "Renamed with the figure" };
+    editor.commit(renamed);
+    await editor.flush();
+    const withFigure = await slidesService.read(item.id);
+    editor.commit({
+      ...renamed,
+      slides: renamed.slides.map((s) => ({
+        ...s,
+        blocks: s.blocks.filter((b) => b.type !== "image"),
+      })),
+    });
+    await editor.flush();
+    // The figure-free save replaced the earlier save from this session.
+    await assert.rejects(slidesService.read(item.id, withFigure.revision), {
+      code: "REVISION_NOT_FOUND",
+    });
+    editor.undo();
+    await editor.flush();
+    const recovered = await slidesService.read(item.id);
+    assert.deepEqual(recovered.deck, withFigure.deck);
+    const image = recovered.deck.slides[0].blocks.find(
+      (b) => b.type === "image",
+    );
+    assert.ok(image?.type === "image");
+    assert.equal(
+      (await slidesService.getAsset(item.id, image.asset, recovered.revision))
+        .base64,
+      base64,
+    );
+  } finally {
+    editor.dispose();
+    try {
+      await tab.view.dispose();
+    } finally {
+      await win.happyDOM.close();
+    }
+  }
+});

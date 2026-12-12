@@ -278,3 +278,16 @@
 - **后续可选**：
   - 学术来源的获取和刷新处理（`handleDropAcademicSources`、`handleRefreshZoteroNote`、`handleListLiteratureAnnotations`）以及 `mountWhiteboardUI` 仍在 `tab.ts` 中。
   - 下一步可以把会话生命周期（挂载、转移、关闭）和消息处理表分开，需要先补充针对 surface 转移的行为测试。
+
+## 十、第三轮处理记录（2026-12-12）
+
+### 回归修复：撤销无法恢复已被替代修订中的图片
+
+- **问题**：由第六节的合并提交（42ce3de）引入。幻灯片工作区记录每张图片最后出现在哪个修订中，撤销时从该修订读取图片。同一会话中，如果先保存了带图片的修订 R1，再删除图片并保存，新修订会替代并删除 R1。之后撤销会报 `REVISION_NOT_FOUND`，图片无法恢复，保存也随之失败。修订回收（第八节）删除旧修订后也会出现同样的问题。
+- **修复**：
+  - [workspace-assets.ts](../../src/modules/slides/workspace-assets.ts) 遇到 `REVISION_NOT_FOUND` 时，改为调用新增的 `slidesService.readStoredImage`。
+  - 该方法只接受 `assets/<sha256>.<ext>` 形式的路径，按文件名中的哈希、文件大小和图片格式校验字节。它只供宿主工作区使用，没有加入 MCP 或 `slides.*` 公共接口，`getAsset` 的语义没有变。
+- **测试**：
+  - [fake-zotero-slides-recovery.test.ts](../../test/fake-zotero-slides-recovery.test.ts) 复现了“改标题、删除图片、撤销”的流程，修复前失败。
+  - [slides-domain.test.ts](../../test/slides-domain.test.ts) 检查非内容寻址路径、不存在的哈希和被篡改的字节都会被拒绝。
+  - 两项变异检查都让对应测试失败：去掉哈希校验；去掉工作区的兜底读取。

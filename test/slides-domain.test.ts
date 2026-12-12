@@ -1021,3 +1021,44 @@ test("a deck at the revision limit prunes its oldest unreferenced revisions and 
   });
   assert.equal(restored.deck.title, `V${230 - history.length}`);
 });
+
+test("an editor reads a stored image by content hash and refuses changed or unaddressed files", async (t) => {
+  const f = await setupSlides(t);
+  const base64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=";
+  const saved = await slidesService.create({
+    deck: {
+      ...sampleDeck,
+      slides: [
+        {
+          ...sampleDeck.slides[0],
+          blocks: [{ id: "figure", type: "image", asset: "assets/chart.png" }],
+        },
+      ],
+    },
+    assets: [
+      { id: "chart", filename: "chart.png", mimeType: "image/png", base64 },
+    ],
+  });
+  const block = saved.deck.slides[0].blocks[0];
+  assert.ok(block.type === "image");
+  const stored = await slidesService.readStoredImage(saved.itemID, block.asset);
+  assert.equal(stored.base64, base64);
+  assert.equal(stored.mimeType, "image/png");
+  await assert.rejects(
+    slidesService.readStoredImage(saved.itemID, "assets/chart.png"),
+    { code: "ASSET_NOT_FOUND" },
+  );
+  await assert.rejects(
+    slidesService.readStoredImage(saved.itemID, `assets/${"0".repeat(64)}.png`),
+    { code: "ASSET_NOT_FOUND" },
+  );
+  const directory = path.dirname(await f.item(saved.itemID).getFilePathAsync());
+  const file = path.join(directory, block.asset);
+  const bytes = await fs.readFile(file);
+  bytes[bytes.length - 1] ^= 1;
+  await fs.writeFile(file, bytes);
+  await assert.rejects(
+    slidesService.readStoredImage(saved.itemID, block.asset),
+  );
+});

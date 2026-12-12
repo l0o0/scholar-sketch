@@ -1241,6 +1241,56 @@ async function getSlidesAsset(
   });
 }
 
+/**
+ * Reads a content-addressed image by its path alone, for an open editor whose
+ * undo history uses an image from a revision a later save replaced or pruned.
+ * The SHA-256 in the filename verifies the bytes. Not part of the public API.
+ */
+async function readStoredSlideImage(
+  identifier: ArtifactIdentifier,
+  relative: string,
+) {
+  return safe(async () => {
+    const requested = parseSlideAssetPath(relative);
+    const [, hash, extension] =
+      /^assets\/([a-f0-9]{64})\.([a-z]+)$/.exec(requested) ?? [];
+    const mimeType = (
+      Object.keys(ASSET_TYPES) as (keyof typeof ASSET_TYPES)[]
+    ).find((type) => ASSET_TYPES[type] === extension);
+    const item = await readSlidesItem(identifier);
+    const { directory } = await readCurrent(item);
+    const size =
+      hash && mimeType
+        ? await IOUtils.stat(PathUtils.join(directory, requested)).then(
+            (meta) => (meta.type === "regular" ? meta.size : undefined),
+            () => undefined,
+          )
+        : undefined;
+    if (
+      !hash ||
+      !mimeType ||
+      size === undefined ||
+      size > SLIDES_LIMITS.imageBytes
+    )
+      throw new ArtifactError(
+        "ASSET_NOT_FOUND",
+        "The slide image is no longer stored with this deck",
+      );
+    const { bytes } = await readAsset(directory, {
+      id: hash,
+      hash,
+      mimeType,
+      size,
+    });
+    return {
+      path: requested,
+      mimeType,
+      size,
+      base64: encodeBase64(bytes),
+    };
+  });
+}
+
 async function exportSlidesPackage(
   identifier: ArtifactIdentifier,
   parentDirectory: string,
@@ -1309,6 +1359,7 @@ export const slidesService = {
   readSourceRevision,
   restoreRevision: restoreSlidesRevision,
   getAsset: getSlidesAsset,
+  readStoredImage: readStoredSlideImage,
   importPackage: importSlidesPackage,
   exportPackage: exportSlidesPackage,
   subscribe,
