@@ -9,14 +9,14 @@ import {
   type Ref,
 } from "react";
 import { createPortal } from "react-dom";
-import { useFloatingStyleBar } from "../../whiteboard/src/chrome/FloatingStyleBar";
 import { ElementFormat } from "./element-format";
 import { ElementGeometry } from "./element-geometry";
 import {
   IconBringToFront,
   IconSendToBack,
   IconTrash,
-} from "../../whiteboard/src/whiteboard/icons";
+  useFloatingStyleBar,
+} from "../../whiteboard/src/chrome";
 import { elementNames } from "./insert-menu";
 import { SlideIcon } from "./slide-icons";
 import { slideTextColors } from "./stage";

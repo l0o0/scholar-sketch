@@ -55,7 +55,7 @@ import {
   IconSave,
   IconTextFile,
   IconUndo,
-} from "../../whiteboard/src/whiteboard/icons";
+} from "../../whiteboard/src/chrome";
 import { MenuItem, SlideMenu } from "./menu";
 import { SlideIcon } from "./slide-icons";
 import { editorControlThemeCss } from "../../../src/ui/theme";

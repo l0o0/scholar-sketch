@@ -38,6 +38,11 @@ whiteboard iframe (canonical Zotero-free canvas + transient source state)
 - The host academic source gateway is the single owner of user/group library
   mapping, native-key resolution, item-kind and parent-chain validation, Note
   conversion, annotation listing, snapshot creation, and source navigation.
+- Iframe packages under `packages/*/src` never import host runtime modules
+  (`src/addon`, `src/hooks`, `src/index`, `src/utils/{locale,ztoolkit,prefs,shutdown}`).
+  Slides reuse whiteboard controls only through `packages/whiteboard/src/chrome`
+  (also exported as `./chrome`). ESLint `no-restricted-imports` enforces both;
+  `test/iframe-bundle-isolation.test.ts` checks the built bundles.
 - File writes go through `SaveCoordinator`. UI code requests a save; it does not call `Zotero.File.putContentsAsync` directly.
 - Sessions are isolated per window. Closing a window flushes only that window's editors.
 

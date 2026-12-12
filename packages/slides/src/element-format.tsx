@@ -1,14 +1,15 @@
 import type { SlidesMessages } from "./locale";
 import { useRef, useState } from "react";
-import { ColorPicker } from "../../whiteboard/src/chrome/ColorPicker";
-import { colorPalette } from "../../whiteboard/src/chrome/color";
-import { StyleMenu, StyleOption } from "../../whiteboard/src/chrome/StyleMenu";
 import {
+  ColorPicker,
+  colorPalette,
   IconBold,
   IconOpacity,
   IconStrokeWeight,
   IconStrokePreview,
-} from "../../whiteboard/src/whiteboard/icons";
+  StyleMenu,
+  StyleOption,
+} from "../../whiteboard/src/chrome";
 import { slideFontFamilies } from "../../../src/modules/slides/visuals";
 import type {
   SlideBlock,

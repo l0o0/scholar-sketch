@@ -313,3 +313,13 @@
 - 三个重新评估的条件，以及一个需要在真实 Zotero 中验证的 CSP 候选方案。
 
 所有事实都核对过 `editor.ts`（`attachDropListeners` 使用 `iframe.contentDocument`）、`protocol.ts`（`readWhiteboardToParentMessageEvent`）和 `nodes/markdown.tsx`。本步没有修改代码。
+
+### AA-02 第 2、3 步：白板控件的公共入口和导入边界规则
+
+- **公共入口**：新增 [packages/whiteboard/src/chrome/index.ts](../../packages/whiteboard/src/chrome/index.ts)，导出图标、`ColorPicker`、`colorPalette`、`StyleMenu`、`StyleOption` 和 `useFloatingStyleBar`。白板包的 `exports` 声明了 `./chrome` 和 `./chrome/controls.css`。幻灯片的 6 个文件改为只从这个入口导入。
+- **ESLint 边界**（[eslint.config.mjs](../../eslint.config.mjs)）：
+  - `packages/*/src` 不得导入 `src/{addon,hooks,index}` 和 `src/utils/{locale,ztoolkit,prefs,shutdown}`。
+  - 幻灯片包另外不得深层导入白板的其他内部文件。
+  - 加规则前，注入的 3 个违规都没有报错；加规则后 3 个都被拦截：幻灯片导入 `utils/locale`、幻灯片深层导入 `chrome/FloatingStyleBar`、白板导入 `utils/prefs`。当前代码没有违规。
+- **行为不变**：改动前后各构建一次，`slides/index.html` 都是 1,238,787 字节，白板 `whiteboard.js` 字节数也相同。幻灯片产物的哈希不同，原因是模块顺序变化导致压缩后的变量名不同，没有新增组件。
+- **没有做**：第 1 步，把 `src/modules/slides/{schema,visuals,page-render,style-css}` 等迁入共享层。幻灯片包仍有约十处值导入宿主目录下的纯模块，迁移会改动几十个导入路径，构建产物隔离测试已能拦截这条边界上的实际风险。迁移最好和 AA-08 的改名一起在一次专门的提交中完成，按目录逐个移动，并在每次移动后跑全量测试。

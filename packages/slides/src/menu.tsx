@@ -7,10 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  IconCheck,
-  IconChevronDown,
-} from "../../whiteboard/src/whiteboard/icons";
+import { IconCheck, IconChevronDown } from "../../whiteboard/src/chrome";
 import { SlideIcon } from "./slide-icons";
 
 export interface MenuAnchor {

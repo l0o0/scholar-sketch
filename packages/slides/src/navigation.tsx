@@ -10,11 +10,7 @@ import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { Page } from "./stage";
 import { pageTitle } from "./editor-state";
 import { slidesWebMessages } from "./locale";
-import {
-  IconCopy,
-  IconMore,
-  IconTrash,
-} from "../../whiteboard/src/whiteboard/icons";
+import { IconCopy, IconMore, IconTrash } from "../../whiteboard/src/chrome";
 import { MenuItem, MenuPanel, type MenuAnchor } from "./menu";
 import { SlideIcon } from "./slide-icons";
 

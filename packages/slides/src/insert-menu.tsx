@@ -9,7 +9,7 @@ import {
   IconRect,
   IconStrokePreview,
   IconText,
-} from "../../whiteboard/src/whiteboard/icons";
+} from "../../whiteboard/src/chrome";
 import type { Slide, SlideOverlay } from "../../../src/modules/slides/schema";
 import type { SlidesOperations } from "./protocol";
 import { slidesWebMessages } from "./locale";
