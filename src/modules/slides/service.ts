@@ -887,6 +887,113 @@ async function retireRevisions(
   }
 }
 
+/**
+ * Slides whose free layout or overlays need a visual check after this change.
+ * External content edits flag a slide; a local edit that changes the slide
+ * clears an existing flag.
+ */
+function visualReviewSlides(
+  current: SlidesRevision,
+  deck: SlideDeck,
+  author: "local" | "external" | undefined,
+) {
+  const priorSlides = new Map(
+    current.deck.slides.map((slide) => [slide.id, slide]),
+  );
+  return deck.slides
+    .filter((slide) => {
+      const previous = priorSlides.get(slide.id);
+      if (
+        !previous ||
+        (slide.positioning !== "free" && !slide.overlays?.length)
+      )
+        return false;
+      if (
+        author === "external" &&
+        serialized(previous.blocks) !== serialized(slide.blocks)
+      )
+        return true;
+      return (
+        current.visualReviewSlideIds?.includes(slide.id) &&
+        (author !== "local" || serialized(previous) === serialized(slide))
+      );
+    })
+    .map((slide) => slide.id);
+}
+
+/**
+ * Moves files a failed publication created back into its staging folder.
+ * Only the surviving package qualifies: the staged main still exists, the
+ * base main is untouched and no independent revision change could have
+ * adopted the new immutable resources.
+ */
+async function withdrawUnpublishedFiles(attempt: {
+  created: string[];
+  baseline: ReadonlySet<string>;
+  staging: string;
+  pendingMain: string;
+  revisions: string;
+  path: string;
+  source: string;
+}) {
+  const { created, baseline, staging, pendingMain, revisions, path, source } =
+    attempt;
+  try {
+    if (!(await IOUtils.exists(pendingMain))) return;
+    const independent = (await IOUtils.getChildren(revisions)).filter(
+      (file) => !created.includes(file),
+    );
+    if (
+      independent.length !== baseline.size ||
+      !independent.every((file) => baseline.has(file)) ||
+      (await IOUtils.readUTF8(path)) !== source
+    )
+      return;
+    for (const file of created.reverse()) {
+      if (await IOUtils.exists(file)) {
+        // A replaced package lacks this unique destination, so
+        // rollback cannot move bytes from the downloaded folder.
+        await IOUtils.move(
+          file,
+          PathUtils.join(staging, PathUtils.filename(file)),
+          { noOverwrite: true },
+        );
+      }
+    }
+  } catch (cleanupError) {
+    ztoolkit.log(
+      "Could not identify unpublished Slides files for cleanup",
+      cleanupError,
+    );
+  }
+}
+
+/** Side effects after publication. Failures are logged, never thrown. */
+async function registerPublishedRevision(
+  item: Zotero.Item,
+  revision: SlidesRevision,
+  assertAtCommit?: () => void,
+) {
+  try {
+    await markAttachmentForUpload(item, { packageChanged: true });
+  } catch (error) {
+    ztoolkit.log("Slide revision saved but upload registration failed", error);
+  }
+  const title = item.getField("title");
+  if (title === revision.deck.title) return;
+  try {
+    assertAtCommit?.();
+    item.setField("title", revision.deck.title);
+    await item.saveTx({
+      skipSelect: true,
+      notifierData: titleSyncNotifierData(item),
+    });
+  } catch (error) {
+    item.setField("title", title);
+    ztoolkit.log("Could not update Slides attachment display title", error);
+  }
+}
+
 async function publishSlideChange(
   identifier: ArtifactIdentifier,
   options: {
@@ -932,28 +1039,11 @@ async function publishSlideChange(
           options.assets,
           current.assets,
         );
-        const priorSlides = new Map(
-          current.deck.slides.map((slide) => [slide.id, slide]),
+        const visualReview = visualReviewSlides(
+          current,
+          resources.deck,
+          author,
         );
-        const visualReview = resources.deck.slides
-          .filter((slide) => {
-            const previous = priorSlides.get(slide.id);
-            if (
-              !previous ||
-              (slide.positioning !== "free" && !slide.overlays?.length)
-            )
-              return false;
-            if (
-              author === "external" &&
-              serialized(previous.blocks) !== serialized(slide.blocks)
-            )
-              return true;
-            return (
-              current.visualReviewSlideIds?.includes(slide.id) &&
-              (author !== "local" || serialized(previous) === serialized(slide))
-            );
-          })
-          .map((slide) => slide.id);
         const replaced =
           author === "local" &&
           (await isReplaceableEditorHead(
@@ -1034,41 +1124,16 @@ async function publishSlideChange(
           );
         } catch (error) {
           const latest = await readCurrent(item).catch(() => undefined);
-          // Remove our files only in the surviving package, with the untouched
-          // base main and without independent revision changes that could have
-          // adopted the new immutable resources.
-          const baseline = originalRevisions;
-          if (created.length && baseline && latest?.source === source) {
-            try {
-              if (await IOUtils.exists(pendingMain)) {
-                const independent = (
-                  await IOUtils.getChildren(revisions)
-                ).filter((file) => !created.includes(file));
-                if (
-                  independent.length === baseline.size &&
-                  independent.every((file) => baseline.has(file)) &&
-                  (await IOUtils.readUTF8(path)) === source
-                ) {
-                  for (const file of created.reverse()) {
-                    if (await IOUtils.exists(file)) {
-                      // A replaced package lacks this unique destination, so
-                      // rollback cannot move bytes from the downloaded folder.
-                      await IOUtils.move(
-                        file,
-                        PathUtils.join(staging, PathUtils.filename(file)),
-                        { noOverwrite: true },
-                      );
-                    }
-                  }
-                }
-              }
-            } catch (cleanupError) {
-              ztoolkit.log(
-                "Could not identify unpublished Slides files for cleanup",
-                cleanupError,
-              );
-            }
-          }
+          if (created.length && originalRevisions && latest?.source === source)
+            await withdrawUnpublishedFiles({
+              created,
+              baseline: originalRevisions,
+              staging,
+              pendingMain,
+              revisions,
+              path,
+              source,
+            });
           if (latest && (error as { code?: string })?.code === "WRITE_CONFLICT")
             throw conflict(latest.current.revision);
           throw error;
@@ -1083,31 +1148,7 @@ async function publishSlideChange(
             replaced?.revision,
             prune,
           );
-        try {
-          await markAttachmentForUpload(item, { packageChanged: true });
-        } catch (error) {
-          ztoolkit.log(
-            "Slide revision saved but upload registration failed",
-            error,
-          );
-        }
-        const title = item.getField("title");
-        if (title !== revision.deck.title) {
-          try {
-            assertAtCommit?.();
-            item.setField("title", revision.deck.title);
-            await item.saveTx({
-              skipSelect: true,
-              notifierData: titleSyncNotifierData(item),
-            });
-          } catch (error) {
-            item.setField("title", title);
-            ztoolkit.log(
-              "Could not update Slides attachment display title",
-              error,
-            );
-          }
-        }
+        await registerPublishedRevision(item, revision, assertAtCommit);
         notify(item.id);
         return publicSnapshot(item, revision);
       },

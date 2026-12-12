@@ -323,3 +323,16 @@
   - 加规则前，注入的 3 个违规都没有报错；加规则后 3 个都被拦截：幻灯片导入 `utils/locale`、幻灯片深层导入 `chrome/FloatingStyleBar`、白板导入 `utils/prefs`。当前代码没有违规。
 - **行为不变**：改动前后各构建一次，`slides/index.html` 都是 1,238,787 字节，白板 `whiteboard.js` 字节数也相同。幻灯片产物的哈希不同，原因是模块顺序变化导致压缩后的变量名不同，没有新增组件。
 - **没有做**：第 1 步，把 `src/modules/slides/{schema,visuals,page-render,style-css}` 等迁入共享层。幻灯片包仍有约十处值导入宿主目录下的纯模块，迁移会改动几十个导入路径，构建产物隔离测试已能拦截这条边界上的实际风险。迁移最好和 AA-08 的改名一起在一次专门的提交中完成，按目录逐个移动，并在每次移动后跑全量测试。
+
+### AA-04：拆分 `publishSlideChange`（只移动代码）
+
+- [service.ts](../../src/modules/slides/service.ts) 中的 `publishSlideChange` 从 228 行减到 162 行，拆出三个有名称的步骤：
+  - `visualReviewSlides`：纯函数，计算哪些页需要视觉复查。
+  - `withdrawUnpublishedFiles`：提交失败后，把本次新建的文件撤回 staging 目录。
+  - `registerPublishedRevision`：发布后登记上传、同步标题，失败只记日志。
+- 撤回逻辑只把嵌套的 `if` 改成提前返回，判断条件与原来相同。暂存、受保护提交、退役修订和通知的顺序都没有变。
+- **验证**：
+  - 幻灯片与 MCP 测试 96 项全部通过。
+  - `test:unit`：2,463 项，2,457 通过，0 失败，6 跳过。
+  - `test:fake-zotero`：77 项全部通过。
+  - 把 `withdrawUnpublishedFiles` 改成空操作后，现有两项回滚测试失败，说明拆出的路径有测试覆盖。
