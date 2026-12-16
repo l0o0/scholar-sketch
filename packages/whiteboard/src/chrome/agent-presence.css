@@ -1,0 +1,130 @@
+.zmd-board-agent {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: min(70vw, 40rem);
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--zmd-board-border);
+  border-radius: 0.65rem;
+  color: var(--zmd-board-text);
+  background: var(--zmd-board-surface);
+  box-shadow: 0 2px 12px #0002;
+  font:
+    500 12px/1.35 system-ui,
+    sans-serif;
+}
+.zmd-board-agent [role="status"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zmd-board-agent-icon,
+.zmd-board-agent button {
+  color: var(--zmd-board-accent);
+}
+.zmd-board-agent[data-state="error"] .zmd-board-agent-icon,
+.zmd-board-agent[data-state="blocked"] .zmd-board-agent-icon {
+  color: #a34c11;
+}
+.zmd-board-agent button {
+  flex: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  padding: 0.2rem 0.35rem;
+  border-radius: 0.3rem;
+  cursor: pointer;
+}
+.zmd-board-agent button:hover,
+.zmd-board-agent button[aria-pressed="true"] {
+  background: var(--zmd-board-accent-soft);
+}
+.zmd-board-agent button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.zmd-board-agent progress {
+  flex: none;
+  width: 2rem;
+  height: 3px;
+  accent-color: var(--zmd-board-accent);
+}
+.zmd-agent-ghost,
+.zmd-agent-landing {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 2px solid var(--zmd-board-accent);
+  border-radius: 9px;
+  background: var(--zmd-board-accent-soft);
+  color: var(--zmd-board-accent);
+  z-index: 10;
+}
+.zmd-agent-ghost {
+  border-style: dashed;
+}
+.zmd-agent-ghost span,
+.zmd-agent-landing span {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  background: var(--zmd-board-surface);
+  border-radius: 50%;
+  padding: 0 3px;
+}
+.zmd-agent-landing,
+.react-flow__edge.zmd-agent-edge {
+  animation: zmd-agent-arrive 250ms ease-out;
+}
+@keyframes zmd-agent-arrive {
+  from {
+    opacity: 0.12;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zmd-agent-landing,
+  .react-flow__edge.zmd-agent-edge {
+    animation: none;
+  }
+}
+
+.zmd-board-agent[data-state="working"] .zmd-board-agent-icon {
+  flex: none;
+  background: var(--zmd-board-accent);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  animation: zmd-agent-breathe 1.6s ease-in-out infinite alternate;
+}
+.zmd-board-agent[data-state="done"] .zmd-board-agent-icon {
+  color: #247246;
+}
+@keyframes zmd-agent-breathe {
+  to {
+    opacity: 0.48;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zmd-board-agent[data-state="working"] .zmd-board-agent-icon {
+    animation: none;
+  }
+}
+
+.zmd-board-host[data-theme="dark"]
+  .zmd-board-agent:is([data-state="blocked"], [data-state="error"])
+  .zmd-board-agent-icon {
+  color: #fcba81;
+}
+.zmd-board-host[data-theme="dark"]
+  .zmd-board-agent[data-state="done"]
+  .zmd-board-agent-icon {
+  color: #80d2a6;
+}
+.zmd-board-host[data-exporting]
+  :is(.zmd-agent-ghost, .zmd-agent-landing, .zmd-board-agent) {
+  display: none;
+}

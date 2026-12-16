@@ -1,0 +1,302 @@
+import { createPortal } from "react-dom";
+import { getNoteType } from "../model/academic";
+import type { CanvasFlowNode } from "../nodes/types";
+import { isEditableTarget } from "../whiteboard/keyboard";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  ViewportPortal,
+  useReactFlow,
+  type Viewport,
+  type Rect,
+} from "@xyflow/react";
+import type { CanvasAgentPresence } from "../model/agent-view";
+import type { CanvasAgentPreview } from "../model/agent-operations";
+import "./agent-presence.css";
+
+type Boxes = CanvasAgentPreview["nodes"];
+export interface AgentCamera {
+  active: boolean;
+  settled?: Viewport;
+}
+export function isAgentCameraMove(
+  camera: AgentCamera,
+  event: unknown,
+  viewport: Viewport,
+) {
+  const settled = camera.settled;
+  if (
+    !event &&
+    (camera.active ||
+      (settled &&
+        settled.x === viewport.x &&
+        settled.y === viewport.y &&
+        settled.zoom === viewport.zoom))
+  ) {
+    camera.settled = undefined;
+    return true;
+  }
+  return false;
+}
+export function AgentPresenceOverlay({
+  presence,
+  landing,
+  notices,
+  focusQuestion,
+  camera,
+  protectedInput,
+  revision,
+}: {
+  presence: CanvasAgentPresence | null;
+  landing: Boxes;
+  notices: HTMLElement | null;
+  focusQuestion: (id: string) => void;
+  camera: RefObject<AgentCamera>;
+  protectedInput: boolean;
+  revision: number;
+}) {
+  const flow = useReactFlow<CanvasFlowNode>();
+  const [pausedSession, setPausedSession] = useState<string | null>(null);
+  const manuallyPaused = Boolean(
+    presence && pausedSession === presence.sessionId,
+  );
+  const [typing, setTyping] = useState(false);
+  const guarded = protectedInput || typing;
+  const question = presence?.questionLabel
+    ? presence.target.find((id) => {
+        const node = flow.getNode(id)?.data.model;
+        return node?.kind === "note" && getNoteType(node) === "question";
+      })
+    : undefined;
+  const [followSession, setFollowSession] = useState<string | null>(null);
+  const following = !!presence && followSession === presence.sessionId;
+  const [hidden, setHidden] = useState("");
+  const [flash, setFlash] = useState<Boxes>([]);
+  const ref = useRef<HTMLDivElement>(null);
+  const terminal = presence?.state === "done" || presence?.state === "error";
+  const key = presence
+    ? JSON.stringify([presence.sessionId, presence.sequence, presence.state])
+    : "";
+  const last = useRef({ key, revision });
+  useEffect(() => {
+    if (
+      terminal &&
+      last.current.key === key &&
+      revision !== last.current.revision
+    )
+      setHidden(key);
+    last.current = { key, revision };
+  }, [key, terminal, revision]);
+  useEffect(() => {
+    setFlash(landing);
+    if (!landing.length) return;
+    const timer = window.setTimeout(() => setFlash([]), 1300);
+    return () => window.clearTimeout(timer);
+  }, [landing]);
+  useEffect(() => {
+    if (!presence) {
+      setPausedSession(null);
+      return;
+    }
+    const host = notices?.closest(".zmd-board-host");
+    const focus = (event: Event) => setTyping(isEditableTarget(event.target));
+    const blur = (event: Event) =>
+      setTyping(isEditableTarget((event as FocusEvent).relatedTarget));
+    setTyping(isEditableTarget(notices?.ownerDocument.activeElement ?? null));
+    host?.addEventListener("focusin", focus);
+    host?.addEventListener("focusout", blur);
+    return () => {
+      host?.removeEventListener("focusin", focus);
+      host?.removeEventListener("focusout", blur);
+    };
+  }, [notices, presence?.sessionId]);
+  useEffect(() => {
+    if (
+      guarded ||
+      !presence ||
+      presence.state === "error" ||
+      presence.state === "blocked" ||
+      followSession !== presence.sessionId
+    )
+      setFollowSession(null);
+    if (presence?.state === "working") setHidden("");
+  }, [guarded, presence?.state, presence?.sessionId, followSession]);
+  useEffect(() => {
+    if (!following) return;
+    const board = notices?.closest(".zmd-board-host");
+    const doc = board?.ownerDocument;
+    const stop = (event: Event) => {
+      if (ref.current?.contains(event.target as Node)) return;
+      if (camera.current.active) void flow.setViewport(flow.getViewport());
+      setFollowSession(null);
+    };
+    board?.addEventListener("pointerdown", stop, true);
+    board?.addEventListener("wheel", stop, true);
+    doc?.addEventListener("keydown", stop, true);
+    return () => {
+      board?.removeEventListener("pointerdown", stop, true);
+      board?.removeEventListener("wheel", stop, true);
+      doc?.removeEventListener("keydown", stop, true);
+    };
+  }, [camera, following, flow, notices]);
+  const ghosts = presence?.ghosts;
+  const destination =
+    presence?.state === "done" && landing.length ? landing : ghosts;
+  const ids = presence?.target;
+  // Unchanged status text/progress must not restart an in-flight camera movement.
+  const signature = JSON.stringify(destination?.length ? destination : ids);
+  useEffect(() => {
+    if (
+      !following ||
+      guarded ||
+      !presence ||
+      (presence.state !== "working" && presence.state !== "done")
+    )
+      return;
+    const boxes: Rect[] = destination?.length
+      ? destination
+      : (ids ?? []).flatMap((id) => {
+          const node = flow.getNode(id);
+          return node
+            ? [
+                {
+                  ...node.position,
+                  width: node.width ?? node.measured?.width ?? 1,
+                  height: node.height ?? node.measured?.height ?? 1,
+                },
+              ]
+            : [];
+        });
+    if (!boxes.length) return;
+    let left = Infinity,
+      top = Infinity,
+      right = -Infinity,
+      bottom = -Infinity;
+    for (const box of boxes) {
+      left = Math.min(left, box.x);
+      top = Math.min(top, box.y);
+      right = Math.max(right, box.x + box.width);
+      bottom = Math.max(bottom, box.y + box.height);
+    }
+    let active = true;
+    camera.current.active = true;
+    const reduced = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    )?.matches;
+    void flow
+      .fitBounds(
+        { x: left, y: top, width: right - left, height: bottom - top },
+        { padding: 0.22, duration: reduced ? 0 : 300 },
+      )
+      .finally(() => {
+        if (active) {
+          camera.current.active = false;
+          // React Flow queues onMoveEnd after the transition promise resolves.
+          camera.current.settled = flow.getViewport();
+        }
+      });
+    return () => {
+      active = false;
+      if (camera.current.active) void flow.setViewport(flow.getViewport());
+      if (camera.current.active) camera.current.settled = flow.getViewport();
+      camera.current.active = false;
+    };
+  }, [camera, flow, following, guarded, signature, presence?.state]);
+  function regions(boxes: Boxes | undefined, ghost: boolean) {
+    return boxes?.map((box) => (
+      <div
+        key={box.id}
+        aria-hidden="true"
+        data-agent-node={box.id}
+        className={ghost ? "zmd-agent-ghost" : "zmd-agent-landing"}
+        style={{
+          left: box.x,
+          top: box.y,
+          width: box.width,
+          height: box.height,
+        }}
+      >
+        <span>✦</span>
+      </div>
+    ));
+  }
+  return (
+    <>
+      <ViewportPortal>
+        {!guarded && !manuallyPaused && regions(ghosts, true)}
+        {regions(flash, false)}
+      </ViewportPortal>
+      {presence &&
+        hidden !== key &&
+        notices &&
+        createPortal(
+          <div
+            ref={ref}
+            className="zmd-board-agent nodrag nopan nowheel"
+            data-state={presence.state}
+          >
+            <span aria-hidden="true" className="zmd-board-agent-icon">
+              {
+                { working: "", done: "✓", blocked: "!", error: "!" }[
+                  presence.state
+                ]
+              }
+            </span>
+            <span role="status" title={presence.label}>
+              {presence.label}
+            </span>
+            {presence.progress !== undefined && (
+              <progress
+                max={100}
+                value={presence.progress}
+                aria-label={presence.label}
+              />
+            )}
+            {presence.state === "working" && (
+              <button
+                type="button"
+                aria-pressed={following}
+                disabled={guarded}
+                onClick={() =>
+                  setFollowSession(following ? null : presence.sessionId)
+                }
+              >
+                {following ? presence.stopLabel : presence.followLabel}
+              </button>
+            )}
+            {presence.state === "working" && !!ghosts?.length && (
+              <button
+                type="button"
+                data-action="preview"
+                aria-pressed={manuallyPaused}
+                disabled={guarded}
+                onClick={() =>
+                  setPausedSession(manuallyPaused ? null : presence.sessionId)
+                }
+              >
+                {manuallyPaused ? presence.resumeLabel : presence.pauseLabel}
+              </button>
+            )}
+            {question && (
+              <button
+                type="button"
+                data-action="question"
+                onClick={() => focusQuestion(question)}
+              >
+                {presence.questionLabel}
+              </button>
+            )}
+            {terminal && (
+              <button
+                type="button"
+                aria-label={presence.dismissLabel}
+                onClick={() => setHidden(key)}
+              >
+                ×
+              </button>
+            )}
+          </div>,
+          notices,
+        )}
+    </>
+  );
+}

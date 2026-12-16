@@ -9,12 +9,8 @@ import React, {
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { Page } from "./stage";
 import { pageTitle } from "./editor-state";
-import { lm, slidesWebMessages } from "./locale";
-import {
-  IconCopy,
-  IconMore,
-  IconTrash,
-} from "../../whiteboard/src/whiteboard/icons";
+import { slidesWebMessages } from "./locale";
+import { IconCopy, IconMore, IconTrash } from "../../whiteboard/src/chrome";
 import { MenuItem, MenuPanel, type MenuAnchor } from "./menu";
 import { SlideIcon } from "./slide-icons";
 
@@ -52,10 +48,7 @@ export const Thumbnail = memo(function Thumbnail({
     const node = ref.current!;
     const watch = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) {
-          setVisible(true);
-          watch.disconnect();
-        }
+        setVisible(entry.isIntersecting);
       },
       { rootMargin: "100px" },
     );
@@ -81,24 +74,180 @@ export const Thumbnail = memo(function Thumbnail({
     </span>
   );
 });
+function ThumbnailRail({
+  dock,
+  locale,
+  addButton,
+  grid,
+  children,
+}: {
+  dock: "bottom" | "left";
+  locale: string;
+  addButton: React.ReactNode;
+  grid: boolean;
+  children: React.ReactNode;
+}) {
+  const frame = useRef<HTMLDivElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const vertical = dock === "left";
+  const [edges, setEdges] = useState({
+    overflow: false,
+    start: true,
+    end: true,
+  });
+  useLayoutEffect(() => {
+    if (grid) return;
+    const viewport = rail.current!;
+    const bounds = frame.current!;
+    function update() {
+      const extent = vertical ? viewport.scrollHeight : viewport.scrollWidth;
+      const size = vertical ? viewport.clientHeight : viewport.clientWidth;
+      const position = vertical ? viewport.scrollTop : viewport.scrollLeft;
+      // Measure against the full frame so the arrows cannot cause their own overflow.
+      const overflow =
+        extent > (vertical ? bounds.clientHeight : bounds.clientWidth) + 1;
+      const start = position <= 1;
+      const end = extent - size - position <= 1;
+      setEdges((old) =>
+        old.overflow === overflow && old.start === start && old.end === end
+          ? old
+          : { overflow, start, end },
+      );
+    }
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(bounds);
+    observer.observe(viewport);
+    observer.observe(list.current!);
+    viewport.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener("scroll", update);
+    };
+  }, [vertical, grid]);
+  function scroll(previous: boolean) {
+    if (previous ? edges.start : edges.end) return;
+    const viewport = rail.current!;
+    const distance =
+      (previous ? -1 : 1) *
+      (vertical ? viewport.clientHeight : viewport.clientWidth) *
+      0.85;
+    viewport.scrollBy({
+      [vertical ? "top" : "left"]: distance,
+      behavior: "auto",
+    });
+  }
+  function scrollButton(previous: boolean) {
+    if (grid || !edges.overflow) return null;
+    const label = previous
+      ? slidesWebMessages(locale).previousThumbnails
+      : slidesWebMessages(locale).nextThumbnails;
+    return (
+      <button
+        type="button"
+        className="ss-rail-arrow zmd-editor-tool"
+        title={label}
+        aria-label={label}
+        aria-controls={id}
+        aria-disabled={previous ? edges.start : edges.end}
+        onClick={() => scroll(previous)}
+        onKeyDown={(event) => {
+          if (event.altKey || event.metaKey || event.ctrlKey) return;
+          const backward = vertical ? "ArrowUp" : "ArrowLeft";
+          const forward = vertical ? "ArrowDown" : "ArrowRight";
+          if (event.key !== backward && event.key !== forward) return;
+          event.preventDefault();
+          scroll(event.key === backward);
+        }}
+      >
+        <SlideIcon name={previous ? "previous" : "next"} />
+      </button>
+    );
+  }
+  return (
+    <>
+      <div className="ss-rail-window" ref={frame}>
+        {scrollButton(true)}
+        <div className={grid ? undefined : "ss-rail"} ref={rail} id={id}>
+          <div className={grid ? undefined : "ss-rail-list"} ref={list}>
+            {children}
+          </div>
+        </div>
+        {scrollButton(false)}
+      </div>
+      {addButton}
+    </>
+  );
+}
+
+function DeckTitle({
+  title,
+  label,
+  onChange,
+  onBlur,
+}: {
+  title: string;
+  label: string;
+  onChange: (title: string) => void;
+  onBlur: () => void;
+}) {
+  const [empty, setEmpty] = useState<string | null>(null);
+  return (
+    <input
+      className="ss-deck-title"
+      aria-label={label}
+      title={label}
+      maxLength={300}
+      value={empty ?? title}
+      onChange={(event) => {
+        const value = event.currentTarget.value;
+        setEmpty(value.trim() ? null : value);
+        if (value.trim()) onChange(value);
+      }}
+      onBlur={() => {
+        setEmpty(null);
+        onBlur();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing)
+          event.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 export function Navigation({
   deck,
   active,
+  agentPageId,
+  updatedPages,
+  followPageId,
+  dock,
   grid,
   locale,
   counts,
   editable,
   onSelect,
+  onTitleChange,
+  onTitleBlur,
   onReorder,
   onAction,
 }: {
   deck: SlideDeck;
   active: string;
+  agentPageId?: string;
+  updatedPages?: ReadonlyMap<string, string[]>;
+  followPageId?: string | null;
+  dock: "bottom" | "left";
   grid: boolean;
   locale: string;
   counts: Map<string, number>;
   editable: boolean;
   onSelect: (id: string) => void;
+  onTitleChange: (title: string) => void;
+  onTitleBlur: () => void;
   onReorder: (from: string, to: string) => void;
   onAction: (action: PageAction, id: string) => void;
 }) {
@@ -107,35 +256,38 @@ export function Navigation({
     dragging = useRef("");
   const [menu, setMenu] = useState<(MenuAnchor & { id: string }) | null>(null);
   const menuId = useId();
-  const menuLabel = lm(
-    locale,
-    "Slide actions",
-    "页面操作",
-    "Действия со слайдом",
-  );
+  const menuLabel = msg.slideActions;
   useLayoutEffect(() => {
     if (menu && !menu.trigger.isConnected) setMenu(null);
   }, [menu, deck.slides, editable]);
   useEffect(() => {
     nav.current
       ?.querySelector<HTMLElement>('[aria-current="page"]')
-      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [active, grid]);
+      ?.scrollIntoView?.({
+        block: "nearest",
+        inline: "nearest",
+        behavior:
+          active === followPageId &&
+          !window.matchMedia("(prefers-reduced-motion: reduce)")?.matches
+            ? "smooth"
+            : "instant",
+      });
+  }, [active, grid, dock, followPageId]);
   const ops = [
     { action: "new", label: msg.addSlide, icon: <SlideIcon name="addPage" /> },
     {
       action: "copy",
-      label: lm(locale, "Duplicate slide", "复制此页", "Дублировать слайд"),
+      label: msg.duplicateSlide,
       icon: <IconCopy />,
     },
     {
       action: "split",
-      label: lm(locale, "Split slide", "拆分为两页", "Разделить слайд"),
+      label: msg.splitSlide,
       icon: <SlideIcon name="split" />,
     },
     {
       action: "section",
-      label: lm(locale, "Make section", "设为章节页", "Начать раздел"),
+      label: msg.makeSection,
       icon: <SlideIcon name="section" />,
     },
     {
@@ -146,124 +298,147 @@ export function Navigation({
     { action: "later", label: msg.moveLater, icon: <SlideIcon name="later" /> },
     { action: "delete", label: msg.removeSlide, icon: <IconTrash /> },
   ] as const;
+  const groups = groupsFor(deck.slides).map((group) => (
+    <section key={group.pages[0].id} className="ss-pages-group">
+      {group.title && <h2>{group.title}</h2>}
+      <div className="ss-group-list">
+        {group.pages.map((slide) => {
+          const index = deck.slides.indexOf(slide),
+            title = pageTitle(slide, msg.noTitle),
+            n = counts.get(slide.id) || 0;
+          return (
+            <div
+              key={slide.id}
+              className="ss-thumb"
+              data-agent-updated={updatedPages?.has(slide.id) ? "" : undefined}
+              data-agent-page={slide.id === agentPageId ? "" : undefined}
+              draggable={editable}
+              onDragStart={(e) => {
+                dragging.current = slide.id;
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("application/x-scholar-slide", slide.id);
+              }}
+              onDragOver={(e) => {
+                if (editable && dragging.current) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (editable && dragging.current) {
+                  e.preventDefault();
+                  onReorder(dragging.current, slide.id);
+                }
+                dragging.current = "";
+              }}
+              onDragEnd={() => {
+                dragging.current = "";
+              }}
+              onContextMenu={(e) => {
+                if (editable) {
+                  e.preventDefault();
+                  const trigger =
+                    e.currentTarget.querySelector<HTMLButtonElement>(
+                      ".ss-thumb-more",
+                    )!;
+                  setMenu({
+                    id: slide.id,
+                    trigger,
+                    point: { x: e.clientX, y: e.clientY },
+                  });
+                }
+              }}
+            >
+              <button
+                type="button"
+                className="ss-thumb-pick"
+                aria-label={`${index + 1} · ${title}`}
+                aria-current={slide.id === active ? "page" : undefined}
+                onClick={() => onSelect(slide.id)}
+              >
+                <Thumbnail deck={deck} slide={slide} />
+                <span className="ss-thumb-caption">
+                  <span>{String(index + 1).padStart(2, "0")}</span>
+                  {grid && <strong>{title}</strong>}
+                </span>
+              </button>
+              {n > 0 && (
+                <span
+                  className="ss-comment-count"
+                  title={msg.unresolvedComments}
+                >
+                  {n}
+                </span>
+              )}
+              {editable && (
+                <button
+                  type="button"
+                  className="ss-thumb-more zmd-editor-tool"
+                  title={menuLabel}
+                  aria-label={menuLabel}
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.id === slide.id}
+                  aria-controls={menu?.id === slide.id ? menuId : undefined}
+                  onClick={(e) =>
+                    setMenu(
+                      menu?.id === slide.id
+                        ? null
+                        : { id: slide.id, trigger: e.currentTarget },
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setMenu({
+                      id: slide.id,
+                      trigger: e.currentTarget,
+                      last: e.key === "ArrowUp",
+                    });
+                  }}
+                >
+                  <IconMore />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  ));
+  const addButton = editable && (
+    <button
+      type="button"
+      className="ss-rail-add zmd-editor-tool"
+      title={msg.addSlide}
+      aria-label={msg.addSlide}
+      onClick={() => onAction("new", active)}
+    >
+      <SlideIcon name="plus" />
+    </button>
+  );
   return (
     <nav
       ref={nav}
-      className={grid ? "ss-grid" : "ss-rail"}
+      className={grid ? "ss-grid" : "ss-rail-tools"}
       aria-label={msg.pages}
     >
-      {groupsFor(deck.slides).map((group) => (
-        <section key={group.pages[0].id} className="ss-pages-group">
-          {group.title && <h2>{group.title}</h2>}
-          <div className="ss-group-list">
-            {group.pages.map((slide) => {
-              const index = deck.slides.indexOf(slide),
-                title = pageTitle(slide, msg.noTitle),
-                n = counts.get(slide.id) || 0;
-              return (
-                <div
-                  key={slide.id}
-                  className="ss-thumb"
-                  draggable={editable}
-                  onDragStart={(e) => {
-                    dragging.current = slide.id;
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setData(
-                      "application/x-scholar-slide",
-                      slide.id,
-                    );
-                  }}
-                  onDragOver={(e) => {
-                    if (editable && dragging.current) e.preventDefault();
-                  }}
-                  onDrop={(e) => {
-                    if (editable && dragging.current) {
-                      e.preventDefault();
-                      onReorder(dragging.current, slide.id);
-                    }
-                    dragging.current = "";
-                  }}
-                  onDragEnd={() => {
-                    dragging.current = "";
-                  }}
-                  onContextMenu={(e) => {
-                    if (editable) {
-                      e.preventDefault();
-                      const trigger =
-                        e.currentTarget.querySelector<HTMLButtonElement>(
-                          ".ss-thumb-more",
-                        )!;
-                      setMenu({
-                        id: slide.id,
-                        trigger,
-                        point: { x: e.clientX, y: e.clientY },
-                      });
-                    }
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="ss-thumb-pick"
-                    aria-label={`${index + 1} · ${title}`}
-                    aria-current={slide.id === active ? "page" : undefined}
-                    onClick={() => onSelect(slide.id)}
-                  >
-                    <Thumbnail deck={deck} slide={slide} />
-                    <span className="ss-thumb-caption">
-                      <span>{String(index + 1).padStart(2, "0")}</span>
-                      {grid && <strong>{title}</strong>}
-                    </span>
-                  </button>
-                  {n > 0 && (
-                    <span
-                      className="ss-comment-count"
-                      title={lm(
-                        locale,
-                        "Unresolved comments",
-                        "未解决评论",
-                        "Открытые комментарии",
-                      )}
-                    >
-                      {n}
-                    </span>
-                  )}
-                  {editable && (
-                    <button
-                      type="button"
-                      className="ss-thumb-more zmd-editor-tool"
-                      title={menuLabel}
-                      aria-label={menuLabel}
-                      aria-haspopup="menu"
-                      aria-expanded={menu?.id === slide.id}
-                      aria-controls={menu?.id === slide.id ? menuId : undefined}
-                      onClick={(e) =>
-                        setMenu(
-                          menu?.id === slide.id
-                            ? null
-                            : { id: slide.id, trigger: e.currentTarget },
-                        )
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key !== "ArrowDown" && e.key !== "ArrowUp")
-                          return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setMenu({
-                          id: slide.id,
-                          trigger: e.currentTarget,
-                          last: e.key === "ArrowUp",
-                        });
-                      }}
-                    >
-                      <IconMore />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ))}
+      {grid &&
+        (editable ? (
+          <DeckTitle
+            title={deck.title}
+            label={msg.deckTitle}
+            onChange={onTitleChange}
+            onBlur={onTitleBlur}
+          />
+        ) : (
+          <h1 className="ss-deck-title">{deck.title}</h1>
+        ))}
+      <ThumbnailRail
+        dock={dock}
+        locale={locale}
+        grid={grid}
+        addButton={addButton}
+      >
+        {groups}
+      </ThumbnailRail>
       {editable && menu && (
         <MenuPanel
           anchor={menu}

@@ -11,6 +11,7 @@ export const testSuites = {
   unit: {
     runtime: "node",
     patterns: [
+      "test/agent-edit-activity.test.ts",
       "test/api-frontmatter-patch.test.ts",
       "test/async-render.test.ts",
       "test/example-workflows.test.ts",
@@ -24,6 +25,7 @@ export const testSuites = {
       "test/synced-settings-startup.test.ts",
       "test/bamboo-branding.test.ts",
       "test/creation-toolbar.test.ts",
+      "test/recent-documents.test.ts",
       "test/collaboration-api.test.ts",
       "test/data-directory-migration.test.ts",
       "test/document-link-filters.test.ts",
@@ -111,6 +113,7 @@ export const testSuites = {
       "test/markdown-transfer.test.ts",
       "test/markdown-window-registry.test.ts",
       "test/markdown-window.test.ts",
+      "test/iframe-bundle-isolation.test.ts",
       "test/mermaid-build.test.ts",
       "test/mermaid-handshake.test.ts",
       "test/mermaid-preview.test.ts",

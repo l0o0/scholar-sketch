@@ -1,8 +1,16 @@
-import { itemRef, type AssetWriteInput } from "../research-package/repository";
+import {
+  beginAgentEditCommit,
+  captureAgentEditConflict,
+  type AgentActivityTarget,
+} from "../agent-edit-activity";
+import {
+  itemRef,
+  requireEditable,
+  type AssetWriteInput,
+} from "../research-package/repository";
 import {
   array,
   hashId,
-  id,
   invalid,
   record,
   text,
@@ -16,47 +24,83 @@ import {
   parseCollabSource,
   parseFeedbackIds,
 } from "../markdown/collab-model";
-import {
-  parseSlide,
-  parseSlideBlock,
-  parseSlideDeck,
-  parseSlideFeedbackIds,
-  type SlidePatch,
-} from "../slides/schema";
+import { parseSlideDeck, parseSlideFeedbackIds } from "../slides/schema";
 import { slidesService } from "../slides/service";
-import { targetURI, type McpTarget } from "./contract";
+import { targetURI, type McpTarget, type McpGrant } from "./contract";
 import type { McpToolName } from "./tools";
 import { withWorkspaceAssets } from "./workspace-assets";
 
-function patch(value: unknown): SlidePatch {
-  const p = record(value, ["slideId", "blockId", "value"], "slide patch");
-  const slideId = id(p.slideId, "slide");
-  return p.blockId === undefined
-    ? { slideId, value: parseSlide(p.value) }
-    : {
-        slideId,
-        blockId: id(p.blockId, "block"),
-        value: parseSlideBlock(p.value),
-      };
-}
+import { publishPreview, parseSlidePatch } from "./previews";
+
 export async function writeResearchTool(
   name: McpToolName,
   item: Zotero.Item,
   target: McpTarget,
   input: Record<string, unknown>,
   assertTarget: () => void,
-  workspaceRoots: readonly string[] = [],
-  workspaceAliases: Readonly<Record<string, string>> = {},
+  grant: McpGrant,
 ) {
   const source = parseCollabSource(input.source);
-  return withWorkspaceAssets(
-    input.assets,
-    workspaceRoots,
-    assertTarget,
-    (files) =>
-      writeWithAssets(name, item, target, input, assertTarget, source, files),
-    workspaceAliases,
-  );
+  if (name === "markdown_preview" || name === "slides_preview") {
+    return publishPreview(name, item, input, source, assertTarget, grant.id);
+  }
+  requireEditable(item.libraryID);
+  const creating = name === "slides_create" || name === "markdown_create";
+  const expectedRevision = creating
+    ? ""
+    : hashId(input.expectedRevision, "expected revision");
+  const session = {
+    agent: source.agent,
+    sessionId: source.sessionId,
+    expectedRevision,
+    notifyRevisionChange: name === "slides_update",
+  };
+  let finish: ReturnType<typeof beginAgentEditCommit> | undefined;
+  let savedRevision: string | undefined;
+  let changed: AgentActivityTarget | undefined;
+  let createdID: number | undefined;
+  const checkAccess = () => {
+    assertTarget();
+    requireEditable(item.libraryID);
+  };
+  const onConflict =
+    name === "markdown_summary"
+      ? undefined
+      : captureAgentEditConflict(item.id, session, grant.id, checkAccess);
+  const onValidated = (revision?: string) => {
+    checkAccess();
+    finish = beginAgentEditCommit(item.id, session, grant.id, revision);
+  };
+  try {
+    const result = await withWorkspaceAssets(
+      input.assets,
+      grant.workspaceRoots ?? [],
+      assertTarget,
+      (files) =>
+        writeWithAssets(
+          name,
+          item,
+          target,
+          input,
+          assertTarget,
+          source,
+          files,
+          onValidated,
+          (anchor, created) => {
+            changed = anchor;
+            createdID = created;
+          },
+        ),
+      grant.workspaceAliases ?? {},
+    );
+    savedRevision = result.revision;
+    return result;
+  } catch (error) {
+    if (!finish) onConflict?.(error);
+    throw error;
+  } finally {
+    finish?.(savedRevision, changed, createdID);
+  }
 }
 
 async function writeWithAssets(
@@ -66,7 +110,9 @@ async function writeWithAssets(
   input: Record<string, unknown>,
   assertTarget: () => void,
   source: ReturnType<typeof parseCollabSource>,
-  files?: AssetWriteInput[],
+  files: AssetWriteInput[] | undefined,
+  onValidated: (revision?: string) => void,
+  committed: (target?: AgentActivityTarget, createdItemID?: number) => void,
 ) {
   switch (name) {
     case "markdown_create": {
@@ -80,8 +126,9 @@ async function writeWithAssets(
       const document = await createManuscriptAttachment(
         { title: text(input.title, "title", 300), content, source },
         true,
-        { item, assertAtCommit: assertTarget },
+        { item, assertAtCommit: assertTarget, onValidated },
       );
+      committed(undefined, document.id);
       return {
         uri: targetURI({ kind: "markdown", ref: itemRef(document) }),
         revision: await reviewRevision(content),
@@ -97,7 +144,9 @@ async function writeWithAssets(
           assets: files,
         },
         assertTarget,
+        onValidated,
       );
+      committed(undefined, result.itemID);
       return {
         uri: targetURI({ kind: "slides", ref: result.ref }),
         revision: result.revision,
@@ -109,6 +158,8 @@ async function writeWithAssets(
     case "slides_update": {
       if ((input.deck === undefined) === (input.patch === undefined))
         invalid("slide update");
+      const patch =
+        input.patch === undefined ? undefined : parseSlidePatch(input.patch);
       const result = await slidesService.update(
         target.ref,
         {
@@ -119,11 +170,13 @@ async function writeWithAssets(
               ? undefined
               : parseSlideFeedbackIds(input.feedbackIds),
           assets: files,
-          ...(input.deck === undefined
-            ? { patch: patch(input.patch) }
-            : { deck: parseSlideDeck(input.deck) }),
+          ...(patch ? { patch } : { deck: parseSlideDeck(input.deck) }),
         },
         assertTarget,
+        onValidated,
+      );
+      committed(
+        patch ? { slideId: patch.slideId, blockId: patch.blockId } : undefined,
       );
       return { uri: targetURI(target), revision: result.revision };
     }
@@ -180,7 +233,12 @@ async function writeWithAssets(
         },
         false,
         assertTarget,
+        onValidated,
       );
+      if (result.kind === "applied") {
+        const { from, to } = result.contribution.anchor;
+        committed({ from, to });
+      }
       return {
         kind: result.kind,
         revision: result.revision,

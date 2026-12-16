@@ -1,5 +1,4 @@
 import {
-  ASSET_TYPES,
   ArtifactError,
   array,
   date,
@@ -166,13 +165,6 @@ function parseStatus(value: unknown): CandidateStatus {
   return value;
 }
 
-export function parseCollabAsset(value: unknown): StoredAsset {
-  const asset = parseStoredAsset(value);
-  if (ASSET_TYPES[asset.mimeType].preview !== "image")
-    invalid("suggestion image MIME type");
-  return asset;
-}
-
 export function candidateStatus(
   candidates: CollabCandidate[],
 ): CandidateStatus {
@@ -219,7 +211,7 @@ function parseSuggestion(value: unknown): CollabSuggestion {
         ),
         status: parseStatus(candidate.status),
         assets: unique(
-          array(candidate.assets, "candidate images", 50).map(parseCollabAsset),
+          array(candidate.assets, "candidate images", 50).map(parseStoredAsset),
           (asset) => asset.id,
           "candidate image IDs",
         ),

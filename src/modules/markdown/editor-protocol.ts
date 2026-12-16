@@ -189,6 +189,18 @@ export interface EditorReviewRange {
   to: number;
 }
 
+export interface EditorAgentRange extends EditorReviewRange {
+  committed: boolean;
+  follow: boolean;
+}
+
+/** Display-only candidate, anchored in the current normalized editor buffer. */
+export interface EditorAgentDraft extends EditorReviewRange {
+  quote: string;
+  text: string;
+  label: string;
+}
+
 export interface EditorSuggestionAction {
   suggestionID: string;
   candidateID: string;
@@ -283,6 +295,16 @@ export type ParentToEditorMessage = (
       source: typeof EDITOR_MESSAGE_SOURCE;
       type: "revealPosition";
       payload: { position: number };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "showAgentRange";
+      payload: { range: EditorAgentRange | null; rev: number };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "setAgentDraft";
+      payload: { rev: number; draft: EditorAgentDraft | null };
     }
   | {
       source: typeof EDITOR_MESSAGE_SOURCE;
@@ -408,7 +430,7 @@ export type EditorToParentMessage = (
     }
   | {
       source: typeof EDITOR_MESSAGE_SOURCE;
-      type: "composition";
+      type: "composition" | "agentInputProtection";
       payload: { active: boolean };
     }
   | {
@@ -671,7 +693,7 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
       typeof payload.applied === "boolean"
     );
   }
-  if (data.type === "composition") {
+  if (data.type === "composition" || data.type === "agentInputProtection") {
     const payload = data.payload as { active?: unknown } | null;
     return (
       !!payload &&
@@ -724,6 +746,42 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
                 m.href,
               ))),
       )
+    );
+  }
+  if (data.type === "showAgentRange") {
+    const p = data.payload as {
+      rev?: unknown;
+      range?: Partial<EditorAgentRange> | null;
+    } | null;
+    if (!p || !validRequestID(p.rev)) return false;
+    const r = p.range;
+    return (
+      r === null ||
+      (!!r &&
+        validRequestID(r.from) &&
+        validRequestID(r.to) &&
+        r.from <= r.to &&
+        typeof r.committed === "boolean" &&
+        typeof r.follow === "boolean")
+    );
+  }
+  if (data.type === "setAgentDraft") {
+    const p = data.payload as {
+      rev?: unknown;
+      draft?: Partial<EditorAgentDraft> | null;
+    } | null;
+    if (!p || !validRequestID(p.rev)) return false;
+    const d = p.draft;
+    return (
+      d === null ||
+      (!!d &&
+        validRequestID(d.from) &&
+        validRequestID(d.to) &&
+        d.from <= d.to &&
+        typeof d.quote === "string" &&
+        d.quote.length === d.to - d.from &&
+        typeof d.text === "string" &&
+        typeof d.label === "string")
     );
   }
   if (data.type === "setReviewRanges") {

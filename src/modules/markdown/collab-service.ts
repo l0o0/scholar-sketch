@@ -8,6 +8,7 @@ import {
   writeExclusive,
 } from "../research-package/repository";
 import {
+  parseStoredAsset,
   ArtifactError,
   array,
   hashId,
@@ -27,7 +28,6 @@ import {
   collabConflict,
   editAnchor,
   locateEditAnchor,
-  parseCollabAsset,
   parseCollabMode,
   parseCollabSource,
   parseCollabSummary,
@@ -456,7 +456,7 @@ async function parseEdit(input: SubmitEdit) {
   const byId = new Map(
     assets.map((image) => [
       image.descriptor.id,
-      parseCollabAsset(image.descriptor),
+      parseStoredAsset(image.descriptor),
     ]),
   );
   const allUsed = new Set<StoredAsset>();
@@ -649,6 +649,7 @@ function submitEdit(
   input: SubmitEdit,
   alwaysSuggest = false,
   assertAtCommit?: () => void,
+  onValidated?: (revision: string) => void,
 ) {
   return write(itemID, async (item) => {
     assertAtCommit?.();
@@ -682,6 +683,7 @@ function submitEdit(
         new Set(candidate.assets.map((asset) => "review/" + assetName(asset))),
       );
     }
+    onValidated?.(revision);
     const assets = edit.assets.map(({ descriptor }) => descriptor);
     const assertCurrent = async () =>
       checkRevision(

@@ -13,7 +13,9 @@ export interface SlidePoint {
   x: number;
   y: number;
 }
-interface TextFormat {
+export const slideFontFamilies = ["sans-serif", "serif", "monospace"] as const;
+export interface TextFormat {
+  fontFamily?: (typeof slideFontFamilies)[number];
   fontSize?: number;
   fontWeight?: 400 | 700;
   color?: string;
@@ -23,6 +25,14 @@ export interface SlidePlacement extends SlidePoint, TextFormat {
   width: number;
   height?: number;
   zIndex?: number;
+}
+export function blockPlacement(
+  placements: Record<string, SlidePlacement> | undefined,
+  id: string,
+): SlidePlacement | undefined {
+  return placements && Object.hasOwn(placements, id)
+    ? placements[id]
+    : undefined;
 }
 export interface OverlayStyle extends TextFormat {
   stroke?: string;
@@ -93,7 +103,15 @@ function layer(input: Record<string, unknown>) {
   return { zIndex };
 }
 function format(input: Record<string, unknown>): TextFormat {
+  const family = input.fontFamily;
   return {
+    ...(family === undefined
+      ? {}
+      : {
+          fontFamily:
+            slideFontFamilies.find((entry) => entry === family) ??
+            invalid("slide font family"),
+        }),
     ...(input.fontSize === undefined
       ? {}
       : { fontSize: bounded(input.fontSize, 6, 256, "slide font size") }),
@@ -112,7 +130,7 @@ function format(input: Record<string, unknown>): TextFormat {
       : { opacity: choice(input.opacity, [0.5, 1] as const, "slide opacity") }),
   };
 }
-const textFields = ["fontSize", "fontWeight", "color", "opacity"];
+const textFields = ["fontFamily", "fontSize", "fontWeight", "color", "opacity"];
 function overlayStyle(value: unknown): { style?: OverlayStyle } {
   if (value === undefined) return {};
   const input = record(

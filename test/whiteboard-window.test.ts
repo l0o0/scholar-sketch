@@ -54,6 +54,7 @@ function setup(t: TestContext) {
       return this;
     }
   }
+  const prefs = new Map<string, string>();
   const globals = {
     addon: {
       data: { config: { addonName: "Scholar Sketch", addonRef: "bamboo" } },
@@ -62,7 +63,10 @@ function setup(t: TestContext) {
     Zotero: {
       Attachments: { LINK_MODE_LINKED_URL: 3 },
       Items: { get: () => item },
-      Prefs: { get: (name: string) => name === "sync.autoSync" },
+      Prefs: {
+        get: (name: string) => name === "sync.autoSync" || prefs.get(name),
+        set: (name: string, value: string) => prefs.set(name, value),
+      },
       Sync: {
         Runner: {
           enabled: true,
@@ -114,7 +118,7 @@ function setup(t: TestContext) {
     whiteboardRegistry.unregister(session.tabID);
     win.close();
   });
-  return { win, root, calls, item, session };
+  return { win, root, calls, item, session, prefs };
 }
 
 test("window close waits for the final save and coalesces repeated close requests", async (t) => {
@@ -203,13 +207,18 @@ test("failed close preserves a usable window and can be retried", async (t) => {
 });
 
 test("reopening a Canvas focuses its standalone window without requiring Zotero tabs", async (t) => {
-  const { session, item, calls } = setup(t);
+  const { session, item, calls, prefs } = setup(t);
+  const recent = "extensions.zotero.bamboo.recentDocuments";
+  prefs.set(recent, "[88]");
+  await openWhiteboardWindow(item, { select: false });
+  assert.equal(prefs.get(recent), "[88]");
   const ids = await Promise.all([
     openWhiteboardWindow(item),
     openWhiteboardWindow(item),
     openWhiteboardTab(item),
   ]);
   assert.deepEqual(ids, [session.tabID, session.tabID, session.tabID]);
+  assert.deepEqual(JSON.parse(prefs.get(recent)!), [item.id, 88]);
   assert.deepEqual(calls, ["focus", "focus", "focus"]);
   assert.equal(whiteboardRegistry.all().length, 1);
 });

@@ -1918,3 +1918,70 @@ test("configured shortcuts initialize and update the running canvas through the 
   handle.setShortcuts(latest);
   assert.equal(posted.length, count);
 });
+
+test("an unacknowledged agent reservation times out and the open editor can answer subsequent requests", async (t) => {
+  const w = installProductionEditorWindow(t),
+    parent = w.document.createElement("div");
+  w.document.body.append(parent);
+  const channel = "agent-timeout";
+  const handle = createWhiteboardEditor(parent as unknown as HTMLElement, {
+    win: w as unknown as globalThis.Window,
+    channel,
+  });
+  t.after(() => handle.destroy());
+  const frame = parent.querySelector("iframe")!;
+  let requestId = "";
+  frame.contentWindow!.postMessage = ((m: {
+    type: string;
+    payload: { requestId: string };
+  }) => {
+    if (m.type === "canvasCardCommand") requestId = m.payload.requestId;
+  }) as typeof frame.contentWindow.postMessage;
+  const deliver = (type: string, payload: unknown) =>
+    w.dispatchEvent(
+      new w.MessageEvent("message", {
+        source: frame.contentWindow!,
+        data: {
+          v: WHITEBOARD_PROTOCOL_VERSION,
+          source: WHITEBOARD_MESSAGE_SOURCE,
+          channel,
+          type,
+          ...(payload === undefined ? {} : { payload }),
+        },
+      }),
+    );
+  deliver("ready", undefined);
+  const actualTimeout = w.setTimeout.bind(w);
+  w.setTimeout = ((fn: () => void, delay: number) =>
+    actualTimeout(fn, delay === 8000 ? 1 : delay)) as typeof w.setTimeout;
+  const batch = {
+    command: "agentBatch" as const,
+    batchId: "one",
+    expectedRev: 0,
+    expiresAt: Date.now() + 5000,
+    operations: [
+      { op: "addNote" as const, id: "test", x: 0, y: 0, content: "Test" },
+    ],
+  };
+  const timedOut = handle.requestCardCommand(1, batch);
+  assert.ok(requestId);
+  deliver("canvasCardReply", {
+    requestId,
+    result: {
+      status: "placed",
+      nodeIds: ["test"],
+      transaction: { rev: 1, document: { nodes: "invalid" } },
+    },
+  });
+  await assert.rejects(timedOut, /timeout/);
+  const resumed = handle.requestCardCommand(1, {
+    command: "finishAgentBatch",
+    batchId: "one",
+    commit: false,
+  });
+  deliver("canvasCardReply", {
+    requestId,
+    result: { status: "placed", nodeIds: ["test"] },
+  });
+  assert.equal((await resumed).status, "placed");
+});

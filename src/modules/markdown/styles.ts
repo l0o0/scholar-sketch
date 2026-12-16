@@ -1,3 +1,4 @@
+import { markdownAgentDraftCss } from "./agent-draft-display";
 import { previewDocumentCss } from "./preview";
 import { THEME_TOKENS, themeTokenCss } from "./theme-tokens";
 
@@ -1529,6 +1530,7 @@ export function injectMarkdownStyles(win: Window) {
   const style = doc.createElement("style");
   style.id = id;
   style.textContent = `
+${markdownAgentDraftCss}
 /* ========== tokens ========== */
 ${themeTokenCss(".zotero-markdown-root", THEME_TOKENS.light)}
 
@@ -2149,6 +2151,49 @@ ${previewDocumentCss()}
   color: var(--zmd-text-muted);
 }
 
+.zmd-agent-presence:not([hidden]) {
+  display:flex; align-items:center; flex:0 0 auto; align-self:center; gap:7px;
+  box-sizing:border-box; max-inline-size:calc(100% - 20px); min-inline-size:0;
+  margin:5px 10px 0; padding:3px 6px 3px 10px; border:1px solid var(--zmd-border);
+  border-radius:9px; background:var(--zmd-surface); color:var(--zmd-text); font:12px/1.5 system-ui,sans-serif;
+}
+.zmd-agent-presence .zmd-agent-phase-icon {color:var(--zmd-accent); font-weight:700; flex:none;}
+.zmd-agent-presence[data-state="working"] .zmd-agent-phase-icon {inline-size:7px; block-size:7px; border-radius:50%;background:currentColor;}
+.zmd-agent-presence[data-state="blocked"] .zmd-agent-phase-icon {color:light-dark(#99600c,#eebe68);}
+.zmd-agent-presence[data-state="error"] .zmd-agent-phase-icon {color:var(--zmd-danger);}
+.zmd-agent-presence[data-state="done"] .zmd-agent-phase-icon {color:light-dark(#287449,#89cda1);}
+.zmd-agent-phase-text {overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.zmd-agent-presence progress {inline-size:32px; block-size:3px; flex:none;accent-color:var(--zmd-accent);}
+.zmd-agent-presence button {flex:none; background:transparent; color:var(--zmd-accent); border:0; border-radius:4px; padding:2px 5px; font:inherit; cursor:pointer;}
+.zmd-agent-presence button:hover {background:var(--zmd-surface-2);}
+.zmd-agent-presence button:disabled {color:var(--zmd-text-muted);cursor:default;}
+@media (prefers-reduced-motion: no-preference) {
+  .zmd-agent-presence[data-state="working"] .zmd-agent-phase-icon { animation:zmd-agent-breathe 1.6s ease-in-out infinite alternate; }
+  @keyframes zmd-agent-breathe { from {opacity:.45} to {opacity:1} }
+}
+.zmd-agent-status:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font: inherit;
+  background: color-mix(in srgb, var(--zmd-accent) 9%, transparent);
+  color: var(--zmd-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.zmd-agent-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
 .zotero-markdown-meta {
   flex: 1 1 0;
   min-width: 0;

@@ -1,3 +1,4 @@
+import { canvasOperationSchema } from "../../../packages/whiteboard/src/model/agent-operations";
 import type { McpScope, McpTargetKind } from "./contract";
 
 const str = { type: "string" };
@@ -28,6 +29,25 @@ const source = fields(
   },
   ["agent", "sessionId", "at"],
 );
+const stepFields = {
+  progress: { type: "integer", minimum: 0, maximum: 100 },
+  stepTitle: { type: "string", maxLength: 120 },
+};
+const previewFields = {
+  ...stepFields,
+  expectedRevision: rev,
+  source,
+  sequence: { type: "integer", minimum: 1 },
+};
+const canvasOperations = {
+  ...list(canvasOperationSchema),
+  minItems: 1,
+  maxItems: 64,
+};
+const slidePatch = fields({ slideId: str, blockId: str, value: obj }, [
+  "slideId",
+  "value",
+]);
 const assets = list({
   ...fields(
     {
@@ -104,11 +124,55 @@ export const mcpTools = {
     },
     [...Object.keys(receipt), "expectedRevision", "body", "source"],
   ),
+  research_status: tool(
+    "write",
+    ["markdown", "slides", "canvas", "container"],
+    "Report an agent step, a question or permission wait, a completion summary, or an error. Use increasing sequence numbers for the same session and document; clear withdraws it.",
+    {
+      source,
+      sequence: { type: "integer", minimum: 1 },
+      expectedRevision: rev,
+      state: { enum: ["working", "blocked", "done", "error", "clear"] },
+      advisory: {
+        type: "boolean",
+        description:
+          "Optional CLI lifecycle hint. Uses its own sequence and yields to explicit edits from this grant.",
+      },
+      kind: { enum: ["question", "permission", "auth"] },
+      progress: stepFields.progress,
+      title: { type: "string", maxLength: 120 },
+      message: { type: "string", maxLength: 400 },
+      target: {
+        oneOf: [
+          fields({ from: integer, to: integer }, ["from", "to"]),
+          fields({ slideId: str, blockId: str }, ["slideId"]),
+          {
+            ...fields(
+              {
+                frameId: str,
+                nodeIds: { ...list(str), minItems: 1, maxItems: 64 },
+              },
+              [],
+            ),
+            minProperties: 1,
+          },
+        ],
+      },
+    },
+    ["source", "sequence", "state"],
+  ),
   research_read: tool(
     "read",
     ["markdown", "slides", "canvas", "container"],
     "Read a saved research document explicitly, including the available Canvas frames. Omit revision for the current version.",
-    { revision: str },
+    {
+      revision: str,
+      canvasOffset: {
+        ...integer,
+        description:
+          "Canvas only. Set to zero to list saved nodes and edges; continue with nextCanvasOffset and the same revision.",
+      },
+    },
   ),
   research_question: tool(
     "review",
@@ -136,6 +200,19 @@ export const mcpTools = {
       ),
     },
     ["expectedRevision", "body", "source"],
+  ),
+  markdown_preview: tool(
+    "write",
+    ["markdown"],
+    "Show an in-memory replacement at an exact UTF-16 range in the saved LF-normalized text. Send the complete draft text with each increasing sequence number; send text:null to withdraw. Use markdown_edit to submit.",
+    {
+      ...previewFields,
+      from: integer,
+      to: integer,
+      quote: str,
+      text: { type: ["string", "null"] },
+    },
+    ["expectedRevision", "source", "sequence", "text"],
   ),
   markdown_edit: tool(
     "write",
@@ -177,6 +254,13 @@ export const mcpTools = {
     { deck: obj, source, assets },
     ["deck", "source"],
   ),
+  slides_preview: tool(
+    "write",
+    ["slides"],
+    "Show an in-memory replacement for an existing slide or block. Send a complete patch with each increasing sequence number; send patch:null to withdraw. Reuse assets from the current deck. Use slides_update to save.",
+    { ...previewFields, patch: { anyOf: [slidePatch, { type: "null" }] } },
+    ["expectedRevision", "source", "sequence", "patch"],
+  ),
   slides_update: tool(
     "write",
     ["slides"],
@@ -185,10 +269,7 @@ export const mcpTools = {
       expectedRevision: rev,
       source,
       deck: obj,
-      patch: fields({ slideId: str, blockId: str, value: obj }, [
-        "slideId",
-        "value",
-      ]),
+      patch: slidePatch,
       assets,
       feedbackIds: list(str),
     },
@@ -200,6 +281,28 @@ export const mcpTools = {
     "Read an image from a saved slide revision using its assets/ path.",
     { asset: str, revision: str },
     ["asset"],
+  ),
+  canvas_preview: tool(
+    "write",
+    ["canvas"],
+    "Show proposed card positions in an open canvas. Send null to withdraw the preview.",
+    {
+      ...previewFields,
+      operations: { anyOf: [canvasOperations, { type: "null" }] },
+    },
+    ["source", "expectedRevision", "sequence", "operations"],
+  ),
+  canvas_edit: tool(
+    "write",
+    ["canvas"],
+    "Apply one atomic batch to the saved board. Supply stable new IDs for cards, frames and connections. An open board records one undo step.",
+    {
+      ...stepFields,
+      source,
+      expectedRevision: rev,
+      operations: canvasOperations,
+    },
+    ["source", "expectedRevision", "operations"],
   ),
   canvas_questions: tool(
     "read",
@@ -215,7 +318,7 @@ export const mcpTools = {
   ),
   research_finish_batch: tool(
     "write",
-    ["markdown", "slides", "canvas"],
+    ["markdown", "slides"],
     "Request native auto-sync after the final write to this attachment, if it is pending and automatic sync is enabled.",
     {},
   ),

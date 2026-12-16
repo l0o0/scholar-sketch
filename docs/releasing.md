@@ -9,7 +9,7 @@ CI 自动验证和打包，维护者决定发行。推送 `v*` tag 不再触发�
 3. 候选包含原始 XPI、更新清单和 `candidate.json`。后者记录完整 commit、版本、仓库、CI run/attempt 以及每个文件的 SHA512。产物保留 14 天；过期后重新构建并检查新的候选。
 4. 按下方「真实宿主验收」选择开发模式或候选 XPI 安装模式，检查与改动相关的实际行为。验收可由维护者操作，也可由已获授权的 Agent 使用 computer use 完成，不要求用户重复执行已经观察并记录的检查。fake 环境通过不能替代宿主检查。
 
-构建脚本仍使用 scaffold；`node scripts/release-candidate.mjs create` 在构建后验证 ZIP 内插件 ID、版本、更新地址、兼容范围及清单中的 SHA512，再保存候选。推广阶段不会安装依赖或重新构建。
+构建脚本仍使用 scaffold；`node scripts/release-candidate.mjs create` 在构建后验证 ZIP 内插件 ID、版本、更新地址、兼容范围及清单中的 SHA512，同时检查演示文稿工作区已编译、KaTeX 字体已内嵌，并核对配套界面和 MCP 文件。推广阶段不会安装依赖或重新构建。
 
 ## 白板资源迁移的发布顺序
 

@@ -1,3 +1,14 @@
+import {
+  reportAgentInput,
+  agentNavigation,
+  agentWidgetBusy,
+  clearAgentOverlays,
+  agentCommittedDecorations,
+  agentDraftDecorations,
+  showAgentDraft,
+  showAgentRange,
+} from "./agent-draft";
+import { markdownAgentDraftCss } from "../modules/markdown/agent-draft-display";
 import { showSuggestions, suggestionDecorations } from "./suggestion-widgets";
 import {
   MARKDOWN_COMMAND_ACTIONS,
@@ -1140,6 +1151,7 @@ function bindComposition(view: EditorView) {
     window.clearTimeout(endTimer);
     if (runtime.composing) return;
     runtime.composing = true;
+    view.plugin(agentNavigation)?.stop();
     clearTimeout(viewStateTimer);
     if (runtime.outlineTimer != null) {
       window.clearTimeout(runtime.outlineTimer);
@@ -1164,6 +1176,8 @@ function bindComposition(view: EditorView) {
       endTimer = undefined;
       if (runtime.view !== view) return;
       runtime.composing = false;
+      view.plugin(agentNavigation)?.refreshInput();
+      if (!view.compositionStarted) clearAgentOverlays(view);
       postToParent({ type: "composition", payload: { active: false } });
       scheduleOutlineUpdate(view);
       scheduleViewState(view);
@@ -1216,6 +1230,7 @@ function postToParent(message: {
     | "applyResult"
     | "rangeEditSnapshot"
     | "rangeEditCommitted"
+    | "agentInputProtection"
     | "composition"
     | "viewState"
     | "snapshot"
@@ -1577,6 +1592,13 @@ function buildExtensions(
     readOnlyCompartment.of(EditorState.readOnly.of(!!init.readOnly)),
     editorEditableCompartment.of(EditorView.editable.of(!init.readOnly)),
     reviewDecorations,
+    agentDraftDecorations,
+    agentCommittedDecorations,
+    agentNavigation,
+    agentWidgetBusy.of(() => !!runtime.activeTableCell || runtime.composing),
+    reportAgentInput.of((active) =>
+      postToParent({ type: "agentInputProtection", payload: { active } }),
+    ),
     paperCitationDecorations,
     suggestionDecorations,
     EditorView.baseTheme({
@@ -2202,6 +2224,35 @@ function handleParentMessage(data: ParentToEditorMessage) {
         );
       break;
     }
+    case "showAgentRange": {
+      const view = runtime.view;
+      if (!view) break;
+      if (data.payload.range === null) view.plugin(agentNavigation)?.stop();
+      else if (
+        !runtime.composing &&
+        !runtime.activeTableCell &&
+        data.payload.rev === runtime.docRev
+      )
+        showAgentRange(view, data.payload.range);
+      break;
+    }
+    case "setAgentDraft": {
+      const view = runtime.view;
+      if (
+        !view ||
+        data.payload.rev !== runtime.docRev ||
+        runtime.composing ||
+        view.compositionStarted ||
+        runtime.activeTableCell
+      )
+        break;
+      const draft = view.plugin(agentNavigation)?.active
+        ? null
+        : data.payload.draft;
+      if (draft || view.state.field(agentDraftDecorations).size)
+        view.dispatch({ effects: showAgentDraft(view.state.doc, draft) });
+      break;
+    }
     case "setReviewRanges": {
       const view = runtime.view;
       if (!view || data.payload.rev !== runtime.docRev) return;
@@ -2484,6 +2535,8 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "wrapSelection",
   "prefixLine",
   "revealPosition",
+  "setAgentDraft",
+  "showAgentRange",
   "setReviewRanges",
   "setSuggestionRanges",
 
@@ -2540,6 +2593,9 @@ function onWindowMessage(event: MessageEvent) {
 }
 
 function boot() {
+  const style = document.createElement("style");
+  style.textContent = markdownAgentDraftCss;
+  document.head.append(style);
   editorDebug("boot", {
     readyState: document.readyState,
     channel: editorChannel,

@@ -21,9 +21,15 @@ const repository = "l0o0/scholar-sketch";
 const commit = "a".repeat(40);
 const addonId = "bamboo@@linxzh.com";
 const compatibility = { strict_min_version: "9.0", strict_max_version: "11.*" };
-const mcpAssets = [
+const slidesHtml = "content/slides/index.html";
+const compiledSlides =
+  '<style>body{margin:0}</style><script>const css="@font-face{font-family:KaTeX_Main;src:url(data:font/woff2;base64,d09GMgAB)}";</script>';
+const requiredAssets = [
   "content/mcp/scholar-sketch/SKILL.md",
   "content/mcp/workspace-file-worker.js",
+  slidesHtml,
+  "content/slides-style-sample.svg",
+  "content/editor-control-dialog.css",
 ];
 
 function update(version: string, hash = `sha512:${"f".repeat(128)}`) {
@@ -44,7 +50,8 @@ function channel(entry = update("0.2.14")) {
 async function fixture(
   t: { after: (fn: () => Promise<void>) => void },
   version = "0.2.15",
-  packagedAssets = mcpAssets,
+  packagedAssets = requiredAssets,
+  slides = compiledSlides,
 ) {
   const root = await mkdtemp(join(tmpdir(), "sketch-candidate-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -71,10 +78,11 @@ async function fixture(
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("manifest.json", sys.argv[2])
     z.writestr("bootstrap.js", "// candidate fixture")
-    for name in sys.argv[3:]:
-        z.writestr(name, "fixture")`,
+    for name in sys.argv[4:]:
+        z.writestr(name, sys.argv[3] if name == "content/slides/index.html" else "fixture")`,
     join(build, xpi),
     JSON.stringify(manifest),
+    slides,
     ...packagedAssets,
   ]);
   const bytes = await readFile(join(build, xpi));
@@ -112,22 +120,49 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
   return { root, directory, packageInfo, options, bytes, xpi };
 }
 
-test("candidate verification requires the bundled MCP skill and workspace reader", async (t) => {
-  for (const asset of mcpAssets) {
+test("candidate verification requires the MCP and slide workspace assets", async (t) => {
+  for (const asset of requiredAssets) {
     await assert.rejects(
       fixture(
         t,
         "0.2.33",
-        mcpAssets.filter((name) => name !== asset),
+        requiredAssets.filter((name) => name !== asset),
       ),
       { message: `XPI is missing ${asset}` },
     );
   }
 });
 
+test("candidate verification rejects an uncompiled slide template and missing embedded fonts", async (t) => {
+  for (const [slides, message] of [
+    [
+      await readFile(
+        new URL("../addon/content/slides/index.html", import.meta.url),
+        "utf8",
+      ),
+      "Uncompiled slides template",
+    ],
+    [
+      compiledSlides.replace("KaTeX_Main", "Unknown"),
+      "Missing bundled KaTeX fonts",
+    ],
+    [
+      compiledSlides.replace(
+        "data:font/woff2;base64,d09GMgAB",
+        "fonts/Main.woff2",
+      ),
+      "KaTeX fonts must be embedded as WOFF2",
+    ],
+  ]) {
+    await assert.rejects(fixture(t, "0.2.33", requiredAssets, slides), {
+      message,
+    });
+  }
+});
+
 test("candidate verification rejects the retired MCP stdio adapter", async (t) => {
   const adapter = "content/mcp/scholar-sketch-mcp.mjs";
-  await assert.rejects(fixture(t, "0.2.33", [...mcpAssets, adapter]), {
+  await assert.rejects(fixture(t, "0.2.33", [...requiredAssets, adapter]), {
     message: `XPI contains retired MCP adapter: ${adapter}`,
   });
 });

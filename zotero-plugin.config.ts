@@ -39,6 +39,7 @@ export default defineConfig({
           __SLIDES_MATH_CSS__: JSON.stringify(slidesMathCss),
           __env__: `"${process.env.NODE_ENV}"`,
           __buildVersion__: JSON.stringify(pkg.version),
+          __writeExternalCanvasAssets__: "false",
           __buildTime__: JSON.stringify(scriptBuildTime),
         },
         bundle: true,
@@ -93,17 +94,19 @@ export default defineConfig({
                 const styles = result.outputFiles?.find((file) =>
                   file.path.endsWith(".css"),
                 );
-                if (!script || !styles)
+                if (!script?.text || !styles?.text)
                   throw new Error("Missing slide workspace bundle");
                 const template = await readFile(
                   "addon/content/slides/index.html",
                   "utf8",
                 );
-                const html = template
-                  .replace("/*__SLIDES_STYLE__*/", () => styles.text)
-                  .replace("/*__SLIDES_BUNDLE__*/", () =>
-                    script.text.replace(/<\/script/gi, "<\\/script"),
-                  );
+                const html = template.replace(
+                  /\/\*__SLIDES_(STYLE|BUNDLE)__\*\//g,
+                  (_marker, part) =>
+                    part === "STYLE"
+                      ? styles.text.replace(/<(?=\/style)/gi, "<\\")
+                      : script.text.replace(/<(?=\/script)/gi, "<\\"),
+                );
                 await mkdir(".scaffold/build/addon/content/slides", {
                   recursive: true,
                 });

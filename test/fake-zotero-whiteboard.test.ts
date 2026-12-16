@@ -463,3 +463,83 @@ test("production gateway reads standalone HTML and EPUB annotations but rejects 
     restore();
   }
 });
+
+test(
+  "a late whiteboard viewer replays ghosts only against clean saved content and releases its subscriptions",
+  { timeout: 3000 },
+  async (t) => {
+    const { publishAgentEdit, clearAgentEdits } =
+      await import("../src/modules/agent-edit-activity.ts");
+    const { canvasFileHash } =
+      await import("../src/modules/whiteboard/file-io.ts");
+    const { bindCanvasAgentPresence } =
+      await import("../src/modules/whiteboard/agent-presence.ts");
+    const fake = createFixture(),
+      restore = fake.install();
+    t.after(() => {
+      clearAgentEdits("whiteboard-view");
+      restore();
+    });
+    const itemID = 1,
+      owner = "whiteboard-view",
+      fileRevision = { content: "saved board" },
+      saveCoordinator = { dirty: false };
+    const revision = await canvasFileHash(fileRevision.content);
+    const ghost = { id: "new", x: 12, y: 8, width: 100, height: 70 };
+    publishAgentEdit(
+      itemID,
+      {
+        kind: "canvas",
+        agent: "Writer",
+        sessionId: "arrange",
+        sequence: 1,
+        expectedRevision: revision,
+        affectedNodeIds: ["new"],
+        nodes: [ghost],
+      },
+      owner,
+    );
+    const views: Array<
+      | import("../packages/whiteboard/src/model/agent-view").CanvasAgentPresence
+      | null
+    > = [];
+    let anchored!: () => void;
+    const ready = new Promise<void>((r) => {
+      anchored = r;
+    });
+    const session = {
+      itemID,
+      fileRevision,
+      saveCoordinator,
+      editor: {
+        setAgentPresence(presence: (typeof views)[number]) {
+          views.push(presence);
+          if (presence?.ghosts.length) anchored();
+        },
+      },
+    };
+    const binding = bindCanvasAgentPresence(
+      session as unknown as import("../src/modules/whiteboard/session-registry").WhiteboardSession,
+    );
+    t.after(() => binding.dispose());
+    await ready;
+    assert.deepEqual(views.at(-1)?.ghosts, [ghost]);
+    saveCoordinator.dirty = true;
+    binding.changed();
+    assert.deepEqual(views.at(-1)?.ghosts, []);
+    assert.equal(views.at(-1)?.dirty, true);
+    saveCoordinator.dirty = false;
+    fileRevision.content = "researcher edit";
+    binding.changed();
+    assert.deepEqual(views.at(-1)?.target, []);
+    binding.dispose();
+    const count = views.length;
+    clearAgentEdits(owner);
+    await canvasFileHash(fileRevision.content);
+    assert.equal(
+      views.length,
+      count,
+      "neither late hash completion nor revocation should update a released view",
+    );
+  },
+);

@@ -1,3 +1,4 @@
+import type { CanvasAgentPresence } from "../../../packages/whiteboard/src/model/agent-view";
 import type {
   CanvasCardAction,
   CanvasPlacementResult,
@@ -62,6 +63,8 @@ interface MessageWaiter<T> {
 
 export interface WhiteboardHandle {
   ready: Promise<void>;
+  readonly epoch: number;
+  setAgentPresence: (presence: CanvasAgentPresence | null) => void;
   focus: (selectedNodeIds?: string[]) => void;
   destroy: () => void;
   releaseFileImports: () => void;
@@ -371,6 +374,7 @@ type PendingCommand = Extract<
   {
     type:
       | "init"
+      | "agentPresence"
       | "setTheme"
       | "setSidebarFocus"
       | "setAppearance"
@@ -536,6 +540,7 @@ export function createWhiteboardEditor(
 
   let destroyed = false;
   let iframeReady = false;
+  let epoch = 0;
   let pendingSnapshot = options.snapshot ?? null;
   const pending: PendingCommand[] = [];
   const importDecisions = new Map<string, (accepted: boolean) => void>();
@@ -568,6 +573,7 @@ export function createWhiteboardEditor(
     if (!iframeReady) {
       if (
         message.type === "init" ||
+        message.type === "agentPresence" ||
         message.type === "setTheme" ||
         message.type === "setSidebarFocus" ||
         message.type === "setAppearance" ||
@@ -596,9 +602,17 @@ export function createWhiteboardEditor(
 
     switch (data.type) {
       case "ready": {
+        epoch++;
         // The ready handshake identifies the loaded whiteboard document;
         // the iframe can initially expose a complete about:blank document.
-        if (iframeReady) releaseFileImports();
+        if (iframeReady) {
+          releaseFileImports();
+          for (const waiter of cardWaiters.values()) {
+            ownerWin?.clearTimeout(waiter.timeoutId);
+            waiter.reject(new Error("Canvas editor reloaded"));
+          }
+          cardWaiters.clear();
+        }
         attachDropListeners();
         iframeReady = true;
         post({
@@ -964,6 +978,16 @@ export function createWhiteboardEditor(
 
   return {
     ready,
+    get epoch() {
+      return epoch;
+    },
+    setAgentPresence(presence) {
+      sendOrQueue({
+        source: WHITEBOARD_MESSAGE_SOURCE,
+        type: "agentPresence",
+        payload: presence,
+      });
+    },
     focus(selectedNodeIds) {
       sendOrQueue({
         source: WHITEBOARD_MESSAGE_SOURCE,
@@ -1076,14 +1100,22 @@ export function createWhiteboardEditor(
           reject,
         };
         cardWaiters.set(requestId, waiter);
-        post({
-          source: WHITEBOARD_MESSAGE_SOURCE,
-          type: "canvasCardCommand",
-          payload: { requestId, generation, input },
-        });
+        if (
+          !post({
+            source: WHITEBOARD_MESSAGE_SOURCE,
+            type: "canvasCardCommand",
+            payload: { requestId, generation, input },
+          })
+        ) {
+          cardWaiters.delete(requestId);
+          reject(new Error("Canvas editor is unavailable"));
+          return;
+        }
         waiter.timeoutId = ownerWin?.setTimeout?.(() => {
-          if (cardWaiters.delete(requestId))
+          if (cardWaiters.delete(requestId)) {
+            ztoolkit.log("Canvas editor did not acknowledge " + input.command);
             reject(new Error("Canvas command timeout"));
+          }
         }, 8000);
       });
     },

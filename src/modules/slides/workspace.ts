@@ -1,3 +1,10 @@
+import {
+  currentAgentEdit,
+  currentAgentStatus,
+  subscribeAgentStatus,
+  subscribeAgentEdit,
+  subscribeAgentEditCommit,
+} from "../agent-edit-activity";
 import { getPref, setPref } from "../../utils/prefs";
 import {
   getAttachmentSyncStatus,
@@ -8,6 +15,8 @@ import { writeExclusive } from "../research-package/repository";
 import {
   envelope,
   inSession,
+  type SlideAgentPreview,
+  type SlideCommit,
   type SlideDraft,
   type SlidesEvent,
   type SlidesInitial,
@@ -20,10 +29,11 @@ import { element, button } from "../research-package/ui-content";
 import { preserveFileDraft, readFileVersions } from "../file-safety";
 import { navigateDocumentLink } from "../markdown/document-links";
 import { resolveManuscriptCitations } from "../markdown/paper/citations";
+import type { SlideReviewThread } from "./review";
 import { mountSlidesReview } from "./review-panel";
 import { slideCitationIds } from "./page-render";
 import { slidesService, type SlidesSnapshot } from "./service";
-import { parseSlideDeck } from "./schema";
+import { parseSlideDeck, patchSlideDeck } from "./schema";
 import { canonicalSlideStyleCss } from "./style-css";
 import {
   readSlideStyleSettings,
@@ -84,7 +94,8 @@ export function mountSlidesWorkspace(
   status.hidden = true;
   const dialogs = element(doc, "link");
   dialogs.rel = "stylesheet";
-  dialogs.href = "chrome://bamboo/content/editor-control-dialog.css";
+  const contentRoot = "chrome://" + addon.data.config.addonRef + "/content/";
+  dialogs.href = contentRoot + "editor-control-dialog.css";
   root.append(
     dialogs,
     element(doc, "style", reviewStyle + historyTheme),
@@ -111,6 +122,7 @@ export function mountSlidesWorkspace(
   const assets = new WorkspaceSlideImages(item.id);
   assets.remember(initial);
   let pins: SlidesInitial["pins"] = [];
+  let reviewThreads: SlideReviewThread[] = [];
   let flushId = 0;
   let waiting:
     { id: number; resolve(): void; reject(e: Error): void } | undefined;
@@ -123,6 +135,7 @@ export function mountSlidesWorkspace(
   const emit = (event: SlidesEvent) => {
     if (ready) send({ type: "event", event });
   };
+  let pendingAgentCommit: SlideCommit | undefined;
   let historical = false,
     loadGeneration = 0;
   function writableLibrary() {
@@ -146,13 +159,16 @@ export function mountSlidesWorkspace(
   };
   const themes = () =>
     slidePresets(settings).map((p) => ({ ...p, name: slidePresetName(p) }));
-  const css = (source = snapshot, preview = previewCss) =>
-    preview ??
-    source.deck.style?.css ??
-    (source.styleIssue
+  const defaultTheme = (source: SlidesSnapshot) =>
+    source.styleIssue
       ? BUILTIN_SLIDE_PRESETS[0]
-      : selectedSlidePreset(settings)
-    ).css;
+      : selectedSlidePreset(settings);
+  const css = (source = snapshot, preview = previewCss) =>
+    preview ?? source.deck.style?.css ?? defaultTheme(source).css;
+  const themeState = (source: SlidesSnapshot) => ({
+    defaultThemeId: defaultTheme(source).id,
+    themes: themes(),
+  });
   const review = mountSlidesReview(aside, {
     item,
     editable,
@@ -162,6 +178,7 @@ export function mountSlidesWorkspace(
     locate: (location) => goTo(location.slideId, location.blockId),
     onClose: () => emit({ type: "reviewClosed" }),
     onChanged(threads) {
+      reviewThreads = threads;
       pins = threads.map((t) => ({
         id: t.id,
         slideId: t.anchor.slideId,
@@ -172,11 +189,32 @@ export function mountSlidesWorkspace(
       emit({ type: "pins", pins });
     },
   });
-  function goTo(id: string, blockId?: string) {
+  function goTo(id: string, blockId?: string, preserveReviewFocus = false) {
     if (!snapshot.deck.slides.some((s) => s.id === id)) return;
     slideId = id;
     onLocation(id, snapshot.deck.title);
-    emit({ type: "goTo", slideId: id, blockId });
+    emit({ type: "goTo", slideId: id, blockId, preserveReviewFocus });
+  }
+  function agentPreview(
+    source: SlidesSnapshot,
+    old: boolean,
+  ): SlideAgentPreview | null {
+    const activity = currentAgentEdit(item.id);
+    if (
+      old ||
+      activity?.kind !== "slides" ||
+      activity.expectedRevision !== source.revision
+    )
+      return null;
+    const { agent, sessionId, expectedRevision, patch } = activity;
+    const projected = patchSlideDeck(source.deck, patch);
+    return {
+      agent,
+      sessionId,
+      expectedRevision,
+      page: projected.slides.find((page) => page.id === patch.slideId)!,
+      blockId: patch.blockId,
+    };
   }
   async function initialState(
     source = snapshot,
@@ -200,12 +238,8 @@ export function mountSlidesWorkspace(
         source.deck.slides[0].id,
       styleCss: preview
         ? css(source)
-        : (source.deck.style?.css ??
-          (source.styleIssue
-            ? BUILTIN_SLIDE_PRESETS[0]
-            : selectedSlidePreset(settings)
-          ).css),
-      themes: themes(),
+        : (source.deck.style?.css ?? defaultTheme(source).css),
+      ...themeState(source),
       citations,
       pins,
       issue: source.issue,
@@ -222,11 +256,14 @@ export function mountSlidesWorkspace(
     next: SlidesSnapshot,
     old = false,
     expectedEditRev = delivered,
+    canAdopt = () => true,
+    agentCommit?: SlideCommit,
   ) {
     const generation = ++loadGeneration;
     const initial = await initialState(next, old, false);
-    if (closed || generation !== loadGeneration) return;
+    if (closed || generation !== loadGeneration || !canAdopt()) return;
     if (expectedEditRev !== delivered) {
+      lastExternal = next.revision;
       emit({
         type: "external",
         revision: next.revision,
@@ -238,6 +275,7 @@ export function mountSlidesWorkspace(
       );
     }
     historical = old;
+    pendingAgentCommit = undefined;
     snapshot = next;
     assets.remember(next);
     canReceiveEdits = editable();
@@ -246,10 +284,20 @@ export function mountSlidesWorkspace(
     draft = undefined;
     slideId = initial.slideId!;
     onLocation(slideId, next.deck.title);
-    emit({ type: "snapshot", initial, expectedEditRev });
+    emit({
+      type: "snapshot",
+      initial: {
+        ...initial,
+        agentPreview: agentPreview(snapshot, old),
+        agentStatus: old ? null : currentAgentStatus(item.id),
+      },
+      agentCommit,
+      expectedEditRev,
+    });
     void review.refresh();
   }
   async function checkExternal() {
+    if (closed || !ready || writes) return;
     const request = ++latestRequest;
     try {
       const next = await slidesService.read(item.id);
@@ -299,17 +347,30 @@ export function mountSlidesWorkspace(
     };
     await preserveFileDraft(item, JSON.stringify(recovery, null, 2));
   }
+  function enqueueWrite<T>(operation: () => Promise<T>) {
+    ++writes;
+    const task = writing.then(operation).finally(() => {
+      writes--;
+      if (!writes && !closed) void checkExternal();
+    });
+    writing = task.catch(() => {});
+    return task;
+  }
+  function saveResult() {
+    return {
+      revision: snapshot.revision,
+      visualReviewSlideIds: snapshot.visualReviewSlideIds,
+    };
+  }
   function save(value: SlideDraft) {
     record(value);
-    const perform = async () => {
+    return enqueueWrite(async () => {
       if (value.editRev < saved)
         throw new ArtifactError(
           "WRITE_CONFLICT",
           getString("revision-history-stale"),
         );
-      if (value.editRev === saved && saved > 0)
-        return { revision: snapshot.revision };
-      writes++;
+      if (value.editRev === saved && saved > 0) return saveResult();
       try {
         assertWritable();
         const next = await slidesService.saveEdits(
@@ -332,19 +393,28 @@ export function mountSlidesWorkspace(
         if (draft && draft.editRev <= saved) draft = undefined;
         else if (draft?.expectedRevision === value.expectedRevision)
           draft = { ...draft, expectedRevision: next.revision };
-        onLocation(slideId, next.deck.title);
-        return { revision: next.revision };
+        if (!closed) onLocation(slideId, next.deck.title);
+        return saveResult();
       } catch (error) {
-        await preserve(draft ?? value);
+        try {
+          await preserve(draft ?? value);
+        } catch (backupError) {
+          ztoolkit.log(
+            "Could not preserve the slide draft after saving failed",
+            backupError,
+          );
+          throw new ArtifactError(
+            error instanceof ArtifactError ? error.code : "OPERATION_FAILED",
+            (error instanceof Error ? error.message : String(error)) +
+              " " +
+              getString("slides-workspace-draft-backup-failed"),
+            error instanceof ArtifactError && error.retryable,
+            error instanceof ArtifactError ? error.currentRevision : undefined,
+          );
+        }
         throw error;
-      } finally {
-        writes--;
-        if (!writes && !closed) void checkExternal();
       }
-    };
-    const task = writing.then(perform);
-    writing = task.catch(() => {});
-    return task;
+    });
   }
   async function showHistory() {
     if (history?.open) return;
@@ -390,7 +460,9 @@ export function mountSlidesWorkspace(
     note.setAttribute("role", "status");
     const selectRevision = () => {
       restore.disabled =
-        !writableLibrary() || select.value === entries[0]?.revision;
+        !select.value ||
+        !writableLibrary() ||
+        select.value === entries[0]?.revision;
       peek.disabled = !select.value;
     };
     select.onchange = selectRevision;
@@ -401,18 +473,28 @@ export function mountSlidesWorkspace(
         if (restore && !win.confirm(getString("revision-history-confirm")))
           return;
         const expectedEditRev = delivered;
-        const next = restore
-          ? await slidesService.restoreRevision(item.id, {
-              revisionId: select.value,
+        const revisionId = select.value;
+        if (restore) {
+          await enqueueWrite(async () => {
+            const next = await slidesService.restoreRevision(item.id, {
+              revisionId,
               expectedRevision: entries[0].revision,
-            })
-          : await slidesService.readSourceRevision(item.id, select.value);
+            });
+            if (active()) await load(next, false, expectedEditRev);
+          });
+        } else {
+          const next = await slidesService.readSourceRevision(
+            item.id,
+            revisionId,
+          );
+          if (active())
+            await load(
+              next,
+              next.revision !== entries[0]?.revision,
+              expectedEditRev,
+            );
+        }
         if (!active()) return;
-        await load(
-          next,
-          next.revision !== entries[0]?.revision && !restore,
-          expectedEditRev,
-        );
         if (historical) void checkExternal();
         dialog.close();
       } catch (error) {
@@ -423,6 +505,15 @@ export function mountSlidesWorkspace(
     actions.className = "zmd-slides-history-actions";
     actions.append(peek, restore);
     dialog.append(select, actions);
+    if (entries.at(-1)?.parentRevision) {
+      const truncated = element(
+        doc,
+        "p",
+        getString("revision-history-truncated"),
+      );
+      truncated.className = "zmd-slides-history-truncated";
+      dialog.append(truncated);
+    }
     for (const d of drafts) {
       const node = button(
         doc,
@@ -434,24 +525,26 @@ export function mountSlidesWorkspace(
             assertWritable();
             if (!win.confirm(getString("revision-history-confirm"))) return;
             const value = JSON.parse(d.content);
-            const next = await slidesService.saveEdits(
-              item.id,
-              {
-                expectedRevision: snapshot.revision,
-                deck: parseSlideDeck(value.deck),
-                assets: value.assets,
-                source: {
-                  agent: "Scholar Sketch",
-                  sessionId: session,
-                  at: new Date().toISOString(),
+            const expectedEditRev = delivered;
+            const expectedRevision = snapshot.revision;
+            await enqueueWrite(async () => {
+              const next = await slidesService.saveEdits(
+                item.id,
+                {
+                  expectedRevision,
+                  deck: parseSlideDeck(value.deck),
+                  assets: value.assets,
+                  source: {
+                    agent: "Scholar Sketch",
+                    sessionId: session,
+                    at: new Date().toISOString(),
+                  },
                 },
-              },
-              assertWritable,
-            );
-            if (active()) {
-              await load(next);
-              dialog.close();
-            }
+                assertWritable,
+              );
+              if (active()) await load(next, false, expectedEditRev);
+            });
+            if (active()) dialog.close();
           } catch (error) {
             note.textContent = String(error);
           }
@@ -543,10 +636,26 @@ export function mountSlidesWorkspace(
               : block.text
             : snapshot.deck.title,
         );
-      } else if (args.threadId) {
+      } else if (args.threadId || args.question) {
+        const query = args.question;
+        const question =
+          query &&
+          reviewThreads.findLast(
+            (thread) =>
+              thread.kind === "question" &&
+              !thread.resolved &&
+              thread.messages[0].source.sessionId === query.sessionId &&
+              (!query.target?.slideId ||
+                thread.anchor.slideId === query.target.slideId) &&
+              (!query.target?.blockId ||
+                thread.anchor.blockId === query.target.blockId),
+          );
+        if (question)
+          goTo(question.anchor.slideId, question.anchor.blockId, true);
+        const threadId = args.threadId ?? question?.id;
         const row = Array.from(
           aside.querySelectorAll<HTMLElement>("[data-thread-id]"),
-        ).find((el) => el.dataset.threadId === args.threadId);
+        ).find((el) => el.dataset.threadId === threadId);
         if (row) {
           row.scrollIntoView({ block: "nearest" });
           row.tabIndex = -1;
@@ -556,7 +665,7 @@ export function mountSlidesWorkspace(
     },
     previewTheme: ({ css: value }) => {
       previewCss = value === null ? undefined : canonicalSlideStyleCss(value);
-      emit({ type: "style", css: css(), themes: themes() });
+      emit({ type: "style", css: css(), ...themeState(snapshot) });
     },
     theme: async ({ action, presetId }) => {
       if (action === "saveLocal") {
@@ -573,10 +682,12 @@ export function mountSlidesWorkspace(
       const preset = slidePresets(settings).find((p) => p.id === presetId);
       if (action !== "apply" && action !== "unbind") invalid("slide theme");
       if (action === "apply" && !preset) invalid("slide preset");
-      try {
-        const expectedEditRev = delivered;
+      const expectedEditRev = delivered;
+      const expectedRevision = snapshot.revision;
+      return enqueueWrite(async () => {
+        assertWritable();
         const next = await slidesService.setStyle(item.id, {
-          expectedRevision: snapshot.revision,
+          expectedRevision,
           style:
             action === "unbind"
               ? null
@@ -587,11 +698,7 @@ export function mountSlidesWorkspace(
                 },
         });
         await load(next, false, expectedEditRev);
-      } catch (e) {
-        if (e instanceof ArtifactError && e.code === "WRITE_CONFLICT")
-          await checkExternal();
-        throw e;
-      }
+      });
     },
     fullscreen: async ({ open }) => {
       if (open) {
@@ -625,7 +732,31 @@ export function mountSlidesWorkspace(
       );
     },
     history: showHistory,
-    reload: async () => {
+    reload: async ({ agentCommit }) => {
+      if (agentCommit) {
+        const observed = pendingAgentCommit;
+        if (
+          !observed ||
+          agentCommit.base !== observed.base ||
+          agentCommit.revision !== observed.revision
+        )
+          return;
+        const canAdopt = () =>
+          !closed &&
+          pendingAgentCommit === observed &&
+          !historical &&
+          !history?.open &&
+          !draft &&
+          !writes &&
+          !review.needsSave() &&
+          snapshot.revision === agentCommit.base;
+        if (!canAdopt()) return;
+        const expectedEditRev = delivered;
+        const next = await slidesService.read(item.id);
+        if (next.revision === agentCommit.revision && canAdopt())
+          await load(next, false, expectedEditRev, canAdopt, observed);
+        return;
+      }
       const expectedEditRev = delivered;
       if (draft) await preserve(draft);
       await review.flush();
@@ -671,7 +802,16 @@ export function mountSlidesWorkspace(
         const initial = await initialState();
         if (closed) return;
         ready = true;
-        send({ type: "init", initial });
+        send({
+          type: "init",
+          initial: {
+            ...initial,
+            agentPreview: agentPreview(snapshot, historical),
+            agentStatus: historical ? null : currentAgentStatus(item.id),
+          },
+        });
+        if (pendingAgentCommit)
+          emit({ type: "agentCommit", ...pendingAgentCommit });
         onLocation(slideId, snapshot.deck.title);
         return;
       }
@@ -732,8 +872,35 @@ export function mountSlidesWorkspace(
   );
   const stopTheme = watchSlideStyleSettings((next) => {
     settings = next;
-    emit({ type: "style", css: css(), themes: themes() });
+    emit({ type: "style", css: css(), ...themeState(snapshot) });
   });
+  const stopPreview = subscribeAgentEdit(item.id, () => {
+    if (ready)
+      emit({
+        type: "agentPreview",
+        preview: agentPreview(snapshot, historical),
+      });
+  });
+  const stopStatus = subscribeAgentStatus(item.id, (status) => {
+    if (ready && !historical) emit({ type: "agentStatus", status });
+  });
+  const stopCommit = subscribeAgentEditCommit(
+    item.id,
+    (revision, base, target) => {
+      if (historical) return;
+      if (snapshot.revision === base) {
+        pendingAgentCommit = { revision, base, target };
+      } else if (
+        pendingAgentCommit?.base === snapshot.revision &&
+        pendingAgentCommit.revision === base
+      ) {
+        // The frame may still be loading the previous write. Coalesce only
+        // consecutive agent commits rooted at the version this window displays.
+        pendingAgentCommit = { revision, base: snapshot.revision };
+      } else return;
+      emit({ type: "agentCommit", ...pendingAgentCommit });
+    },
+  );
   const stop = slidesService.subscribe(item.id, () => void checkExternal());
   const observer = Zotero.Notifier?.registerObserver(
     {
@@ -762,11 +929,7 @@ export function mountSlidesWorkspace(
     },
     { capture: true, once: true, signal: controller.signal },
   );
-  frame.src =
-    "chrome://" +
-    addon.data.config.addonRef +
-    "/content/slides/index.html#" +
-    session;
+  frame.src = contentRoot + "slides/index.html#" + session;
   host.append(root);
   function flush() {
     if (flushing) return flushing;
@@ -813,6 +976,9 @@ export function mountSlidesWorkspace(
       closed = true;
       controller.abort();
       stop();
+      stopPreview();
+      stopStatus();
+      stopCommit();
       stopTheme();
       stopSync();
       if (observer) Zotero.Notifier.unregisterObserver(observer);

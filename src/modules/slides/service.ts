@@ -13,12 +13,14 @@ import {
   requireEditable,
   reserveItemKey,
   serialized,
+  tryReadJSON,
   writeExclusive,
   writeJSON,
   type PreparedAsset,
   type AssetWriteInput,
 } from "../research-package/repository";
 import {
+  parseStoredAsset,
   ASSET_TYPES,
   ArtifactError,
   hashId,
@@ -45,7 +47,11 @@ import {
   writeSlidePackage,
   type SlidePackageTarget,
 } from "./package";
-import { assertPublishedSlideFeedback } from "./review";
+import {
+  assertPublishedSlideFeedback,
+  slideReviewBaseRevisions,
+  slideRevisionHasReview,
+} from "./review";
 import {
   SLIDES_FILENAME,
   SLIDES_LIMITS,
@@ -56,7 +62,6 @@ import {
   parseSlideDeckStyle,
   previewSlideDeckStyle,
   parseSlideFeedbackIds,
-  parseSlidesAsset,
   parseSlidesRevision,
   patchSlideDeck,
   slideAssetPath,
@@ -146,6 +151,35 @@ function mainContent(revision: SlidesRevision) {
 
 function revisionFile(directory: string, revision: string) {
   return PathUtils.join(directory, "revisions", `${revision}.json`);
+}
+
+function revisionIdOf(path: string) {
+  return /[/\\]([a-f0-9]{64})\.json$/.exec(path)?.[1];
+}
+
+/**
+ * Pruning removes the oldest part of the revision chain. This synced marker
+ * names the oldest retained revision, so a missing parent beyond it means
+ * pruned history rather than a partially downloaded package.
+ */
+function historyStartFile(directory: string) {
+  return PathUtils.join(directory, "revisions", "history-start.json");
+}
+
+async function readHistoryStart(directory: string) {
+  const file = await tryReadJSON(historyStartFile(directory));
+  if (!file) return undefined;
+  try {
+    const value = record(
+      file.value,
+      ["schemaVersion", "revision"],
+      "slide history start",
+    );
+    if (value.schemaVersion !== 1) invalid("slide history start version");
+    return hashId(value.revision, "slide history start");
+  } catch {
+    return incomplete("Slide revision history start is invalid");
+  }
 }
 
 async function assertDirectory(path: string) {
@@ -355,9 +389,9 @@ async function prepareResources(
   const known = new Map(prior.map((asset) => [slideAssetPath(asset), asset]));
   const names = new Map<string, PreparedAsset>();
   for (const asset of prepared) {
-    const descriptor = parseSlidesAsset(asset.descriptor);
+    const descriptor = parseStoredAsset(asset.descriptor);
     const name = parseSlideAssetPath(
-      `assets/${descriptor.filename ?? descriptor.id + "." + ASSET_TYPES[descriptor.mimeType].extension}`,
+      `assets/${descriptor.filename ?? descriptor.id + "." + ASSET_TYPES[descriptor.mimeType]}`,
     );
     if (names.has(name.toLowerCase())) invalid("duplicate slide image names");
     if (
@@ -421,11 +455,62 @@ async function buildRevision(
   return parseSlidesRevision({ revision, ...body });
 }
 
+async function storedImageBytes(folder: string) {
+  let bytes = 0;
+  for (const path of await IOUtils.getChildren(folder)) {
+    const meta = await IOUtils.stat(path);
+    if (meta.type === "regular") bytes += meta.size ?? 0;
+  }
+  return bytes;
+}
+
+/**
+ * Frees image quota held only by replaced or pruned revisions. Images of every
+ * revision file on disk, including ones this save will retire, and of the
+ * revision being written stay. One unreadable revision stops the cleanup
+ * because its images are unknown. Runs only when the quota would block a
+ * save: until then an open editor's undo can still read a removed image.
+ */
+async function removeUnreferencedImages(
+  directory: string,
+  writing: SlidesRevision,
+) {
+  const referenced = new Set(writing.assets.map(slideAssetPath));
+  for (const path of await IOUtils.getChildren(
+    PathUtils.join(directory, "revisions"),
+  )) {
+    const id = revisionIdOf(path);
+    if (id === undefined) continue;
+    try {
+      for (const asset of (await readRevision(directory, id)).assets)
+        referenced.add(slideAssetPath(asset));
+    } catch (error) {
+      ztoolkit.log("Kept slide images: a revision is unreadable", error);
+      return false;
+    }
+  }
+  let removed = false;
+  for (const path of await IOUtils.getChildren(
+    PathUtils.join(directory, "assets"),
+  )) {
+    const relative = `assets/${PathUtils.filename(path)}`;
+    if (
+      !/^assets\/[a-f0-9]{64}\.(?:png|jpg|webp)$/.test(relative) ||
+      referenced.has(relative)
+    )
+      continue;
+    await IOUtils.remove(path);
+    removed = true;
+  }
+  return removed;
+}
+
 async function writeRevision(
   directory: string,
   revision: SlidesRevision,
   prepared: PreparedAsset[],
   created?: string[],
+  retiring: ReadonlySet<string> = new Set(),
 ) {
   const revisions = PathUtils.join(directory, "revisions");
   await makeDirectory(revisions);
@@ -434,9 +519,10 @@ async function writeRevision(
   const exists = files.includes(path);
   if (
     !exists &&
-    files.filter((path) =>
-      /\/[a-f0-9]{64}\.json$/.test(path.replace(/\\/g, "/")),
-    ).length >= SLIDES_LIMITS.revisions
+    files.filter((path) => {
+      const id = revisionIdOf(path);
+      return id !== undefined && !retiring.has(id);
+    }).length >= SLIDES_LIMITS.revisions
   )
     throw new ArtifactError("LIMIT_EXCEEDED", "Slides revision limit reached");
   if (revision.assets.length) {
@@ -445,11 +531,18 @@ async function writeRevision(
     const inputs = new Map(
       prepared.map((asset) => [slideAssetPath(asset.descriptor), asset.bytes]),
     );
-    let usedBytes = 0;
-    for (const assetPath of await IOUtils.getChildren(folder)) {
-      const meta = await IOUtils.stat(assetPath);
-      if (meta.type === "regular") usedBytes += meta.size ?? 0;
+    let usedBytes = await storedImageBytes(folder);
+    let incoming = 0;
+    for (const descriptor of revision.assets) {
+      const relative = slideAssetPath(descriptor);
+      if (!(await IOUtils.exists(PathUtils.join(directory, relative))))
+        incoming += inputs.get(relative)?.length ?? 0;
     }
+    if (
+      usedBytes + incoming > SLIDES_LIMITS.storedAssetBytes &&
+      (await removeUnreferencedImages(directory, revision))
+    )
+      usedBytes = await storedImageBytes(folder);
     for (const descriptor of revision.assets) {
       const relative = slideAssetPath(descriptor);
       const path = PathUtils.join(folder, relative.slice("assets/".length));
@@ -503,6 +596,7 @@ async function creationTarget(options: SlidePackageTarget) {
 async function createSlides(
   options: CreateSlidesOptions,
   assertAtCommit?: () => void,
+  onValidated?: () => void,
 ) {
   return safe(async () => {
     record(
@@ -521,6 +615,7 @@ async function createSlides(
       resources.assets,
       options.source === undefined ? undefined : parseSource(options.source),
     );
+    onValidated?.();
     const key = await reserveItemKey(libraryID);
     const destination = Zotero.Attachments.getStorageDirectoryByLibraryAndKey(
       libraryID,
@@ -601,6 +696,7 @@ async function updateSlides(
   identifier: ArtifactIdentifier,
   options: UpdateSlidesOptions,
   assertAtCommit?: () => void,
+  onValidated?: (revision: string) => void,
 ) {
   record(
     options,
@@ -627,6 +723,7 @@ async function updateSlides(
     },
     assertAtCommit,
     "external",
+    onValidated,
   );
 }
 
@@ -666,6 +763,237 @@ async function setSlideStyle(
   });
 }
 
+/**
+ * Reader autosaves replace the head written earlier by the same editing
+ * session, so a long session does not exhaust the synced revision limit.
+ * A head that started a history, linked feedback or anchored a review keeps
+ * its identity. Clients holding it get the ordinary WRITE_CONFLICT.
+ */
+async function isReplaceableEditorHead(
+  item: Zotero.Item,
+  directory: string,
+  head: SlidesRevision,
+  source: ArtifactSource | undefined,
+) {
+  if (
+    !head.parentRevision ||
+    !source ||
+    head.source?.agent !== source.agent ||
+    head.source.sessionId !== source.sessionId ||
+    head.feedbackIds.length ||
+    // Its parent was pruned; a replacement would point at a missing file.
+    head.revision === (await readHistoryStart(directory))
+  )
+    return false;
+  try {
+    return !(await slideRevisionHasReview(item, head.revision));
+  } catch (error) {
+    // Unreadable review data must not block saving; keep the head instead.
+    ztoolkit.log("Could not check slide review before replacing", error);
+    return false;
+  }
+}
+
+/** Pruning frees this many files at once so later saves skip the chain walk. */
+const RETAINED_AFTER_PRUNE = SLIDES_LIMITS.revisions - 20;
+
+interface RevisionPrune {
+  remove: string[];
+  /** Oldest retained chain revision after older chain revisions go. */
+  start?: string;
+}
+
+/**
+ * Makes room for one more revision at the limit. Files outside the current
+ * chain go first, then the oldest chain revisions. Revisions that linked
+ * feedback or anchor a review stay readable by ID outside the listed history.
+ * The head and the new revision's parent always remain.
+ */
+async function planRevisionPrune(
+  item: Zotero.Item,
+  directory: string,
+  head: SlidesRevision,
+  parent: string | undefined,
+  replaced: string | undefined,
+): Promise<RevisionPrune | undefined> {
+  const folder = PathUtils.join(directory, "revisions");
+  if (!(await IOUtils.exists(folder))) return undefined;
+  const files = (await IOUtils.getChildren(folder))
+    .map(revisionIdOf)
+    .filter((id): id is string => id !== undefined && id !== replaced);
+  if (files.length < SLIDES_LIMITS.revisions) return undefined;
+  let referenced: Set<string>;
+  try {
+    referenced = await slideReviewBaseRevisions(item);
+  } catch (error) {
+    // Without review data nothing is provably unreferenced.
+    ztoolkit.log("Could not read slide review before pruning", error);
+    return undefined;
+  }
+  const chain: SlidesRevision[] = [];
+  for await (const revision of sourceRevisions(directory, head))
+    chain.push(revision);
+  const kept = new Set([
+    head.revision,
+    ...(parent ? [parent] : []),
+    ...referenced,
+    ...chain.filter((r) => r.feedbackIds.length).map((r) => r.revision),
+  ]);
+  const onChain = new Set(chain.map(({ revision }) => revision));
+  const target = files.length + 1 - RETAINED_AFTER_PRUNE;
+  const remove = files
+    .filter((id) => !onChain.has(id) && !kept.has(id))
+    .slice(0, target);
+  let start: string | undefined;
+  const oldestFirst = chain.reverse();
+  for (let index = 0; remove.length < target; index++) {
+    const { revision } = oldestFirst[index];
+    const next = oldestFirst[index + 1];
+    if (!next || revision === parent || revision === head.revision) break;
+    if (!kept.has(revision)) remove.push(revision);
+    start = next.revision;
+  }
+  if (files.length - remove.length >= SLIDES_LIMITS.revisions) return undefined;
+  return { remove, start };
+}
+
+/**
+ * Runs after publication, only while this revision is still current. The
+ * history start is written before older parents disappear. A failure leaves
+ * only unreferenced files, which a later prune removes.
+ */
+async function retireRevisions(
+  item: Zotero.Item,
+  directory: string,
+  published: SlidesRevision,
+  replaced: string | undefined,
+  prune: RevisionPrune | undefined,
+) {
+  try {
+    // A downloaded package may still use these revisions.
+    const { current } = await readCurrent(item);
+    if (current.revision !== published.revision) return;
+    if (replaced) await IOUtils.remove(revisionFile(directory, replaced));
+    if (!prune) return;
+    if (prune.start)
+      await writeJSON(historyStartFile(directory), {
+        schemaVersion: 1,
+        revision: prune.start,
+      });
+    for (const id of prune.remove)
+      await IOUtils.remove(revisionFile(directory, id));
+  } catch (error) {
+    ztoolkit.log("Could not remove retired slide revisions", error);
+  }
+}
+
+/**
+ * Slides whose free layout or overlays need a visual check after this change.
+ * External content edits flag a slide; a local edit that changes the slide
+ * clears an existing flag.
+ */
+function visualReviewSlides(
+  current: SlidesRevision,
+  deck: SlideDeck,
+  author: "local" | "external" | undefined,
+) {
+  const priorSlides = new Map(
+    current.deck.slides.map((slide) => [slide.id, slide]),
+  );
+  return deck.slides
+    .filter((slide) => {
+      const previous = priorSlides.get(slide.id);
+      if (
+        !previous ||
+        (slide.positioning !== "free" && !slide.overlays?.length)
+      )
+        return false;
+      if (
+        author === "external" &&
+        serialized(previous.blocks) !== serialized(slide.blocks)
+      )
+        return true;
+      return (
+        current.visualReviewSlideIds?.includes(slide.id) &&
+        (author !== "local" || serialized(previous) === serialized(slide))
+      );
+    })
+    .map((slide) => slide.id);
+}
+
+/**
+ * Moves files a failed publication created back into its staging folder.
+ * Only the surviving package qualifies: the staged main still exists, the
+ * base main is untouched and no independent revision change could have
+ * adopted the new immutable resources.
+ */
+async function withdrawUnpublishedFiles(attempt: {
+  created: string[];
+  baseline: ReadonlySet<string>;
+  staging: string;
+  pendingMain: string;
+  revisions: string;
+  path: string;
+  source: string;
+}) {
+  const { created, baseline, staging, pendingMain, revisions, path, source } =
+    attempt;
+  try {
+    if (!(await IOUtils.exists(pendingMain))) return;
+    const independent = (await IOUtils.getChildren(revisions)).filter(
+      (file) => !created.includes(file),
+    );
+    if (
+      independent.length !== baseline.size ||
+      !independent.every((file) => baseline.has(file)) ||
+      (await IOUtils.readUTF8(path)) !== source
+    )
+      return;
+    for (const file of created.reverse()) {
+      if (await IOUtils.exists(file)) {
+        // A replaced package lacks this unique destination, so
+        // rollback cannot move bytes from the downloaded folder.
+        await IOUtils.move(
+          file,
+          PathUtils.join(staging, PathUtils.filename(file)),
+          { noOverwrite: true },
+        );
+      }
+    }
+  } catch (cleanupError) {
+    ztoolkit.log(
+      "Could not identify unpublished Slides files for cleanup",
+      cleanupError,
+    );
+  }
+}
+
+/** Side effects after publication. Failures are logged, never thrown. */
+async function registerPublishedRevision(
+  item: Zotero.Item,
+  revision: SlidesRevision,
+  assertAtCommit?: () => void,
+) {
+  try {
+    await markAttachmentForUpload(item, { packageChanged: true });
+  } catch (error) {
+    ztoolkit.log("Slide revision saved but upload registration failed", error);
+  }
+  const title = item.getField("title");
+  if (title === revision.deck.title) return;
+  try {
+    assertAtCommit?.();
+    item.setField("title", revision.deck.title);
+    await item.saveTx({
+      skipSelect: true,
+      notifierData: titleSyncNotifierData(item),
+    });
+  } catch (error) {
+    item.setField("title", title);
+    ztoolkit.log("Could not update Slides attachment display title", error);
+  }
+}
+
 async function publishSlideChange(
   identifier: ArtifactIdentifier,
   options: {
@@ -677,6 +1005,7 @@ async function publishSlideChange(
   change: (current: SlideDeck) => SlideDeck,
   assertAtCommit?: () => void,
   author?: "local" | "external",
+  onValidated?: (revision: string) => void,
 ) {
   return safe(async () => {
     const expected = hashId(
@@ -710,36 +1039,44 @@ async function publishSlideChange(
           options.assets,
           current.assets,
         );
-        const priorSlides = new Map(
-          current.deck.slides.map((slide) => [slide.id, slide]),
+        const visualReview = visualReviewSlides(
+          current,
+          resources.deck,
+          author,
         );
-        const visualReview = resources.deck.slides
-          .filter((slide) => {
-            const previous = priorSlides.get(slide.id);
-            if (
-              !previous ||
-              (slide.positioning !== "free" && !slide.overlays?.length)
-            )
-              return false;
-            if (
-              author === "external" &&
-              serialized(previous.blocks) !== serialized(slide.blocks)
-            )
-              return true;
-            return (
-              current.visualReviewSlideIds?.includes(slide.id) &&
-              (author !== "local" || serialized(previous) === serialized(slide))
-            );
-          })
-          .map((slide) => slide.id);
+        const replaced =
+          author === "local" &&
+          (await isReplaceableEditorHead(
+            item,
+            directory,
+            current,
+            options.source,
+          ))
+            ? current
+            : undefined;
+        const parentRevision = replaced
+          ? replaced.parentRevision
+          : current.revision;
+        const prune = await planRevisionPrune(
+          item,
+          directory,
+          current,
+          parentRevision,
+          replaced?.revision,
+        );
+        const retiring = new Set([
+          ...(replaced ? [replaced.revision] : []),
+          ...(prune?.remove ?? []),
+        ]);
         const revision = await buildRevision(
           resources.deck,
           resources.assets,
           options.source,
-          current.revision,
+          parentRevision,
           feedbackIds,
           visualReview,
         );
+        onValidated?.(current.revision);
         const staging = await IOUtils.createUniqueDirectory(
           directory,
           ".slides-update",
@@ -776,6 +1113,7 @@ async function publishSlideChange(
                 revision,
                 resources.prepared,
                 created,
+                retiring,
               );
               assertEditable();
               await readRevision(directory, revision.revision);
@@ -786,72 +1124,31 @@ async function publishSlideChange(
           );
         } catch (error) {
           const latest = await readCurrent(item).catch(() => undefined);
-          // Remove our files only in the surviving package, with the untouched
-          // base main and without independent revision changes that could have
-          // adopted the new immutable resources.
-          const baseline = originalRevisions;
-          if (created.length && baseline && latest?.source === source) {
-            try {
-              if (await IOUtils.exists(pendingMain)) {
-                const independent = (
-                  await IOUtils.getChildren(revisions)
-                ).filter((file) => !created.includes(file));
-                if (
-                  independent.length === baseline.size &&
-                  independent.every((file) => baseline.has(file)) &&
-                  (await IOUtils.readUTF8(path)) === source
-                ) {
-                  for (const file of created.reverse()) {
-                    if (await IOUtils.exists(file)) {
-                      // A replaced package lacks this unique destination, so
-                      // rollback cannot move bytes from the downloaded folder.
-                      await IOUtils.move(
-                        file,
-                        PathUtils.join(staging, PathUtils.filename(file)),
-                        { noOverwrite: true },
-                      );
-                    }
-                  }
-                }
-              }
-            } catch (cleanupError) {
-              ztoolkit.log(
-                "Could not identify unpublished Slides files for cleanup",
-                cleanupError,
-              );
-            }
-          }
+          if (created.length && originalRevisions && latest?.source === source)
+            await withdrawUnpublishedFiles({
+              created,
+              baseline: originalRevisions,
+              staging,
+              pendingMain,
+              revisions,
+              path,
+              source,
+            });
           if (latest && (error as { code?: string })?.code === "WRITE_CONFLICT")
             throw conflict(latest.current.revision);
           throw error;
         } finally {
           await removeOwnedPaths([staging], true);
         }
-        try {
-          await markAttachmentForUpload(item, { packageChanged: true });
-        } catch (error) {
-          ztoolkit.log(
-            "Slide revision saved but upload registration failed",
-            error,
+        if (retiring.size)
+          await retireRevisions(
+            item,
+            directory,
+            revision,
+            replaced?.revision,
+            prune,
           );
-        }
-        const title = item.getField("title");
-        if (title !== revision.deck.title) {
-          try {
-            assertAtCommit?.();
-            item.setField("title", revision.deck.title);
-            await item.saveTx({
-              skipSelect: true,
-              notifierData: titleSyncNotifierData(item),
-            });
-          } catch (error) {
-            item.setField("title", title);
-            ztoolkit.log(
-              "Could not update Slides attachment display title",
-              error,
-            );
-          }
-        }
+        await registerPublishedRevision(item, revision, assertAtCommit);
         notify(item.id);
         return publicSnapshot(item, revision);
       },
@@ -862,6 +1159,7 @@ async function publishSlideChange(
 }
 
 async function* sourceRevisions(directory: string, current: SlidesRevision) {
+  const start = await readHistoryStart(directory);
   const seen = new Set<string>();
   let revision = current;
   for (;;) {
@@ -869,7 +1167,7 @@ async function* sourceRevisions(directory: string, current: SlidesRevision) {
       incomplete("Slide revision history is invalid");
     seen.add(revision.revision);
     yield revision;
-    if (!revision.parentRevision) return;
+    if (!revision.parentRevision || revision.revision === start) return;
     revision = await readRevision(directory, revision.parentRevision);
   }
 }
@@ -1041,6 +1339,56 @@ async function getSlidesAsset(
   });
 }
 
+/**
+ * Reads a content-addressed image by its path alone, for an open editor whose
+ * undo history uses an image from a revision a later save replaced or pruned.
+ * The SHA-256 in the filename verifies the bytes. Not part of the public API.
+ */
+async function readStoredSlideImage(
+  identifier: ArtifactIdentifier,
+  relative: string,
+) {
+  return safe(async () => {
+    const requested = parseSlideAssetPath(relative);
+    const [, hash, extension] =
+      /^assets\/([a-f0-9]{64})\.([a-z]+)$/.exec(requested) ?? [];
+    const mimeType = (
+      Object.keys(ASSET_TYPES) as (keyof typeof ASSET_TYPES)[]
+    ).find((type) => ASSET_TYPES[type] === extension);
+    const item = await readSlidesItem(identifier);
+    const { directory } = await readCurrent(item);
+    const size =
+      hash && mimeType
+        ? await IOUtils.stat(PathUtils.join(directory, requested)).then(
+            (meta) => (meta.type === "regular" ? meta.size : undefined),
+            () => undefined,
+          )
+        : undefined;
+    if (
+      !hash ||
+      !mimeType ||
+      size === undefined ||
+      size > SLIDES_LIMITS.imageBytes
+    )
+      throw new ArtifactError(
+        "ASSET_NOT_FOUND",
+        "The slide image is no longer stored with this deck",
+      );
+    const { bytes } = await readAsset(directory, {
+      id: hash,
+      hash,
+      mimeType,
+      size,
+    });
+    return {
+      path: requested,
+      mimeType,
+      size,
+      base64: encodeBase64(bytes),
+    };
+  });
+}
+
 async function exportSlidesPackage(
   identifier: ArtifactIdentifier,
   parentDirectory: string,
@@ -1082,13 +1430,18 @@ async function importSlidesPackage(
 async function listSourceRevisions(itemID: number) {
   const item = await readSlidesItem(itemID);
   const { current, directory } = await readCurrent(item);
-  const entries: Pick<SlidesRevision, "revision" | "source" | "createdAt">[] =
-    [];
-  for await (const { revision, source, createdAt } of sourceRevisions(
-    directory,
-    current,
-  )) {
-    entries.push({ revision, source, createdAt });
+  // The oldest entry keeps its parent when earlier revisions were pruned.
+  const entries: Pick<
+    SlidesRevision,
+    "revision" | "source" | "createdAt" | "parentRevision"
+  >[] = [];
+  for await (const {
+    revision,
+    source,
+    createdAt,
+    parentRevision,
+  } of sourceRevisions(directory, current)) {
+    entries.push({ revision, source, createdAt, parentRevision });
   }
   return entries;
 }
@@ -1104,6 +1457,7 @@ export const slidesService = {
   readSourceRevision,
   restoreRevision: restoreSlidesRevision,
   getAsset: getSlidesAsset,
+  readStoredImage: readStoredSlideImage,
   importPackage: importSlidesPackage,
   exportPackage: exportSlidesPackage,
   subscribe,

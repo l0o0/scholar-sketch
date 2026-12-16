@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
 import { EditorView } from "@codemirror/view";
+import {
+  TABLE_CELL_ACTIVATE_EVENT,
+  TABLE_CELL_COMMIT_EVENT,
+} from "../src/editor/table-cell-edit.ts";
 import { createFakeZotero } from "../packages/fake-zotero/dist/index.js";
 import { createMarkdownEditor } from "../src/modules/markdown/editor.ts";
 import { ensureDOMGlobals } from "../src/utils/dom.ts";
@@ -170,6 +174,58 @@ test("conditional editor updates preserve edits across the asynchronous iframe b
     },
   );
 
+  await t.test(
+    "an editing table cell rejects preview and highlight without dispatching transactions during composition",
+    async (t) => {
+      t.after(async () => {
+        view.dom.dispatchEvent(
+          new frame.CustomEvent(TABLE_CELL_COMMIT_EVENT, { bubbles: true }),
+        );
+        await tick();
+        editor.setValue(original);
+        await tick();
+      });
+      editor.setValue("| A | B |\n| --- | --- |\n| item | next |");
+      editor.setMode("live");
+      await tick();
+      view.dom.dispatchEvent(
+        new frame.CustomEvent(TABLE_CELL_ACTIVATE_EVENT, {
+          bubbles: true,
+          detail: { tableFrom: 0, rowIndex: 1, columnIndex: 0, caretOffset: 1 },
+        }),
+      );
+      assert.equal(await editor.reserveRangeEdit(), null);
+      const draft = {
+        from: 0,
+        to: 1,
+        quote: "|",
+        text: "Draft",
+        label: "Agent",
+      };
+      editor.setAgentDraft(draft);
+      editor.showAgentRange({ from: 0, to: 1, committed: true, follow: true });
+      await tick();
+      assert.ok(
+        !view.dom.querySelector(".zmd-agent-draft, .zmd-agent-updated"),
+      );
+      const cell = view.dom.querySelector(".zmd-lp-table-cell-editing");
+      assert.ok(cell);
+      cell.dispatchEvent(
+        new frame.CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      await tick();
+      const before = view.state;
+      editor.setAgentDraft(draft);
+      editor.setAgentDraft(null);
+      editor.showAgentRange(null);
+      await tick();
+      assert.ok(view.state === before);
+      cell.dispatchEvent(
+        new frame.CompositionEvent("compositionend", { bubbles: true }),
+      );
+      await tick();
+    },
+  );
   await t.test("a timed-out request cannot apply later", async () => {
     holdRequests = true;
     assert.equal(await editor.applyIfUnchanged(original, replacement), false);

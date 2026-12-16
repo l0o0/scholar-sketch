@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://www.zotero.org"><img src="https://img.shields.io/badge/Zotero-9%2F10%2F11-green?style=flat-square&amp;logo=zotero&amp;logoColor=CC2936" alt="Zotero compatibility" /></a>
-  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.33-blue?style=flat-square" alt="version" /></a>
+  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.31-blue?style=flat-square" alt="version" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
@@ -35,7 +35,7 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 
 支持 **Zotero 9 / 10 / 11 桌面版**。
 
-插件界面跟随 Zotero 的语言设置，支持简体中文、英语和俄语。
+插件界面跟随 Zotero 的语言设置，支持简体中文、英语、俄语和日语。Zotero 使用日语时，幻灯片编辑器显示英文。
 
 1. 从 [Releases](https://github.com/l0o0/scholar-sketch/releases/latest) 下载 `scholarsketch-v{version}.xpi`。
 2. 在 Zotero 中打开 **工具 → 插件 → 齿轮 → 从文件安装插件…**，选择下载的文件。
@@ -59,13 +59,13 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 
 ## 快速开始
 
-- **写笔记**：点击工具栏的 **Scholar Sketch** 按钮 → **新建 Markdown 笔记…**。先选中文献可创建其附属笔记；取消选择则在当前文库或分类下创建独立笔记。之后双击 `.md` 附件即可继续编辑，输入 `[[` 可链接其他笔记。
+- **写笔记**：选择 **Scholar Sketch → 新建 Markdown 笔记…**。先选中文献可创建其附属笔记；取消选择则在当前文库或分类下创建独立笔记。之后双击 `.md` 附件即可继续编辑，输入 `[[` 可链接其他笔记。
 - **斜杠菜单**：在空白段落输入 `/`，筛选命令后用 ↑/↓ 和 Enter 插入。检索关键词默认跟随 Zotero 语言，也可在 Markdown 设置中改为英文或拼音。
 - **转换原生笔记**：选中 Zotero 原生笔记，右键 → **Scholar Sketch → 将笔记转换为 MD**。新附件保留受支持的图片与来源链接，原笔记不变。
 - **引用文献**：输入 `[[` 后按标题检索，候选列表显示 Zotero 条目类型图标，并可切换 **全部**、**常规条目**、**笔记/附件**、**已打开**。其中“已打开”包含当前 Zotero 窗口所有已打开标签页中的附件及其父条目。Tab 立即循环切换分类，Shift+Tab 反向切换，↑/↓ 选择条目，Enter 插入，Esc 关闭弹窗；切换分类后仍可直接继续输入。
-- **建白板**：点击工具栏的 **Scholar Sketch** 按钮 → **新建白板…**，拖入文献、添加卡片并连接想法。按住 **空格** 拖动可移动画布。
+- **建白板**：选择 **Scholar Sketch → 新建白板…**，拖入文献、添加卡片并连接想法。按住 **空格** 拖动可移动画布。
 - **复用样式**：选中卡片或图形，点击 **格式刷** 后再点击目标；双击格式刷可连续使用，按 **Esc** 退出。右键菜单也支持 **复制样式** 和 **粘贴样式**，多选粘贴可一次撤销，并保留目标的内容、文献引用和尺寸。
-- **整理分类或回到最近白板**：在同一工具栏菜单的分隔线下选择 **从分类新建白板…** 或 **最近打开的白板**。
+- **重新打开文档**可用 **Scholar Sketch → 最近打开**。Markdown 笔记、白板和幻灯片按最近打开时间排列。要把一个分类整理为白板，可选择 **Scholar Sketch → 从分类新建白板…**。
 - **试用示例**：选择 **帮助 → Scholar Sketch：创建示例白板**。
 
 存储附件可随 Zotero 文件同步；链接附件需自行同步。本地历史仅保存在当前设备。

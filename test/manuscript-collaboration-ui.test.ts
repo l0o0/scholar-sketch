@@ -1,9 +1,27 @@
 import { reviewRevision } from "../src/modules/markdown/review-model.ts";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { history, undoDepth } from "@codemirror/commands";
+import {
+  publishAgentEdit,
+  publishAgentStatus,
+  beginAgentEditCommit,
+  clearAgentEdits,
+  withdrawAgentEdit,
+} from "../src/modules/agent-edit-activity.ts";
+import {
+  agentNavigation,
+  reportAgentInput,
+  agentCommittedDecorations,
+  showAgentRange,
+  showAgentDraft,
+  agentDraftDecorations,
+} from "../src/editor/agent-draft.ts";
+import { mountMarkdownAgentDraft } from "../src/modules/markdown/agent-draft-view.ts";
+import { renderMarkdownCore } from "../src/modules/markdown/preview-render-core.ts";
 import {
   showSuggestions,
   suggestionDecorations,
@@ -17,7 +35,7 @@ import { getString } from "../src/utils/locale.ts";
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-test("CodeMirror renders alternatives at their shared range and removes actions as soon as its text changes", async (t) => {
+function makeEditor(t: TestContext, doc: string, extensions: Extension) {
   const win = new Window();
   const globals = Object.entries({
     window: win,
@@ -36,8 +54,8 @@ test("CodeMirror renders alternatives at their shared range and removes actions 
   const view = new EditorView({
     parent: win.document.body as unknown as HTMLElement,
     state: EditorState.create({
-      doc: "Before\nOriginal text\nAfter",
-      extensions: suggestionDecorations,
+      doc,
+      extensions,
     }),
   });
   t.after(async () => {
@@ -49,6 +67,15 @@ test("CodeMirror renders alternatives at their shared range and removes actions 
     }
   });
 
+  return view;
+}
+
+test("CodeMirror renders alternatives at their shared range and removes actions as soon as its text changes", async (t) => {
+  const view = makeEditor(
+    t,
+    "Before\nOriginal text\nAfter",
+    suggestionDecorations,
+  );
   const actions: EditorSuggestionAction[] = [];
   view.dispatch({
     effects: showSuggestions(
@@ -304,4 +331,314 @@ test("review controls show the missing-citation warning, separate candidates, an
     "tab:42",
     "protected",
   ]);
+});
+
+test("a late-opening Markdown window replays the current draft in CodeMirror and the reading view without editing the document", async (t) => {
+  const source = "Before\n\nOriginal text\n\nAfter";
+  const itemID = 9226;
+  const owner = "live-markdown-test";
+  const event = {
+    kind: "markdown" as const,
+    agent: "Editor",
+    sessionId: "s1",
+    expectedRevision: await reviewRevision(source),
+    from: source.indexOf("Original"),
+    to: source.indexOf("Original") + 8,
+    quote: "Original",
+    text: "Candidate",
+    sequence: 1,
+  };
+  publishAgentEdit(itemID, event, owner);
+  t.after(() => clearAgentEdits(owner));
+  const view = makeEditor(t, source, [history(), agentDraftDecorations]);
+  const doc = view.dom.ownerDocument;
+  const preview = doc.createElement("div");
+  const article = doc.createElement("article");
+  article.className = "zotero-markdown-preview-inner";
+  article.innerHTML = renderMarkdownCore(source, undefined, {
+    reviewSourceLines: true,
+  });
+  preview.append(article);
+  const status = doc.createElement("span");
+  doc.body.append(preview, status);
+  let located = -1;
+  const passive: {
+    from: number;
+    to: number;
+    follow: boolean;
+    committed: boolean;
+  }[] = [];
+  let resolvePaint: (() => void) | undefined;
+  const painted = () =>
+    new Promise<void>((resolve) => {
+      resolvePaint = resolve;
+    });
+  const firstPaint = painted();
+  const surface = mountMarkdownAgentDraft(
+    itemID,
+    {
+      getValue: () => view.state.doc.toString(),
+      showAgentRange: (range) => {
+        if (range) passive.push(range);
+      },
+      isComposing: () => false,
+      revealPosition: (pos) => {
+        located = pos;
+      },
+      setAgentDraft: (draft) => {
+        view.dispatch({ effects: showAgentDraft(view.state.doc, draft) });
+        resolvePaint?.();
+      },
+    },
+    preview,
+    status,
+    { before: preview, isDirty: () => false, openQuestion: () => {} },
+  );
+  t.after(() => surface.dispose());
+  await firstPaint;
+  const capsule = doc.querySelector<HTMLElement>(".zmd-agent-presence")!;
+  const follow = capsule.querySelector<HTMLButtonElement>(
+    '[data-action="follow"]',
+  )!;
+  assert.equal(capsule.dataset.state, "working");
+  assert.equal(passive.length, 0);
+  follow.click();
+  assert.equal(passive.at(-1)?.follow, true);
+  assert.equal(located, -1);
+  const badge = status.previousElementSibling as HTMLButtonElement;
+  assert.equal(badge.hidden, false);
+  badge.click();
+  assert.equal(located, event.from);
+  assert.equal(
+    view.dom.querySelector(".zmd-agent-range")?.textContent,
+    event.quote,
+  );
+  assert.equal(
+    view.dom.querySelector(".zmd-agent-draft-text")?.textContent,
+    "Candidate",
+  );
+  surface.showPreview(source);
+  assert.equal(
+    article.querySelector(".zmd-agent-range")?.textContent,
+    "Original text",
+  );
+  const card = article.querySelector(".zmd-agent-draft")!;
+  assert.equal(card.previousElementSibling?.textContent, "Original text");
+  const next = painted();
+  publishAgentEdit(
+    itemID,
+    { ...event, text: "<i>Candidate extended</i>", sequence: 2 },
+    owner,
+  );
+  await next;
+  assert.equal(article.querySelector(".zmd-agent-draft"), card);
+  assert.equal(
+    card.querySelector(".zmd-agent-draft-text")?.textContent,
+    "<i>Candidate extended</i>",
+  );
+  assert.equal(card.querySelector("i"), null);
+  assert.equal(view.state.doc.toString(), source);
+  assert.equal(undoDepth(view.state), 0);
+  // Selection in another Zotero panel leaves the reading surface available.
+  const other = doc.createElement("div");
+  other.textContent = "Library selection";
+  doc.body.append(other);
+  const selection = doc.getSelection()!;
+  const range = doc.createRange();
+  range.selectNodeContents(other);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  doc.dispatchEvent(new doc.defaultView!.Event("selectionchange"));
+  assert.equal(follow.disabled, false);
+  selection.removeAllRanges();
+  withdrawAgentEdit(itemID, { ...event, sequence: 3 }, owner);
+  assert.equal(badge.hidden, true);
+  assert.equal(article.querySelector(".zmd-agent-draft"), null);
+  assert.equal(view.dom.querySelector(".zmd-agent-range"), null);
+
+  const third = painted();
+  publishAgentEdit(itemID, { ...event, sequence: 4 }, owner);
+  await third;
+  view.dispatch({ changes: { from: source.length, insert: "!" } });
+  assert.equal(view.dom.querySelector(".zmd-agent-draft"), null);
+  surface.contentChanged();
+  publishAgentEdit(itemID, { ...event, sequence: 5 }, owner);
+  // The range still matches, but the full document revision is now different.
+  await reviewRevision(source + "!");
+  await flush();
+  assert.equal(badge.hidden, true);
+  assert.equal(article.querySelector(".zmd-agent-draft"), null);
+  assert.equal(view.state.doc.toString(), source + "!");
+  surface.showPreview(null);
+  const revision = await reviewRevision(source + "!");
+  publishAgentStatus(
+    itemID,
+    {
+      agent: event.agent,
+      sessionId: event.sessionId,
+      sequence: 6,
+      state: "working",
+      expectedRevision: revision,
+      title: "<b>步骤</b>",
+      progress: 70,
+    },
+    owner,
+  );
+  assert.ok(capsule.textContent?.includes("<b>步骤</b>"));
+  assert.equal(capsule.querySelector("b"), null);
+  assert.match(capsule.textContent!, /70%/);
+  const finish = beginAgentEditCommit(
+    itemID,
+    {
+      agent: event.agent,
+      sessionId: event.sessionId,
+      expectedRevision: revision,
+    },
+    owner,
+  );
+  finish(revision, { from: 0, to: 3 });
+  await flush();
+  await reviewRevision(source + "!");
+  await flush();
+  assert.equal(capsule.dataset.state, "done");
+  assert.deepEqual(passive.at(-1), {
+    from: 0,
+    to: 3,
+    follow: false,
+    committed: true,
+  });
+  capsule.querySelector<HTMLButtonElement>('[data-action="dismiss"]')!.click();
+  assert.equal(capsule.hidden, true);
+});
+
+test("committed Markdown highlights exactly the new text, expires, and leaves selection and undo intact", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const view = makeEditor(t, "old, verified phrase, rest", [
+    history(),
+    agentCommittedDecorations,
+  ]);
+  const initial = view.state.selection.toJSON();
+  showAgentRange(view, { from: 5, to: 20, committed: true, follow: false });
+  assert.equal(
+    view.dom.querySelector(".zmd-agent-updated")?.textContent,
+    "verified phrase",
+  );
+  assert.deepEqual(view.state.selection.toJSON(), initial);
+  assert.equal(undoDepth(view.state), 0);
+  t.mock.timers.tick(1500);
+  assert.equal(view.dom.querySelector(".zmd-agent-updated"), null);
+  view.dispatch({ selection: { anchor: 0, head: 3 } });
+  showAgentRange(view, { from: 5, to: 20, committed: true, follow: true });
+  assert.equal(view.dom.querySelector(".zmd-agent-updated"), null);
+  assert.equal(view.state.selection.main.to, 3);
+});
+
+test("a Markdown session retains follow or explicit pause across intermediate commits", async (t) => {
+  const source = "original",
+    revision = await reviewRevision(source);
+  const view = makeEditor(t, source, []),
+    doc = view.dom.ownerDocument;
+  const region = doc.createElement("div"),
+    anchor = doc.createElement("span");
+  doc.body.append(region, anchor);
+  const item = 99351,
+    owner = "follow-across-commit";
+  const session = {
+    sessionId: "one",
+    agent: "Writer",
+    expectedRevision: revision,
+  };
+  let shown: string | null = null;
+  const surface = mountMarkdownAgentDraft(
+    item,
+    {
+      getValue: () => source,
+      isComposing: () => false,
+      revealPosition: () => {},
+      showAgentRange: () => {},
+      setAgentDraft: (draft) => {
+        shown = draft?.text ?? null;
+      },
+    },
+    region,
+    anchor,
+    { before: region, isDirty: () => false, openQuestion: () => {} },
+  );
+  t.after(() => {
+    surface.dispose();
+    clearAgentEdits(owner);
+  });
+  const draft = async (sequence: number) => {
+    publishAgentEdit(
+      item,
+      {
+        ...session,
+        kind: "markdown",
+        sequence,
+        from: 0,
+        to: 8,
+        quote: source,
+        text: "v" + sequence,
+      },
+      owner,
+    );
+    await reviewRevision(source);
+    await flush();
+  };
+  await draft(1);
+  const follow = doc.querySelector<HTMLButtonElement>(
+      '[data-action="follow"]',
+    )!,
+    pause = doc.querySelector<HTMLButtonElement>('[data-action="pause"]')!;
+  follow.click();
+  beginAgentEditCommit(item, session, owner)(revision);
+  await draft(2);
+  assert.equal(follow.getAttribute("aria-pressed"), "true");
+  pause.click();
+  beginAgentEditCommit(item, session, owner)(revision);
+  await draft(3);
+  assert.equal(shown, null);
+  pause.click();
+  await reviewRevision(source);
+  await flush();
+  assert.equal(shown, "v3");
+});
+
+test("an ordinary pointer click leaves Markdown preview available, while selecting text interrupts follow", (t) => {
+  const activity: boolean[] = [];
+  const view = makeEditor(t, "select text", [
+    agentNavigation,
+    reportAgentInput.of((active) => activity.push(active)),
+  ]);
+  const win = view.dom.ownerDocument.defaultView!;
+  view.contentDOM.dispatchEvent(
+    new win.PointerEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+      clientX: 4,
+      clientY: 4,
+    }),
+  );
+  win.dispatchEvent(
+    new win.PointerEvent("pointerup", { button: 0, clientX: 4, clientY: 4 }),
+  );
+  assert.deepEqual(activity, []);
+  view.dispatch({ selection: { anchor: 0, head: 6 } });
+  assert.deepEqual(activity, [true]);
+});
+
+test("an edit which removes the commit mark cancels its outstanding timer", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let transactions = 0;
+  const view = makeEditor(t, "a phrase", [
+    agentCommittedDecorations,
+    EditorView.updateListener.of(
+      (update) => (transactions += update.transactions.length),
+    ),
+  ]);
+  showAgentRange(view, { from: 0, to: 1, committed: true, follow: false });
+  view.dispatch({ changes: { from: 0, to: 1, insert: "b" } });
+  const after = transactions;
+  t.mock.timers.tick(1500);
+  assert.equal(transactions, after);
 });

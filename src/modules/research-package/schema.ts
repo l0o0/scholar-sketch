@@ -33,19 +33,9 @@ export interface AssetInput {
 }
 
 export const ASSET_TYPES = {
-  "image/png": { extension: "png", preview: "image" },
-  "image/jpeg": { extension: "jpg", preview: "image" },
-  "image/webp": { extension: "webp", preview: "image" },
-  "text/csv": { extension: "csv", preview: "data" },
-  "application/json": { extension: "json", preview: "data" },
-  "text/plain": { extension: "txt", preview: "none" },
-  "text/html": { extension: "html", preview: "none" },
-  "text/javascript": { extension: "js", preview: "none" },
-  "application/javascript": { extension: "js", preview: "none" },
-  "image/svg+xml": { extension: "svg", preview: "none" },
-  "application/pdf": { extension: "pdf", preview: "none" },
-  "application/zip": { extension: "zip", preview: "none" },
-  "application/octet-stream": { extension: "bin", preview: "none" },
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
 } as const;
 
 export type AssetMimeType = keyof typeof ASSET_TYPES;

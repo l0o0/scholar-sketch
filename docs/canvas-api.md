@@ -31,7 +31,7 @@ For group libraries, pass the destination `libraryID` explicitly. Source referen
 
 ## Import and export
 
-Use **Export canvas package…** from the canvas attachment’s Zotero context menu. The new directory contains the `.canvas` file and its referenced managed files under `assets/`. **Import canvas package…** in the creation menu imports the selected `.canvas` together with those files. Keep both in the same directory. The inclusive per-file limit for ordinary managed assets is available at `(await api.capabilities.get()).canvas.limits.localAssetBytes`. PDF, EPUB and office documents are stored as independent attachments at any size. Links to independent Zotero items still resolve against their original libraries.
+Use **Export canvas package…** from the canvas attachment’s Zotero context menu. The new directory contains the `.canvas` file and its referenced managed files under `assets/`. **Import and Export → Import canvas package…** in the Scholar Sketch toolbar menu imports the selected `.canvas` together with those files. Keep both in the same directory. The inclusive per-file limit for ordinary managed assets is available at `(await api.capabilities.get()).canvas.limits.localAssetBytes`. PDF, EPUB and office documents are stored as independent attachments at any size. Links to independent Zotero items still resolve against their original libraries.
 
 The JSON API accepts parsed canvas data via `create` and returns saved canvas data via `read`. It does not grant access to arbitrary filesystem paths. Use the package workflow when moving file-backed canvases.
 
@@ -104,3 +104,24 @@ Failures throw `CanvasApiError` with a stable `code`: `INVALID_ARGUMENT`, `ITEM_
 ## Create slides from an outline
 
 Use `api.canvas.outline(itemID)` to read the live grouped Markdown outline (or the saved canvas when closed). The response contains `itemID`, `libraryID`, `title` and `markdown`. See [Slide decks](slides-api.md) for creating a presentation from this outline.
+
+## MCP editing and live previews
+
+A client with write access to a Canvas can read its current revision with `research_read`, then submit `canvas_preview` and `canvas_edit` with that revision, its `source`, and an ordered batch of 1–64 operations. In one batch you can create a frame, place notes in it, and connect them using the IDs you assigned.
+
+| Operation          | Fields                                                                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `addFrame`         | `id`, `title`, absolute `x` and `y`; optional `width` and `height`                                                                                   |
+| `addNote`          | `id`, `content`, absolute `x` and `y`; optional `width`, `height`, `frameId`, and `noteType` (`note`, `question`, `claim`, `evidence`, or `summary`) |
+| `updateNote`       | Existing note `id`, replacement `content`, optional `noteType`                                                                                       |
+| `moveNodes`        | `nodeIds` and a translation `dx`, `dy`. A frame moves its members once, including members explicitly selected.                                       |
+| `addConnection`    | New edge `id`, source node ID `source`, target node ID `target`, optional `label`                                                                    |
+| `removeConnection` | Edge `id`                                                                                                                                            |
+
+For an existing board, call `research_read` with `canvasOffset: 0` to discover node and edge IDs. Continue with the returned offset and revision for subsequent pages.
+
+Both tools accept an optional `stepTitle` and `progress` (0–100) for the activity indicator. Each operation uses the `op` discriminator. A preview also takes a strictly increasing `sequence`. It draws temporary outlines in the open board, expires after two minutes and can be withdrawn with `operations: null`. For the sequence and status lifecycle, see [local MCP access](research-mcp.md).
+
+When a board is open, the activity indicator appears below the toolbar. Following moves the viewport to the target cards. Scrolling, dragging or selecting a card stops following. Pause and resume the outlines independently. When a question targets a question card, **View question** selects that card.
+
+An edit on an open board appears as a single undoable change and completes when that batch has been saved. On a closed board it uses the protected attachment writer. The result contains the new saved `revision`, `createdNodeIds`, and `affectedNodeIds`. If the saved file could not be confirmed in the open editor, `viewNeedsReopen: true` accompanies the saved revision. Reopen the board to display it. If Zotero could not register the saved file for upload, the response includes `syncPending: true`. If the board has changed or contains uncommitted human edits, wait for saving to finish, reread it and reconcile the batch. The whole batch is validated before modifying the board. Unknown extension nodes remain intact. These operations can reuse managed assets already referenced on the board.

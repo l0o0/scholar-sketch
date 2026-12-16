@@ -4,7 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { ArtifactError } from "../src/modules/research-package/schema.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
-import { slidesService } from "../src/modules/slides/service.ts";
+import { slidesService, SLIDES_LIMITS } from "../src/modules/slides/service.ts";
+import { slidesReview } from "../src/modules/slides/review.ts";
 import { parseSlide, type SlideDeck } from "../src/modules/slides/schema.ts";
 import {
   sampleDeck,
@@ -887,4 +888,250 @@ test("visual geometry and portable citation cards reject malformed external data
     assert.throws(() => parseSlide({ ...base, ...data }), {
       code: "INVALID_ARGUMENT",
     });
+});
+
+function editorSave(
+  snapshot: { itemID: number; revision: string; deck: SlideDeck },
+  sessionId: string,
+  title: string,
+) {
+  return slidesService.saveEdits(snapshot.itemID, {
+    deck: { ...snapshot.deck, title },
+    expectedRevision: snapshot.revision,
+    source: {
+      agent: "Scholar Sketch",
+      sessionId,
+      at: new Date().toISOString(),
+    },
+  });
+}
+
+test("autosaves within one editing session replace that session's head instead of exhausting revisions", async (t) => {
+  await setupSlides(t);
+  const base = await slidesService.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  let snapshot = await editorSave(base, "editor-a", "Draft 0");
+  const firstSave = snapshot.revision;
+  for (let index = 1; index < 250; index++)
+    snapshot = await editorSave(snapshot, "editor-a", `Draft ${index}`);
+
+  assert.equal(snapshot.deck.title, "Draft 249");
+  assert.equal(snapshot.parentRevision, base.revision);
+  assert.deepEqual(
+    (await slidesService.listSourceRevisions(base.itemID)).map(
+      ({ revision }) => revision,
+    ),
+    [snapshot.revision, base.revision],
+  );
+  await assert.rejects(slidesService.read(base.ref, firstSave), {
+    code: "REVISION_NOT_FOUND",
+  });
+  // A client still holding a replaced revision must re-read before writing.
+  await assert.rejects(
+    slidesService.update(base.ref, {
+      expectedRevision: firstSave,
+      deck: sampleDeck,
+      source: sampleSource,
+    }),
+    { code: "WRITE_CONFLICT", currentRevision: snapshot.revision },
+  );
+});
+
+test("autosave keeps revisions from other sessions and revisions referenced by review", async (t) => {
+  await setupSlides(t);
+  const base = await slidesService.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  const otherSession = await editorSave(base, "editor-a", "From A");
+  const reviewed = await editorSave(otherSession, "editor-b", "Reviewed");
+  await slidesApi.postQuestion(base.ref, {
+    expectedRevision: reviewed.revision,
+    anchor: { slideId: reviewed.deck.slides[0].id },
+    body: "Which source supports this?",
+    source: sampleSource,
+  });
+  const drafted = await editorSave(reviewed, "editor-b", "Drafted");
+  await slidesReview.saveDraft(base.ref, {
+    expectedRevision: drafted.revision,
+    anchor: { slideId: drafted.deck.slides[0].id },
+    body: "A private comment on this version",
+  });
+  const latest = await editorSave(drafted, "editor-b", "Latest");
+
+  assert.deepEqual(
+    (await slidesService.listSourceRevisions(base.itemID)).map(
+      ({ revision }) => revision,
+    ),
+    [
+      latest.revision,
+      drafted.revision,
+      reviewed.revision,
+      otherSession.revision,
+      base.revision,
+    ],
+  );
+});
+
+test("a deck at the revision limit prunes its oldest unreferenced revisions and keeps recent history restorable", async (t) => {
+  const f = await setupSlides(t);
+  const base = await slidesService.create({
+    deck: sampleDeck,
+    source: sampleSource,
+  });
+  // A submitted question keeps its base revision readable after pruning.
+  await slidesApi.postQuestion(base.ref, {
+    expectedRevision: base.revision,
+    anchor: { slideId: base.deck.slides[0].id },
+    body: "Which source supports this?",
+    source: sampleSource,
+  });
+  const revisionsPath = path.join(
+    path.dirname(await f.item(base.itemID).getFilePathAsync()),
+    "revisions",
+  );
+  const saved: string[] = [];
+  let snapshot: Awaited<ReturnType<typeof editorSave>> = base;
+  for (let index = 0; index < 230; index++) {
+    snapshot = await editorSave(snapshot, `session-${index}`, `V${index}`);
+    saved.push(snapshot.revision);
+    const files = (await fs.readdir(revisionsPath)).filter((name) =>
+      /^[a-f0-9]{64}\.json$/.test(name),
+    );
+    assert.ok(files.length <= 200, `${files.length} revision files`);
+  }
+
+  const history = (await slidesService.listSourceRevisions(base.itemID)).map(
+    ({ revision }) => revision,
+  );
+  assert.ok(history.length > 100 && history.length < 200);
+  assert.deepEqual(history, saved.slice(-history.length).reverse());
+  await assert.rejects(slidesService.read(base.ref, saved[0]), {
+    code: "REVISION_NOT_FOUND",
+  });
+  assert.equal(
+    (await slidesService.read(base.ref, base.revision)).deck.title,
+    sampleDeck.title,
+  );
+  const restored = await slidesService.restoreRevision(base.ref, {
+    revisionId: history.at(-1)!,
+    expectedRevision: snapshot.revision,
+  });
+  assert.equal(restored.deck.title, `V${230 - history.length}`);
+});
+
+test("an editor reads a stored image by content hash and refuses changed or unaddressed files", async (t) => {
+  const f = await setupSlides(t);
+  const base64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X1cAAAAASUVORK5CYII=";
+  const saved = await slidesService.create({
+    deck: {
+      ...sampleDeck,
+      slides: [
+        {
+          ...sampleDeck.slides[0],
+          blocks: [{ id: "figure", type: "image", asset: "assets/chart.png" }],
+        },
+      ],
+    },
+    assets: [
+      { id: "chart", filename: "chart.png", mimeType: "image/png", base64 },
+    ],
+  });
+  const block = saved.deck.slides[0].blocks[0];
+  assert.ok(block.type === "image");
+  const stored = await slidesService.readStoredImage(saved.itemID, block.asset);
+  assert.equal(stored.base64, base64);
+  assert.equal(stored.mimeType, "image/png");
+  await assert.rejects(
+    slidesService.readStoredImage(saved.itemID, "assets/chart.png"),
+    { code: "ASSET_NOT_FOUND" },
+  );
+  await assert.rejects(
+    slidesService.readStoredImage(saved.itemID, `assets/${"0".repeat(64)}.png`),
+    { code: "ASSET_NOT_FOUND" },
+  );
+  const directory = path.dirname(await f.item(saved.itemID).getFilePathAsync());
+  const file = path.join(directory, block.asset);
+  const bytes = await fs.readFile(file);
+  bytes[bytes.length - 1] ^= 1;
+  await fs.writeFile(file, bytes);
+  await assert.rejects(
+    slidesService.readStoredImage(saved.itemID, block.asset),
+  );
+});
+
+test("images held only by replaced revisions free their storage when the image quota is reached", async (t) => {
+  const f = await setupSlides(t);
+  const size = 14 * 1024 * 1024;
+  const image = (index: number) => {
+    const bytes = Buffer.alloc(size);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes);
+    Buffer.from("IHDR").copy(bytes, 12);
+    bytes.writeUInt32BE(index + 1, 40);
+    return {
+      id: `figure-${index}`,
+      filename: `figure-${index}.png`,
+      mimeType: "image/png" as const,
+      base64: bytes.toString("base64"),
+    };
+  };
+  const deckWith = (filename: string, title: string): SlideDeck => ({
+    ...sampleDeck,
+    title,
+    slides: [
+      {
+        ...sampleDeck.slides[0],
+        blocks: [{ id: "figure", type: "image", asset: `assets/${filename}` }],
+      },
+    ],
+  });
+  const source = (sessionId: string) => ({
+    agent: "Scholar Sketch",
+    sessionId,
+    at: new Date().toISOString(),
+  });
+  const created = await slidesService.create({ deck: sampleDeck });
+  const kept = image(0);
+  // Another session's revision keeps its image for the whole test.
+  let latest = await slidesService.saveEdits(created.itemID, {
+    deck: deckWith(kept.filename, "Kept"),
+    expectedRevision: created.revision,
+    assets: [kept],
+    source: source("other"),
+  });
+  const keptRevision = latest;
+  for (let index = 1; index <= 8; index++) {
+    const next = image(index);
+    latest = await slidesService.saveEdits(created.itemID, {
+      deck: deckWith(next.filename, `Figure ${index}`),
+      expectedRevision: latest.revision,
+      assets: [next],
+      source: source("editing"),
+    });
+  }
+  const directory = path.dirname(
+    await f.item(created.itemID).getFilePathAsync(),
+  );
+  const folder = path.join(directory, "assets");
+  let stored = 0;
+  for (const name of await fs.readdir(folder))
+    stored += (await fs.stat(path.join(folder, name))).size;
+  assert.ok(stored <= SLIDES_LIMITS.storedAssetBytes);
+  for (const snapshot of [latest, keptRevision]) {
+    const block = snapshot.deck.slides[0].blocks[0];
+    assert.ok(block.type === "image");
+    assert.equal(
+      (
+        await slidesService.getAsset(
+          created.itemID,
+          block.asset,
+          snapshot.revision,
+        )
+      ).size,
+      size,
+    );
+  }
 });

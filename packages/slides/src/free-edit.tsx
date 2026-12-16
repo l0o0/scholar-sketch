@@ -1,41 +1,34 @@
+import type { SlidesMessages } from "./locale";
 import {
   useEffect,
   useLayoutEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
-import { ColorPicker } from "../../whiteboard/src/chrome/ColorPicker";
-import { colorPalette } from "../../whiteboard/src/chrome/color";
-import { useFloatingStyleBar } from "../../whiteboard/src/chrome/FloatingStyleBar";
-import { StyleMenu, StyleOption } from "../../whiteboard/src/chrome/StyleMenu";
+import { ElementFormat } from "./element-format";
+import { ElementGeometry } from "./element-geometry";
 import {
-  IconArrow,
-  IconBold,
   IconBringToFront,
-  IconEllipse,
-  IconImage,
-  IconItem,
-  IconLine,
-  IconOpacity,
-  IconQuote,
-  IconRect,
   IconSendToBack,
-  IconStrokePreview,
-  IconStrokeWeight,
-  IconText,
   IconTrash,
-} from "../../whiteboard/src/whiteboard/icons";
-import { MenuItem, SlideMenu } from "./menu";
-import { sid } from "./editor-state";
+  useFloatingStyleBar,
+} from "../../whiteboard/src/chrome";
+import { elementNames } from "./insert-menu";
+import { SlideIcon } from "./slide-icons";
+import { slideTextColors } from "./stage";
 import type {
   Slide,
   SlideLayout,
   SlideOverlay,
   OverlayStyle,
 } from "../../../src/modules/slides/schema";
-import { lm } from "./locale";
+import { slidesWebMessages } from "./locale";
+import { sid } from "./editor-state";
+import { blockPlacement } from "../../../src/modules/slides/visuals";
 import {
   PAGE_H,
   PAGE_W,
@@ -55,44 +48,17 @@ import "./free-edit.css";
 export interface FreeEditProps {
   slide: Slide;
   onChange(next: Slide, group?: string): void;
+  onSelectionChange?(active: boolean): void;
   locale: string;
   panelHost?: HTMLElement | null;
-  insertHost?: HTMLElement | null;
-  pickImage(): Promise<{ asset: string; caption?: string } | null>;
-  pickCitation(
-    kind: "citation-card" | "excerpt-card",
-  ): Promise<{ citationKey: string; excerpt?: string; href?: string } | null>;
+  onClosePanel(): void;
+  insertOverlayRef: Ref<(overlay: SlideOverlay) => void>;
 }
 
 const selector = "[data-block-id],[data-overlay-id]";
 const nameOf = (el: Element) =>
   el.getAttribute("data-overlay-id") ?? el.getAttribute("data-block-id");
-type Tool = SlideOverlay["type"] | "double-arrow" | "excerpt-card";
-type ItemType = Tool | Slide["blocks"][number]["type"];
-type Labels = readonly [string, string, string];
-const types: Record<ItemType, Labels> = {
-  rect: ["Rectangle", "矩形", "Прямоугольник"],
-  ellipse: ["Ellipse", "椭圆", "Эллипс"],
-  line: ["Line", "直线", "Линия"],
-  arrow: ["Arrow", "箭头", "Стрелка"],
-  "double-arrow": ["Double arrow", "双向箭头", "Двойная стрелка"],
-  text: ["Text", "文本", "Текст"],
-  image: ["Image", "图片", "Изображение"],
-  "citation-card": ["Citation", "文献卡", "Карточка источника"],
-  "excerpt-card": ["PDF excerpt", "PDF 摘录卡", "Цитата из PDF"],
-  heading: ["Heading", "标题", "Заголовок"],
-};
-const insertTools = [
-  ["text", <IconText />],
-  ["rect", <IconRect />],
-  ["ellipse", <IconEllipse />],
-  ["line", <IconLine />],
-  ["arrow", <IconArrow />],
-  ["double-arrow", <IconStrokePreview start end />],
-  ["image", <IconImage />],
-  ["citation-card", <IconItem />],
-  ["excerpt-card", <IconQuote />],
-] as const;
+type Labels = keyof SlidesMessages;
 
 function FloatingElementToolbar(props: {
   getAnchor: () => DOMRect | undefined;
@@ -168,113 +134,23 @@ function FloatingElementToolbar(props: {
   );
 }
 
-function ElementColorControl(props: {
-  target: "color" | "stroke" | "fill";
-  inline?: boolean;
-  value?: string;
-  defaultColor: string;
-  t: (...labels: Labels) => string;
-  onChange: (color?: string, group?: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const colorGesture = useRef<string | undefined>(undefined);
-  const { target, t } = props;
-  const value = props.value ?? props.defaultColor;
-  const title =
-    target === "fill"
-      ? t("Fill", "填充", "Заливка")
-      : target === "stroke"
-        ? t("Stroke color", "线条颜色", "Цвет линии")
-        : t("Text color", "文字颜色", "Цвет текста");
-  const icon =
-    target === "color" ? (
-      <span className="zmd-board-color-letter" style={{ color: value }}>
-        A
-      </span>
-    ) : (
-      <span
-        aria-hidden="true"
-        className={`zmd-board-color-swatch is-${target}${value === "transparent" ? " is-transparent" : ""}`}
-        style={
-          target === "stroke"
-            ? { borderColor: value }
-            : { backgroundColor: value }
-        }
-      />
-    );
-  const picker = (
-    <ColorPicker
-      compact
-      title={title}
-      labels={{
-        commonColors: t("Common colors", "常用颜色", "Основные цвета"),
-        transparent: t("Transparent", "透明", "Прозрачно"),
-        resetColor: t("Reset color", "恢复默认颜色", "Сбросить цвет"),
-        customColor: t("Custom color", "自定义颜色", "Свой цвет"),
-        opacity: t("Opacity", "不透明度", "Непрозрачность"),
-      }}
-      color={value}
-      defaultColor={props.defaultColor}
-      presets={colorPalette(target === "fill")}
-      allowTransparent={target === "fill"}
-      onChange={(color) => {
-        colorGesture.current ??= sid();
-        props.onChange(color, colorGesture.current);
-      }}
-      onChangeEnd={() => {
-        colorGesture.current = undefined;
-      }}
-      onReset={() => props.onChange(undefined)}
-    />
-  );
-  if (props.inline)
-    return (
-      <details
-        className="slides-free-panel-color"
-        onToggle={() => {
-          colorGesture.current = undefined;
-        }}
-      >
-        <summary className="zmd-editor-tool">
-          {icon}
-          {title}
-        </summary>
-        {picker}
-      </details>
-    );
-  return (
-    <StyleMenu
-      label={title}
-      kind="color"
-      colorTarget={target}
-      open={open}
-      onOpenChange={(next) => {
-        colorGesture.current = undefined;
-        setOpen(next);
-      }}
-      icon={icon}
-    >
-      {picker}
-    </StyleMenu>
-  );
-}
 const layoutNames: Record<SlideLayout, Labels> = {
-  title: ["Title", "封面", "Титульный"],
-  section: ["Section", "章节", "Раздел"],
-  content: ["Content", "正文", "Содержание"],
-  statement: ["Statement", "论点", "Тезис"],
-  fact: ["Key figure", "关键指标", "Показатель"],
-  "two-column": ["Two columns", "双栏", "Две колонки"],
-  "image-left": ["Image left", "左图右文", "Изображение слева"],
-  "image-right": ["Image right", "左文右图", "Изображение справа"],
-  quote: ["Quotation", "引言", "Цитата"],
-  blank: ["Blank", "空白", "Пустой"],
+  title: "title",
+  section: "section",
+  content: "content",
+  statement: "statement",
+  fact: "keyFigure",
+  "two-column": "columns",
+  "image-left": "imageLeft",
+  "image-right": "imageRight",
+  quote: "quotation",
+  blank: "blank",
 };
 function stageBoxes(root: HTMLElement) {
   const bounds = root.getBoundingClientRect();
   const sx = bounds.width / PAGE_W,
     sy = bounds.height / PAGE_H;
-  const boxes: Record<string, Box> = {};
+  const boxes: Record<string, Box> = Object.create(null);
   if (!sx || !sy) return boxes;
   for (const el of root.querySelectorAll(selector)) {
     const id = nameOf(el);
@@ -311,7 +187,15 @@ function currentBox(slide: Slide, id: string, boxes: Record<string, Box>) {
       box.height = boxes[id].height;
     return box;
   }
-  return boxes[id];
+  const placement = blockPlacement(slide.placements, id);
+  const measured = boxes[id];
+  if (!placement || !measured) return measured;
+  return {
+    x: placement.x,
+    y: placement.y,
+    width: placement.width,
+    height: placement.height ?? measured.height,
+  };
 }
 function editable(target: Element | null) {
   return target?.closest(
@@ -329,6 +213,8 @@ interface Drag {
   scale: number;
   margins: { x: number; y: number };
   slide: Slide;
+  captureTarget: HTMLElement;
+  minimum: number;
   moved: boolean;
   preview?: ReturnType<typeof dragBox>;
   element?: HTMLElement | SVGElement;
@@ -342,18 +228,32 @@ export function FreeEditLayer(props: FreeEditProps) {
   latest.current = props;
   const drag = useRef<Drag | null>(null);
   const [selected, setSelected] = useState<string>();
+  const onSelectionChange = props.onSelectionChange;
+  useLayoutEffect(() => {
+    onSelectionChange?.(!!selected);
+    return () => onSelectionChange?.(false);
+  }, [selected, onSelectionChange]);
   const selection = useRef(selected);
   selection.current = selected;
   const [bounds, setBounds] = useState<Box>();
+  const [textSurface, setTextSurface] = useState<
+    ReturnType<typeof slideTextColors> & {
+      fontSize: number;
+      fontWeight: number;
+      fontFamily: string;
+    }
+  >();
   const [textEditor, setTextEditor] = useState<string>();
+  const textGesture = useRef<string | undefined>(undefined);
+  const columnGesture = useRef<string | undefined>(undefined);
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [error, setError] = useState("");
-  const [strokeMenu, setStrokeMenu] = useState(false);
-  const { slide, onChange, panelHost, insertHost, locale } = props;
-  const t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
+  const { slide, panelHost, locale } = props;
+  const msg = slidesWebMessages(locale);
   const selectedOverlay = slide.overlays?.find((o) => o.id === selected);
   const selectedBlock = slide.blocks.find((o) => o.id === selected);
-  const placement = selectedBlock && slide.placements?.[selectedBlock.id];
+  const placement =
+    selectedBlock && blockPlacement(slide.placements, selectedBlock.id);
   const style =
     selectedOverlay && "style" in selectedOverlay
       ? selectedOverlay.style
@@ -365,25 +265,29 @@ export function FreeEditLayer(props: FreeEditProps) {
   }
   function release(g: Drag) {
     if (g.element && g.previous) Object.assign(g.element.style, g.previous);
+    if (g.captureTarget.hasPointerCapture(g.pointer))
+      g.captureTarget.releasePointerCapture(g.pointer);
     drag.current = null;
     setGuides({});
   }
   function commit(next: Slide, group?: string) {
     setError("");
     try {
-      onChange(next, group);
+      latest.current.onChange(next, group);
     } catch (e) {
       setError(String(e));
     }
   }
   function remove() {
+    const selected = selection.current;
+    const slide = latest.current.slide;
     if (!selected) return;
-    if (selectedOverlay)
+    if (slide.overlays?.some((o) => o.id === selected))
       commit({
         ...slide,
         overlays: slide.overlays?.filter((o) => o.id !== selected),
       });
-    else if (selectedBlock) {
+    else {
       const placements = { ...slide.placements };
       delete placements[selected];
       commit({
@@ -434,86 +338,21 @@ export function FreeEditLayer(props: FreeEditProps) {
     ids.splice(at, 0, id);
     commit(reorder(slide, ids, boxes()));
   }
-  async function insert(tool: Tool) {
-    setError("");
-    const id = sid();
-    const owner = layer.current;
-    let data: SlideOverlay;
-    const at = {
-      x: Math.min(330, 174 + ((slide.overlays?.length ?? 0) % 8) * 18),
-      y: Math.min(270, 132 + ((slide.overlays?.length ?? 0) % 8) * 18),
-    };
-    try {
-      if (tool === "image") {
-        const value = await props.pickImage();
-        if (!value) return;
-        data = {
-          id,
-          type: "image",
-          ...at,
-          width: 400,
-          height: 256,
-          asset: value.asset,
-          ...(value.caption ? { caption: value.caption } : {}),
-        };
-      } else if (tool === "citation-card" || tool === "excerpt-card") {
-        const value = await props.pickCitation(tool);
-        if (!value) return;
-        data = { id, type: "citation-card", ...at, width: 420, ...value };
-      } else if (tool === "text") {
-        data = {
-          id,
-          type: tool,
-          ...at,
-          width: 320,
-          text: t("Text", "文本", "Текст"),
-        };
-      } else if (
-        tool === "line" ||
-        tool === "arrow" ||
-        tool === "double-arrow"
-      ) {
-        data = {
-          id,
-          type: tool === "double-arrow" ? "arrow" : tool,
-          from: at,
-          to: { x: at.x + 180, y: at.y + 60 },
-          ...(tool === "double-arrow" ? { double: true } : {}),
-          style: { stroke: "#b73e35", strokeWidth: 3 },
-        };
-      } else {
-        data = {
-          id,
-          type: tool,
-          ...at,
-          width: 240,
-          height: 130,
-          style: { fill: "transparent", stroke: "#b73e35", strokeWidth: 3 },
-        };
-      }
-      if (
-        !owner ||
-        layer.current !== owner ||
-        latest.current.slide.id !== slide.id
-      )
-        return;
+  useImperativeHandle(
+    props.insertOverlayRef,
+    () => (overlay: SlideOverlay) => {
       const current = latest.current;
       current.onChange({
         ...current.slide,
-        overlays: [...(current.slide.overlays ?? []), data],
+        overlays: [...(current.slide.overlays ?? []), overlay],
       });
-      setSelected(id);
-      if (tool === "text") setTextEditor(id);
-    } catch (e) {
-      if (owner === layer.current && latest.current.slide.id === slide.id)
-        setError(String(e));
-    }
-  }
-  useEffect(() => {
-    setSelected(undefined);
-    setTextEditor(undefined);
-    setError("");
-  }, [slide.id]);
+      setError("");
+      setSelected(overlay.id);
+      if (overlay.type === "text") setTextEditor(overlay.id);
+      else layer.current?.focus({ preventScroll: true });
+    },
+    [],
+  );
   useLayoutEffect(() => {
     const root = layer.current?.parentElement;
     if (!root || !selected) {
@@ -522,6 +361,33 @@ export function FreeEditLayer(props: FreeEditProps) {
     }
     const measure = () => {
       if (drag.current?.moved) return;
+      const element = elementFor(root, selected);
+      const text = element?.matches('[data-overlay-type="text"]')
+        ? element
+        : element?.matches(
+              '[data-block-type="heading"], [data-block-type="text"]',
+            )
+          ? element.firstElementChild
+          : null;
+      const computed = text && getComputedStyle(text);
+      const surface =
+        text && computed
+          ? {
+              ...slideTextColors(text),
+              fontSize: parseFloat(computed.fontSize) || 28,
+              fontWeight: Number(computed.fontWeight) || 400,
+              fontFamily: computed.fontFamily,
+            }
+          : undefined;
+      setTextSurface((previous) =>
+        previous?.fontSize === surface?.fontSize &&
+        previous?.fontWeight === surface?.fontWeight &&
+        previous?.fontFamily === surface?.fontFamily &&
+        previous?.color === surface?.color &&
+        previous?.backgroundColor === surface?.backgroundColor
+          ? previous
+          : surface,
+      );
       const box = currentBox(slide, selected, stageBoxes(root));
       setBounds((prev) =>
         prev &&
@@ -558,6 +424,10 @@ export function FreeEditLayer(props: FreeEditProps) {
     const doc = root.ownerDocument;
     const win = doc.defaultView!;
     let swallowClick = false;
+    let nudgeGroup: string | undefined;
+    const finishNudge = () => {
+      nudgeGroup = undefined;
+    };
     function down(e: PointerEvent) {
       if (e.button !== 0 || !e.isPrimary) return;
       const target = e.target as Element;
@@ -594,6 +464,10 @@ export function FreeEditLayer(props: FreeEditProps) {
         },
         moved: false,
         slide: current,
+        captureTarget: root!,
+        minimum: current.overlays?.some((o) => o.id === id && "from" in o)
+          ? 0
+          : 8,
         element: elementFor(root!, id),
       };
       setSelected(id);
@@ -636,6 +510,7 @@ export function FreeEditLayer(props: FreeEditProps) {
         others,
         e.altKey ? 0 : 5 / g.scale,
         g.margins,
+        g.minimum,
       );
       g.preview = next;
       const b = next.box;
@@ -654,8 +529,6 @@ export function FreeEditLayer(props: FreeEditProps) {
       const g = drag.current;
       if (!g || e.pointerId !== g.pointer) return;
       release(g);
-      if (root!.hasPointerCapture(e.pointerId))
-        root!.releasePointerCapture(e.pointerId);
       if (!g.moved) return;
       swallowClick = true;
       const state = latest.current;
@@ -675,7 +548,9 @@ export function FreeEditLayer(props: FreeEditProps) {
         e.stopImmediatePropagation();
         return;
       }
-      const el = (e.target as Element).closest("[data-overlay-id]");
+      const target = e.target as Element;
+      if (editable(target)) return;
+      const el = target.closest(selector);
       const id = el && nameOf(el);
       if (
         id &&
@@ -690,6 +565,7 @@ export function FreeEditLayer(props: FreeEditProps) {
     }
     const resetClick = () => {
       swallowClick = false;
+      finishNudge();
     };
     function key(e: KeyboardEvent) {
       const id = selection.current;
@@ -710,7 +586,16 @@ export function FreeEditLayer(props: FreeEditProps) {
       };
       if (e.key === "Escape") {
         setSelected(undefined);
+        finishNudge();
+        e.preventDefault();
         e.stopPropagation();
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+        remove();
+        finishNudge();
         return;
       }
       const d = dir[e.key];
@@ -723,7 +608,12 @@ export function FreeEditLayer(props: FreeEditProps) {
       e.stopPropagation();
       const step = e.shiftKey ? 8 : 1;
       const result = dragBox(b, "move", d[0] * step, d[1] * step, [], 0);
-      current.onChange(moveElement(current.slide, id, result.box, measured));
+      if (result.box.x === b.x && result.box.y === b.y) return;
+      nudgeGroup ??= sid();
+      current.onChange(
+        moveElement(current.slide, id, result.box, measured),
+        nudgeGroup,
+      );
     }
     const preventNativeDrag = (event: DragEvent) => {
       if (drag.current && (event.target as Element).closest(selector))
@@ -737,6 +627,7 @@ export function FreeEditLayer(props: FreeEditProps) {
     win.addEventListener("pointercancel", end, true);
     root.addEventListener("click", click, true);
     root.addEventListener("keydown", key, true);
+    root.addEventListener("focusout", finishNudge);
     return () => {
       if (drag.current) release(drag.current);
       root.removeEventListener("dragstart", preventNativeDrag);
@@ -747,14 +638,9 @@ export function FreeEditLayer(props: FreeEditProps) {
       win.removeEventListener("pointercancel", end, true);
       root.removeEventListener("click", click, true);
       root.removeEventListener("keydown", key, true);
+      root.removeEventListener("focusout", finishNudge);
     };
   }, [slide.id]);
-  const hasText =
-    selectedOverlay?.type === "text" ||
-    (selectedBlock && selectedBlock.type !== "image");
-  const hasStroke =
-    selectedOverlay &&
-    ["rect", "ellipse", "line", "arrow"].includes(selectedOverlay.type);
   function flipArrow(axis: "x" | "y") {
     if (!selectedOverlay || !("from" in selectedOverlay)) return;
     const arrow = selectedOverlay;
@@ -773,89 +659,172 @@ export function FreeEditLayer(props: FreeEditProps) {
   }
   const isTextEditing =
     selectedOverlay?.type === "text" && textEditor === selected;
-  const editFont = placement?.fontSize ?? style?.fontSize ?? 28;
-  const insertion = (
-    <SlideMenu
-      key={slide.id}
-      icon={<IconRect />}
-      label={t("Canvas elements", "画布元素", "Элементы холста")}
-    >
-      {insertTools.map(([type, icon]) => (
-        <MenuItem key={type} icon={icon} onClick={() => void insert(type)}>
-          {t(...types[type])}
-        </MenuItem>
-      ))}
-    </SlideMenu>
-  );
+  const editFont =
+    placement?.fontSize ??
+    style?.fontSize ??
+    (textSurface ? Math.round(textSurface.fontSize * 10) / 10 : 28);
+  const stage = layer.current?.closest<HTMLElement>(".ss-stage-area");
+  const page =
+    selected &&
+    layer.current?.parentElement?.querySelector<HTMLElement>(
+      ".zmd-slides-page",
+    );
+  const pageStyle = page ? getComputedStyle(page) : undefined;
+  const kind = selectedOverlay?.type ?? selectedBlock?.type;
+  const formatProps = kind && {
+    kind,
+    textBox: selectedOverlay?.type === "text",
+    style: placement ?? style ?? {},
+    editFont,
+    bold:
+      (placement?.fontWeight ??
+        style?.fontWeight ??
+        textSurface?.fontWeight ??
+        400) >= 600,
+    textColor: textSurface?.color,
+    ink: pageStyle?.getPropertyValue("--ink").trim() || "#242a35",
+    accent: pageStyle?.getPropertyValue("--accent").trim() || "#25549a",
+    updateStyle,
+    msg,
+  };
+  const slideLabel = msg.single;
+  const closeLabel = msg.closePropertiesPanel;
   const panel = (
-    <aside
-      className="slides-free-panel"
-      aria-label={t("Adjust", "调整", "Настроить")}
-    >
-      <label>
-        {t("Layout", "版式", "Макет")}
-        <select
-          value={slide.layout}
-          onChange={(e) =>
-            commit({
-              ...toLayout(slide),
-              layout: e.target.value as SlideLayout,
-            })
-          }
-        >
-          {Object.entries(layoutNames).map(([id, label]) => (
-            <option key={id} value={id}>
-              {t(...label)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div
-        role="group"
-        className="slides-free-switch"
-        aria-label={t("Positioning", "摆放", "Размещение")}
-      >
+    <aside className="slides-free-panel" aria-label={msg.adjust}>
+      <header className="slides-panel-header">
+        {selected && formatProps ? (
+          <>
+            <button
+              type="button"
+              className="slides-property-back"
+              onClick={() => {
+                setSelected(undefined);
+                setTextEditor(undefined);
+              }}
+            >
+              {slideLabel}
+            </button>
+            <span aria-hidden="true">/</span>
+            <h3>{msg[elementNames[formatProps.kind]]}</h3>
+          </>
+        ) : (
+          <h3>{slideLabel}</h3>
+        )}
         <button
-          aria-pressed={slide.positioning !== "free"}
-          onClick={() => {
-            if (slide.positioning === "free") commit(toLayout(slide));
-          }}
+          type="button"
+          className="zmd-editor-tool slides-panel-close"
+          title={closeLabel}
+          aria-label={closeLabel}
+          onClick={props.onClosePanel}
         >
-          {t("Automatic", "版式", "Авто")}
+          <SlideIcon name="close" />
         </button>
-        <button
-          aria-pressed={slide.positioning === "free"}
-          onClick={() => {
-            if (slide.positioning !== "free") commit(toFree(slide, boxes()));
-          }}
-        >
-          {t("Free", "自由", "Свободно")}
-        </button>
-      </div>
-      {!insertHost && insertion}
-      {selectedOverlay && "from" in selectedOverlay && (
-        <div className="slides-free-switch">
-          <button onClick={() => flipArrow("x")}>
-            {t("Flip horizontally", "水平翻转", "По горизонтали")}
-          </button>
-          <button onClick={() => flipArrow("y")}>
-            {t("Flip vertically", "垂直翻转", "По вертикали")}
-          </button>
-        </div>
+      </header>
+      {selected && formatProps ? (
+        <section className="slides-properties" key={selected}>
+          <ElementFormat {...formatProps} panel />
+          {selectedOverlay && "from" in selectedOverlay && (
+            <div className="slides-free-switch">
+              <button onClick={() => flipArrow("x")}>
+                {msg.flipHorizontally}
+              </button>
+              <button onClick={() => flipArrow("y")}>
+                {msg.flipVertically}
+              </button>
+            </div>
+          )}
+          {bounds && (
+            <ElementGeometry
+              box={bounds}
+              line={Boolean(selectedOverlay && "from" in selectedOverlay)}
+              msg={msg}
+              onChange={(box) =>
+                commit(moveElement(slide, selected, box, boxes()))
+              }
+            />
+          )}
+        </section>
+      ) : (
+        <>
+          <label>
+            {msg.layout}
+            <select
+              value={slide.layout}
+              onChange={(e) =>
+                commit({
+                  ...toLayout(slide),
+                  layout: e.target.value as SlideLayout,
+                })
+              }
+            >
+              {Object.entries(layoutNames).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {msg[label]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {slide.positioning !== "free" &&
+            ["two-column", "image-left", "image-right"].includes(
+              slide.layout,
+            ) && (
+              <label className="slides-column-ratio">
+                {msg.leftColumnWidth}
+                <output>{Math.round((slide.columnRatio ?? 0.5) * 100)}%</output>
+                <input
+                  type="range"
+                  min="28"
+                  max="72"
+                  step="1"
+                  value={Math.round((slide.columnRatio ?? 0.5) * 100)}
+                  aria-valuetext={
+                    Math.round((slide.columnRatio ?? 0.5) * 100) + "%"
+                  }
+                  onChange={(e) => {
+                    columnGesture.current ??= sid();
+                    commit(
+                      { ...slide, columnRatio: e.target.valueAsNumber / 100 },
+                      columnGesture.current,
+                    );
+                  }}
+                  onPointerUp={() => {
+                    columnGesture.current = undefined;
+                  }}
+                  onKeyUp={() => {
+                    columnGesture.current = undefined;
+                  }}
+                  onBlur={() => {
+                    columnGesture.current = undefined;
+                  }}
+                />
+              </label>
+            )}
+          <div
+            role="group"
+            className="slides-free-switch"
+            aria-label={msg.positioning}
+          >
+            <button
+              aria-pressed={slide.positioning !== "free"}
+              onClick={() => {
+                if (slide.positioning === "free") commit(toLayout(slide));
+              }}
+            >
+              {msg.automatic}
+            </button>
+            <button
+              aria-pressed={slide.positioning === "free"}
+              onClick={() => {
+                if (slide.positioning !== "free")
+                  commit(toFree(slide, boxes()));
+              }}
+            >
+              {msg.free}
+            </button>
+          </div>
+        </>
       )}
-      {(selectedOverlay?.type === "rect" ||
-        selectedOverlay?.type === "ellipse") && (
-        <ElementColorControl
-          key={selected}
-          inline
-          target="fill"
-          value={style?.fill}
-          defaultColor="transparent"
-          t={t}
-          onChange={(fill, group) => updateStyle({ fill }, group)}
-        />
-      )}
-      <h3>{t("Layers", "图层", "Слои")}</h3>
+      <h3>{msg.layers}</h3>
       <ol className="slides-free-layers">
         {layers
           .slice()
@@ -885,7 +854,8 @@ export function FreeEditLayer(props: FreeEditProps) {
                   layer.current?.focus({ preventScroll: true });
                 }}
               >
-                <span aria-hidden="true">⠿</span> {t(...types[entry.type])}
+                <span aria-hidden="true">⠿</span>{" "}
+                {msg[elementNames[entry.type]]}
                 {entry.text && " · " + entry.text.slice(0, 48)}
               </button>
             </li>
@@ -893,117 +863,19 @@ export function FreeEditLayer(props: FreeEditProps) {
       </ol>
     </aside>
   );
-  const stage = layer.current?.closest<HTMLElement>(".ss-stage-area");
-  const page =
-    selected && layer.current?.parentElement?.querySelector(".zmd-slides-page");
-  const pageStyle = page && getComputedStyle(page);
-  const bold = (placement?.fontWeight ?? style?.fontWeight) === 700;
-  const muted = (placement?.opacity ?? style?.opacity) === 0.5;
-  const toolbar = selected && bounds && (selectedOverlay || selectedBlock) && (
+  const toolbar = selected && bounds && formatProps && (
     <FloatingElementToolbar
       key={selected}
       getAnchor={() => outline.current?.getBoundingClientRect()}
       scaledPaper={layer.current?.closest(".ss-paper-space")}
       focusSelection={() => layer.current?.focus({ preventScroll: true })}
-      label={t("Element format", "元素格式", "Формат элемента")}
+      label={msg.elementFormat}
     >
-      {hasText && (
-        <>
-          <label className="zmd-board-style-group">
-            <select
-              value={editFont}
-              title={t("Font size", "字号", "Размер шрифта")}
-              aria-label={t("Font size", "字号", "Размер шрифта")}
-              onChange={(e) => updateStyle({ fontSize: +e.target.value })}
-            >
-              {[...new Set([16, 20, 24, 28, 32, 40, 48, 64, 80, editFont])]
-                .sort((a, b) => a - b)
-                .map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            title={t("Bold", "粗体", "Полужирный")}
-            aria-label={t("Bold", "粗体", "Полужирный")}
-            aria-pressed={bold}
-            className={bold ? "is-active" : undefined}
-            onClick={() => updateStyle({ fontWeight: bold ? 400 : 700 })}
-          >
-            <IconBold />
-          </button>
-        </>
-      )}
-      {(hasText || hasStroke) && (
-        <>
-          <ElementColorControl
-            key={hasStroke ? "stroke" : "color"}
-            target={hasStroke ? "stroke" : "color"}
-            value={
-              hasStroke ? style?.stroke : (style?.color ?? placement?.color)
-            }
-            defaultColor={
-              (pageStyle &&
-                pageStyle
-                  .getPropertyValue(hasStroke ? "--accent" : "--ink")
-                  .trim()) ||
-              (hasStroke ? "#25549a" : "#242a35")
-            }
-            t={t}
-            onChange={(value, group) =>
-              updateStyle(
-                hasStroke ? { stroke: value } : { color: value },
-                group,
-              )
-            }
-          />
-          {hasStroke && (
-            <StyleMenu
-              label={t("Stroke width", "线宽", "Толщина линии")}
-              icon={<IconStrokeWeight />}
-              open={strokeMenu}
-              onOpenChange={setStrokeMenu}
-            >
-              {([1, 2, 3, 4, 6, 8] as const).map((width) => (
-                <StyleOption
-                  key={width}
-                  label={`${width} px`}
-                  selected={(style?.strokeWidth ?? 3) === width}
-                  onClick={() => updateStyle({ strokeWidth: width })}
-                >
-                  <IconStrokePreview width={width} />
-                  {width} px
-                </StyleOption>
-              ))}
-            </StyleMenu>
-          )}
-          {(selectedOverlay?.type === "rect" ||
-            selectedOverlay?.type === "ellipse") && (
-            <ElementColorControl
-              target="fill"
-              value={style?.fill}
-              defaultColor="transparent"
-              t={t}
-              onChange={(fill, group) => updateStyle({ fill }, group)}
-            />
-          )}
-          <button
-            type="button"
-            title={t("Mute", "弱化", "Приглушить")}
-            aria-label={t("Mute", "弱化", "Приглушить")}
-            aria-pressed={muted}
-            className={muted ? "is-active" : undefined}
-            onClick={() => updateStyle({ opacity: muted ? 1 : 0.5 })}
-          >
-            <IconOpacity />
-          </button>
-        </>
-      )}
+      <ElementFormat {...formatProps} />
       <button
         type="button"
-        title={t("Bring to front", "置于顶层", "На передний план")}
-        aria-label={t("Bring to front", "置于顶层", "На передний план")}
+        title={msg.bringToFront}
+        aria-label={msg.bringToFront}
         disabled={layers.at(-1)?.id === selected}
         onClick={() => changeOrder(selected, layers.length - 1)}
       >
@@ -1011,8 +883,8 @@ export function FreeEditLayer(props: FreeEditProps) {
       </button>
       <button
         type="button"
-        title={t("Send to back", "置于底层", "На задний план")}
-        aria-label={t("Send to back", "置于底层", "На задний план")}
+        title={msg.sendToBack}
+        aria-label={msg.sendToBack}
         disabled={layers[0]?.id === selected}
         onClick={() => changeOrder(selected, 0)}
       >
@@ -1020,8 +892,8 @@ export function FreeEditLayer(props: FreeEditProps) {
       </button>
       <button
         type="button"
-        title={t("Delete", "删除", "Удалить")}
-        aria-label={t("Delete", "删除", "Удалить")}
+        title={msg.delete}
+        aria-label={msg.delete}
         onClick={remove}
       >
         <IconTrash />
@@ -1035,7 +907,6 @@ export function FreeEditLayer(props: FreeEditProps) {
       className="slides-free-layer"
       data-layer="edit"
     >
-      {insertHost && createPortal(insertion, insertHost)}
       {panelHost && createPortal(panel, panelHost)}
       {selected && bounds && (
         <>
@@ -1055,32 +926,40 @@ export function FreeEditLayer(props: FreeEditProps) {
             ))}
           </div>
           {stage && !drag.current?.moved && createPortal(toolbar, stage)}
-          {isTextEditing && selectedOverlay?.type === "text" && (
+          {isTextEditing && selectedOverlay?.type === "text" && page && (
             <textarea
               data-slide-control
               autoFocus
               className="slides-free-editor"
-              aria-label={t("Edit text", "编辑文本", "Изменить текст")}
+              aria-label={msg.editText}
               style={{
                 left: bounds.x,
                 top: bounds.y,
                 width: bounds.width,
                 height: Math.max(50, bounds.height),
+                ...(textSurface ?? slideTextColors(page)),
                 fontSize: editFont,
               }}
               value={selectedOverlay.text}
               onFocus={(e) => e.target.select()}
-              onChange={(e) =>
-                commit({
-                  ...slide,
-                  overlays: slide.overlays?.map((o) =>
-                    o.id === selected && o.type === "text"
-                      ? { ...o, text: e.target.value }
-                      : o,
-                  ),
-                })
-              }
-              onBlur={() => setTextEditor(undefined)}
+              onChange={(e) => {
+                textGesture.current ??= sid();
+                commit(
+                  {
+                    ...slide,
+                    overlays: slide.overlays?.map((o) =>
+                      o.id === selected && o.type === "text"
+                        ? { ...o, text: e.target.value }
+                        : o,
+                    ),
+                  },
+                  textGesture.current,
+                );
+              }}
+              onBlur={() => {
+                textGesture.current = undefined;
+                setTextEditor(undefined);
+              }}
               onKeyDown={(e) => {
                 if (
                   e.key === "Escape" ||

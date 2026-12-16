@@ -1,3 +1,14 @@
+import {
+  AgentPresenceOverlay,
+  isAgentCameraMove,
+  type AgentCamera,
+} from "../chrome/AgentPresenceOverlay";
+import type { CanvasAgentPresence } from "../model/agent-view";
+import {
+  applyCanvasOperations,
+  CanvasOperationError,
+  type CanvasAgentPreview,
+} from "../model/agent-operations";
 import { hasOpaqueCanvasNode } from "../model/canvas-file";
 import { inferAttachmentContentType } from "../model/file-attachment";
 import { useCanvasAsset } from "./canvas-assets";
@@ -674,6 +685,7 @@ export interface WhiteboardRuntime {
   getSnapshot: () => CanvasDocument;
   setSelection: (ids: string[]) => void;
   getSelectionState: () => CanvasSelectionState;
+  setAgentPresence: (presence: CanvasAgentPresence | null) => void;
   applyCardCommand: (
     generation: number,
     input: CanvasCardCommand,
@@ -1060,6 +1072,35 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     fitPendingViewRef.current = false;
     void flowRef.current.fitView({ padding: 0.15, maxZoom: 1 });
   }, []);
+  const [agentPresence, setAgentPresence] =
+    useState<CanvasAgentPresence | null>(null);
+  const [agentLanding, setAgentLanding] = useState<CanvasAgentPreview["nodes"]>(
+    [],
+  );
+  const agentSessionRef = useRef<string | undefined>(undefined);
+  const noticesRef = useRef<HTMLDivElement>(null);
+  const reservedBatch = useRef<{
+    id: string;
+    rev: number;
+    result: ReturnType<typeof applyCanvasOperations>;
+    operations: Extract<
+      CanvasCardCommand,
+      { command: "agentBatch" }
+    >["operations"];
+    showLanding: boolean;
+    timer: number;
+  } | null>(null);
+  const lastCommittedBatch = useRef<{ id: string; nodeIds: string[] } | null>(
+    null,
+  );
+  const releaseBatch = useCallback(() => {
+    if (!reservedBatch.current) return;
+    window.clearTimeout(reservedBatch.current.timer);
+    reservedBatch.current = null;
+    if (canvasHostRef.current) canvasHostRef.current.inert = false;
+  }, []);
+  useEffect(() => releaseBatch, [releaseBatch]);
+  const followingCamera = useRef<AgentCamera>({ active: false });
   const resizingRef = useRef(false);
   const exportBusyRef = useRef(false);
   const [exportStatus, setExportStatus] = useState<"busy" | "error" | null>(
@@ -1265,7 +1306,14 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     };
   }, [snapshotNow]);
   const [edgeEditorHeight, setEdgeEditorHeight] = useState(32);
-  const [editingEdge, setEditingEdge] = useState<EdgeEditingState | null>(null);
+  const [editingEdge, setEditingEdgeState] = useState<EdgeEditingState | null>(
+    null,
+  );
+  const editingEdgeRef = useRef(editingEdge);
+  const setEditingEdge = useCallback((next: EdgeEditingState | null) => {
+    editingEdgeRef.current = next;
+    setEditingEdgeState(next);
+  }, []);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [copiedStyle, setCopiedStyle] = useState<CopiedNodeStyle | null>(null);
   const [formatPainter, setFormatPainter] = useState<{
@@ -1338,7 +1386,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       nodes: [{ id }],
       padding: 0.3,
       maxZoom: 1.2,
-      duration: 200,
+      duration: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+        ? 0
+        : 200,
     });
   };
   const [detailsTarget, setDetailsTarget] = useState<string | null>(null);
@@ -3519,6 +3569,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   useEffect(() => {
     const allowed = (event: ClipboardEvent) =>
+      !reservedBatch.current &&
       !imageViewer &&
       !editing &&
       !editingEdge &&
@@ -4051,18 +4102,25 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const loadCanvasSnapshot = useCallback(
     (snapshot: CanvasDocument) => {
+      releaseBatch();
+      lastCommittedBatch.current = null;
+      setAgentLanding([]);
       closeEditing();
       loadSnapshot(snapshot);
     },
-    [closeEditing, loadSnapshot],
+    [closeEditing, loadSnapshot, releaseBatch],
   );
 
   const undoCanvas = useCallback(() => {
+    if (reservedBatch.current) return;
+    setAgentLanding([]);
     closeEditing();
     undo();
   }, [closeEditing, undo]);
 
   const redoCanvas = useCallback(() => {
+    if (reservedBatch.current) return;
+    setAgentLanding([]);
     closeEditing();
     redo();
   }, [closeEditing, redo]);
@@ -4174,7 +4232,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const onCanvasKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      if (markdownExportOpen) return;
+      if (reservedBatch.current || markdownExportOpen) return;
       if (
         formatPainterRef.current &&
         whiteboardShortcutMatches(event, "cancel", shortcuts)
@@ -4334,8 +4392,115 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     (generation: number, input: CanvasCardCommand): CanvasPlacementResult => {
       if (generation !== sourceGenerationRef.current)
         return { status: "failed", code: "CANVAS_CHANGED" };
+
+      if (input.command === "finishAgentBatch") {
+        const reserved = reservedBatch.current;
+        if (!reserved || reserved.id !== input.batchId) {
+          if (input.commit && lastCommittedBatch.current?.id === input.batchId)
+            return {
+              status: "placed",
+              nodeIds: lastCommittedBatch.current.nodeIds,
+            };
+          return { status: "failed", code: "CANVAS_CHANGED" };
+        }
+        try {
+          if (!input.commit)
+            return {
+              status: "placed",
+              nodeIds: reserved.result.affectedNodeIds,
+            };
+          if (documentHistory.revision !== reserved.rev)
+            return { status: "failed", code: "CANVAS_CHANGED" };
+          const result = reserved.result;
+          const flow = canvasDocumentToFlow(result.document);
+          const affected = new Set(result.affectedNodeIds);
+          const previous = new Map(
+            nodesRef.current.map((node) => [node.id, node]),
+          );
+          const oldEdges = new Map(
+            edgesRef.current.map((edge) => [edge.id, edge]),
+          );
+          pushHistory();
+          setNodes(
+            flow.nodes.map((node) => {
+              const existing = previous.get(node.id);
+              if (!existing) return node;
+              return affected.has(node.id)
+                ? { ...existing, position: node.position, data: node.data }
+                : existing;
+            }),
+          );
+          const changedEdges = new Set(
+            reserved.operations.flatMap((op) =>
+              op.op === "addConnection" ? [op.id] : [],
+            ),
+          );
+          setEdges(
+            flow.edges.map((edge) =>
+              changedEdges.has(edge.id)
+                ? { ...edge, className: "zmd-agent-edge" }
+                : (oldEdges.get(edge.id) ?? edge),
+            ),
+          );
+          if (reserved.showLanding) setAgentLanding(result.preview.nodes);
+          bump();
+          lastCommittedBatch.current = {
+            id: input.batchId,
+            nodeIds: result.affectedNodeIds,
+          };
+          return { status: "placed", nodeIds: result.affectedNodeIds };
+        } finally {
+          releaseBatch();
+        }
+      }
       if (!editableRef.current) return { status: "failed", code: "READ_ONLY" };
       if (drawRef.current) return { status: "failed", code: "CANVAS_CHANGED" };
+      if (reservedBatch.current)
+        return { status: "failed", code: "CANVAS_CHANGED" };
+      if (input.command === "agentBatch") {
+        if (
+          documentHistory.revision !== input.expectedRev ||
+          Date.now() >= input.expiresAt ||
+          editingRef.current ||
+          editingEdgeRef.current ||
+          isEditableTarget(window.document.activeElement) ||
+          resizingRef.current ||
+          frameDragRef.current?.phase === "active" ||
+          nodesRef.current.some((n) => n.dragging) ||
+          academicAcquisitionRef.current?.pendingNodeIds().length ||
+          !mountedRef.current ||
+          !canvasHostRef.current
+        )
+          return { status: "failed", code: "CANVAS_CHANGED" };
+        try {
+          const result = applyCanvasOperations(snapshotNow(), input.operations);
+          // Nothing is inserted into history or React Flow until the protected file replacement succeeds.
+          reservedBatch.current = {
+            id: input.batchId,
+            rev: input.expectedRev,
+            showLanding: true,
+            result,
+            operations: input.operations,
+            timer: window.setTimeout(
+              releaseBatch,
+              input.expiresAt - Date.now(),
+            ),
+          };
+          canvasHostRef.current.inert = true;
+          return {
+            status: "placed",
+            nodeIds: result.affectedNodeIds,
+            transaction: {
+              rev: input.expectedRev + 1,
+              document: result.document,
+            },
+          };
+        } catch (error) {
+          if (error instanceof CanvasOperationError)
+            return { status: "failed", code: "CANVAS_CHANGED" };
+          throw error;
+        }
+      }
 
       if (input.command === "paste") {
         const selection = pendingSelectionPastes.current.get(input.pasteId);
@@ -4391,7 +4556,19 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       bump();
       return { status: "placed", nodeIds: [id] };
     },
-    [bump, nodesRef, pasteSelection, pushHistory, setNodes, workingSnapshot],
+    [
+      bump,
+      releaseBatch,
+      documentHistory,
+      nodesRef,
+      edgesRef,
+      pasteSelection,
+      pushHistory,
+      setNodes,
+      setEdges,
+      snapshotNow,
+      workingSnapshot,
+    ],
   );
 
   useEffect(() => {
@@ -4663,6 +4840,15 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             .filter((node) => node.selected)
             .map((node) => node.id),
         };
+      },
+      setAgentPresence(presence) {
+        if (!presence || presence.sessionId !== agentSessionRef.current) {
+          setAgentLanding([]);
+          // A saved batch may still be awaiting confirmation after its session ended.
+          if (reservedBatch.current) reservedBatch.current.showLanding = false;
+        }
+        agentSessionRef.current = presence?.sessionId;
+        setAgentPresence(presence);
       },
       applyCardCommand,
     };
@@ -5235,7 +5421,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             }}
           />
         ) : null}
-        <div className="zmd-board-notice-stack">
+        <div ref={noticesRef} className="zmd-board-notice-stack">
           {exportStatus ? (
             <Notice
               tone={exportStatus === "error" ? "error" : "progress"}
@@ -5718,7 +5904,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           }}
           onNodeDragStart={beginNodeDrag}
           onNodeDragStop={finishNodeDrag}
-          onMoveEnd={(_, viewport) => {
+          onMoveEnd={(event, viewport) => {
+            if (isAgentCameraMove(followingCamera.current, event, viewport))
+              return;
             const previous = viewportRef.current;
             if (
               previous.x === viewport.x &&
@@ -5735,6 +5923,22 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         >
           <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
           <Controls showInteractive={false} position="bottom-right" />
+          <AgentPresenceOverlay
+            presence={agentPresence}
+            notices={noticesRef.current}
+            focusQuestion={focusSearchNode}
+            landing={agentLanding}
+            camera={followingCamera}
+            protectedInput={Boolean(
+              editing ||
+              editingEdge ||
+              agentPresence?.dirty ||
+              nodes.some((node) => node.selected || node.dragging) ||
+              edges.some((edge) => edge.selected) ||
+              saveState === "error",
+            )}
+            revision={documentHistory.revision}
+          />
           <ViewportPortal>
             <SmartGuides
               guides={smartGuides.guides}

@@ -1,3 +1,4 @@
+import type { CanvasAgentPresence } from "./model/agent-view";
 import { defaultWhiteboardShortcuts } from "./model/shortcuts";
 /**
  * iframe-side whiteboard: React + @xyflow/react.
@@ -125,6 +126,9 @@ function applyDocumentAppearance(next: WhiteboardAppearance) {
     next.backgroundColor || (theme === "dark" ? "#1a1d24" : "#fbfbfc");
 }
 
+let committingSavedBatch = false;
+let pendingAgentPresence: CanvasAgentPresence | null = null;
+
 function handleParentMessage(data: ParentToWhiteboardMessage) {
   if (forwardAcademicParentMessage(runtime, data)) return;
   switch (data.type) {
@@ -201,16 +205,21 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       break;
     }
     case "canvasCardCommand":
-      postToParent({
-        type: "canvasCardReply",
-        payload: {
-          requestId: data.payload.requestId,
-          result: runtime?.applyCardCommand(
-            data.payload.generation,
-            data.payload.input,
-          ) ?? { status: "failed", code: "CANVAS_CHANGED" },
-        },
-      });
+      committingSavedBatch =
+        data.payload.input.command === "finishAgentBatch" &&
+        data.payload.input.commit;
+      try {
+        const result = runtime?.applyCardCommand(
+          data.payload.generation,
+          data.payload.input,
+        ) ?? { status: "failed" as const, code: "CANVAS_CHANGED" as const };
+        postToParent({
+          type: "canvasCardReply",
+          payload: { requestId: data.payload.requestId, result },
+        });
+      } finally {
+        committingSavedBatch = false;
+      }
       break;
     case "command":
       if (data.payload.command === "undo") runtime?.undo();
@@ -219,6 +228,10 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
     case "canvasFileImported":
       fileImports.get(data.payload.requestId)?.(data.payload.results);
       fileImports.delete(data.payload.requestId);
+      break;
+    case "agentPresence":
+      pendingAgentPresence = data.payload;
+      runtime?.setAgentPresence(pendingAgentPresence);
       break;
     case "saveState":
       runtime?.setSaveState(data.payload.state);
@@ -296,12 +309,14 @@ function boot() {
         onReady={(next) => {
           const firstMount = runtime === null;
           runtime = next;
+          if (firstMount) next.setAgentPresence(pendingAgentPresence);
           deferredLabels.attach(next);
           if (firstMount) postToParent({ type: "ready" });
         }}
         onChange={(nextRev) => {
           rev = nextRev;
-          postToParent({ type: "change", payload: { rev } });
+          if (!committingSavedBatch)
+            postToParent({ type: "change", payload: { rev } });
         }}
         onSave={() => postToParent({ type: "save" })}
         onSyncAttachment={() => postToParent({ type: "syncAttachment" })}

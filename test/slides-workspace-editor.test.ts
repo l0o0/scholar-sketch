@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Window } from "happy-dom";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { Page, PageContext } from "../packages/slides/src/stage";
+import type { Slide, SlideDeck } from "../src/modules/slides/schema";
 import {
   SlideEditorState,
   splitSlide,
@@ -22,6 +27,7 @@ const initial: SlidesInitial = {
   styleCss: "",
   citations: [],
   themes: [],
+  defaultThemeId: "scholarly",
   pins: [],
   canAttachPdf: false,
 };
@@ -98,7 +104,10 @@ test("failure preserves the latest local deck and external conflicts require an 
   assert.equal(editor.status, "failed");
   editor.external("elsewhere", ["page"]);
   fail = false;
-  await assert.rejects(editor.flush(), /WRITE_CONFLICT/);
+  await assert.rejects(editor.flush(), {
+    code: "WRITE_CONFLICT",
+    message: /keep a copy/i,
+  });
   assert.equal(writes.length, 1);
   editor.reset({
     ...initial,
@@ -110,6 +119,34 @@ test("failure preserves the latest local deck and external conflicts require an 
   editor.commit({ ...initial.deck, title: "Merged" });
   await editor.flush();
   assert.equal(writes[1].expectedRevision, "elsewhere");
+});
+test("reloading detaches the previous save while keeping later edits in a single write queue", async (t) => {
+  const old = Promise.withResolvers<{ revision: string }>();
+  const current = Promise.withResolvers<{ revision: string }>();
+  const writes: SlideDraft[] = [];
+  const editor = client(async (value) => {
+    writes.push(value);
+    return value.expectedRevision === "initial" ? old.promise : current.promise;
+  });
+  t.after(() => editor.dispose());
+  editor.commit({ ...initial.deck, title: "Before reload" });
+  const staleFlush = editor.flush();
+  editor.reset({ ...initial, revision: "remote" });
+  editor.commit({ ...initial.deck, title: "After reload" });
+  const newFlush = editor.flush();
+  assert.deepEqual(
+    writes.map((d) => d.expectedRevision),
+    ["initial", "remote"],
+  );
+  old.reject(
+    Object.assign(new Error("Stale revision"), { code: "WRITE_CONFLICT" }),
+  );
+  current.resolve({ revision: "latest" });
+  await Promise.all([staleFlush, newFlush]);
+  assert.equal(writes.length, 2);
+  assert.equal(editor.revision, "latest");
+  assert.equal(editor.status, "saved");
+  assert.equal(editor.deck.title, "After reload");
 });
 test("splitting a free slide keeps each block's own geometry and places notes and overlays only once", () => {
   const slide = {
@@ -206,4 +243,99 @@ test("a revision operation freezes edits through its flush and host reply; rejec
   );
   assert.equal(editor.deck.title, "Original");
   assert.equal(editor.dirty, false);
+});
+
+test("inserting and saving a slide updates the page numbers without remounting existing thumbnail content", async (t) => {
+  const win = new Window();
+  const globals = {
+    window: win,
+    document: win.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const app = win.document.createElement("main");
+  win.document.body.append(app);
+  const root = createRoot(app as unknown as HTMLElement);
+  const slide: Slide = {
+    ...initial.deck.slides[0],
+    blocks: [{ id: "heading", type: "heading", text: "Original page" }],
+  };
+  const writes: SlideDeck[] = [];
+  const editor = client(async ({ deck }) => {
+    writes.push(deck);
+    return { revision: "saved" };
+  });
+  const options = {
+    locale: "en-US",
+    styleCss: "",
+    citations: new Map(),
+    thumbnailCache: new Map(),
+    imageUrl: async () => "",
+    openLink() {},
+  };
+  const render = () =>
+    root.render(
+      createElement(PageContext.Provider, {
+        value: options,
+        children: createElement(Page, {
+          deck: editor.deck,
+          slide,
+          thumbnail: true,
+        }),
+      }),
+    );
+  try {
+    editor.commit({ ...initial.deck, slides: [slide] });
+    editor.subscribe(render);
+    await act(render);
+    const page = app.querySelector(".zmd-slides-page")!;
+    const heading = page.querySelector("h2")!;
+    assert.equal(heading.textContent, "Original page");
+    assert.equal(
+      page.querySelector("footer span:last-child")?.textContent,
+      "01 / 01",
+    );
+
+    await act(async () => {
+      editor.commit({
+        ...editor.deck,
+        slides: [{ id: "added", layout: "blank", blocks: [] }, slide],
+      });
+      await editor.flush();
+    });
+    assert.equal(writes.at(-1)?.slides.length, 2);
+    assert.ok(
+      heading.isConnected,
+      "existing thumbnail content must stay mounted",
+    );
+    assert.equal(
+      page.querySelector("footer span:last-child")?.textContent,
+      "02 / 02",
+    );
+    assert.equal(
+      page.querySelector<HTMLElement>(".zmd-slides-progress")?.style.width,
+      "100%",
+    );
+
+    // Scroll a preview out of view, change the deck footer, then revisit it.
+    await act(() => root.render(null));
+    assert.equal(heading.isConnected, false);
+    await act(() => editor.commit({ ...editor.deck, title: "Renamed deck" }));
+    assert.equal(app.querySelector("h2"), heading);
+    assert.equal(
+      page.querySelector("footer span")?.textContent,
+      "Renamed deck",
+    );
+  } finally {
+    editor.dispose();
+    await act(() => root.unmount());
+    await win.happyDOM.close();
+  }
 });

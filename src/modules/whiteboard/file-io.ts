@@ -1,3 +1,4 @@
+import { digest } from "../research-package/repository";
 import {
   writeProtectedFile,
   type FileRevision,
@@ -16,6 +17,10 @@ const CANVAS_FILTER: [string, string] = [
   "*.canvas",
 ];
 
+/** Keep the existing MCP revision representation. Canvas files use their own storage limits. */
+export function canvasFileHash(source: string): Promise<string> {
+  return digest(new TextEncoder().encode(JSON.stringify(source)));
+}
 export type AtomicWriteUTF8 = (
   path: string,
   value: string,
@@ -72,6 +77,7 @@ export async function writeCanvasFile(
     revision?: FileRevision;
     item?: HistoryItem;
     recoveryContent?: () => string;
+    assertAtCommit?: () => void;
   } = {},
 ): Promise<string> {
   const target = ensureCanvasExtension(path);
@@ -95,7 +101,12 @@ export async function writeCanvasFile(
       options.item,
       write,
       options.recoveryContent,
+      undefined,
+      options.assertAtCommit,
     );
-  } else await write(content);
+  } else {
+    options.assertAtCommit?.();
+    await write(content);
+  }
   return target;
 }

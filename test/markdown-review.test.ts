@@ -7,6 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
+import {
+  clearAgentEdits,
+  publishAgentStatus,
+} from "../src/modules/agent-edit-activity.ts";
+import { mountMarkdownAgentDraft } from "../src/modules/markdown/agent-draft-view.ts";
 import { mountMarkdownReview } from "../src/modules/markdown/review-sidebar.ts";
 import type { MarkdownEditorHandle } from "../src/modules/markdown/editor.ts";
 import { registerRangeEditSurface } from "../src/modules/markdown/collab-transaction.ts";
@@ -248,9 +253,11 @@ test("review anchors disambiguate repeated quotes, survive offsets, and show los
   );
 });
 
-test("undo restores a review anchor after its entire quote was deleted", async (t) => {
-  const f = await setup(t);
-  await f.question();
+function mountReviewPanel(
+  t: TestContext,
+  item: Awaited<ReturnType<typeof setup>>["item"],
+  setReviewRanges: (ranges: { from: number; to: number }[]) => void = () => {},
+) {
   const win = new Window();
   const dom = win.document as unknown as Document;
   const tab = dom.createElement("button");
@@ -259,10 +266,9 @@ test("undo restores a review anchor after its entire quote was deleted", async (
   const preview = dom.createElement("div");
   const statusBar = dom.createElement("footer");
   dom.body.append(tab, tabPanel, preview, statusBar);
-  let ranges: Array<{ from: number; to: number }> = [];
   const panel = mountMarkdownReview({
-    item: f.item as unknown as Zotero.Item,
-    sourceID: "undo-review-anchor",
+    item: item as unknown as Zotero.Item,
+    sourceID: "test-review-panel",
     initialContent: doc,
     panel: tabPanel,
     tab,
@@ -274,9 +280,7 @@ test("undo restores a review anchor after its entire quote was deleted", async (
     preview,
     editor: () =>
       ({
-        setReviewRanges(next: typeof ranges) {
-          ranges = next;
-        },
+        setReviewRanges,
         setSuggestionRanges() {},
       }) as MarkdownEditorHandle,
     reveal() {},
@@ -288,6 +292,81 @@ test("undo restores a review anchor after its entire quote was deleted", async (
   t.after(async () => {
     panel.dispose();
     await win.happyDOM.close();
+  });
+  return { panel, dom, tabPanel, preview, statusBar };
+}
+
+test("a blocked agent question opens the review sidebar and focuses its matching thread", async (t) => {
+  const f = await setup(t);
+  const target = await f.question();
+  const addQuestion = (from: number, to: number, sessionId: string) =>
+    markdownApi.postQuestion(1, {
+      expectedRevision: f.revision,
+      from,
+      to,
+      body: "Another question",
+      source: { ...source, sessionId },
+    });
+  await addQuestion(2, 9, source.sessionId);
+  await addQuestion(f.from, f.to, "different-session");
+  const { dom, tabPanel, panel, preview, statusBar } = mountReviewPanel(
+    t,
+    f.item,
+  );
+  let navigation: Promise<void> | undefined;
+  const presence = mountMarkdownAgentDraft(
+    1,
+    {
+      getValue: () => doc,
+      setAgentDraft() {},
+      showAgentRange() {},
+      revealPosition() {},
+      isComposing: () => false,
+    },
+    preview,
+    statusBar,
+    {
+      before: preview,
+      isDirty: () => false,
+      openQuestion(status) {
+        navigation = panel.openAgentQuestion(status);
+      },
+    },
+  );
+  t.after(() => {
+    presence.dispose();
+    clearAgentEdits("review-agent");
+  });
+  publishAgentStatus(
+    1,
+    {
+      agent: source.agent,
+      sessionId: source.sessionId,
+      state: "blocked",
+      kind: "question",
+      sequence: 1,
+      target: { from: f.from, to: f.to },
+    },
+    "review-agent",
+  );
+  const button = dom.querySelector<HTMLButtonElement>(
+    '[data-action="question"]',
+  )!;
+  assert.equal(tabPanel.hidden, true);
+  assert.equal(button.hidden, false);
+  button.click();
+  assert.ok(navigation);
+  await navigation;
+  assert.equal(tabPanel.hidden, false);
+  assert.equal(dom.activeElement?.getAttribute("data-thread-id"), target.id);
+});
+
+test("undo restores a review anchor after its entire quote was deleted", async (t) => {
+  const f = await setup(t);
+  await f.question();
+  let ranges: Array<{ from: number; to: number }> = [];
+  const { panel } = mountReviewPanel(t, f.item, (next) => {
+    ranges = next;
   });
   await panel.refresh();
   const original = { from: f.from, to: f.to };

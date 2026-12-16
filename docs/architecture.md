@@ -38,6 +38,11 @@ whiteboard iframe (canonical Zotero-free canvas + transient source state)
 - The host academic source gateway is the single owner of user/group library
   mapping, native-key resolution, item-kind and parent-chain validation, Note
   conversion, annotation listing, snapshot creation, and source navigation.
+- Iframe packages under `packages/*/src` never import host runtime modules
+  (`src/addon`, `src/hooks`, `src/index`, `src/utils/{locale,ztoolkit,prefs,shutdown}`).
+  Slides reuse whiteboard controls only through `packages/whiteboard/src/chrome`
+  (also exported as `./chrome`). ESLint `no-restricted-imports` enforces both;
+  `test/iframe-bundle-isolation.test.ts` checks the built bundles.
 - File writes go through `SaveCoordinator`. UI code requests a save; it does not call `Zotero.File.putContentsAsync` directly.
 - Sessions are isolated per window. Closing a window flushes only that window's editors.
 
@@ -353,6 +358,54 @@ complete DOCX after session and destination checks. Temporary workspaces and
 subprocesses belong to the export operation and are cancelled on session close.
 Markdown remains authoritative; Word citations are static. See the
 [accepted trial design](superpowers/specs/2026-10-29-paper-writing-design.md).
+
+## 产物持久化契约
+
+Markdown、白板与幻灯片的数据分三层保存。新增保存入口或修改其中一层时，按本节核对另外两层，不要另起一套语义。
+
+| 层                 | Markdown                       | 白板                                  | 幻灯片                                                 |
+| ------------------ | ------------------------------ | ------------------------------------- | ------------------------------------------------------ |
+| 工作副本（同步）   | `.md` 主文件                   | `.canvas` 主文件                      | 主 JSON，指向当前修订                                  |
+| 发布修订（同步）   | 无；协作检查点与提交日志另存   | 无                                    | `revisions/<sha256>.json` 不可变链，图片按内容摘要共享 |
+| 本机恢复（不同步） | 本地历史：保存前版本与冲突草稿 | 同左                                  | 同左；保存失败时另存草稿                               |
+| 编辑器修订号       | iframe `rev`，宿主影子副本     | iframe `change {rev}`，保存时拉取快照 | iframe `editRev`；每次编辑把整份草稿交给宿主暂存       |
+| 写入基准           | 加载时原文                     | 加载时原文；指纹只用于跳过无变化保存  | 原文加 `expectedRevision`                              |
+
+共同规则：
+
+- **已保存**指磁盘已写入某个确定的修订号或修订；只发出请求不算已保存。写入期间又产生的新修订，要继续排队保存（见 [Save model](#save-model)）。
+- 三者的主文件写入都经过 [`writeProtectedFile`](file-safety.md)：先比较磁盘原文，再把旧内容存入本地历史，然后写入。磁盘已被他人修改时不覆盖，把草稿存为冲突版本。
+- 本地历史每个附件最多保留 50 份保存前版本和 50 份冲突草稿，只存在本机，可以丢失，不能作为唯一的发布记录。
+- 同步的发布记录必须有上限内的增长方式：高频人工自动保存不能每次都产生一条永久记录。幻灯片的本地保存会替代**同一标签会话**上一次写入的头修订，但以下修订保留：历史中的第一个修订、带 `feedbackIds` 的修订、被审阅线程（含本账户私有草稿）作为 `baseRevision` 引用的修订，以及其他会话、Agent、主题绑定或恢复历史产生的修订。持有已被替代修订 ID 的客户端，读取时得到 `REVISION_NOT_FOUND`，写入时得到 `WRITE_CONFLICT`。
+- 幻灯片最多保留 200 个修订文件。达到上限时，任何发布路径都会先回收约 20 个：先删除不在当前链上的文件，再删除链上最旧的部分。被审阅线程引用或带 `feedbackIds` 的修订保留为可按 ID 读取的独立文件，但不再出现在历史列表中；头修订和新修订的父修订不会被删除。链被截断时，先写入同步的 `revisions/history-start.json`，指明最旧的保留修订，然后才删除更早的父修订。历史遍历到该修订即停止；没有这个标记时，缺失的父修订仍然视为包下载不完整。读取审阅数据失败时不回收，按原逻辑报告已达上限。旧版插件仍能打开和保存截断后的演示稿，但无法列出其历史。图片按内容寻址存放，被替代或回收的修订单独引用的图片不会立即删除，打开中的编辑器撤销时仍可按哈希读回。只有在一次保存会超过 120 MiB 图片配额时，才删除不被任何现存修订文件（含本次将退役的修订和正在写入的修订）引用的图片；任一修订文件不可读时不删除。见 [架构评估 AA-01](reviews/2026-12-12-artifacts-architecture-review.md)。
+
+## 决策记录：白板继续使用 chrome 特权 iframe（2026-12-12）
+
+**状态**：已采纳，并写明了重新评估的条件。来源：[架构评估 AA-03](reviews/2026-12-12-artifacts-architecture-review.md)。
+
+**背景**：幻灯片 iframe 使用 `sandbox="allow-scripts"`、CSP 和一次性 `MessageChannel`，iframe 内的代码拿不到 chrome 权限。白板 iframe 加载 `chrome://…/content/whiteboard/index.html`，没有 sandbox 属性，页面也没有 CSP。白板里一旦出现脚本注入，代码就以 chrome 权限运行，这是 PRD 列出的安全红线。
+
+**决定**：白板暂时继续使用特权 iframe。以下功能要求宿主能直接访问同源的 iframe 文档，沙箱 iframe 的不透明源做不到：
+
+- 宿主在 `ready` 握手后，直接在 `iframe.contentDocument` 上绑定拖放监听，读取 Zotero 原生拖放类型 `zotero/item` 和 `zotero/annotation`（见 [native-drop.ts](../src/modules/whiteboard/native-drop.ts)），以及 Reader 中未保存的 PDF 选区。
+- Gecko 在不可编辑的 chrome 文档上禁用默认粘贴命令。宿主在 iframe 文档上安装粘贴命令控制器，转交给原生控制器，以保留受信任的剪贴板事件和自定义 MIME 解码（见上文 Academic source workflow）。
+
+**现有补偿措施**：
+
+- 消息：宿主只接受来源窗口为本 iframe、通道为本次挂载随机生成、且符合版本信封的消息（`readWhiteboardToParentMessageEvent`）。每类消息的载荷在协议边界逐字段校验，Zotero 对象和本地整数 ID 都不进入 iframe。
+- 渲染：Markdown 卡片使用 `markdown-it` 的 `html: false`，链接只允许 `http(s):` 和 `mailto:`。学术卡片只通过 `mountRenderedMarkdown` 挂载渲染器输出，不透传原始 HTML。
+- 数据：所有 Zotero 数据访问、文件写入和源链校验都在宿主一侧完成，iframe 只拿到快照和可移植的原生键。
+- 构建：`test/iframe-bundle-isolation.test.ts` 保证白板产物中没有宿主运行时代码，因此 iframe 不会通过宿主模块获得 Zotero 能力。
+
+**已知不足**：`mountRenderedMarkdown` 本身不做清理，安全依赖上游渲染器的配置。白板页面没有 CSP，无法作为第二道防线。
+
+**重新评估的条件**，满足任一项即应重新评估：
+
+1. Zotero 或 Gecko 提供在沙箱 iframe 中接收原生拖放类型、受信任粘贴事件的方式，或者这两项可以改由宿主读取后，通过消息转发而不丢失信息。
+2. 白板需要渲染不受信任的富文本或 HTML，例如网页快照或第三方插件内容。
+3. 出现一个白板脚本注入漏洞。
+
+**下一步候选**（需要在真实 Zotero 中验证，暂未实施）：在白板页面加入只允许本包脚本和样式的 CSP。先确认 Gecko 对 chrome 文档中的 `<meta http-equiv>` CSP 是否生效，并确认它不影响 React、xyflow 的内联样式和 `data:` 图片。
 
 ## JSON 幻灯片
 

@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { Window } from "happy-dom";
+import { createCanvasElement } from "../packages/slides/src/insert-menu.tsx";
+import { selectSlideExcerpt } from "../src/modules/slides/workspace-assets.ts";
+import { parseSlideDeck } from "../src/modules/slides/schema.ts";
 import { createFakeZotero } from "../packages/fake-zotero/dist/index.js";
 import type {
   FakeItem,
@@ -253,6 +257,74 @@ test("the source picker defaults to a note's literature and reads loaded, ordere
   assert.deepEqual(annotations[1].tags, ["result"]);
   assert.equal(annotations[0].comment, "First comment");
   assert.deepEqual(await readMarkdownAnnotations(f.item(2)), annotations);
+});
+
+test("inserting a PDF excerpt from the annotation picker creates a saveable slide card with the selected location", async (t) => {
+  const passage = "Results observed in the second figure";
+  const f = fixture(t, [
+    paper,
+    pdf,
+    { ...markdown, attachmentContentType: "application/json" },
+    {
+      id: 4,
+      key: "ANNO0004",
+      itemType: "annotation",
+      parentID: pdf.id,
+      annotationType: "highlight",
+      annotationText: passage,
+      annotationPageLabel: "154",
+      annotationPosition: '{"pageIndex":1}',
+    },
+  ]);
+  Object.assign(f.fake.Zotero, { Annotations: { COLORS: [] } });
+  const win = new Window();
+  const controller = new AbortController();
+  t.after(async () => {
+    controller.abort();
+    await win.happyDOM.close();
+  });
+  const selection = createCanvasElement(
+    "excerpt-card",
+    0,
+    "",
+    async () => null,
+    () =>
+      selectSlideExcerpt(
+        win as unknown as globalThis.Window,
+        f.item(3),
+        controller.signal,
+      ),
+  );
+  const doc = win.document;
+  await t.waitFor(() => assert.ok(doc.querySelector("dialog[open]")));
+  const search = doc.querySelector<HTMLInputElement>(
+    "dialog input[type=search]",
+  )!;
+  search.value = passage;
+  search.dispatchEvent(new win.Event("input", { bubbles: true }));
+  const checkbox = () =>
+    doc.querySelector<HTMLInputElement>(
+      "dialog [data-annotation-id] input[type=checkbox]",
+    );
+  await t.waitFor(() => assert.ok(checkbox()));
+  checkbox()!.click();
+  doc.querySelector<HTMLButtonElement>("dialog [data-action=insert]")!.click();
+  const card = await selection;
+  assert.ok(card);
+  const deck = parseSlideDeck({
+    schemaVersion: 1,
+    title: "Presentation",
+    slides: [{ id: "results", layout: "blank", blocks: [], overlays: [card] }],
+  });
+  const saved = deck.slides[0].overlays![0];
+  assert.ok(saved.type === "citation-card" && saved.href);
+  assert.equal(saved.citationKey, "zotero-user-PAPER001");
+  assert.equal(saved.excerpt, passage);
+  assert.deepEqual(parsePdfDocumentLink(saved.href), {
+    reference: { scope: "library", key: pdf.key },
+    page: 2,
+    annotationKey: "ANNO0004",
+  });
 });
 
 test("source eligibility is applied before the search limit and direct PDF results identify their parent", async (t) => {

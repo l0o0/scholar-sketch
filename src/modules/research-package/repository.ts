@@ -319,21 +319,14 @@ export async function attachmentLocation(item: Zotero.Item) {
 }
 
 function storageName(asset: StoredAsset) {
-  return `${asset.hash}.${ASSET_TYPES[asset.mimeType].extension}`;
-}
-
-function packageAssetDirectory(directory: string, asset: StoredAsset) {
-  return PathUtils.join(
-    directory,
-    ASSET_TYPES[asset.mimeType].preview === "image" ? "assets" : "files",
-  );
+  return `${asset.hash}.${ASSET_TYPES[asset.mimeType]}`;
 }
 
 export async function readAsset(
   directory: string,
   descriptor: StoredAsset,
 ): Promise<PreparedAsset> {
-  const parent = packageAssetDirectory(directory, descriptor);
+  const parent = PathUtils.join(directory, "assets");
   await checkDirectory(parent);
   const path = PathUtils.join(parent, storageName(descriptor));
   const bytes = await readBounded(path, descriptor.size);

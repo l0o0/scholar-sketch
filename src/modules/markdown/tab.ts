@@ -1,3 +1,4 @@
+import { rememberRecentDocument } from "../recent-documents";
 import { MARKDOWN_COMMAND_ACTIONS } from "./markdown-command-shortcuts";
 import { readMarkdownCommandShortcuts } from "./command-shortcut-preferences";
 import { currentMarkdownStyle } from "./style-preferences";
@@ -159,6 +160,7 @@ import {
 } from "./shortcut";
 import { readMarkdownInsertShortcuts } from "./insert-shortcut-preferences";
 
+import { mountMarkdownAgentDraft } from "./agent-draft-view";
 import { mountMarkdownReview } from "./review-sidebar";
 
 const responsiveToolbars = new WeakMap<OpenSession, ResponsiveToolbar>();
@@ -310,6 +312,7 @@ export async function openMarkdownTab(
       }
       void refreshMarkdownSessionOnFocus(existing);
       existing.editor?.focus();
+      rememberRecentDocument(item.id);
       return existing.tabID;
     }
     sessionRegistry.unregister(existing.tabID);
@@ -404,6 +407,7 @@ export async function openMarkdownTab(
     win.Zotero_Tabs.select(tabID);
   }
 
+  rememberRecentDocument(item.id);
   return tabID;
 }
 
@@ -532,6 +536,7 @@ function bindSessionDocumentSync(session: OpenSession) {
     adopt(disk, dirty) {
       session.fileRevision = { content: disk };
       session.save.adoptRangeEdit(dirty);
+      session.agentDraft?.refreshProtection();
       documentSyncRegistry.markSaved(sourceID);
       session.updateTitle();
       if (session.mode === "preview") void showReadOnlyPreview(session);
@@ -1565,19 +1570,26 @@ function mountEditorUI(
       session.outlineActiveID = activeID;
       session.outlineSidebar?.setActive(activeID);
     },
+    onAgentInputProtection: (active) => session.agentDraft?.selection(active),
     onCompositionChange: (active) => {
       if (active) {
+        session.agentDraft?.contentChanged();
         pauseDocumentTimers(session);
         cancelMetaUpdate(session);
       } else if (!session.closing) {
+        session.agentDraft?.refreshProtection();
         scheduleMetaUpdate(session);
         if (session.titleSyncPending) scheduleTitleSync(session);
         if (session.save.dirty) scheduleAutosave(session);
       }
     },
     onSuggestionAction: review.suggestionAction,
-    onDocumentReplace: review.replaced,
-    onChange: (value, deletedImages, changes) => {
+    onDocumentReplace: (value) => {
+      session.agentDraft?.contentChanged(false);
+      review.replaced(value);
+    },
+    onChange: (value, deletedImages, changes, reserved) => {
+      session.agentDraft?.contentChanged(!reserved);
       review.edited(value, changes);
       linkPreview.hide();
       if (deletedImages?.length) session.deletedImages?.record(deletedImages);
@@ -1644,6 +1656,17 @@ function mountEditorUI(
   });
   // Default iframe mode is live (init.mode)
   session.editor.setMode("live");
+  session.agentDraft = mountMarkdownAgentDraft(
+    session.itemID,
+    session.editor,
+    view.previewEl,
+    view.saveStatusEl,
+    {
+      before: root.querySelector<HTMLElement>(".zotero-markdown-body")!,
+      isDirty: () => session.save.dirty,
+      openQuestion: review.openAgentQuestion,
+    },
+  );
   void session.editor.ready.then(review.refresh);
   toolbarVisibilities.set(
     session,
@@ -2874,6 +2897,7 @@ function setMode(session: OpenSession, mode: "live" | "source" | "preview") {
   session.previewRenderGeneration = (session.previewRenderGeneration ?? 0) + 1;
   session.mode = mode;
   markdownReviews.get(session)?.showPreview(null);
+  session.agentDraft?.showPreview(null);
   rememberDocument(session.itemID, { mode });
   applyModeVisibility(session, mode);
   updateModeToggle(session);
@@ -2933,6 +2957,7 @@ async function showReadOnlyPreview(session: OpenSession) {
       session.outlineItems || [],
     );
     markdownReviews.get(session)?.showPreview(source);
+    session.agentDraft?.showPreview(source);
     applyPreviewStyle(
       session.view.previewEl,
       currentMarkdownStyle(),
@@ -3443,6 +3468,7 @@ export type SaveStatusKind = "saved" | "dirty" | "saving" | "error" | "info";
  * which would break as soon as translations are wired in.
  */
 function setStatus(session: OpenSession, kind: SaveStatusKind, text: string) {
+  session.agentDraft?.refreshProtection();
   if (kind === "info") session.statusFeedback?.begin(text).succeed(text);
   else session.statusFeedback?.setSave(kind, text);
 }

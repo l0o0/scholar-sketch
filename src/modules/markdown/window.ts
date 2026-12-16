@@ -1,3 +1,4 @@
+import { rememberRecentDocument } from "../recent-documents";
 import { ensureDOMGlobals } from "../../utils/dom";
 import { getString } from "../../utils/locale";
 import { injectMarkdownStyles } from "./styles";
@@ -83,7 +84,7 @@ async function closeWindowEntry(
 /** Open or focus the one standalone editor window owned by this attachment. */
 export async function openMarkdownWindow(
   item: Zotero.Item,
-  options: { opener?: _ZoteroTypes.MainWindow } = {},
+  options: { opener?: _ZoteroTypes.MainWindow; restoring?: boolean } = {},
 ): Promise<Window | null> {
   const opener =
     options.opener ||
@@ -94,10 +95,11 @@ export async function openMarkdownWindow(
   if (existing) {
     existing.window.focus();
     await refreshMarkdownSessionOnFocus(existing.session);
+    if (!options.restoring) rememberRecentDocument(item.id);
     return existing.window;
   }
 
-  return windows.open(item.id, async () => {
+  const opened = await windows.open(item.id, async () => {
     // Include pending edits when opening from the attachment context menu.
     for (const session of sessionRegistry.all()) {
       if (session.itemID === item.id) await session.save.request();
@@ -171,6 +173,8 @@ export async function openMarkdownWindow(
     win.focus();
     return { window: win, session };
   });
+  if (!options.restoring) rememberRecentDocument(item.id);
+  return opened;
 }
 
 export async function closeAllMarkdownWindows(): Promise<void> {

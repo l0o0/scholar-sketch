@@ -15,6 +15,7 @@ import {
   type PreparedAsset,
 } from "../research-package/repository";
 import {
+  parseStoredAsset,
   ASSET_TYPES,
   ArtifactError,
   MAX_ASSETS,
@@ -35,7 +36,6 @@ import {
 } from "../file-safety";
 import {
   newCollabDocument,
-  parseCollabAsset,
   parseCollabDocument,
   type CollabCheckpoint,
   type CollabDocument,
@@ -336,7 +336,7 @@ export async function finalizeCheckpoint(
 }
 
 export function assetName(descriptor: StoredAsset) {
-  return `${descriptor.hash}.${ASSET_TYPES[descriptor.mimeType].extension}`;
+  return `${descriptor.hash}.${ASSET_TYPES[descriptor.mimeType]}`;
 }
 
 async function checkImage(path: string, descriptor: StoredAsset) {
@@ -653,15 +653,15 @@ export async function recoverCollabCommit(item: Zotero.Item) {
       input.uncommitted,
       "transaction new images",
       MAX_ASSETS,
-    ).map(parseCollabAsset),
+    ).map(parseStoredAsset),
     assets: array(input.assets, "transaction images", MAX_ASSETS).map(
-      parseCollabAsset,
+      parseStoredAsset,
     ),
     cleanup: array(
       input.cleanup,
       "transaction staging cleanup",
       MAX_ASSETS * 10,
-    ).map(parseCollabAsset),
+    ).map(parseStoredAsset),
   };
   const doc = await readCollabContent(item);
   const current = await reviewRevision(doc);

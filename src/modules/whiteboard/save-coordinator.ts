@@ -39,6 +39,7 @@ export class WhiteboardSaveCoordinator {
   lastError: Error | undefined;
 
   private tail: Promise<void> = Promise.resolve();
+  private unconfirmedView = false;
   private compareDocuments: boolean;
   private savedFingerprint: string | undefined;
 
@@ -51,6 +52,15 @@ export class WhiteboardSaveCoordinator {
 
   get dirty(): boolean {
     return this.currentRev > this.savedRev;
+  }
+
+  get viewNeedsReopen(): boolean {
+    return this.unconfirmedView;
+  }
+
+  markViewUnconfirmed(): void {
+    this.unconfirmedView = true;
+    this.options.onStateChange?.("error");
   }
 
   markChanged(rev: number): void {
@@ -67,6 +77,7 @@ export class WhiteboardSaveCoordinator {
 
   /** Call after loading a document read from disk into the replacement iframe. */
   adoptPersistedSnapshot(snapshot: WhiteboardSaveSnapshot): void {
+    this.unconfirmedView = false;
     this.compareDocuments = true;
     this.savedFingerprint = documentFingerprint(snapshot.document);
     this.currentRev = Math.max(this.currentRev, snapshot.rev);
@@ -82,6 +93,45 @@ export class WhiteboardSaveCoordinator {
     );
     this.tail = save.catch(() => undefined);
     return save;
+  }
+
+  /** Keep normal saves behind preparation, durable replacement and editor acknowledgement. */
+  transact<T>(operation: () => Promise<T>): Promise<T> {
+    const commit = this.tail.then(operation);
+    this.tail = commit.then(
+      () => undefined,
+      () => undefined,
+    );
+    return commit;
+  }
+
+  confirmAgentSnapshot(snapshot: WhiteboardSaveSnapshot) {
+    this.unconfirmedView = false;
+    this.savedFingerprint = documentFingerprint(snapshot.document);
+    this.compareDocuments = true;
+    this.savedRev = snapshot.rev;
+    this.currentRev = Math.max(this.currentRev, snapshot.rev);
+    this.lastError = undefined;
+    this.options.onStateChange?.(this.dirty ? "saving" : "saved");
+  }
+
+  private async persist(snapshot: WhiteboardSaveSnapshot) {
+    this.currentRev = Math.max(this.currentRev, snapshot.rev);
+    const fingerprint = documentFingerprint(snapshot.document);
+    if (
+      !this.compareDocuments ||
+      this.lastError ||
+      fingerprint !== this.savedFingerprint
+    ) {
+      // A document may change before a revision notification, or in a new epoch.
+      // Preserve an unsaved state even if this write fails with rev === savedRev.
+      this.savedRev = Math.min(this.savedRev, snapshot.rev - 1);
+      await this.options.write(snapshot);
+      this.unconfirmedView = false;
+      this.savedFingerprint = fingerprint;
+      this.lastError = undefined;
+    }
+    this.savedRev = Math.max(this.savedRev, snapshot.rev);
   }
 
   whenIdle(): Promise<void> {
@@ -100,25 +150,11 @@ export class WhiteboardSaveCoordinator {
     try {
       do {
         const snapshot = await this.options.getSnapshot();
-        this.currentRev = Math.max(this.currentRev, snapshot.rev);
-        const fingerprint = documentFingerprint(snapshot.document);
-        if (
-          !this.compareDocuments ||
-          this.lastError ||
-          fingerprint !== this.savedFingerprint
-        ) {
-          // A document may change before a revision notification, or in a new epoch.
-          // Preserve an unsaved state even if this write fails with rev === savedRev.
-          this.savedRev = Math.min(this.savedRev, snapshot.rev - 1);
-          await this.options.write(snapshot);
-          this.savedFingerprint = fingerprint;
-          this.lastError = undefined;
-        }
-        this.savedRev = Math.max(this.savedRev, snapshot.rev);
+        await this.persist(snapshot);
         force = false;
       } while (this.dirty);
       this.lastError = undefined;
-      this.options.onStateChange?.("saved");
+      this.options.onStateChange?.(this.unconfirmedView ? "error" : "saved");
     } catch (error) {
       this.lastError =
         error instanceof Error ? error : new Error(String(error));

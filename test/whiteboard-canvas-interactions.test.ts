@@ -91,3 +91,20 @@ test("raw edge labels remain authoritative when converting flow state", () => {
   assert.equal(saved.connections[0]?.label, "edited in flow");
   assert.equal(saved.connections[0]?.relation, "supports");
 });
+
+test("unmeasured hidden React Flow nodes retain their saved dimensions when preparing a batch", () => {
+  const flow = canvasDocumentToFlow(documentWithRelation);
+  for (const node of flow.nodes) node.measured = { width: 0, height: 0 };
+  const snapshot = flowToCanvasDocument(flow.nodes, flow.edges, {
+    x: 0,
+    y: 0,
+    zoom: 1,
+  });
+  assert.deepEqual(
+    snapshot.nodes.map(({ width, height }) => [width, height]),
+    [
+      [260, 152],
+      [260, 152],
+    ],
+  );
+});

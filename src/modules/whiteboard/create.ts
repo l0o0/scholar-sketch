@@ -422,11 +422,7 @@ export async function createWhiteboardFromCollection(
     ztoolkit.log("selectItem after collection whiteboard failed", error);
   }
   if (!canOpen()) return;
-  const [{ openWhiteboardTab }, { rememberWhiteboard }] = await Promise.all([
-    import("./tab"),
-    import("./open"),
-  ]);
+  const { openWhiteboardTab } = await import("./tab");
   if (!canOpen()) return;
-  const tabID = await openWhiteboardTab(attachment, options);
-  if (tabID && canOpen()) rememberWhiteboard(attachment.id);
+  await openWhiteboardTab(attachment, options);
 }

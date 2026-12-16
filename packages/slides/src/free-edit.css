@@ -94,9 +94,37 @@
 .slides-free-tools.zmd-board-style-bar {
   flex-wrap: wrap;
 }
+.slides-free-tools.is-selection > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: transparent;
+}
+.slides-free-color-letter {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font-size: 15px;
+  line-height: 1;
+  font-weight: 650;
+}
+.zmd-board-color-swatch.slides-free-color-sample {
+  border-color: var(--zmd-board-muted);
+}
+.slides-free-color-sample.is-stroke {
+  box-shadow:
+    0 0 0 1px var(--zmd-board-muted),
+    inset 0 0 0 1px var(--zmd-board-muted);
+}
+.slides-free-color-letter .slides-free-color-sample {
+  width: 15px;
+  height: 5px;
+  border-radius: 2px;
+  background-size: 4px 4px;
+}
 .slides-free-panel {
   font: inherit;
-  padding: 12px;
+  padding: 0 12px 12px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
@@ -173,8 +201,6 @@
   resize: none;
   border: 0;
   padding: 8px;
-  background: var(--zmd-board-surface);
-  color: var(--zmd-board-text);
   font: inherit;
 }
 .slides-free-error {
@@ -195,4 +221,116 @@
 }
 .slides-free-panel-color[open] .zmd-board-color-picker {
   margin-top: 6px;
+}
+.slides-properties {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.slides-panel-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 6px;
+  background: var(--surface);
+}
+.slides-panel-close {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+.slides-panel-header span,
+.slides-property-back {
+  color: var(--zmd-board-muted);
+}
+.slides-property-back {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.slides-property-back:hover {
+  color: var(--zmd-board-accent);
+}
+.slides-property-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.slides-property-row select {
+  min-width: 0;
+  max-width: 65%;
+}
+.slides-properties > button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: transparent;
+  padding: 5px 7px;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.slides-properties > button:hover {
+  background: var(--zmd-board-hover);
+}
+.slides-properties > button[aria-pressed="true"] {
+  background: var(--zmd-board-accent-soft);
+  color: var(--zmd-board-accent);
+}
+.slides-properties > button svg {
+  width: 16px;
+  height: 16px;
+}
+.slides-geometry {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 6px 0 0;
+  border: 0;
+}
+.slides-geometry legend {
+  padding: 0;
+  font-weight: 550;
+}
+.slides-geometry label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--zmd-board-border);
+  border-radius: 6px;
+}
+.slides-geometry label span {
+  color: var(--zmd-board-muted);
+  font-size: 0.9em;
+}
+.slides-geometry input {
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  border: 0;
+}
+
+.slides-free-panel .slides-column-ratio {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+}
+.slides-column-ratio input {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--zmd-board-accent);
 }

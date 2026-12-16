@@ -1,3 +1,8 @@
+import { isCanvasAgentPresence, type CanvasAgentPresence } from "./agent-view";
+import {
+  isCanvasOperations,
+  type CanvasAgentOperation,
+} from "./agent-operations";
 import type { CanvasCardAction, CanvasPlacementResult } from "./questions";
 import { isWhiteboardAssetPath, MAX_ATTACHMENT_BYTES } from "./file-attachment";
 import { isWhiteboardShortcuts, type WhiteboardShortcuts } from "./shortcuts";
@@ -563,6 +568,14 @@ export interface CanvasSelectionPaste {
 }
 
 export type CanvasCardCommand =
+  | {
+      command: "agentBatch";
+      batchId: string;
+      expectedRev: number;
+      expiresAt: number;
+      operations: CanvasAgentOperation[];
+    }
+  | { command: "finishAgentBatch"; batchId: string; commit: boolean }
   | { command: "paste"; pasteId: string; expiresAt: number }
   | { command: "ask"; question: string; nodeIds: string[] };
 
@@ -588,6 +601,7 @@ export type CanvasAssetReadResult = Uint8Array<ArrayBuffer> | true | null;
 export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
   (
     | { type: "init"; payload: WhiteboardInitPayload }
+    | { type: "agentPresence"; payload: CanvasAgentPresence | null }
     | { type: "setTheme"; payload: { theme: WhiteboardTheme } }
     | { type: "setShortcuts"; payload: { shortcuts: WhiteboardShortcuts } }
     | { type: "setSidebarFocus"; payload: { focused: boolean } }
@@ -899,6 +913,7 @@ const activeParentToWhiteboardTypes = {
   sourceActionFailed: true,
   sourceActionSucceeded: true,
   canvasFileImported: true,
+  agentPresence: true,
   saveState: true,
   attachmentSyncState: true,
   noteTemplatesChanged: true,
@@ -1921,6 +1936,29 @@ function isCanvasGeneration(value: unknown): boolean {
 
 function isCanvasCardCommand(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
+  if (value.command === "finishAgentBatch")
+    return (
+      hasExactKeys(value, ["command", "batchId", "commit"]) &&
+      isNonEmptyString(value.batchId) &&
+      typeof value.commit === "boolean"
+    );
+  if (value.command === "agentBatch")
+    return (
+      hasExactKeys(value, [
+        "command",
+        "expectedRev",
+        "batchId",
+        "expiresAt",
+        "operations",
+      ]) &&
+      isNonEmptyString(value.batchId) &&
+      Number.isSafeInteger(value.expiresAt) &&
+      typeof value.expectedRev === "number" &&
+      Number.isSafeInteger(value.expectedRev) &&
+      value.expectedRev >= 0 &&
+      hasSameDataShape(value.operations, value.operations) &&
+      isCanvasOperations(value.operations)
+    );
   if (value.command === "paste")
     return (
       hasExactKeys(value, ["command", "pasteId", "expiresAt"]) &&
@@ -1951,7 +1989,14 @@ function isCanvasPlacementResult(value: unknown): boolean {
   }
   return (
     value.status === "placed" &&
-    hasExactKeys(value, ["status", "nodeIds"]) &&
+    hasExactKeys(value, ["status", "nodeIds"], ["transaction"]) &&
+    (!Object.hasOwn(value, "transaction") ||
+      (isPlainRecord(value.transaction) &&
+        hasExactKeys(value.transaction, ["rev", "document"]) &&
+        typeof value.transaction.rev === "number" &&
+        value.transaction.rev >= 0 &&
+        Number.isSafeInteger(value.transaction.rev) &&
+        isCanvasDocument(value.transaction.document))) &&
     isCanvasNodeIds(value.nodeIds) &&
     value.nodeIds.length > 0
   );
@@ -2417,6 +2462,10 @@ function validateParentToWhiteboardMessageForChannel(
         );
       });
     }
+    case "agentPresence":
+      return (
+        hasSameDataShape(payload, payload) && isCanvasAgentPresence(payload)
+      );
     case "saveState":
       return (
         hasOwn(data, "payload") &&

@@ -12,6 +12,7 @@ import type {
   SlideOverlay,
   SlidePoint,
 } from "./schema";
+import { blockPlacement, type TextFormat } from "./visuals";
 import { applySlideStyle } from "./style-css";
 
 const markdown = new MarkdownIt({
@@ -185,15 +186,8 @@ export function renderWebSlideText(
   }
 }
 
-function textFormat(
-  node: HTMLElement,
-  style: {
-    fontSize?: number;
-    fontWeight?: 400 | 700;
-    color?: string;
-    opacity?: number;
-  },
-) {
+function textFormat(node: HTMLElement, style: TextFormat) {
+  if (style.fontFamily !== undefined) node.style.fontFamily = style.fontFamily;
   if (style.fontSize !== undefined) node.style.fontSize = style.fontSize + "px";
   if (style.fontWeight !== undefined)
     node.style.fontWeight = String(style.fontWeight);
@@ -419,7 +413,8 @@ export async function renderWebSlide(
         row.append(body);
       }
       const placement =
-        slide.positioning === "free" && slide.placements?.[block.id];
+        slide.positioning === "free" &&
+        blockPlacement(slide.placements, block.id);
       if (placement) {
         row.dataset.placed = "";
         Object.assign(row.style, {
@@ -429,15 +424,10 @@ export async function renderWebSlide(
           height: placement.height === undefined ? "" : placement.height + "px",
           zIndex: String(placement.zIndex ?? 0),
         });
-        if (
-          placement.fontSize !== undefined ||
-          placement.fontWeight !== undefined ||
-          placement.color !== undefined
-        )
-          textFormat(row.firstElementChild as HTMLElement, {
-            ...placement,
-            opacity: undefined,
-          });
+        textFormat(row.firstElementChild as HTMLElement, {
+          ...placement,
+          opacity: undefined,
+        });
         if (placement.opacity !== undefined)
           row.style.opacity = String(placement.opacity);
       }
@@ -464,6 +454,13 @@ export async function renderWebSlide(
       if (row.dataset.blockType === "heading") blocks.append(row);
       else (row.dataset.blockType === "image" ? figures : prose).append(row);
     }
+    const headersInFlow = blocks.querySelectorAll(
+      ":scope > :not([data-placed])",
+    ).length;
+    blocks.style.gridTemplateRows = [
+      ...Array<string>(headersInFlow).fill("auto"),
+      "minmax(5em, 1fr)",
+    ].join(" ");
     blocks.append(figures, prose);
   } else blocks.append(...rows);
   if (
@@ -520,22 +517,13 @@ export async function renderWebSlide(
     }
   }
   if (slide.layout !== "title" && slide.layout !== "blank") {
-    const index = deck.slides.findIndex((entry) => entry.id === slide.id) + 1;
-    const total = deck.slides.length;
     const footer = element(doc, "footer");
     footer.className = "zmd-slides-page-footer";
-    footer.append(
-      element(doc, "span", deck.title),
-      element(
-        doc,
-        "span",
-        `${String(index).padStart(2, "0")} / ${String(total).padStart(2, "0")}`,
-      ),
-    );
+    footer.append(element(doc, "span"), element(doc, "span"));
     const progress = element(doc, "div");
     progress.className = "zmd-slides-progress";
-    progress.style.width = `${(100 * index) / total}%`;
     page.append(footer, progress);
+    updateSlideFooter(page, deck);
   }
   if (slide.overlays)
     page.append(
@@ -545,6 +533,22 @@ export async function renderWebSlide(
     );
   if (options.styleCss !== undefined) applySlideStyle(page, options.styleCss);
   return page;
+}
+
+/** Renumber a mounted page without replacing its text, images or equations. */
+export function updateSlideFooter(page: HTMLElement, deck: SlideDeck) {
+  const footer = page.querySelector<HTMLElement>(
+    ":scope > .zmd-slides-page-footer",
+  );
+  if (!footer) return; // Title and blank layouts have no footer.
+  const index =
+    deck.slides.findIndex((slide) => slide.id === page.dataset.slideId) + 1;
+  const total = deck.slides.length;
+  footer.firstElementChild!.textContent = deck.title;
+  footer.lastElementChild!.textContent = `${String(index).padStart(2, "0")} / ${String(total).padStart(2, "0")}`;
+  page.querySelector<HTMLElement>(
+    ":scope > .zmd-slides-progress",
+  )!.style.width = `${(100 * index) / total}%`;
 }
 
 export function slideOverflows(page: HTMLElement, reviewOpen = false) {
@@ -590,16 +594,21 @@ export function slideOverflows(page: HTMLElement, reviewOpen = false) {
   // Only a visible reader control adds horizontal overflow outside the grid.
   // The print and fullscreen pages keep the native scroll-box measurement.
   if (wide && !reviewOpen) return true;
-  if (!wide && page.dataset.layout !== "two-column") return false;
-  return [...blocks.querySelectorAll<HTMLElement>(".zmd-slides-block")].some(
-    (row) => {
-      const content = row.firstElementChild as HTMLElement;
-      const width = Math.max(content.offsetWidth, content.scrollWidth);
-      // A wide first column can overlap its neighbour while still fitting on the page.
-      return (
-        width > row.clientWidth + 1 ||
-        row.offsetLeft + content.offsetLeft + width > blocks.clientWidth + 1
-      );
-    },
+  const columns = page.matches(
+    '[data-layout="two-column"],[data-layout="image-left"],[data-layout="image-right"]',
   );
+  if (!wide && !columns) return false;
+  return [
+    ...blocks.querySelectorAll<HTMLElement>(
+      ".zmd-slides-block:not([data-placed])",
+    ),
+  ].some((row) => {
+    const content = row.firstElementChild as HTMLElement;
+    const width = Math.max(content.offsetWidth, content.scrollWidth);
+    // A wide first column can overlap its neighbour while still fitting on the page.
+    return (
+      width > row.clientWidth + 1 ||
+      row.offsetLeft + content.offsetLeft + width > blocks.clientWidth + 1
+    );
+  });
 }

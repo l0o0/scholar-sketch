@@ -1,0 +1,10 @@
+pref-settings-title = ノートとホワイトボード
+pref-settings-description = Markdown エディター、ホワイトボード、ショートカットを作業の進め方に合わせて設定できます。
+pref-open-settings = 設定を開く
+pref-guide-title = 使い方ガイド
+pref-guide-description = Markdown ノート、文献へのリンク、図、ホワイトボードの使い方や、ショートカットを紹介します。
+pref-user-guide = ユーザーガイド
+pref-feature-updates = 新機能
+pref-support-title = Scholar Sketch の開発を応援
+pref-support-description = Scholar Sketch が研究に役立っていれば、GitHub でプロジェクトにスターを付けていただけるとうれしいです。開発を支えてくださり、ありがとうございます。
+pref-help = { $name } { $version } · ビルド日時 { $time }

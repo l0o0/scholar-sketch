@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./model": "./src/model/index.ts",
-    "./nodes": "./src/nodes/index.ts"
+    "./nodes": "./src/nodes/index.ts",
+    "./chrome": "./src/chrome/index.ts",
+    "./chrome/controls.css": "./src/chrome/controls.css"
   },
   "scripts": {
     "dev": "pnpm --filter @zotero-plugin/fake-zotero build && vite",

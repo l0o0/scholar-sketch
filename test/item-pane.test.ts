@@ -8,6 +8,10 @@ import {
   registerItemPane,
   unregisterItemPane,
 } from "../src/modules/item-pane.ts";
+import {
+  publishAgentStatus,
+  clearAgentEdits,
+} from "../src/modules/agent-edit-activity.ts";
 import { findSidebarSessions } from "../src/modules/markdown/sidebar.ts";
 import { SaveCoordinator } from "../src/modules/markdown/save-coordinator.ts";
 import {
@@ -534,4 +538,33 @@ test("switching Markdown attachments keeps a draft when history is unwritable an
   );
   assert.notEqual(main.body.querySelector("iframe"), iframe);
   assert.equal(retry.closest<HTMLElement>(".zmd-sidebar-hint")?.hidden, true);
+});
+
+test("a selected presentation shows planning before its first attachment exists", (t) => {
+  const f = fixture(t);
+  t.after(() => clearAgentEdits());
+  const pane = f.pane();
+  pane.render({ ...f.parent, itemType: "presentation" });
+  assert.equal(pane.enabled(), false);
+  publishAgentStatus(
+    f.parent.id,
+    {
+      agent: "Editor",
+      sessionId: "deck",
+      state: "working",
+      title: "Planning the introduction",
+      progress: 25,
+      sequence: 1,
+    },
+    "writer",
+  );
+  assert.equal(pane.enabled(), true);
+  assert.match(
+    pane.body.querySelector('[role="status"]')?.textContent ?? "",
+    /Planning the introduction.*25%/,
+  );
+  pane.render(f.parent);
+  assert.equal(pane.body.querySelector('[role="status"]'), null);
+  clearAgentEdits("writer");
+  assert.equal(pane.enabled(), false);
 });

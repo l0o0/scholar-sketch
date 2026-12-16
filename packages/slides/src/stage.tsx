@@ -10,6 +10,7 @@ import React, {
 import {
   renderWebSlide,
   slideOverflows,
+  updateSlideFooter,
 } from "../../../src/modules/slides/page-render";
 import type {
   Slide,
@@ -17,12 +18,13 @@ import type {
   SlideDeck,
 } from "../../../src/modules/slides/schema";
 import type { ManuscriptCitation } from "../../../src/modules/markdown/paper/citations";
-import { lm, slidesWebMessages } from "./locale";
+import { slidesWebMessages } from "./locale";
 
 export type PageOptions = {
   locale: string;
   styleCss: string;
   citations: Map<string, ManuscriptCitation>;
+  thumbnailCache: Map<Slide, HTMLElement>;
   imageUrl: (asset: string) => Promise<string>;
   openLink: (href: string) => void;
 };
@@ -45,14 +47,23 @@ export function Page({
   const currentDeck = useRef(deck);
   currentDeck.current = deck;
   const index = deck.slides.indexOf(slide);
-  const [failed, setFailed] = useState(false);
   const notify = useRef(onReady);
   notify.current = onReady;
   useEffect(() => {
     let active = true;
     const msg = slidesWebMessages(opts.locale);
+    let painted: HTMLElement | undefined;
+    const display = (page: HTMLElement) => {
+      if (!active || !mount.current) return;
+      updateSlideFooter(page, currentDeck.current);
+      delete mount.current.dataset.renderFailed;
+      mount.current.replaceChildren(page);
+      painted = page;
+      notify.current?.(page);
+    };
     const paint = () => {
-      void renderWebSlide(document, currentDeck.current, slide, {
+      const source = currentDeck.current;
+      void renderWebSlide(document, source, slide, {
         imageUrl: opts.imageUrl,
         citations: opts.citations,
         styleCss: opts.styleCss,
@@ -61,30 +72,55 @@ export function Page({
         browserLinks: false,
         openLink: thumbnail ? undefined : opts.openLink,
         openCitation: thumbnail ? undefined : opts.openLink,
-      }).then(
-        (page) => {
-          if (!active || !mount.current) return;
-          setFailed(false);
-          mount.current.replaceChildren(page);
-          notify.current?.(page);
-        },
-        () => {
-          if (active) setFailed(true);
-        },
-      );
+      }).then(display, () => {
+        if (!active || !mount.current) return;
+        mount.current.dataset.renderFailed = "";
+        mount.current.textContent = msg.renderFailed;
+      });
     };
-    const timeout = delay ? setTimeout(paint, delay) : undefined;
-    if (!delay) paint();
+    const cache = opts.thumbnailCache;
+    const previous = thumbnail ? cache.get(slide) : undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    if (previous && !previous.isConnected) {
+      cache.delete(slide);
+      display(previous);
+    } else if (delay) timeout = setTimeout(paint, delay);
+    else paint();
     return () => {
       active = false;
       clearTimeout(timeout);
+      // Keep recent read-only previews for reverse scrolling within this rendering context.
+      if (thumbnail && painted) {
+        cache.delete(slide);
+        cache.set(slide, painted);
+        if (cache.size > 8) cache.delete(cache.keys().next().value!);
+      }
     };
-  }, [slide, index, deck.title, deck.slides.length, opts, delay, thumbnail]);
-  return (
-    <div ref={mount} className="ss-page-mount">
-      {failed && slidesWebMessages(opts.locale).renderFailed}
-    </div>
-  );
+  }, [slide, opts, delay, thumbnail]);
+  useLayoutEffect(() => {
+    const page = mount.current?.firstElementChild as HTMLElement | null;
+    if (page?.dataset.slideId === slide.id)
+      updateSlideFooter(page, currentDeck.current);
+  }, [slide.id, index, deck.title, deck.slides.length]);
+  return <div ref={mount} className="ss-page-mount" />;
+}
+
+// The edit field sits outside the rendered page. Use the slide's painted
+// surface, including a themed table cell or a text box with its own fill.
+export function slideTextColors(anchor: Element) {
+  const win = anchor.ownerDocument.defaultView!;
+  const style = win.getComputedStyle(anchor)!;
+  let backgroundColor = style.backgroundColor;
+  for (
+    let parent = anchor.parentElement;
+    parent &&
+    (backgroundColor === "transparent" ||
+      backgroundColor === "rgba(0, 0, 0, 0)");
+    parent = parent.parentElement
+  ) {
+    backgroundColor = win.getComputedStyle(parent)!.backgroundColor;
+  }
+  return { color: style.color, backgroundColor };
 }
 
 export interface EditField {
@@ -97,6 +133,9 @@ export interface EditField {
   width: number;
   height: number;
   fontSize: number;
+  fontFamily: string;
+  fontWeight: string;
+  colors: ReturnType<typeof slideTextColors>;
 }
 function tableFields(line: string) {
   const cells: Array<{ start: number; end: number }> = [];
@@ -217,6 +256,8 @@ export function Stage({
   deck,
   slide,
   interactive,
+  agentHighlight,
+  agentUpdated,
   onField,
   onReview,
   children,
@@ -225,6 +266,8 @@ export function Stage({
   deck: SlideDeck;
   slide: Slide;
   interactive?: boolean;
+  agentHighlight?: { blockId?: string };
+  agentUpdated?: string[];
   onField?: (field: EditField) => void;
   onReview?: (pin: { x: number; y: number }, blockId?: string) => void;
   children?: ReactNode;
@@ -242,9 +285,29 @@ export function Stage({
     return () => observer.disconnect();
   }, []);
   const scale = Math.min(size.w / 1280, size.h / 720);
+  function markAgentBlocks(page: HTMLElement) {
+    for (const [attr, ids] of [
+      [
+        "data-agent-highlight",
+        agentHighlight?.blockId ? [agentHighlight.blockId] : [],
+      ],
+      ["data-agent-updated", agentUpdated ?? []],
+    ] as const) {
+      for (const row of page.querySelectorAll(`[${attr}]`))
+        row.removeAttribute(attr);
+      for (const id of ids)
+        page
+          .querySelector(`[data-block-id="${CSS.escape(id)}"]`)
+          ?.setAttribute(attr, "");
+    }
+  }
+  useLayoutEffect(() => {
+    if (paper.current) markAgentBlocks(paper.current);
+  }, [agentHighlight, agentUpdated]);
   const measure = (page: HTMLElement) => {
     const alive = () => page.isConnected && paper.current?.contains(page);
     if (!alive()) return;
+    markAgentBlocks(page);
     onOverflow?.(slideOverflows(page));
     const late = () => {
       if (alive()) onOverflow?.(slideOverflows(page));
@@ -254,13 +317,21 @@ export function Stage({
     void document.fonts?.ready.then(late);
   };
   return (
-    <div className="ss-stage" ref={ref}>
+    <div
+      className="ss-stage"
+      ref={ref}
+      data-agent-updated={agentUpdated ? "" : undefined}
+      data-agent-page={
+        agentHighlight && !agentHighlight.blockId ? "" : undefined
+      }
+    >
       <div
         className="ss-paper-space"
         style={{ width: 1280 * scale, height: 720 * scale }}
       >
         <div
           className="ss-paper"
+          tabIndex={-1}
           ref={paper}
           style={{ transform: `scale(${scale})` }}
           onClick={(event) => {
@@ -311,15 +382,18 @@ export function Stage({
             if (!block) return;
             const field = sourceField(block, target, row),
               rect = field.anchor.getBoundingClientRect();
+            const textStyle = getComputedStyle(field.anchor);
             onField({
               ...field,
               block,
+              colors: slideTextColors(field.anchor),
               x: (rect.left - base.left) / scale,
               y: (rect.top - base.top) / scale,
               width: Math.max(80, rect.width / scale),
               height: Math.max(36, rect.height / scale),
-              fontSize:
-                parseFloat(getComputedStyle(field.anchor).fontSize) || 24,
+              fontSize: parseFloat(textStyle.fontSize) || 24,
+              fontFamily: textStyle.fontFamily,
+              fontWeight: textStyle.fontWeight,
             });
           }}
         >
@@ -355,7 +429,7 @@ export function InlineInput({
       className="ss-inline-input"
       ref={ref}
       value={value}
-      aria-label={lm(locale, "Edit text", "编辑内容", "Редактировать текст")}
+      aria-label={slidesWebMessages(locale).editContent}
       style={{
         left: field.x,
         top: field.y,
@@ -365,6 +439,9 @@ export function InlineInput({
           Math.max(field.height, field.fontSize * 1.7),
         ),
         fontSize: field.fontSize,
+        fontFamily: field.fontFamily,
+        fontWeight: field.fontWeight,
+        ...field.colors,
       }}
       onChange={(e) => onChange(e.target.value)}
       onBlur={close}
@@ -374,6 +451,10 @@ export function InlineInput({
           (e.key === "Enter" && (e.ctrlKey || e.metaKey))
         ) {
           e.preventDefault();
+          e.stopPropagation();
+          e.currentTarget
+            .closest<HTMLElement>(".ss-paper")
+            ?.focus({ preventScroll: true });
           close();
         }
       }}

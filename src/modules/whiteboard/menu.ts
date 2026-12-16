@@ -1,5 +1,5 @@
 import { registerFileHistoryMenu } from "../file-history-ui";
-import { creationTarget } from "../creation-toolbar";
+import { creationTarget, watchCreationMenus } from "../creation-toolbar";
 import { getString } from "../../utils/locale";
 import {
   getSelectedCollections,
@@ -9,7 +9,6 @@ import { createWhiteboardFromCollection } from "./create";
 import { importCanvasPackage, exportCanvasPackage } from "./canvas-package";
 import { pickCanvasFile } from "./file-io";
 import { isWhiteboardAttachment } from "./detect";
-import { rememberWhiteboard, recentWhiteboardIDs } from "./open";
 import { createExampleWhiteboard } from "./tutorial";
 import { openWhiteboardTab, openWhiteboardWindow } from "./tab";
 
@@ -36,8 +35,7 @@ export function registerWhiteboardMenus(win: _ZoteroTypes.MainWindow) {
   };
   const openCanvas = async (item: Zotero.Item, canOpen = shouldOpen) => {
     if (!canOpen()) return;
-    const tabID = await openWhiteboardTab(item, { win, shouldOpen: canOpen });
-    if (tabID && canOpen()) rememberWhiteboard(item.id);
+    await openWhiteboardTab(item, { win, shouldOpen: canOpen });
   };
 
   const help = doc.querySelector("#menu_HelpPopup");
@@ -65,183 +63,122 @@ export function registerWhiteboardMenus(win: _ZoteroTypes.MainWindow) {
     cleanups.push(() => example.remove());
   }
 
-  {
-    let creationPopup: HTMLElement | null = null;
-    const shouldOpenFromToolbar = () =>
-      shouldOpen() && Boolean(creationPopup?.isConnected);
-    const separator = doc.createXULElement("menuseparator") as HTMLElement;
-    separator.id = `${addon.data.config.addonRef}-toolbar-whiteboard-separator`;
-    const fromCollection = doc.createXULElement("menuitem") as HTMLElement;
-    fromCollection.id = `${addon.data.config.addonRef}-toolbar-whiteboard-collection`;
-    fromCollection.setAttribute(
-      "label",
-      getString("menuitem-new-whiteboard-from-collection"),
-    );
-    fromCollection.setAttribute("class", "menuitem-iconic");
-    fromCollection.style.listStyleImage = `url(${icon()})`;
-    let creatingCollection = false;
-    const refreshCollection = () => {
-      const pane = win.ZoteroPane;
-      const libraryID = getSelectedLibraryIDs(pane)[0];
-      const library = libraryID && Zotero.Libraries.get(libraryID);
-      const collectionID = getSelectedCollections(pane, true).find((id) => {
-        if (!Number.isInteger(id) || id <= 0) return false;
-        const collection = Zotero.Collections.get(id);
-        return (
-          collection &&
-          !collection.deleted &&
-          collection.libraryID === libraryID
-        );
-      });
-      if (
-        shouldOpenFromToolbar() &&
-        !creatingCollection &&
-        collectionID &&
-        library &&
-        library.editable &&
-        library.filesEditable &&
-        (typeof pane?.canEdit !== "function" || pane.canEdit())
-      )
-        fromCollection.removeAttribute("disabled");
-      else fromCollection.setAttribute("disabled", "true");
-    };
-    const onCollection = () => {
-      if (!shouldOpenFromToolbar() || creatingCollection) return;
-      refreshCollection();
-      if (fromCollection.getAttribute("disabled") === "true") return;
-      creatingCollection = true;
-      refreshCollection();
-      void createWhiteboardFromCollection({
-        win,
-        shouldOpen: shouldOpenFromToolbar,
-      })
-        .catch(reportError)
-        .finally(() => {
-          creatingCollection = false;
-          if (shouldOpen()) refreshCollection();
+  cleanups.push(
+    watchCreationMenus(win, (groups) => {
+      if (!groups) return;
+      let attached = true;
+      const shouldOpenFromToolbar = () =>
+        attached && shouldOpen() && groups.root.isConnected;
+      const fromCollection = doc.createXULElement("menuitem") as HTMLElement;
+      fromCollection.id = `${addon.data.config.addonRef}-toolbar-whiteboard-collection`;
+      fromCollection.setAttribute(
+        "label",
+        getString("menuitem-new-whiteboard-from-collection"),
+      );
+      fromCollection.setAttribute("class", "menuitem-iconic");
+      fromCollection.style.listStyleImage = `url(${icon()})`;
+      let creatingCollection = false;
+      const refreshCollection = () => {
+        const pane = win.ZoteroPane;
+        const libraryID = getSelectedLibraryIDs(pane)[0];
+        const library = libraryID && Zotero.Libraries.get(libraryID);
+        const collectionID = getSelectedCollections(pane, true).find((id) => {
+          if (!Number.isInteger(id) || id <= 0) return false;
+          const collection = Zotero.Collections.get(id);
+          return (
+            collection &&
+            !collection.deleted &&
+            collection.libraryID === libraryID
+          );
         });
-    };
-    fromCollection.addEventListener("command", onCollection);
+        if (
+          shouldOpenFromToolbar() &&
+          !creatingCollection &&
+          collectionID &&
+          library &&
+          library.editable &&
+          library.filesEditable &&
+          (typeof pane?.canEdit !== "function" || pane.canEdit())
+        )
+          fromCollection.removeAttribute("disabled");
+        else fromCollection.setAttribute("disabled", "true");
+      };
+      const onCollection = () => {
+        if (!shouldOpenFromToolbar() || creatingCollection) return;
+        refreshCollection();
+        if (fromCollection.getAttribute("disabled") === "true") return;
+        creatingCollection = true;
+        refreshCollection();
+        void createWhiteboardFromCollection({
+          win,
+          shouldOpen: shouldOpenFromToolbar,
+        })
+          .catch(reportError)
+          .finally(() => {
+            creatingCollection = false;
+            if (shouldOpen()) refreshCollection();
+          });
+      };
+      fromCollection.addEventListener("command", onCollection);
 
-    const importItem = doc.createXULElement("menuitem") as HTMLElement;
-    importItem.id = `${addon.data.config.addonRef}-toolbar-whiteboard-import`;
-    importItem.setAttribute("label", getString("whiteboard-import-package"));
-    let importing = false;
-    const onImport = async () => {
-      if (!shouldOpenFromToolbar() || importing) return;
-      try {
-        const target = creationTarget(win);
-        if (!target.editable) return;
-        importing = true;
-        const path = await pickCanvasFile("open", win);
-        if (!path || !shouldOpenFromToolbar()) return;
-        const item = await importCanvasPackage(
-          path,
-          target,
-          shouldOpenFromToolbar,
-        );
-        if (shouldOpenFromToolbar())
-          await openCanvas(item, shouldOpenFromToolbar);
-      } catch (error) {
-        ztoolkit.log("Canvas package import failed", error);
-        if (shouldOpen())
-          new ztoolkit.ProgressWindow(addon.data.config.addonName)
-            .createLine({
-              text:
-                getString("whiteboard-file-import-failed") +
-                " · " +
-                (error instanceof Error ? error.message : String(error)),
-              type: "fail",
-            })
-            .show();
-      } finally {
-        importing = false;
-      }
-    };
-    importItem.addEventListener("command", onImport);
-    const recentMenu = doc.createXULElement("menu") as HTMLElement;
-    recentMenu.id = `${addon.data.config.addonRef}-toolbar-whiteboard-recent`;
-    recentMenu.setAttribute("label", getString("menuitem-recent-whiteboards"));
-    recentMenu.setAttribute("class", "menuitem-iconic");
-    recentMenu.style.listStyleImage = `url(${icon()})`;
-    const recentPopup = doc.createXULElement("menupopup") as HTMLElement;
-    recentMenu.appendChild(recentPopup);
-    const refreshRecent = (event: Event) => {
-      if (event.target !== recentPopup || !shouldOpen()) return;
-      while (recentPopup.firstChild) {
-        (recentPopup.firstChild as HTMLElement).remove();
-      }
-      const ids = recentWhiteboardIDs();
-      for (const id of ids) {
-        const item = Zotero.Items.get(id);
-        if (!item || item.deleted || !isWhiteboardAttachment(item)) continue;
-        const recentItem = doc.createXULElement("menuitem") as HTMLElement;
-        recentItem.setAttribute(
-          "label",
-          item.attachmentFilename || item.getField("title") || "Whiteboard",
-        );
-        recentItem.setAttribute("class", "menuitem-iconic");
-        recentItem.style.listStyleImage = `url(${icon()})`;
-        recentItem.addEventListener("command", () => {
-          void openCanvas(item, shouldOpenFromToolbar).catch(reportError);
-        });
-        recentPopup.appendChild(recentItem);
-      }
-      if (!recentPopup.firstChild) {
-        const empty = doc.createXULElement("menuitem") as HTMLElement;
-        empty.setAttribute(
-          "label",
-          getString("menuitem-recent-whiteboards-empty"),
-        );
-        empty.setAttribute("disabled", "true");
-        recentPopup.appendChild(empty);
-      }
-    };
-    recentPopup.addEventListener("popupshowing", refreshRecent);
-    const onCreationShowing = (event: Event) => {
-      if (event.target !== creationPopup) return;
+      const importItem = doc.createXULElement("menuitem") as HTMLElement;
+      importItem.id = `${addon.data.config.addonRef}-toolbar-whiteboard-import`;
+      importItem.setAttribute("label", getString("whiteboard-import-package"));
+      let importing = false;
+      const onImport = async () => {
+        if (!shouldOpenFromToolbar() || importing) return;
+        try {
+          const target = creationTarget(win);
+          if (!target.editable) return;
+          importing = true;
+          const path = await pickCanvasFile("open", win);
+          if (!path || !shouldOpenFromToolbar()) return;
+          const item = await importCanvasPackage(
+            path,
+            target,
+            shouldOpenFromToolbar,
+          );
+          if (shouldOpenFromToolbar())
+            await openCanvas(item, shouldOpenFromToolbar);
+        } catch (error) {
+          ztoolkit.log("Canvas package import failed", error);
+          if (shouldOpen())
+            new ztoolkit.ProgressWindow(addon.data.config.addonName)
+              .createLine({
+                text:
+                  getString("whiteboard-file-import-failed") +
+                  " · " +
+                  (error instanceof Error ? error.message : String(error)),
+                type: "fail",
+              })
+              .show();
+        } finally {
+          importing = false;
+        }
+      };
+      importItem.addEventListener("command", onImport);
+      const onCreationShowing = (event: Event) => {
+        if (event.target !== groups.root && event.target !== groups.transfer)
+          return;
+        refreshCollection();
+        if (!importing && creationTarget(win).editable)
+          importItem.removeAttribute("disabled");
+        else importItem.setAttribute("disabled", "true");
+      };
+      groups.createSeparator.before(fromCollection);
+      groups.transfer.insertBefore(importItem, groups.exportSeparator);
+      groups.root.addEventListener("popupshowing", onCreationShowing);
       refreshCollection();
-      if (!importing && creationTarget(win).editable)
-        importItem.removeAttribute("disabled");
-      else importItem.setAttribute("disabled", "true");
-    };
-    // Hooks normally create the toolbar first. Watch its host as well so a
-    // deferred toolbar or a recreated button retains these secondary commands.
-    const observer = new win.MutationObserver(() => attachToToolbar());
-    let observedHost: Element | null = null;
-    const attachToToolbar = () => {
-      if (disposed) return;
-      const toolbar = doc.getElementById("zotero-items-toolbar");
-      const host = toolbar ?? doc.documentElement;
-      if (host !== observedHost) {
-        observer.disconnect();
-        observer.observe(host, { childList: true, subtree: !toolbar });
-        observedHost = host;
-      }
-      const popup = doc
-        .getElementById(`${addon.data.config.addonRef}-create-document`)
-        ?.querySelector("menupopup") as HTMLElement | null;
-      if (popup === creationPopup) return;
-      creationPopup?.removeEventListener("popupshowing", onCreationShowing);
-      creationPopup = popup;
-      if (!popup) return;
-      popup.append(separator, fromCollection, importItem, recentMenu);
-      popup.addEventListener("popupshowing", onCreationShowing);
-      refreshCollection();
-    };
-    attachToToolbar();
-    cleanups.push(() => {
-      observer.disconnect();
-      creationPopup?.removeEventListener("popupshowing", onCreationShowing);
-      fromCollection.removeEventListener("command", onCollection);
-      recentPopup.removeEventListener("popupshowing", refreshRecent);
-      separator.remove();
-      fromCollection.remove();
-      importItem.removeEventListener("command", onImport);
-      importItem.remove();
-      recentMenu.remove();
-    });
-  }
+      return () => {
+        attached = false;
+        groups.root.removeEventListener("popupshowing", onCreationShowing);
+        fromCollection.removeEventListener("command", onCollection);
+        fromCollection.remove();
+        importItem.removeEventListener("command", onImport);
+        importItem.remove();
+      };
+    }),
+  );
 
   if (itemPopup) {
     cleanups.push(

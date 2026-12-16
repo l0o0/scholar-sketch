@@ -1435,3 +1435,116 @@ test("native snapshots project an unknown kind through JSON Canvas without dropp
     saved,
   );
 });
+
+test("agent batches are atomic, protect opaque and managed assets, and preserve unrelated nodes", async () => {
+  const { applyCanvasOperations, isCanvasOperations } =
+    await import("../packages/whiteboard/src/model/agent-operations");
+  const document = canvasFileToDocument({
+    nodes: [
+      {
+        id: "opaque",
+        type: "text",
+        x: 9,
+        y: 16,
+        width: 42,
+        height: 83,
+        text: "Fallback",
+        bamboo: { node: { kind: "foreign-diagram", extra: { keep: true } } },
+      },
+    ],
+    edges: [],
+  }).document;
+  const operations = [
+    {
+      op: "addFrame",
+      id: "group",
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 400,
+      title: "Results",
+    },
+    {
+      op: "addNote",
+      id: "claim",
+      x: 50,
+      y: 60,
+      frameId: "group",
+      content: "Result",
+      noteType: "claim",
+    },
+    { op: "addNote", id: "evidence", x: 350, y: 60, content: "Measurement" },
+    { op: "addConnection", id: "edge", source: "evidence", target: "claim" },
+    { op: "updateNote", id: "claim", content: "Validated" },
+    { op: "moveNodes", nodeIds: ["group", "claim"], dx: 20, dy: 10 },
+  ];
+  assert.ok(isCanvasOperations(operations));
+  const result = applyCanvasOperations(document, operations);
+  assert.deepEqual(result.createdNodeIds, ["group", "claim", "evidence"]);
+  assert.deepEqual(
+    result.document.nodes.find((n) => n.id === "claim")?.position,
+    { x: 70, y: 70 },
+  );
+  assert.deepEqual(result.document.nodes[0], document.nodes[0]);
+  assert.equal(document.nodes.length, 1);
+  assert.throws(() =>
+    applyCanvasOperations(document, [
+      ...operations,
+      { op: "moveNodes", nodeIds: ["opaque"], dx: 1, dy: 1 },
+    ]),
+  );
+  assert.equal(
+    applyCanvasOperations(result.document, [
+      { op: "removeConnection", id: "edge" },
+    ]).document.connections.length,
+    0,
+  );
+  assert.throws(() =>
+    applyCanvasOperations(document, [
+      {
+        op: "addNote",
+        id: "n",
+        x: 0,
+        y: 0,
+        content: "![photo](../../secret.png)",
+      },
+    ]),
+  );
+  assert.equal(
+    isCanvasOperations([{ ...operations[1], extensions: {} }]),
+    false,
+  );
+  assert.equal(
+    isCanvasOperations([{ ...operations[1], noteType: "foreign" }]),
+    false,
+  );
+});
+
+test("the iframe only admits agent transactions with bound batch IDs and valid operations", () => {
+  const channel = "canvas-edit-protocol";
+  const check = (input: unknown) =>
+    isParentToWhiteboardMessageForChannel(
+      {
+        v: WHITEBOARD_PROTOCOL_VERSION,
+        source: WHITEBOARD_MESSAGE_SOURCE,
+        channel,
+        type: "canvasCardCommand",
+        payload: { generation: 1, requestId: "req", input },
+      },
+      channel,
+    );
+  const valid = {
+    command: "agentBatch",
+    batchId: "batch",
+    expectedRev: 0,
+    expiresAt: Date.now() + 5000,
+    operations: [{ op: "addNote", id: "note", x: 0, y: 0, content: "A" }],
+  };
+  assert.ok(check(valid));
+  assert.equal(check({ ...valid, batchId: "" }), false);
+  assert.equal(check({ ...valid, operations: [] }), false);
+  assert.ok(
+    check({ command: "finishAgentBatch", batchId: "batch", commit: false }),
+  );
+  assert.equal(check({ command: "finishAgentBatch", commit: true }), false);
+});

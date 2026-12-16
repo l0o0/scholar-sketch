@@ -13,6 +13,7 @@ import {
   canMigrateCanvasAssets,
   hasEmbeddedCanvasAssets,
   withExternalizedCanvasAssets,
+  writeExternalCanvasAssets,
 } from "./asset-migration";
 import {
   hasOpaqueCanvasNode,
@@ -29,6 +30,8 @@ export async function persistCanvasAttachment(
     revision: FileRevision;
     writeUTF8?: AtomicWriteUTF8;
     migrateAssets?: boolean;
+    waitForSync?: boolean;
+    assertAtCommit?: () => void;
     deletedAssets?: DeletedImageAssets;
     canDeleteAssets?: () => boolean;
     mustMigrate?: boolean;
@@ -54,6 +57,7 @@ export async function persistCanvasAttachment(
             recoveryContent,
           });
         if (
+          writeExternalCanvasAssets &&
           options.migrateAssets !== false &&
           hasEmbeddedCanvasAssets(document) &&
           canMigrateCanvasAssets(item)
@@ -134,6 +138,7 @@ export async function persistCanvasAttachment(
         return target;
       },
       preserveDraft,
+      { waitForSync: options.waitForSync },
     );
   } catch (error) {
     if ((error as { code?: string })?.code === "ATTACHMENT_SYNC_CONFLICT") {

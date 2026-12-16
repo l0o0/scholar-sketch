@@ -12,7 +12,7 @@ import { searchLibraryAnnotations } from "../markdown/annotation-search";
 import { navigateDocumentLink } from "../markdown/document-links";
 import {
   readMarkdownAnnotationItems,
-  type MarkdownAnnotation,
+  annotationPdfLocation,
 } from "../markdown/annotations";
 import { getString } from "../../utils/locale";
 import type { CitationSelection } from "../../../packages/slides/src/protocol";
@@ -83,18 +83,6 @@ export async function selectSlideExcerpt(
 ) {
   const initialSources = await getInitialAnnotationSources(item);
   if (signal.aborted) return null;
-  function reference(entry: MarkdownAnnotation) {
-    const scope = entry.groupID ? "groups/" + entry.groupID : "library";
-    return (
-      "zotero://open-pdf/" +
-      scope +
-      "/items/" +
-      entry.attachmentKey +
-      "?annotation=" +
-      entry.key +
-      (entry.page ? "&page=" + entry.page : "")
-    );
-  }
   return new Promise<CitationSelection | null>((resolve) => {
     const close = showAnnotationInsertDialog(win, {
       initialSources,
@@ -103,7 +91,7 @@ export async function selectSlideExcerpt(
       searchAnnotations: (query, sources, current, filters) =>
         searchLibraryAnnotations(item, query, sources, current, filters),
       openAnnotation: (entry) =>
-        navigateDocumentLink(item, win, reference(entry)),
+        navigateDocumentLink(item, win, annotationPdfLocation(entry).href),
       insert: async (chosen, current) => {
         if (chosen.length !== 1)
           throw new Error(getString("slides-workspace-one-excerpt"));
@@ -125,7 +113,7 @@ export async function selectSlideExcerpt(
         resolve({
           citationKey: paperCitationForItem(parent),
           excerpt: entry.text || entry.comment,
-          href: reference(entry),
+          href: annotationPdfLocation(entry).href,
         });
         return true;
       },
@@ -166,11 +154,14 @@ export class WorkspaceSlideImages {
     if (pending) return pending;
     const revision = this.revisions.get(path);
     if (!revision) invalid("unreferenced slide image");
-    const { base64, mimeType } = await slidesService.getAsset(
-      this.itemID,
-      path,
-      revision,
-    );
+    const { base64, mimeType } = await slidesService
+      .getAsset(this.itemID, path, revision)
+      .catch((error) => {
+        // A later save from this session may have replaced that revision.
+        if ((error as { code?: unknown })?.code !== "REVISION_NOT_FOUND")
+          throw error;
+        return slidesService.readStoredImage(this.itemID, path);
+      });
     const filename = path.slice("assets/".length);
     return { id: filename.split(".")[0], filename, mimeType, base64 };
   }

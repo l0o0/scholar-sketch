@@ -181,7 +181,8 @@ function setup(t: TestContext) {
       openWhiteboardTab: (attachment: Item, options: { win: NativeWindow }) =>
         open("whiteboard", attachment, options),
     },
-    "./whiteboard/open": { rememberWhiteboard: () => {} },
+    "./recent-documents": { recentDocuments: async () => [] },
+    "./slides/view": {},
     "./markdown/transfer": {
       importMarkdownFile: async (win: NativeWindow, target: unknown) => {
         transfers.push({ kind: "import", win, value: target });
@@ -373,14 +374,10 @@ test("mounts one native dropdown after the note button without changing its menu
   );
   assert.equal(button.previousElementSibling, nativeNote);
   assert.equal(button.nextElementSibling?.id, "native-next-button");
-  assert.equal(button.querySelectorAll("menupopup").length, 1);
-  assert.equal(button.querySelectorAll("menuitem").length, 5);
   assert.equal(nativeNote?.innerHTML, nativeContents);
-  assert.equal(menuItem(win, "markdown").parentElement?.localName, "menupopup");
-  assert.equal(
-    menuItem(win, "whiteboard").parentElement?.localName,
-    "menupopup",
-  );
+  for (const kind of ["markdown", "manuscript", "whiteboard"] as const) {
+    assert.equal(menuItem(win, kind).parentElement, button.firstElementChild);
+  }
 });
 
 test("each document command creates, selects and opens in its owning window", async (t) => {

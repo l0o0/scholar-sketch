@@ -10,7 +10,7 @@ import {
   slidePresets,
   selectedSlidePreset,
 } from "../../../src/modules/slides/style-settings";
-import { lm } from "./locale";
+import { slidesWebMessages, type SlidesMessages } from "./locale";
 import type {
   SlideDraft,
   SlidesEvent,
@@ -92,19 +92,18 @@ interface Snapshot {
   revision: string;
   deck: SlideDeck;
 }
-function stored(): Snapshot {
+function stored(msg: SlidesMessages): Snapshot {
   const raw = localStorage.getItem(deckKey);
   if (!raw) return { revision: "sample-v1", deck: sample };
   const value = JSON.parse(raw) as Snapshot;
   if (typeof value.revision !== "string" || !value.revision)
-    throw Error("Invalid saved revision");
+    throw Error(msg.invalidSavedRevision);
   return { revision: value.revision, deck: parseSlideDeck(value.deck) };
 }
-function conflict() {
-  return Object.assign(
-    new Error("This presentation has changed in another tab."),
-    { code: "WRITE_CONFLICT" },
-  );
+function conflict(msg: SlidesMessages) {
+  return Object.assign(new Error(msg.otherTabChanged), {
+    code: "WRITE_CONFLICT",
+  });
 }
 function changedPages(oldDeck: SlideDeck, next: SlideDeck) {
   const before = new Map(
@@ -138,7 +137,7 @@ function imageURL(file: Blob) {
     reader.readAsDataURL(file);
   });
 }
-async function saveImage() {
+async function saveImage(msg: SlidesMessages) {
   const file = await pickFile();
   if (!file) return null;
   const ext = (
@@ -148,7 +147,7 @@ async function saveImage() {
     >
   )[file.type];
   if (!ext || file.size > SLIDES_LIMITS.imageBytes)
-    throw Error("Choose a PNG, JPEG or WebP image up to 15 MiB.");
+    throw Error(msg.imageFileLimit);
   const hash = Array.from(
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
@@ -164,15 +163,9 @@ async function saveImage() {
 export async function browserWorkspace(
   locale: string,
 ): Promise<{ initial: SlidesInitial; port: SlidesPort }> {
-  const t = (en: string, zh: string, ru: string) => lm(locale, en, zh, ru);
+  const msg = slidesWebMessages(locale);
   const unavailable = () => {
-    throw Error(
-      t(
-        "Open this presentation in Zotero to use this command.",
-        "请在 Zotero 中打开演示文稿以使用此功能。",
-        "Эта команда доступна в Zotero.",
-      ),
-    );
+    throw Error(msg.openInZotero);
   };
   const themeKey = deckKey + ".themes";
   function localStyles() {
@@ -180,16 +173,10 @@ export async function browserWorkspace(
     if (text === null) return defaultSlideStyleSettings();
     const value: unknown = JSON.parse(text);
     if (!isSlideStyleSettings(value))
-      throw Error(
-        t(
-          "Invalid browser theme settings.",
-          "浏览器主题设置无效。",
-          "Некорректные настройки тем.",
-        ),
-      );
+      throw Error(msg.invalidBrowserThemeSettings);
     return value;
   }
-  let opened = stored();
+  let opened = stored(msg);
   let selected = opened.deck.slides[0].id;
   let pending: SlideDraft | undefined;
   let flush: (() => Promise<void>) | undefined;
@@ -200,8 +187,8 @@ export async function browserWorkspace(
   async function save(value: SlideDraft) {
     const deck = parseSlideDeck(value.deck);
     return navigator.locks.request(deckKey, () => {
-      const previous = stored();
-      if (previous.revision !== value.expectedRevision) throw conflict();
+      const previous = stored(msg);
+      if (previous.revision !== value.expectedRevision) throw conflict(msg);
       const revision = sid();
       localStorage.setItem(deckKey, JSON.stringify({ deck, revision }));
       opened = { deck, revision };
@@ -239,6 +226,7 @@ export async function browserWorkspace(
       editable: true,
       styleCss: opened.deck.style?.css ?? selectedSlidePreset(styles).css,
       locale,
+      defaultThemeId: selectedSlidePreset(styles).id,
       themes: slidePresets(styles),
       canAttachPdf: false,
       citations: [],
@@ -263,13 +251,10 @@ export async function browserWorkspace(
     },
     image({ asset }) {
       const value = localStorage.getItem(deckKey + "." + asset);
-      if (!value)
-        throw Error(
-          t("Image unavailable", "图片不可用", "Изображение недоступно"),
-        );
+      if (!value) throw Error(msg.missingImage);
       return value;
     },
-    insertImage: saveImage,
+    insertImage: () => saveImage(msg),
     pickCitation: unavailable,
     openLink({ href }) {
       const url = new URL(href);
@@ -283,12 +268,7 @@ export async function browserWorkspace(
       if (action === "saveLocal") {
         const bound = opened.deck.style;
         if (!bound) return;
-        const name = window
-          .prompt(
-            t("Preset name", "预设名称", "Название темы"),
-            bound.name ?? "",
-          )
-          ?.trim();
+        const name = window.prompt(msg.presetName, bound.name ?? "")?.trim();
         if (!name) return;
         await navigator.locks.request(themeKey, () => {
           const settings = localStyles();
@@ -296,24 +276,21 @@ export async function browserWorkspace(
             ...settings,
             presets: [...settings.presets, { id: sid(), name, css: bound.css }],
           };
-          if (!isSlideStyleSettings(updated))
-            throw Error(
-              t(
-                "Use a name up to 80 characters and keep up to 32 presets.",
-                "名称最多 80 字，可保留最多 32 个预设。",
-                "Не более 80 символов и 32 тем.",
-              ),
-            );
+          if (!isSlideStyleSettings(updated)) throw Error(msg.presetNameLimit);
           localStorage.setItem(themeKey, JSON.stringify(updated));
         });
         const data = initial();
-        emit({ type: "style", css: data.styleCss, themes: data.themes });
+        emit({
+          type: "style",
+          css: data.styleCss,
+          defaultThemeId: data.defaultThemeId,
+          themes: data.themes,
+        });
         return;
       }
       const { style: _style, ...deck } = opened.deck;
       const match = slidePresets(localStyles()).find((s) => s.id === presetId);
-      if (action === "apply" && !match)
-        throw Error(t("Theme unavailable", "主题不可用", "Тема недоступна"));
+      if (action === "apply" && !match) throw Error(msg.themeUnavailable);
       const next =
         match && action === "apply"
           ? {
@@ -345,7 +322,7 @@ export async function browserWorkspace(
     },
     sync: unavailable,
     reload() {
-      opened = stored();
+      opened = stored(msg);
       pending = undefined;
       sessionStorage.removeItem(draftKey);
       emit({ type: "snapshot", initial: initial() });
@@ -353,7 +330,7 @@ export async function browserWorkspace(
   };
   window.addEventListener("storage", (e) => {
     if (e.storageArea !== localStorage || e.key !== deckKey) return;
-    const next = stored();
+    const next = stored(msg);
     emit({
       type: "external",
       revision: next.revision,
@@ -375,7 +352,7 @@ export async function browserWorkspace(
           if (listeners.has(fn))
             fn({
               type: "external",
-              revision: stored().revision,
+              revision: stored(msg).revision,
               changedPages: [],
             });
         });

@@ -1,15 +1,22 @@
 import { whiteboardCss } from "./helpers/whiteboard-css";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import {
+  WHITEBOARD_MESSAGE_SOURCE,
+  WHITEBOARD_PROTOCOL_VERSION,
+  type ParentToWhiteboardMessage,
+  type WhiteboardToParentMessage,
+} from "../packages/whiteboard/src/model/protocol.ts";
 import { Window } from "happy-dom";
 import { act, createElement } from "react";
 import { createServer } from "../packages/whiteboard/node_modules/vite/dist/node/index.js";
 import type { WhiteboardRuntime } from "../packages/whiteboard/src/whiteboard/app.tsx";
+import { serializeSelection } from "../packages/whiteboard/src/whiteboard/selection.ts";
 import { buildCanvasMarkdown } from "../packages/whiteboard/src/whiteboard/export.ts";
 
-test("editing persists drafts atomically and keeps undo boundaries coherent", async () => {
-  const window = new Window({ url: "https://example.test" });
+async function whiteboardDom(t: TestContext) {
+  const window = new Window({ url: "https://example.test/?channel=board" });
   window.document.write(
     "<!doctype html><html><head></head><body></body></html>",
   );
@@ -64,6 +71,19 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
   const container = window.document.createElement("div");
   container.style.cssText = "width:1200px;height:800px";
   window.document.body.append(container);
+  t.after(async () => {
+    await server.close();
+    window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  return { window, server, container };
+}
+
+test("editing persists drafts atomically and keeps undo boundaries coherent", async (t) => {
+  const { window, server, container } = await whiteboardDom(t);
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(container);
   const revisions: number[] = [];
@@ -166,6 +186,16 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     };
 
     await setText("First draft");
+    assert.equal(
+      api.applyCardCommand(api.getSelectionState().generation, {
+        command: "agentBatch",
+        batchId: "busy",
+        expectedRev: revisions.at(-1) ?? 0,
+        expiresAt: Date.now() + 10000,
+        operations: [{ op: "updateNote", id: "note", content: "Overwrite" }],
+      }).status,
+      "failed",
+    );
     const pdfMarkdown =
       "> Selected passage\n\n[Source](zotero://open-pdf/library/items/PDF12345?page=2&position=%7B%22pageIndex%22%3A1%2C%22rects%22%3A%5B%5B10%2C20%2C30%2C40%5D%5D%7D)";
     textarea.setSelectionRange(0, "First draft".length);
@@ -657,13 +687,366 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
         `[Second source](${secondHref})`,
       ),
     );
+    await act(async () => api.setEditable(true));
+    const base = api.getSnapshot();
+    const generation = api.getSelectionState().generation;
+    const batch = {
+      command: "agentBatch" as const,
+      batchId: "saved",
+      expectedRev: revisions.at(-1) ?? 0,
+      expiresAt: Date.now() + 10000,
+      operations: [
+        {
+          op: "addFrame" as const,
+          id: "agent-frame",
+          x: 900,
+          y: 0,
+          title: "Evidence",
+        },
+        {
+          op: "addNote" as const,
+          id: "agent-note",
+          x: 950,
+          y: 40,
+          frameId: "agent-frame",
+          content: "Agent note",
+        },
+        {
+          op: "addConnection" as const,
+          id: "agent-edge",
+          source: "markdown-note",
+          target: "agent-note",
+        },
+      ],
+    };
+    assert.equal(api.applyCardCommand(generation - 1, batch).status, "failed");
+    await act(async () => api.setSelection(["markdown-note"]));
+    await act(async () => {
+      assert.equal(api.applyCardCommand(generation, batch).status, "placed");
+    });
+    await act(async () => {
+      window.document.body.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
+          key: "ArrowRight",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.deepEqual(
+      api.getSnapshot(),
+      base,
+      "a window shortcut cannot move the selected card while a batch is reserved",
+    );
+    const reservedPaste = new window.Event("paste", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(reservedPaste, "clipboardData", {
+      value: { getData: () => serializeSelection(base) },
+    });
+    await act(async () => window.document.body.dispatchEvent(reservedPaste));
+    assert.deepEqual(
+      api.getSnapshot(),
+      base,
+      "a window paste cannot insert a card while a batch is reserved",
+    );
+    assert.equal(
+      api.applyCardCommand(generation, {
+        command: "finishAgentBatch",
+        batchId: batch.batchId,
+        commit: false,
+      }).status,
+      "placed",
+    );
+    assert.deepEqual(
+      api.getSnapshot(),
+      base,
+      "an aborted save cannot later autosave",
+    );
+    await act(async () => api.setSelection([]));
+    const presence = {
+      sessionId: "activity",
+      state: "working" as const,
+      sequence: 0,
+      label: "Editing",
+      followLabel: "Follow",
+      stopLabel: "Stop",
+      pauseLabel: "Pause",
+      resumeLabel: "Resume",
+      dismissLabel: "Dismiss",
+      dirty: false,
+      target: [],
+      ghosts: [],
+    };
+    await act(async () => api.setAgentPresence(presence));
+    const follow = () =>
+      container.querySelector<HTMLButtonElement>(
+        ".zmd-board-agent button[aria-pressed]",
+      );
+    await act(async () => follow()?.click());
+    assert.equal(follow()?.getAttribute("aria-pressed"), "true");
+    assert.equal(api.applyCardCommand(generation, batch).status, "placed");
+    const confirm = {
+      command: "finishAgentBatch" as const,
+      batchId: batch.batchId,
+      commit: true,
+    };
+    await act(async () => {
+      assert.equal(api.applyCardCommand(generation, confirm).status, "placed");
+      assert.equal(api.applyCardCommand(generation, confirm).status, "placed");
+      api.setAgentPresence({
+        ...presence,
+        state: "done",
+        target: ["agent-note"],
+      });
+    });
+    assert.equal(api.getSnapshot().nodes.length, base.nodes.length + 2);
+    assert.ok(
+      container.querySelector(
+        '.zmd-agent-landing[data-agent-node="agent-note"]',
+      ),
+    );
+    assert.ok(
+      container.querySelector('.react-flow__edge[data-id="agent-edge"]'),
+    );
+    assert.equal(
+      api.applyCardCommand(generation, batch).status,
+      "failed",
+      "a stale local revision cannot reapply",
+    );
+    const dismiss = () =>
+      container.querySelector<HTMLButtonElement>(
+        '.zmd-board-agent button[aria-label="Dismiss"]',
+      );
+    await act(async () => dismiss()?.click());
+    assert.equal(dismiss(), null);
+    await act(async () => api.setAgentPresence(presence));
+    assert.equal(
+      follow()?.getAttribute("aria-pressed"),
+      "true",
+      "follow continues across same-session commits",
+    );
+    await act(async () =>
+      window.document.body.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    assert.equal(
+      follow()?.getAttribute("aria-pressed"),
+      "false",
+      "a key on the document body exits follow after a commit",
+    );
+    await act(async () => follow()?.click());
+    assert.equal(follow()?.getAttribute("aria-pressed"), "true");
+    await act(async () =>
+      container
+        .querySelector(".zmd-board-host")!
+        .dispatchEvent(new window.Event("wheel", { bubbles: true })),
+    );
+    assert.equal(follow()?.getAttribute("aria-pressed"), "false");
+    await act(async () =>
+      api.setAgentPresence({ ...presence, sessionId: "other", state: "done" }),
+    );
+    assert.ok(
+      !container.querySelector(".zmd-agent-landing"),
+      "a new session cannot show the previous batch's landing",
+    );
+    await act(async () => api.setAgentPresence({ ...presence, state: "done" }));
+    assert.ok(
+      dismiss(),
+      "a subsequent direct write can show a new terminal banner",
+    );
+
+    const edgeElement = container.querySelector<HTMLElement>(
+      '.react-flow__edge[data-id="agent-edge"]',
+    )!;
+    await doubleClick(edgeElement);
+    const edgeEditor = container.querySelector<HTMLTextAreaElement>(
+      ".zmd-board-connection-editor textarea",
+    );
+    assert.ok(edgeEditor);
+    const styleButton = container.querySelector<HTMLButtonElement>(
+      ".zmd-board-style-bar.is-text button",
+    );
+    assert.ok(styleButton);
+    await act(async () => styleButton.focus());
+    assert.ok(
+      edgeEditor.isConnected,
+      "the formatting toolbar keeps the connection editor open",
+    );
+    assert.equal(
+      api.applyCardCommand(generation, {
+        ...batch,
+        batchId: "edit-edge",
+        expectedRev: revisions.at(-1)!,
+        operations: [{ op: "removeConnection", id: "agent-edge" }],
+      }).status,
+      "failed",
+      "active edge text is protected when the text area loses focus",
+    );
+    await act(async () =>
+      edgeEditor.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    await act(async () => api.undo());
+    assert.deepEqual(api.getSnapshot(), base);
+    assert.equal(container.querySelector(".zmd-agent-landing"), null);
   } finally {
     await act(async () => root.unmount());
-    await server.close();
-    window.close();
-    for (const [key, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+  }
+});
+
+test("the iframe follows a saved batch without reporting it as a human change", async (t) => {
+  const { window, server, container } = await whiteboardDom(t);
+  container.id = "whiteboard-root";
+  window.happyDOM.settings.device.prefersReducedMotion = "reduce";
+  const outgoing: WhiteboardToParentMessage[] = [];
+  const host = {
+    postMessage: (message: WhiteboardToParentMessage) => outgoing.push(message),
+  };
+  Object.defineProperty(window, "parent", { configurable: true, value: host });
+  const receive = (
+    body: Pick<ParentToWhiteboardMessage, "type"> & { payload?: unknown },
+  ) =>
+    window.dispatchEvent(
+      new window.MessageEvent("message", {
+        source: host as unknown as typeof window,
+        data: {
+          source: WHITEBOARD_MESSAGE_SOURCE,
+          v: WHITEBOARD_PROTOCOL_VERSION,
+          channel: "board",
+          ...body,
+        },
+      }),
+    );
+  await act(async () => {
+    await server.ssrLoadModule("/src/bootstrap.tsx");
+  });
+  try {
+    assert.ok(
+      outgoing.some((m) => m.type === "ready"),
+      "the production iframe is mounted",
+    );
+    const send = async (
+      type: ParentToWhiteboardMessage["type"],
+      payload: unknown,
+    ) =>
+      act(async () => {
+        receive({ type, payload });
+      });
+    const presence = {
+      sessionId: "session",
+      state: "working",
+      sequence: 1,
+      label: "Editing",
+      followLabel: "Follow",
+      stopLabel: "Stop",
+      resumeLabel: "Resume",
+      pauseLabel: "Pause",
+      dismissLabel: "Dismiss",
+      dirty: false,
+      target: [],
+      ghosts: [],
+    };
+    await send("agentPresence", presence);
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(".zmd-board-agent button")!
+        .click(),
+    );
+    const transform = () =>
+      container.querySelector<HTMLElement>(".react-flow__viewport")?.style
+        .transform;
+    const before = transform();
+    await send("requestSnapshot", { requestId: "base" });
+    const snapshot = outgoing.findLast((m) => m.type === "snapshot");
+    assert.ok(snapshot?.type === "snapshot" && snapshot.payload.selectionState);
+    const generation = snapshot.payload.selectionState.generation,
+      rev = snapshot.payload.rev;
+    const batchId = "saved";
+    await send("canvasCardCommand", {
+      requestId: "prepare",
+      generation,
+      input: {
+        command: "agentBatch",
+        batchId,
+        expectedRev: rev,
+        expiresAt: Date.now() + 10000,
+        operations: [
+          { op: "addNote", id: "far", x: 4000, y: 3000, content: "Far" },
+        ],
+      },
+    });
+    const prepare = outgoing.findLast((m) => m.type === "canvasCardReply");
+    assert.ok(
+      prepare?.type === "canvasCardReply" &&
+        prepare.payload.result.status === "placed",
+    );
+    outgoing.length = 0;
+    await send("canvasCardCommand", {
+      requestId: "confirm",
+      generation,
+      input: { command: "finishAgentBatch", batchId, commit: true },
+    });
+    await send("agentPresence", {
+      ...presence,
+      state: "done",
+      target: ["far"],
+    });
+    const ack = outgoing.find((m) => m.type === "canvasCardReply");
+    assert.ok(
+      ack?.type === "canvasCardReply" && ack.payload.result.status === "placed",
+    );
+    assert.ok(container.querySelector('.react-flow__node[data-id="far"]'));
+    assert.equal(
+      outgoing.some((m) => m.type === "change"),
+      false,
+    );
+    await send("requestSnapshot", { requestId: "saved" });
+    const saved = outgoing.findLast((m) => m.type === "snapshot");
+    assert.ok(saved?.type === "snapshot");
+    assert.equal(saved.payload.rev, rev + 1);
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        window.requestAnimationFrame(() =>
+          window.requestAnimationFrame(() => resolve()),
+        ),
+      );
+    });
+    const fitted = transform();
+    assert.notEqual(
+      fitted,
+      before,
+      "follow moves the viewport to the saved batch",
+    );
+    // Happy DOM has no layout; project the card's world coordinates through the rendered transform.
+    const moved = fitted?.match(
+      /^translate\(([-.\d]+)px,\s*([-.\d]+)px\) scale\(([.\d]+)\)$/,
+    );
+    assert.ok(moved);
+    const [, x, y, zoom] = moved.map(Number);
+    assert.ok(x + zoom * 4000 >= 0 && x + zoom * 4000 < container.clientWidth);
+    assert.ok(y + zoom * 3000 >= 0 && y + zoom * 3000 < container.clientHeight);
+    assert.ok(container.querySelector(".zmd-agent-landing"));
+    await send("agentPresence", null);
+    assert.ok(
+      !container.querySelector(".zmd-agent-landing"),
+      "clearing the session clears its landing",
+    );
+    await send("command", { command: "undo" });
+    assert.ok(
+      outgoing.some((m) => m.type === "change" && m.payload.rev === rev + 2),
+      "the following human undo is reported",
+    );
+  } finally {
+    await act(async () => {
+      receive({ type: "destroy" });
+    });
   }
 });
