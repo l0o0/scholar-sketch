@@ -48,6 +48,18 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
     version: "0.2.31",
     features: [
       {
+        title: "feature-updates-markdown-review-title",
+        body: "feature-updates-markdown-review-body",
+      },
+      {
+        title: "feature-updates-slide-decks-title",
+        body: "feature-updates-slide-decks-body",
+      },
+      {
+        title: "feature-updates-local-mcp-title",
+        body: "feature-updates-local-mcp-body",
+      },
+      {
         title: "feature-updates-canvas-compatibility-title",
         body: "feature-updates-canvas-compatibility-body",
       },

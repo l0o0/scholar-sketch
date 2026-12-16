@@ -13,6 +13,7 @@ import {
   canMigrateCanvasAssets,
   hasEmbeddedCanvasAssets,
   withExternalizedCanvasAssets,
+  writeExternalCanvasAssets,
 } from "./asset-migration";
 import {
   hasOpaqueCanvasNode,
@@ -56,6 +57,7 @@ export async function persistCanvasAttachment(
             recoveryContent,
           });
         if (
+          writeExternalCanvasAssets &&
           options.migrateAssets !== false &&
           hasEmbeddedCanvasAssets(document) &&
           canMigrateCanvasAssets(item)
