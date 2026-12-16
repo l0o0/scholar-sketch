@@ -33,10 +33,7 @@ import {
   rememberCopiedCanvasAssets,
 } from "./clipboard-assets";
 import { persistCanvasAttachment } from "./persist";
-import {
-  canMigrateCanvasAssets,
-  writeExternalCanvasAssets,
-} from "./asset-migration";
+import { canMigrateCanvasAssets } from "./asset-migration";
 import { readCanvasForOpen } from "./asset-open";
 import { importWhiteboardBinaryFiles } from "./binary-file-import";
 import {
@@ -808,8 +805,7 @@ function mountWhiteboardUI(
   });
   const fileOwner = Zotero.Items.get(session.itemID);
   session.editor = createWhiteboardEditor(host, {
-    ...(writeExternalCanvasAssets &&
-    fileOwner &&
+    ...(fileOwner &&
     fileOwner.attachmentLinkMode === Zotero.Attachments.LINK_MODE_IMPORTED_FILE
       ? {
           importFile: (files, accept) =>
