@@ -46,12 +46,6 @@ export interface CanvasResourceStore {
   copyAsset(reference: string, bytes: Uint8Array<ArrayBuffer>): Promise<void>;
 }
 
-// The compatibility release preserves external resources while new writes
-// retain embedded content. The migration implementation stays testable directly.
-export const writeExternalCanvasAssets =
-  typeof __writeExternalCanvasAssets__ === "undefined" ||
-  __writeExternalCanvasAssets__;
-
 export function canMigrateCanvasAssets(item: Zotero.Item): boolean {
   if (
     item.attachmentLinkMode !== Zotero.Attachments.LINK_MODE_IMPORTED_FILE ||

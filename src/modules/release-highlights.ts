@@ -18,8 +18,8 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
     version: "0.2.33",
     features: [
       {
-        title: "feature-updates-markdown-review-title",
-        body: "feature-updates-markdown-review-body",
+        title: "feature-updates-canvas-asset-migration-title",
+        body: "feature-updates-canvas-asset-migration-body",
       },
       {
         title: "feature-updates-manuscript-collaboration-title",
@@ -48,6 +48,10 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
     version: "0.2.31",
     features: [
       {
+        title: "feature-updates-canvas-compatibility-title",
+        body: "feature-updates-canvas-compatibility-body",
+      },
+      {
         title: "feature-updates-markdown-review-title",
         body: "feature-updates-markdown-review-body",
       },
@@ -58,10 +62,6 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
       {
         title: "feature-updates-local-mcp-title",
         body: "feature-updates-local-mcp-body",
-      },
-      {
-        title: "feature-updates-canvas-compatibility-title",
-        body: "feature-updates-canvas-compatibility-body",
       },
     ],
   },

@@ -39,7 +39,6 @@ export default defineConfig({
           __SLIDES_MATH_CSS__: JSON.stringify(slidesMathCss),
           __env__: `"${process.env.NODE_ENV}"`,
           __buildVersion__: JSON.stringify(pkg.version),
-          __writeExternalCanvasAssets__: "false",
           __buildTime__: JSON.stringify(scriptBuildTime),
         },
         bundle: true,

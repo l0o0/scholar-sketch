@@ -1,7 +1,6 @@
 import {
   canMigrateCanvasAssets,
   hasEmbeddedCanvasAssets,
-  writeExternalCanvasAssets,
 } from "./asset-migration";
 import { readCanvasFile } from "./file-io";
 import { persistCanvasAttachment } from "./persist";
@@ -14,7 +13,6 @@ export async function readCanvasForOpen(
 ): ReturnType<typeof readCanvasFile> {
   const original = await readCanvasFile(path);
   if (
-    !writeExternalCanvasAssets ||
     original.issues.length ||
     !hasEmbeddedCanvasAssets(original.document) ||
     !canMigrateCanvasAssets(item)
