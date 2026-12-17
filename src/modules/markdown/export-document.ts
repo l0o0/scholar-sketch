@@ -106,9 +106,17 @@ export function openPrintableDocument(win: Window, html: string): boolean {
   );
   if (!printWin) return false;
   try {
-    printWin.document.open();
-    printWin.document.write(html);
-    printWin.document.close();
+    const doc = printWin.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    // The native skin makes the macOS window chrome opaque. Its styles are
+    // only needed on screen so the printed document keeps its own layout.
+    const skin = doc.createElement("link");
+    skin.rel = "stylesheet";
+    skin.href = "chrome://global/skin/";
+    skin.media = "screen";
+    doc.head.append(skin);
   } catch (error) {
     ztoolkit.log("Failed to open print document", error);
     try {
