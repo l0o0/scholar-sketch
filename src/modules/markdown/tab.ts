@@ -84,9 +84,9 @@ import {
   buildExportHtml,
   exportBasename,
   openPrintableDocument,
-  attachPrintableDocument,
   saveHtmlFile,
 } from "./export-document";
+import { attachPrintableDocument } from "./export-pdf";
 import {
   extractFirstHeadingTitle,
   frontmatterTitleChange,
@@ -3061,11 +3061,12 @@ async function exportSessionPdf(session: OpenSession) {
     if (!current()) return;
     const { source, html } = await renderedExportHtml(session);
     if (!current()) return;
+    const filename = exportBasename(source);
     if (attach && parent) {
       await attachPrintableDocument(
         session.win,
         html,
-        exportBasename(source),
+        filename,
         session.itemID,
         parent.id,
         current,
@@ -3074,7 +3075,7 @@ async function exportSessionPdf(session: OpenSession) {
         setStatus(session, "info", getString("paper-pdf-attached"));
       return;
     }
-    if (!openPrintableDocument(session.win, html)) {
+    if (!openPrintableDocument(session.win, html, filename)) {
       throw new Error(getString("error-print-window"));
     }
     setStatus(session, "info", getString("status-print-pdf"));

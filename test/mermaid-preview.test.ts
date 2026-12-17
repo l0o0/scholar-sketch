@@ -243,11 +243,10 @@ test("attachment hydration keeps generated diagram images while hydrating actual
   assert.equal(output.querySelector(".zotero-markdown-image-missing"), null);
 });
 
-test("printing waits for image decoding instead of omitting pending diagram images", async (t) => {
+test("the PDF preview only prints on request and waits for pending diagram images", async (t) => {
   const { window, document } = dom(t);
   window.happyDOM.settings.disableCSSFileLoading = true;
   let printed = 0;
-  const pendingTimers: Array<() => unknown> = [];
   Object.defineProperty(window, "focus", { value: () => {} });
   Object.defineProperty(window, "print", {
     value: () => {
@@ -255,23 +254,68 @@ test("printing waits for image decoding instead of omitting pending diagram imag
     },
   });
   Object.defineProperty(window, "setTimeout", {
-    value: (callback: () => unknown) => {
-      pendingTimers.push(callback);
-      return pendingTimers.length;
-    },
+    value: () => 1,
   });
   Object.defineProperty(window, "clearTimeout", { value: () => {} });
   const host = { open: () => window } as unknown as globalThis.Window;
-  assert.equal(openPrintableDocument(host, `<img src="${dataUrl}">`), true);
+  assert.equal(
+    openPrintableDocument(host, `<img src="${dataUrl}">`, "Note"),
+    true,
+  );
   const nativeSkin = document.head.querySelector(
     'link[rel="stylesheet"][href="chrome://global/skin/"]',
   );
   assert.equal(nativeSkin?.getAttribute("media"), "screen");
   const image = document.querySelector("img")!;
   Object.defineProperty(image, "complete", { value: false });
-  const printing = pendingTimers[0]();
+  const print = document.querySelector<HTMLButtonElement>(
+    '[data-action="print-pdf"]',
+  )!;
+  await delay(0);
+  assert.equal(printed, 0);
+  print.click();
   assert.equal(printed, 0);
   image.dispatchEvent(new window.Event("load") as unknown as Event);
-  await printing;
+  await delay(0);
   assert.equal(printed, 1);
+});
+
+test("PDF preview saves the original snapshot and returns to an actionable state after cancellation", async (t) => {
+  const { window, document } = dom(t);
+  window.happyDOM.settings.disableCSSFileLoading = true;
+  Object.defineProperty(window, "focus", { value: () => {} });
+  const host = { open: () => window } as unknown as globalThis.Window;
+  const snapshot = "<article><h1>Results</h1></article>";
+  const first = Promise.withResolvers<string | null>();
+  let calls = 0;
+  assert.equal(
+    openPrintableDocument(host, snapshot, "Results", {
+      async save(owner, preview, html, filename) {
+        assert.equal(owner, host);
+        assert.equal(preview, window);
+        assert.equal(html, snapshot);
+        assert.equal(filename, "Results");
+        return ++calls === 1 ? first.promise : "/output/Results.pdf";
+      },
+    }),
+    true,
+  );
+  const button = document.querySelector<HTMLButtonElement>(
+    '[data-action="save-pdf"]',
+  )!;
+  const status = document.querySelector('[role="status"]')!;
+  assert.equal(calls, 0);
+  button.click();
+  button.click();
+  assert.equal(calls, 1);
+  assert.equal(button.disabled, true);
+  first.resolve(null);
+  await delay(0);
+  assert.equal(button.disabled, false);
+  assert.equal(status.textContent, "");
+  button.click();
+  await delay(0);
+  assert.equal(calls, 2);
+  assert.match(status.textContent!, /paper-pdf-saved$/);
+  assert.equal(document.querySelector("h1")?.textContent, "Results");
 });

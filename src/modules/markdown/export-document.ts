@@ -4,6 +4,8 @@ import { buildStandaloneDocumentFromRendered, documentTitle } from "./preview";
 import { renderMarkdownAsync } from "./async-render";
 import { getString } from "../../utils/locale";
 import { renderMermaid } from "./mermaid";
+import { savePrintableDocument } from "./export-pdf";
+import type { FluentMessageId } from "../../../typings/i10n";
 
 export function exportBasename(source: string): string {
   return (
@@ -98,7 +100,12 @@ export async function saveHtmlFile(
 }
 
 /** Open the same standalone document for printing / Save as PDF. */
-export function openPrintableDocument(win: Window, html: string): boolean {
+export function openPrintableDocument(
+  win: Window,
+  html: string,
+  filename: string,
+  { save = savePrintableDocument } = {},
+): boolean {
   const printWin = win.open(
     "about:blank",
     "_blank",
@@ -117,6 +124,7 @@ export function openPrintableDocument(win: Window, html: string): boolean {
     skin.href = "chrome://global/skin/";
     skin.media = "screen";
     doc.head.append(skin);
+    mountPrintToolbar(win, printWin, html, filename, save);
   } catch (error) {
     ztoolkit.log("Failed to open print document", error);
     try {
@@ -127,16 +135,107 @@ export function openPrintableDocument(win: Window, html: string): boolean {
     return false;
   }
   printWin.focus();
-  printWin.setTimeout(async () => {
-    try {
-      await waitForPrintableImages(printWin);
-      if (printWin.closed) return;
-      printWin.print();
-    } catch (error) {
-      ztoolkit.log("Print dialog failed", error);
-    }
-  }, 50);
   return true;
+}
+
+function mountPrintToolbar(
+  win: Window,
+  preview: Window,
+  html: string,
+  filename: string,
+  save: typeof savePrintableDocument,
+) {
+  const doc = preview.document;
+  const style = doc.createElement("style");
+  style.textContent = `
+    @media screen {
+      .zmd-print-toolbar {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 8px 16px;
+        border-block-end: 1px solid var(--zmd-border);
+        background: var(--zmd-bg);
+        color: var(--zmd-text);
+        font: 13px/1.4 system-ui, sans-serif;
+      }
+      .zmd-print-toolbar [role="status"] {
+        margin-inline-end: auto;
+      }
+      .zmd-print-toolbar button {
+        padding: 5px 12px;
+        border: 1px solid var(--zmd-border);
+        border-radius: 6px;
+        background: var(--zmd-surface);
+        color: inherit;
+        font: inherit;
+      }
+      .zmd-print-toolbar button:not(:disabled) { cursor: pointer; }
+      .zmd-print-toolbar button:not(:disabled):hover {
+        border-color: var(--zmd-accent);
+      }
+      .zmd-print-toolbar button:focus-visible {
+        outline: 2px solid var(--zmd-accent);
+        outline-offset: 2px;
+      }
+      .zmd-print-toolbar button:disabled { opacity: 0.6; }
+      .zmd-print-toolbar [data-action="save-pdf"] {
+        background: var(--zmd-accent-soft);
+        font-weight: 600;
+      }
+    }
+    @media print { .zmd-print-toolbar { display: none; } }
+  `;
+  doc.head.append(style);
+
+  const toolbar = doc.createElement("header");
+  toolbar.className = "zmd-print-toolbar";
+  const status = doc.createElement("span");
+  status.setAttribute("role", "status");
+  const button = (action: string, label: FluentMessageId) => {
+    const element = doc.createElement("button");
+    element.type = "button";
+    element.dataset.action = action;
+    element.textContent = getString(label);
+    return element;
+  };
+  const printButton = button("print-pdf", "paper-pdf-system-print");
+  const saveButton = button("save-pdf", "paper-pdf-save");
+  toolbar.append(status, printButton, saveButton);
+  doc.body.prepend(toolbar);
+
+  const run = async (action: () => Promise<void>, failure: FluentMessageId) => {
+    if (saveButton.disabled) return;
+    saveButton.disabled = printButton.disabled = true;
+    status.textContent = "";
+    try {
+      await action();
+    } catch (error) {
+      ztoolkit.log("Markdown PDF preview action failed", error);
+      if (!preview.closed) status.textContent = getString(failure);
+    } finally {
+      if (!preview.closed) saveButton.disabled = printButton.disabled = false;
+    }
+  };
+  printButton.addEventListener("click", () => {
+    void run(async () => {
+      await waitForPrintableImages(preview);
+      if (!preview.closed) preview.print();
+    }, "paper-pdf-print-failed");
+  });
+  saveButton.addEventListener("click", () => {
+    void run(async () => {
+      status.textContent = getString("paper-pdf-saving");
+      const saved = await save(win, preview, html, filename);
+      if (!preview.closed)
+        status.textContent = saved ? getString("paper-pdf-saved") : "";
+    }, "paper-pdf-save-failed");
+  });
 }
 
 /** Even embedded SVGs decode asynchronously; printing early can omit diagrams. */
@@ -161,65 +260,4 @@ async function waitForPrintableImages(win: Window): Promise<void> {
         }),
     ),
   );
-}
-
-/** Print the same controlled document for Zotero attachment storage. */
-export async function attachPrintableDocument(
-  win: Window,
-  html: string,
-  filename: string,
-  itemID: number,
-  parentID: number,
-  current: () => boolean,
-) {
-  const { renderDocumentPdf } = await import("../print-document");
-  const { importPaperExport } = await import("./paper/attachment");
-  const directory = await IOUtils.createUniqueDirectory(
-    Zotero.getTempDirectory().path,
-    "scholar-paper-pdf",
-  );
-  const path = PathUtils.join(directory, filename + ".pdf");
-  const assertCurrent = () => {
-    if (!current()) throw new Error(getString("paper-export-parent-changed"));
-  };
-  try {
-    assertCurrent();
-    await renderDocumentPdf(
-      win,
-      filename,
-      path,
-      "paper",
-      async (doc, signal) => {
-        const parsed = new win.DOMParser().parseFromString(html, "text/html");
-        for (const sheet of parsed.head.querySelectorAll("style"))
-          doc.head.append(doc.importNode(sheet, true));
-        const margin = doc.createElement("style");
-        margin.textContent =
-          "@page { size: A4; margin: 16mm; } @media print { body { padding: 0; } }";
-        doc.head.append(margin);
-        doc.body.replaceWith(doc.importNode(parsed.body, true));
-        await doc.fonts.ready;
-        signal.throwIfAborted();
-        await Promise.all(
-          [...doc.images].map(async (image) => {
-            try {
-              await image.decode();
-            } catch (error) {
-              if (signal.aborted) return;
-              ztoolkit.log(
-                "Markdown image could not be decoded for print",
-                error,
-              );
-              image.replaceWith(doc.createTextNode(image.alt));
-            }
-          }),
-        );
-        assertCurrent();
-      },
-    );
-    assertCurrent();
-    await importPaperExport(itemID, parentID, path, "application/pdf");
-  } finally {
-    await IOUtils.remove(directory, { recursive: true, ignoreAbsent: true });
-  }
 }
