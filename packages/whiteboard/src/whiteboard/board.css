@@ -2852,48 +2852,88 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 }
 
 .zmd-board-card-markdown {
+  --zmd-card-rule: color-mix(in srgb, currentColor 23%, transparent);
+  --zmd-card-wash: color-mix(in srgb, currentColor 6%, transparent);
   overflow: auto;
   white-space: normal;
+  line-height: 1.5;
 }
-.zmd-board-card-markdown > :first-child {
-  margin-top: 0;
+.zmd-board-card-markdown :where(p, ul, ol, blockquote, pre, table) {
+  margin: 0 0 0.55em;
 }
-.zmd-board-card-markdown > :last-child {
-  margin-bottom: 0;
+.zmd-board-card-markdown :where(h1, h2, h3, h4, h5, h6) {
+  margin: 0.85em 0 0.28em;
+  line-height: 1.3;
+  font-weight: 650;
 }
-.zmd-board-card-markdown p {
-  margin: 0.4em 0;
+.zmd-board-card-markdown h1 {
+  font-size: 1.38em;
 }
-.zmd-board-card-markdown h1,
-.zmd-board-card-markdown h2,
-.zmd-board-card-markdown h3 {
+.zmd-board-card-markdown h2 {
   font-size: 1.2em;
-  margin: 0.65em 0 0.25em;
 }
-.zmd-board-card-markdown ul,
-.zmd-board-card-markdown ol {
-  padding-left: 1.5em;
-  margin: 0.4em 0;
+.zmd-board-card-markdown h3 {
+  font-size: 1.06em;
+}
+.zmd-board-card-markdown :is(h4, h5, h6) {
+  font-size: 1em;
+}
+.zmd-board-card-markdown :where(ol, ul) {
+  padding-inline-start: 1.45em;
+}
+.zmd-board-card-markdown li + li {
+  margin-block-start: 0.12em;
 }
 .zmd-board-card-markdown blockquote {
-  border-left: 3px solid currentColor;
-  padding-left: 0.65em;
-  margin: 0.5em 0;
+  border-inline-start: 2px solid var(--zmd-card-rule);
+  padding-inline-start: 0.65em;
+}
+.zmd-board-card-markdown :where(code, pre) {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+.zmd-board-card-markdown :not(pre) > code {
+  padding: 0.05em 0.25em;
+  border-radius: 3px;
+  background: var(--zmd-card-wash);
+  font-size: 0.93em;
 }
 .zmd-board-card-markdown pre {
   overflow: auto;
-  background: #8881;
-  padding: 0.5em;
+  padding: 0.45em 0.65em;
+  border: 1px solid var(--zmd-card-rule);
+  border-radius: 4px;
+  background: var(--zmd-card-wash);
+  font-size: 0.93em;
+  line-height: 1.45;
+}
+.zmd-board-card-markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.zmd-board-card-markdown :where(th, td) {
+  padding: 0.23em 0.6em;
+  border-block-end: 1px solid var(--zmd-card-rule);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+.zmd-board-card-markdown th {
+  font-weight: 650;
+  background: var(--zmd-card-wash);
 }
 .zmd-board-card-markdown img {
   max-width: 100%;
 }
-.zmd-board-card-markdown a,
-.zmd-board-card-markdown [role="link"] {
-  color: var(--zmd-board-accent, #2563eb);
+.zmd-board-card-markdown :is(a, [role="link"]) {
+  color: var(--zmd-node-ink, var(--zmd-board-accent, #2563eb));
   cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
 }
-
 .zmd-board-card-markdown .katex-display {
   display: block;
   text-align: center;
@@ -2905,6 +2945,14 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 }
 .zmd-board-card-markdown .footnotes {
   font-size: 0.85em;
+}
+.zmd-board-card-markdown > :first-child,
+.zmd-board-card-markdown blockquote > :first-child {
+  margin-block-start: 0;
+}
+.zmd-board-card-markdown > :last-child,
+.zmd-board-card-markdown blockquote > :last-child {
+  margin-block-end: 0;
 }
 
 /* Batch forms have their own layout; generic option menus are full-width lists. */

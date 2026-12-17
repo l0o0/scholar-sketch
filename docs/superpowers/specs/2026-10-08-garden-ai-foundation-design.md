@@ -34,13 +34,13 @@ flowchart LR
   Soil -->|已支付订单和退款| Analytics
 ```
 
-| 组件 | 持有和负责的内容 | 边界 |
-| --- | --- | --- |
-| Scholar Sketch | AI 操作、文献上下文、流式显示、结果保存和应用 | 界面不自行扣费，不持有上游供应商或 New API 管理密钥 |
-| Garden | 登录授权入口、模型商店、充值与套餐购买、账号用量页面 | 通过 Soil 完成账号与订单操作 |
-| Soil | Garden 用户、应用授权、会话、订单、支付状态、权益发放记录 | 模型余额与套餐详情是 New API 的读取投影 |
-| New API | 模型目录、路由、销售费率、钱包、套餐账期、资金操作与结算事件 | 唯一模型消费记账方 |
-| 报表模块 | 用户月用量、应用归因、成本估算、利润回测 | 可重建，不反向修改余额 |
+| 组件           | 持有和负责的内容                                             | 边界                                                |
+| -------------- | ------------------------------------------------------------ | --------------------------------------------------- |
+| Scholar Sketch | AI 操作、文献上下文、流式显示、结果保存和应用                | 界面不自行扣费，不持有上游供应商或 New API 管理密钥 |
+| Garden         | 登录授权入口、模型商店、充值与套餐购买、账号用量页面         | 通过 Soil 完成账号与订单操作                        |
+| Soil           | Garden 用户、应用授权、会话、订单、支付状态、权益发放记录    | 模型余额与套餐详情是 New API 的读取投影             |
+| New API        | 模型目录、路由、销售费率、钱包、套餐账期、资金操作与结算事件 | 唯一模型消费记账方                                  |
+| 报表模块       | 用户月用量、应用归因、成本估算、利润回测                     | 可重建，不反向修改余额                              |
 
 模型请求直连 New API，避免 Soil 再实现流式代理和计费。将来如需服务器执行多步骤研究，可以新增任务编排，但每次模型调用仍由 New API 计费。
 
@@ -48,15 +48,15 @@ flowchart LR
 
 ## 现有能力与需要增加的能力
 
-| 能力 | 当前基础 | 本次设计增加 |
-| --- | --- | --- |
-| 应用身份 | Soil 登录 token 已携带 `app_id` | 注册 `scholar-sketch`，增加受限 scope、audience 和授权会话 |
-| 应用调用 Key | Soil 已有按用户与应用管理 Key 的接口及异常恢复 | 有效期、授权关联、撤销联动和 New API 可信应用标识 |
-| 跨插件登录 | Garden 已有页面跳转 API | 一次性授权码与 PKCE、Garden 授权桥、浏览器登录回调 |
-| 两类资金来源 | New API 已有钱包与套餐 | 应用扣费策略、不可变账期、可靠的最终结算 |
-| 支付 | Soil 已有订单和 New API 充值履约 | 月套餐履约、远端发放的业务幂等标识 |
-| 使用量 | New API 已有请求日志和部分来源信息 | 可对账的结算事件、应用归因、月度分位数 |
-| 成本 | 已有模型用量和用户侧价格信息 | 独立采购价版本、成本估算与供应商账单核对 |
+| 能力         | 当前基础                                       | 本次设计增加                                               |
+| ------------ | ---------------------------------------------- | ---------------------------------------------------------- |
+| 应用身份     | Soil 登录 token 已携带 `app_id`                | 注册 `scholar-sketch`，增加受限 scope、audience 和授权会话 |
+| 应用调用 Key | Soil 已有按用户与应用管理 Key 的接口及异常恢复 | 有效期、授权关联、撤销联动和 New API 可信应用标识          |
+| 跨插件登录   | Garden 已有页面跳转 API                        | 一次性授权码与 PKCE、Garden 授权桥、浏览器登录回调         |
+| 两类资金来源 | New API 已有钱包与套餐                         | 应用扣费策略、不可变账期、可靠的最终结算                   |
+| 支付         | Soil 已有订单和 New API 充值履约               | 月套餐履约、远端发放的业务幂等标识                         |
+| 使用量       | New API 已有请求日志和部分来源信息             | 可对账的结算事件、应用归因、月度分位数                     |
+| 成本         | 已有模型用量和用户侧价格信息                   | 独立采购价版本、成本估算与供应商账单核对                   |
 
 这些是本地代码所呈现的能力。发布时需检查运行版本、数据迁移和日志保留情况，不能把新增契约当作已经部署的接口。
 
@@ -158,11 +158,11 @@ interface AIProvider {
 
 第一版按应用保存以下策略，由 New API 强制执行。普通模型请求只能收紧预算，不能借 header/body 扩大已授权的付款范围。
 
-| 策略 | 有效套餐足够预留 | 有效套餐不足 | 无套餐或套餐过期 |
-| --- | --- | --- | --- |
-| `wallet_only` | 使用钱包 | 使用钱包 | 使用钱包 |
-| `subscription_only` | 使用套餐 | 拒绝并提示 | 拒绝并提示 |
-| `subscription_then_wallet` | 使用套餐 | 用户已选择且套餐允许时使用钱包 | 拒绝并提示切换到按量模式 |
+| 策略                       | 有效套餐足够预留 | 有效套餐不足                   | 无套餐或套餐过期         |
+| -------------------------- | ---------------- | ------------------------------ | ------------------------ |
+| `wallet_only`              | 使用钱包         | 使用钱包                       | 使用钱包                 |
+| `subscription_only`        | 使用套餐         | 拒绝并提示                     | 拒绝并提示               |
+| `subscription_then_wallet` | 使用套餐         | 用户已选择且套餐允许时使用钱包 | 拒绝并提示切换到按量模式 |
 
 界面显示“按量使用”“使用套餐”“套餐不足时使用充值余额”，解释当前选项适用于该账号在本应用的所有设备。登录本身不代表同意开启钱包回退；首次配置给出明确的当前付款来源。
 
@@ -222,13 +222,13 @@ Soil 核验支付通知的签名、订单、币种、金额和状态。充值订
 
 ### 记录内容
 
-| 记录 | 必要信息 | 权威来源 |
-| --- | --- | --- |
-| 应用授权 | 用户、app、授权 ID、scope、认证方式、到期与撤销状态、token 映射 | Soil，调用限制同步到 New API |
-| 套餐账期 | 套餐版本、销售价格、发放 quota、起止时间、订单 ID | New API，订单支付事实来自 Soil |
-| 最终计费事件 | 事件/操作 ID、用户、可信 app、token、模型、渠道、资金来源、账期、用量、扣费 quota、价格版本、时间、退款关联 | New API |
-| 成本记录 | 上游请求 ID、各类用量、采购价版本、币种与换算版本、估算成本、核对状态 | 成本计算与供应商账单 |
-| 收款与退款 | 订单、现金金额、赠送额度、支付费、退款与对应权益 | Soil |
+| 记录         | 必要信息                                                                                                    | 权威来源                       |
+| ------------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| 应用授权     | 用户、app、授权 ID、scope、认证方式、到期与撤销状态、token 映射                                             | Soil，调用限制同步到 New API   |
+| 套餐账期     | 套餐版本、销售价格、发放 quota、起止时间、订单 ID                                                           | New API，订单支付事实来自 Soil |
+| 最终计费事件 | 事件/操作 ID、用户、可信 app、token、模型、渠道、资金来源、账期、用量、扣费 quota、价格版本、时间、退款关联 | New API                        |
+| 成本记录     | 上游请求 ID、各类用量、采购价版本、币种与换算版本、估算成本、核对状态                                       | 成本计算与供应商账单           |
+| 收款与退款   | 订单、现金金额、赠送额度、支付费、退款与对应权益                                                            | Soil                           |
 
 预扣不算消费；扣费 quota 不等于上游成本；充值收款不等于当月模型消费收入。token 更名不改变应用归因。旧 token 无可靠应用映射的记录标为 `unknown`，不猜测分配给 Garden 或 Scholar Sketch。
 
@@ -255,17 +255,17 @@ Soil 核验支付通知的签名、订单、币种、金额和状态。充值订
 
 下表是拟新增的逻辑契约；路径在实现时与 Soil/New API 路由约定统一，不表示已有接口。
 
-| 调用方和接收方 | 契约 | 关键约束 |
-| --- | --- | --- |
-| 插件到 Soil | 创建授权、授权码换会话、刷新、撤销 | PKCE、state、scope、可信根身份和单次消费 |
-| 插件到 Garden | `authorize`、打开商店/订单/用量 | 授权桥仅返回 code/state；跳转复用已有 API |
-| 插件到 Soil | `GET /v1/ai/models` | 返回当前用户和应用的有效模型能力；不能仅返回公开价目表 |
-| 插件到 Soil | `GET /v1/ai/entitlements` | 钱包与套餐分开，含账期、策略、价表版本、原始 quota 和 as_of |
-| 插件到 Soil | 当前应用调用凭据的取得、轮换、撤销 | 基于已有 app-key 服务增加生命周期；不发管理 token |
-| 插件到 Soil | `PUT /v1/ai/billing-policy` | 带预期版本，成功同步到 New API 才生效，不改账号全局偏好 |
-| 插件到 New API | 模型请求、操作状态查询 | 调用 token、operation ID、请求预算；服务端重新校验权限和资金 |
-| 插件到 Soil | 当前用户用量、当前应用操作列表 | 可按 task/app 查询；无权读取其他用户数据 |
-| Soil 到 New API | 内部发证、发放/查询订单权益、撤销、读取权益 | 独立服务端认证，稳定业务 ID，不向公共客户端开放 |
+| 调用方和接收方  | 契约                                        | 关键约束                                                     |
+| --------------- | ------------------------------------------- | ------------------------------------------------------------ |
+| 插件到 Soil     | 创建授权、授权码换会话、刷新、撤销          | PKCE、state、scope、可信根身份和单次消费                     |
+| 插件到 Garden   | `authorize`、打开商店/订单/用量             | 授权桥仅返回 code/state；跳转复用已有 API                    |
+| 插件到 Soil     | `GET /v1/ai/models`                         | 返回当前用户和应用的有效模型能力；不能仅返回公开价目表       |
+| 插件到 Soil     | `GET /v1/ai/entitlements`                   | 钱包与套餐分开，含账期、策略、价表版本、原始 quota 和 as_of  |
+| 插件到 Soil     | 当前应用调用凭据的取得、轮换、撤销          | 基于已有 app-key 服务增加生命周期；不发管理 token            |
+| 插件到 Soil     | `PUT /v1/ai/billing-policy`                 | 带预期版本，成功同步到 New API 才生效，不改账号全局偏好      |
+| 插件到 New API  | 模型请求、操作状态查询                      | 调用 token、operation ID、请求预算；服务端重新校验权限和资金 |
+| 插件到 Soil     | 当前用户用量、当前应用操作列表              | 可按 task/app 查询；无权读取其他用户数据                     |
+| Soil 到 New API | 内部发证、发放/查询订单权益、撤销、读取权益 | 独立服务端认证，稳定业务 ID，不向公共客户端开放              |
 
 模型目录和权益可以缓存用于显示；真正调用时重新校验。New API 不可达或数据过旧时显示未知/待刷新，不能用缓存“余额充足”放行付费请求。
 
@@ -273,13 +273,13 @@ Soil 核验支付通知的签名、订单、币种、金额和状态。充值订
 
 ## 分阶段实施与上线条件
 
-| 阶段 | 工作 | 完成条件 |
-| --- | --- | --- |
-| 契约和基础验证 | 注册应用，确定字段与整数单位，验证宿主凭据存储、流式取消与浏览器回调 | 跨仓库契约一致，桌面运行环境可承载 |
+| 阶段             | 工作                                                                      | 完成条件                                                        |
+| ---------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| 契约和基础验证   | 注册应用，确定字段与整数单位，验证宿主凭据存储、流式取消与浏览器回调      | 跨仓库契约一致，桌面运行环境可承载                              |
 | 授权和客户端骨架 | Soil 应用会话、Garden 授权桥、AIService、Garden/custom provider、只读权益 | 三种登录状态可完成授权，换号/撤销不串账号；使用测试额度验证调用 |
-| 资金和订单 | New API 应用策略、共享资金原子更新、账期、持久化结算、订单幂等履约 | 下列资金与故障验收通过，才开放真实付费 |
-| 用量和小范围发布 | 结算事件、每日/月报、成本价表和对账、用量页面 | 报表可对账，缺失数据明确；开始积累真实分布 |
-| 套餐配置 | 基于真实数据回测售价与额度、发布销售版本 | 目标人群有实际优惠，成本压力情景可接受 |
+| 资金和订单       | New API 应用策略、共享资金原子更新、账期、持久化结算、订单幂等履约        | 下列资金与故障验收通过，才开放真实付费                          |
+| 用量和小范围发布 | 结算事件、每日/月报、成本价表和对账、用量页面                             | 报表可对账，缺失数据明确；开始积累真实分布                      |
+| 套餐配置         | 基于真实数据回测售价与额度、发布销售版本                                  | 目标人群有实际优惠，成本压力情景可接受                          |
 
 需要迁移的现有共享资金路径一起纳入验收，不能只测试新的插件入口。切换前核对并记录期初余额，结清或停止旧批量写入队列，以受控切换保证同一余额只有一套权威写路径。
 
@@ -300,14 +300,14 @@ Soil 核验支付通知的签名、订单、币种、金额和状态。充值订
 
 以下文件说明当前接入点和需要处理的边界，行号以本设计日期的工作区为准。
 
-- [Scholar Sketch 文献上下文入口](/Users/l0o0/workspace/zotero-markdown/src/modules/whiteboard/source-gateway.ts:37)
-- [Scholar Sketch 白板宿主协议](/Users/l0o0/workspace/zotero-markdown/packages/whiteboard/src/model/protocol.ts:448)
-- [Garden 公开 API](/Users/l0o0/workspace/garden/src/addon.ts:47) 与 [商店和用量跳转](/Users/l0o0/workspace/garden/src/modules/quickAccess.ts:19)
-- [Garden 当前无感登录](/Users/l0o0/workspace/garden/src/vue/garden-app/src/shared/stores/auth.ts:496)
-- [Soil 应用 Key 接口与兼容迁移说明](/Users/l0o0/workspace/soil/docs/reference/newapi-app-key-api-reference.md)
-- [Soil 应用 Key 服务](/Users/l0o0/workspace/soil/app/services/newapi_app_key.py:60) 与 [用户登录](/Users/l0o0/workspace/soil/app/routers/users.py:256)
-- [Soil 余额刷新](/Users/l0o0/workspace/soil/app/routers/users.py:647) 与 [充值履约](/Users/l0o0/workspace/soil/app/services/newapi_fulfillment.py:719)
-- [New API 套餐定义与期限](/Users/l0o0/workspace/new-api/model/subscription.go:146) 与 [套餐选择和预扣](/Users/l0o0/workspace/new-api/model/subscription.go:1298)
-- [New API 资金策略](/Users/l0o0/workspace/new-api/service/billing_session.go:362) 与 [资金来源](/Users/l0o0/workspace/new-api/service/funding_source.go:35)
-- [New API 调用 token 定义](/Users/l0o0/workspace/new-api/model/token.go:14)
-- [New API 消费日志](/Users/l0o0/workspace/new-api/model/log.go:59) 与 [账务日志字段](/Users/l0o0/workspace/new-api/service/log_info_generate.go:155)
+- [Scholar Sketch 文献上下文入口](../../../src/modules/whiteboard/source-gateway.ts)
+- [Scholar Sketch 白板宿主协议](../../../packages/whiteboard/src/model/protocol.ts)
+- Garden 公开 API `garden/src/addon.ts:47` 与商店和用量跳转 `garden/src/modules/quickAccess.ts:19`
+- Garden 无感登录 `garden/src/vue/garden-app/src/shared/stores/auth.ts:496`
+- Soil 应用 Key 接口与兼容迁移 `soil/docs/reference/newapi-app-key-api-reference.md`
+- Soil 应用 Key 服务 `soil/app/services/newapi_app_key.py:60` 与用户登录 `soil/app/routers/users.py:256`
+- Soil 余额刷新 `soil/app/routers/users.py:647` 与充值履约 `soil/app/services/newapi_fulfillment.py:719`
+- New API 套餐定义与期限 `new-api/model/subscription.go:146`，套餐选择和预扣见同文件第 1298 行
+- New API 资金策略 `new-api/service/billing_session.go:362` 与资金来源 `new-api/service/funding_source.go:35`
+- New API 调用 token 定义 `new-api/model/token.go:14`
+- New API 消费日志 `new-api/model/log.go:59` 与账务日志字段 `new-api/service/log_info_generate.go:155`

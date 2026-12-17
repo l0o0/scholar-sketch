@@ -1,6 +1,6 @@
 # Scholar Sketch Artifacts v0.2 功能验收
 
-下文的 Artifacts v0.2 条目记录 2026 年 12 月 3 日及以前的验收结果。原独立研究产物和白板产物引用的链接指向受测版本。当前接口见[演示稿](slides-api.md)、[白板](canvas-api.md)与[稿件](markdown-api.md)。
+本页记录 2026 年 12 月 4 日及以前的分阶段验收。原独立研究产物和白板产物引用的链接指向受测版本。当前接口见[演示稿](slides-api.md)、[白板](canvas-api.md)与[稿件](markdown-api.md)。
 
 ## 2026-12-04 演示稿 v2 原生导出
 
@@ -55,6 +55,12 @@ A18 记录了最初的 stdio 交付。新版通过 Zotero 自带的 HTTP 服务�
 - **调试日志。** 在 5 级宿主调试日志中同时找到测试请求的 Authorization 头标记和正文标记。该次记录使用无授权效力的占位串。
 - **目录访问权限。** 添加不可读目录时，宿主返回 `NS_ERROR_FILE_ACCESS_DENIED`，原授权目录列表保持完整。只给父目录穿越权限时，已授权的可读子目录仍能导入文件。该测试使用 POSIX 权限，macOS 对「文稿」和外接磁盘的系统隐私授权弹窗未经实测。
 - **路径拼写与空文件。** 在本机不区分大小写的卷上，修复前将授权目录名称改用大写或 NFD 拼写，两次请求均返回 `FILE_OUTSIDE_WORKSPACE`。修复后，用授权目录及其已登记别名的大小写、NFC/NFD 变体导入 CSV，均从报告读回了与源文件一致的字节。其中包括以 `MASSE` 读取 `Maße`、以 `ς` 读取 `Σ`，以及登记时带尾斜杠的目录别名。子目录和文件名的拼写变体也可读取。空 CSV 返回 `INVALID_ARGUMENT`，未注册的 MIME 类型 `text/css` 返回 `FILE_TYPE_NOT_ALLOWED`。
+
+### Codex 客户端（2026-12-04）
+
+在 macOS 的 Zotero 10.0.9 隔离实例中，启用测试客户端的 `mcp_2026_07_28` 功能。Codex 桌面版附带的 app-server 0.173.0-alpha.4.1 和 Codex CLI 0.173.0 的 app-server 都通过本机 HTTP 连接发现并调用了 `research_capabilities`。同版非交互式 `codex exec` 发现了该工具，调用受当时的会话审批策略限制。
+
+同一轮验收使用当时的文件产物接口读取测试论文 PDF。Agent 生成了四张白板证据卡和六页演示稿，从结果卡的表 2 来源打开 PDF 后定位到原文第 8 页。原 API 和源代码版本保留在[验收分支的提交记录](https://github.com/l0o0/scholar-sketch/commit/48f904513fcf8a4af39cc44a90872a3e723b4350)中。
 
 ### Agent 实时编辑
 
