@@ -245,6 +245,7 @@ test("attachment hydration keeps generated diagram images while hydrating actual
 
 test("printing waits for image decoding instead of omitting pending diagram images", async (t) => {
   const { window, document } = dom(t);
+  window.happyDOM.settings.disableCSSFileLoading = true;
   let printed = 0;
   const pendingTimers: Array<() => unknown> = [];
   Object.defineProperty(window, "focus", { value: () => {} });
@@ -262,6 +263,10 @@ test("printing waits for image decoding instead of omitting pending diagram imag
   Object.defineProperty(window, "clearTimeout", { value: () => {} });
   const host = { open: () => window } as unknown as globalThis.Window;
   assert.equal(openPrintableDocument(host, `<img src="${dataUrl}">`), true);
+  const nativeSkin = document.head.querySelector(
+    'link[rel="stylesheet"][href="chrome://global/skin/"]',
+  );
+  assert.equal(nativeSkin?.getAttribute("media"), "screen");
   const image = document.querySelector("img")!;
   Object.defineProperty(image, "complete", { value: false });
   const printing = pendingTimers[0]();
