@@ -959,10 +959,12 @@ class SidebarController {
         // reader list must not rename or queue upload of an unchanged note.
         if (this.reader) {
           if (
-            value === fileRevision.content &&
             !save.dirty &&
             !request.cleanupImages &&
-            !deletedImages.pending
+            !deletedImages.pending &&
+            // CodeMirror snapshots use LF. Keep the raw disk base for conflict checks.
+            (value === fileRevision.content ||
+              value === fileRevision.content.replace(/\r\n?/g, "\n"))
           )
             return;
           assertReaderWritable();

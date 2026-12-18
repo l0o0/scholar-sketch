@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { posix } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import { EditorState } from "@codemirror/state";
 import { Window } from "happy-dom";
 import {
   disposeItemPaneForWindow,
@@ -768,8 +769,10 @@ test("a late note read cannot mount an editor after PDF closure", async (t) => {
   assert.equal(f.reader.body.querySelector("iframe"), null);
 });
 
-test("leaving a read-only PDF note does not try to rewrite the file or sync its title", async (t) => {
+test("leaving a read-only PDF note with CRLF does not try to rewrite the file or sync its title", async (t) => {
   const f = readerFixture(t);
+  const onDisk = "# Original note\r\n\r\ntext\r\n";
+  t.mock.method(Zotero.File, "getContentsAsync", async () => onDisk);
   f.library.filesEditable = false;
   f.render();
   f.show();
@@ -778,10 +781,8 @@ test("leaving a read-only PDF note does not try to rewrite the file or sync its 
   await nextTurn();
   const session = findSidebarSessions(7)[0];
   assert.ok(session);
-  t.mock.method(
-    session.editor,
-    "requestSnapshot",
-    async () => "# Original note",
+  t.mock.method(session.editor, "requestSnapshot", async () =>
+    EditorState.create({ doc: onDisk }).doc.toString(),
   );
   f.reader.body.querySelector(".zmd-reader-header button")!.click();
   await nextTurn();
