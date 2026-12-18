@@ -1,4 +1,5 @@
 import { updateIndexedNote } from "./note-library";
+import { ReaderNotes } from "./reader-notes";
 /**
  * Markdown view inside the shared Scholar Sketch item-pane section.
  *
@@ -111,8 +112,9 @@ type ZoteroCollapsibleSectionElement = Element & {
 export function createMarkdownSidebar(
   win: _ZoteroTypes.MainWindow,
   body: HTMLElement,
+  reader = false,
 ) {
-  const controller = new SidebarController(win);
+  const controller = new SidebarController(win, reader);
   controllers.bind(win, body, controller);
   return {
     render: controller.render.bind(controller),
@@ -180,7 +182,10 @@ class SidebarController {
       this.autosaveTimer = null;
     }
     await this.flush();
-    if (this.itemID === itemID) await this.destroyEditor();
+    if (this.itemID === itemID) {
+      await this.destroyEditor();
+      this.reader?.returnToList();
+    }
     return true;
   }
 
@@ -220,7 +225,9 @@ class SidebarController {
   private fileRevision = { content: "" };
   private deletedImages: DeletedImageAssets | null = null;
 
-  constructor(win: _ZoteroTypes.MainWindow) {
+  private readonly reader?: ReaderNotes;
+
+  constructor(win: _ZoteroTypes.MainWindow, reader: boolean) {
     this.win = win;
     const doc = win.document;
 
@@ -366,12 +373,35 @@ class SidebarController {
     doc.addEventListener("keydown", this.onDocumentKeyDown);
 
     emptyButton.addEventListener("click", () => void this.createNew());
+    if (reader) {
+      this.root.classList.add("zmd-reader-notes");
+      this.editorHost.hidden = this.emptyEl.hidden = this.hintEl.hidden = true;
+      this.reader = new ReaderNotes(
+        win,
+        this.root,
+        async (note, file) => {
+          this.setEditable(this.reader!.canEdit(note));
+          await this.openEditor(note, ++this.renderSeq, file);
+          this.toolbar.hidden = !this.editor;
+        },
+        async () => {
+          this.editorHost.inert = true;
+          try {
+            await this.flush();
+            await this.destroyEditor();
+          } finally {
+            this.editorHost.inert = false;
+          }
+        },
+      );
+    }
   }
 
   setActive(active: boolean): void {
     if (this.active && !active) this.requestSavedFileSync();
     this.active = active;
     if (active) return;
+    this.reader?.pause();
     this.linkPreview?.hide();
     this.cancelPendingRender();
     this.pendingBody = null;
@@ -424,6 +454,14 @@ class SidebarController {
       itemID: item?.id ?? null,
       attached: this.root.isConnected,
     });
+    if (this.reader && item) {
+      this.item = item;
+      this.reader.setContext(item, editable);
+      const note = this.itemID && Zotero.Items.get(this.itemID);
+      if (note) this.setEditable(this.reader.canEdit(note));
+      if (this.focusSection) this.reader.show();
+      return;
+    }
     this.setItem(item, editable);
   }
 
@@ -454,11 +492,7 @@ class SidebarController {
     this.pendingRetries = 0;
   }
 
-  setItem(item: Zotero.Item | null, editable: boolean): void {
-    this.linkPreview?.hide();
-    // Bump the render sequence so any in-flight async openEditor for a
-    // previously selected item aborts (rapid item-tree navigation).
-    const seq = ++this.renderSeq;
+  private setEditable(editable: boolean) {
     this.editable = editable;
     for (const button of this.toolbar.querySelectorAll<HTMLButtonElement>(
       "[data-editor-action]",
@@ -466,6 +500,14 @@ class SidebarController {
       button.disabled = !editable;
     }
     this.editor?.setReadOnly?.(!editable);
+  }
+
+  setItem(item: Zotero.Item | null, editable: boolean): void {
+    this.linkPreview?.hide();
+    // Bump the render sequence so any in-flight async openEditor for a
+    // previously selected item aborts (rapid item-tree navigation).
+    const seq = ++this.renderSeq;
+    this.setEditable(editable);
     this.item = item;
 
     if (!item) {
@@ -504,6 +546,7 @@ class SidebarController {
     this.linkPreview?.dispose();
     this.linkPreview = null;
     this.destroyed = true;
+    this.reader?.destroy();
     this.renderSeq++;
     this.cancelPendingRender();
     this.clearFocusMode();
@@ -738,6 +781,7 @@ class SidebarController {
   private async openEditor(
     item: Zotero.Item | null,
     seq: number,
+    loaded?: { path: string; content: string },
   ): Promise<void> {
     if (this.destroyed || !this.active || !item || seq !== this.renderSeq)
       return;
@@ -775,13 +819,13 @@ class SidebarController {
     }
     if (seq !== this.renderSeq || this.destroyed || !this.active) return;
 
-    const path = (await item.getFilePathAsync()) || null;
+    const path = loaded?.path ?? (await item.getFilePathAsync());
     if (seq !== this.renderSeq || this.destroyed || !this.active) return;
     if (!path) {
       this.showEmpty(getString("sidebar-empty"));
       return;
     }
-    const content = await readFileText(path);
+    const content = loaded?.content ?? (await readFileText(path));
     if (seq !== this.renderSeq || this.destroyed || !this.active) return;
 
     this.fileRevision = { content };
@@ -900,6 +944,10 @@ class SidebarController {
     });
     this.editor = editor;
     editor.setMode("live");
+    const assertReaderWritable = () => {
+      if (!this.reader?.canEdit(item))
+        throw new Error(getString("note-convert-unavailable"));
+    };
     const save: SaveCoordinator = new SaveCoordinator({
       canAutosave: () => !editor.isComposing(),
       getSnapshot: async () => ({
@@ -907,7 +955,22 @@ class SidebarController {
         value: await editor.requestSnapshot(),
       }),
       write: async (value, request) => {
+        // A forced snapshot protects late input. Merely returning to the
+        // reader list must not rename or queue upload of an unchanged note.
+        if (this.reader) {
+          if (
+            !save.dirty &&
+            !request.cleanupImages &&
+            !deletedImages.pending &&
+            // CodeMirror snapshots use LF. Keep the raw disk base for conflict checks.
+            (value === fileRevision.content ||
+              value === fileRevision.content.replace(/\r\n?/g, "\n"))
+          )
+            return;
+          assertReaderWritable();
+        }
         await persistMarkdownContent(item, value, {
+          validateReplacement: this.reader ? assertReaderWritable : undefined,
           revision: fileRevision,
           deletedImages,
           canDeleteImages: () =>
@@ -919,16 +982,18 @@ class SidebarController {
           syncFile: true,
         });
         documentSyncRegistry.markSaved(sourceID);
-        if (!this.active || this.item?.id !== item.id)
+        if (!this.active || (!this.reader && this.item?.id !== item.id))
           requestAttachmentSync(item);
       },
       onStateChange: () => this.updateSummary(),
     });
     this.save = save;
     this.unbindBacklinks?.();
-    this.unbindBacklinks = mountNoteBacklinks(this.root, item, this.win, {
-      onNavigateNote,
-    });
+    // The compact reader editor must not trigger a library-wide backlink scan.
+    if (!this.reader)
+      this.unbindBacklinks = mountNoteBacklinks(this.root, item, this.win, {
+        onNavigateNote,
+      });
     this.bindDocumentSync(sourceID, item, path, editor, save);
     this.updateSummary();
     void this.refreshImages(item, content);
@@ -954,6 +1019,10 @@ class SidebarController {
     this.editor = null;
     this.save = null;
     this.itemID = null;
+    if (this.reader) {
+      this.toolbar.hidden = true;
+      this.setSummary?.("");
+    }
     this.setEditorVisible(false);
     await deletedImages?.release(saveFailed).catch((error) => {
       ztoolkit.log("Failed to release deleted image cache", error);
@@ -1056,13 +1125,14 @@ class SidebarController {
             sourceID,
           });
         }
+        const note = this.itemID && Zotero.Items.get(this.itemID);
         if (
           result === "unchanged" &&
-          this.item &&
+          note &&
           this.editor &&
-          this.canAutomaticallyRepairImages(this.item, this.editor.getValue())
+          this.canAutomaticallyRepairImages(note, this.editor.getValue())
         )
-          void this.refreshImages(this.item, this.editor.getValue());
+          void this.refreshImages(note, this.editor.getValue());
       })
       .catch((error) => {
         ztoolkit.log("Sidebar focus refresh failed", error);
@@ -1152,6 +1222,7 @@ class SidebarController {
   ): boolean {
     return (
       !this.destroyed &&
+      (!this.reader || this.reader.canEdit(item)) &&
       this.itemID === item.id &&
       !!this.editor &&
       this.editor.getValue() === source &&
@@ -1206,9 +1277,9 @@ class SidebarController {
   }
 
   private applyFocusMode(body: HTMLElement, item: Zotero.Item | null): void {
-    const enabled = shouldUseSidebarFocusMode(
-      !!item && isMarkdownAttachment(item),
-    );
+    const enabled =
+      !!this.reader ||
+      shouldUseSidebarFocusMode(!!item && isMarkdownAttachment(item));
     if (!enabled) {
       this.clearFocusMode();
       this.unbindFocusSidenav();
@@ -1219,7 +1290,7 @@ class SidebarController {
 
     if (this.focusItemID !== item?.id) {
       this.focusItemID = item?.id ?? null;
-      this.focusSuppressed = false;
+      this.focusSuppressed = !!this.reader;
     }
 
     const sectionCandidate = body.closest("item-pane-custom-section");
@@ -1270,12 +1341,21 @@ class SidebarController {
     container.classList.add("zmd-sidebar-focus-mode");
     this.focusShell?.classList.add("zmd-sidebar-focus-shell");
     section.classList.add("zmd-sidebar-focus-section");
-    this.toolbar.hidden = false;
+    this.toolbar.hidden = !!this.reader && !this.editor;
   }
 
   private readonly handleSidenavClick = (event: Event): void => {
     const target = event.target;
     if (!target || !(target instanceof this.win.Element)) return;
+    if (this.reader) {
+      const details = this.root.closest("item-details");
+      if (
+        !details ||
+        (this.focusSidenav as Element & { container?: Element })?.container !==
+          details
+      )
+        return;
+    }
     const targetElement = target as Element;
     const button = targetElement.closest(".btn[data-pane]") as
       (Element & { dataset: DOMStringMap }) | null;
@@ -1284,12 +1364,14 @@ class SidebarController {
       this.focusPaneID,
     );
     if (action === "release") {
+      this.reader?.pause();
       this.focusSuppressed = true;
       this.clearFocusMode();
       return;
     }
     if (action === "focus") {
       this.focusSuppressed = false;
+      this.reader?.show();
       const body = this.root.parentElement;
       if (body && this.item) this.applyFocusMode(body, this.item);
     }
@@ -1298,7 +1380,11 @@ class SidebarController {
   private bindFocusSidenav(section: Element): void {
     const paneID = section.getAttribute("data-pane");
     const paneHost = section.closest("item-pane, context-pane");
-    const sidenav = paneHost?.querySelector("item-pane-sidenav") ?? null;
+    const details = section.closest<Element & { sidenav?: Element }>(
+      "item-details",
+    );
+    const sidenav =
+      details?.sidenav ?? paneHost?.querySelector("item-pane-sidenav") ?? null;
     if (sidenav === this.focusSidenav) {
       this.focusPaneID = paneID;
       return;
@@ -1327,8 +1413,8 @@ class SidebarController {
     this.focusShell?.classList.remove("zmd-sidebar-focus-shell");
     this.focusSection?.classList.remove("zmd-sidebar-focus-section");
     if (this.focusCollapsible) {
-      this.focusCollapsible.open = this.focusWasOpen;
       this.focusCollapsible.collapsible = this.focusWasCollapsible;
+      this.focusCollapsible.open = this.focusWasOpen;
     }
     this.focusContainer = null;
     this.focusShell = null;

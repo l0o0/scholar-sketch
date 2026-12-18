@@ -2465,6 +2465,160 @@ ${sidebarEditorGeometryCSS()}
   font-size: 13px;
 }
 
+.zmd-reader-list {
+  min-inline-size: 0;
+  max-block-size: min(60vh, 520px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 9px;
+  background: var(--material-sidepane, var(--zmd-surface-2));
+}
+.zmd-sidebar-focus-section .zmd-reader-list {
+  flex: 1;
+  min-block-size: 0;
+  max-block-size: none;
+}
+.zmd-reader-list-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--zmd-text);
+}
+.zmd-reader-list-title .icon {
+  inline-size: 20px;
+  block-size: 20px;
+}
+.zmd-reader-list > input {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  margin: 0 0 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--zmd-border);
+  border-radius: 6px;
+  background: var(--zmd-surface);
+  color: var(--zmd-text);
+  font: inherit;
+}
+.zmd-reader-header, .zmd-reader-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  color: var(--zmd-text-muted);
+  border-block-start: 1px solid var(--zmd-border);
+  padding-block: 4px;
+}
+.zmd-reader-header {
+  gap: 5px;
+  border-block-start: 0;
+  border-block-end: 1px solid var(--zmd-border);
+  padding: 1px 8px 1px 4px;
+  color: var(--zmd-text);
+}
+.zmd-reader-header strong, .zmd-reader-note .zmd-reader-parent {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.zmd-reader-header .zmd-icon { transform: rotate(90deg); }
+.zmd-reader-group button:first-child {
+  appearance: none;
+  flex: 1;
+  margin: 0;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.zmd-reader-group .zmd-sidebar-toolbar-button {
+  flex-basis: 24px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+}
+.zmd-reader-group button[aria-expanded="true"]:not(:hover) { background: transparent; }
+.zmd-reader-group button[aria-expanded="true"] .zmd-icon { transform: rotate(180deg); }
+.zmd-reader-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 0 0 10px;
+}
+.zmd-reader-message {
+  color: var(--zmd-text-muted);
+  padding: 6px 2px;
+  font-size: 12px;
+}
+.zmd-reader-message:empty { display: none; }
+button.zmd-reader-note {
+  appearance: none;
+  /* Override Zotero's fixed height for native toolbar buttons. */
+  block-size: auto;
+  min-block-size: 0;
+  max-block-size: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 9px 4px;
+  gap: 3px;
+  border: 1px solid var(--zmd-border);
+  border-radius: 6px;
+  font: inherit;
+  text-align: start;
+  line-height: 1.45;
+  color: var(--zmd-text);
+  background: var(--zmd-surface);
+  cursor: pointer;
+}
+.zmd-reader-note:is(:hover,:focus-visible) { border-color: var(--zmd-accent); }
+.zmd-reader-note-title {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+}
+.zmd-reader-note-title .icon {
+  flex: none;
+  margin-block-start: calc((1lh - 16px) / 2);
+}
+.zmd-reader-note strong, .zmd-reader-note .zmd-reader-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.zmd-reader-note-title strong { min-inline-size: 0; text-wrap: balance; }
+.zmd-reader-note .zmd-reader-parent, .zmd-reader-note time {
+  font-size: 12px;
+  color: var(--zmd-text-muted);
+}
+.zmd-reader-note .zmd-reader-parent .icon {
+  vertical-align: text-bottom;
+  margin-inline-end: 4px;
+}
+.zmd-reader-note .zmd-reader-parent {
+  margin-inline: -9px;
+  padding: 0 9px 4px;
+  border-block-end: 1px solid var(--zmd-border);
+}
+.zmd-reader-note time { align-self: flex-end; font-variant-numeric: tabular-nums; }
+.zmd-reader-notes .zmd-sidebar-toolbar { flex-wrap: wrap; block-size: auto; }
+
 .zmd-sidebar-list {
   flex: 0 0 auto;
   max-height: 38%;

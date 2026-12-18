@@ -71,6 +71,11 @@ test("SQLite survives reopen, preserves duplicate link positions, isolates libra
   await first.save(note("A", "Group body", 2));
   await first.close();
   const second = new NoteIndex(() => connection(path));
+  assert.deepEqual(
+    await second.previews(1, undefined, ["A"]),
+    new Map([["A", "[[B]] and [[B]]"]]),
+  );
+  assert.deepEqual(await second.previews(1, 55, ["A"]), new Map());
   const [cached] = await second.load(1);
   assert.equal(cached.content, "[[B]] and [[B]]");
   assert.deepEqual(
