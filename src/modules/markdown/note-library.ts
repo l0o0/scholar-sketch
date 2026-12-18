@@ -317,6 +317,56 @@ async function loadItems(libraryID: number): Promise<Zotero.Item[]> {
   return values.filter((item) => item?.libraryID === libraryID);
 }
 
+/** Reader lists use Zotero metadata even when an attachment is still remote. */
+export async function listReaderNotes(
+  libraryID: number,
+  current: () => boolean,
+) {
+  const items = await loadItems(libraryID);
+  const notes = [];
+  for (let i = 0; i < items.length; i++) {
+    if (i && i % 250 === 0)
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (!current()) return [];
+    const item = items[i];
+    const note = noteMetadata(item);
+    if (!note) continue;
+    const parent = item.parentItemID
+      ? Zotero.Items.get(item.parentItemID)
+      : null;
+    if (item.parentItemID && (!parent || parent.libraryID !== libraryID))
+      continue;
+    const parentTitle =
+      parent && (parent.getField("title") || parent.getDisplayTitle());
+    const saved = libraries.get(libraryID)?.notes.get(note.key);
+    notes.push({
+      id: item.id,
+      key: note.key,
+      groupID: note.groupID,
+      title: note.title,
+      filename: note.filename,
+      parentID: parent ? parent.id : undefined,
+      parentTitle:
+        typeof parentTitle === "string"
+          ? parentTitle
+          : parent
+            ? parent.key
+            : "",
+      parentType: parent ? parent.itemType : undefined,
+      modified: item.dateModified,
+      preview:
+        saved && saved.groupID === note.groupID
+          ? saved.readError
+            ? ""
+            : saved.content.slice(0, 1024)
+          : undefined,
+    });
+  }
+  return notes.sort(
+    (a, b) => b.modified.localeCompare(a.modified) || b.id - a.id,
+  );
+}
+
 async function fileStamp(
   path: string,
 ): Promise<{ fileModified: number; fileSize: number } | undefined> {

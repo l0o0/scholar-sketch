@@ -187,6 +187,31 @@ export class NoteIndex {
       await db.queryAsync("UPDATE notes_search_state SET dirty=1 WHERE id=1");
   }
 
+  /** Only fetch short saved excerpts for the requested cards, even with a cold memory cache. */
+  previews(
+    libraryID: number,
+    groupID: number | undefined,
+    keys: string[],
+  ): Promise<Map<string, string>> {
+    if (!keys.length) return Promise.resolve(new Map());
+    return this.run(new Map<string, string>(), async (db) => {
+      const previews = new Map<string, string>();
+      for (let offset = 0; offset < keys.length; offset += 100) {
+        const batch = keys.slice(offset, offset + 100);
+        const rows = await db.queryAsync(
+          `SELECT noteKey, groupID, substr(content,1,1024) AS excerpt FROM notes
+           WHERE libraryID=? AND noteKey IN (${batch.map(() => "?").join(",")})`,
+          [libraryID, ...batch],
+        );
+        for (const row of rows ?? []) {
+          if ((row.groupID ?? undefined) === groupID)
+            previews.set(row.noteKey, row.excerpt);
+        }
+      }
+      return previews;
+    });
+  }
+
   load(libraryID: number): Promise<NoteDocument[]> {
     return this.run([], async (db) => {
       const rows = await db.queryAsync(

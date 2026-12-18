@@ -108,13 +108,23 @@ function fixture(t: TestContext) {
       body,
       summary: () => summary,
       enabled: () => enabled,
-      render(item: unknown, editable = false) {
+      render(item: unknown, editable = false, tabType = "library") {
         const setEnabled = (value: boolean) => {
           enabled = value;
         };
-        hooks.onItemChange({ body, item, setEnabled });
+        hooks.onItemChange({
+          body,
+          item,
+          setEnabled,
+          tabType,
+          editable,
+          setSectionSummary: (value: string) => {
+            summary = value;
+          },
+        });
         if (!enabled) return;
         hooks.onRender({
+          tabType,
           body,
           setEnabled,
           item,
@@ -567,4 +577,229 @@ test("a selected presentation shows planning before its first attachment exists"
   assert.equal(pane.body.querySelector('[role="status"]'), null);
   clearAgentEdits("writer");
   assert.equal(pane.enabled(), false);
+});
+
+function readerFixture(t: TestContext, standalone = false) {
+  const f = fixture(t);
+  const reader = f.pane("context-pane");
+  const details = f.win.document.createElement("item-details");
+  const sidenav = reader.root.querySelector("item-pane-sidenav")!;
+  details.dataset.tabId = "pdf-1";
+  reader.root.prepend(details);
+  details.append(reader.root.querySelector(".shell")!);
+  Object.assign(details, { sidenav });
+  Object.assign(sidenav, { container: details });
+  const info = f.win.document.createElement("button");
+  info.className = "btn";
+  info.dataset.pane = "info";
+  sidenav.append(info);
+  const parent = {
+    ...f.parent,
+    libraryID: 1,
+    getField: () => "Ocean currents",
+    isEditable: () => true,
+  };
+  const other = { ...parent, id: 4, getField: () => "Soil science" };
+  const pdf = {
+    ...f.markdown,
+    id: 5,
+    libraryID: 1,
+    attachmentFilename: "source.pdf",
+    isPDFAttachment: () => true,
+    parentID: standalone ? false : parent.id,
+    parentItemID: standalone ? false : parent.id,
+    parentItem: standalone ? undefined : parent,
+  };
+  const reads: number[] = [];
+  const makeNote = (id: number, title: string, owner?: typeof parent) => ({
+    ...f.markdown,
+    id,
+    key: "KEY" + id,
+    libraryID: 1,
+    dateModified: "2026-12-01 11:12:13",
+    parentItemID: owner?.id,
+    parentItem: owner,
+    attachmentFilename: title + ".md",
+    getField: () => title,
+    getFilePathAsync: async () => {
+      reads.push(id);
+      return "/" + id + ".md";
+    },
+  });
+  const own = makeNote(2, "Reading", parent);
+  const remote = makeNote(6, "Review", other);
+  const independent = makeNote(7, "Ideas");
+  const items = [
+    parent,
+    other,
+    pdf,
+    own,
+    remote,
+    independent,
+    { ...makeNote(8, "Secret"), libraryID: 2 },
+    { ...makeNote(9, "Trash"), deleted: true },
+  ];
+  const library = { editable: true, filesEditable: true };
+  Object.assign(Zotero.Libraries, { userLibraryID: 1, get: () => library });
+  Object.assign(Zotero.Items, {
+    get: (id: number) => items.find((x) => x.id === id),
+    getAll: async () => items,
+  });
+  Object.assign(f.win, {
+    Zotero_Tabs: {
+      selectedID: "unrelated",
+      getTabInfo: (id: string) => ({
+        data: { itemID: id === "pdf-1" ? pdf.id : 99 },
+      }),
+    },
+  });
+  const render = () => reader.render(standalone ? pdf : parent, true, "reader");
+  render();
+  const show = () => sidenav.querySelector("button")!.click();
+  const groups = () =>
+    Array.from(reader.body.querySelectorAll(".zmd-reader-cards"));
+  const cards = () =>
+    groups().map((group) =>
+      Array.from(
+        group.querySelectorAll("strong"),
+        (title) => title.textContent,
+      ),
+    );
+  return {
+    ...f,
+    reader,
+    show,
+    info,
+    groups,
+    cards,
+    pdf,
+    render,
+    reads,
+    library,
+    remote,
+  };
+}
+
+test("PDF sidebar groups current and library Markdown, searches parent titles and returns to the filtered list", async (t) => {
+  const f = readerFixture(t);
+  assert.equal(f.reader.enabled(), true);
+  assert.equal(f.reader.root.querySelector(".zmd-sidebar-focus-section"), null);
+  f.show();
+  await nextTurn();
+  assert.ok(f.reader.root.querySelector(".zmd-sidebar-focus-section"));
+  assert.deepEqual(f.cards(), [["Reading"], ["Ideas", "Review", "Reading"]]);
+  assert.deepEqual(f.reads, []);
+  assert.equal(
+    f.groups()[1].querySelector(".zmd-reader-parent")?.textContent,
+    "Soil science",
+  );
+  const input = f.reader.body.querySelector("input")!;
+  input.value = "SOIL";
+  input.dispatchEvent(new f.win.Event("input"));
+  assert.deepEqual(f.cards(), [[], ["Review"]]);
+  const groupButton = f.reader.body.querySelector(".zmd-reader-group button")!;
+  groupButton.click();
+  assert.ok(f.groups()[0].hidden);
+  assert.equal(f.groups()[1].hidden, false);
+  f.groups()[1].querySelector("button")!.click();
+  await nextTurn();
+  assert.deepEqual(f.reads, [6]);
+  const session = findSidebarSessions(6)[0];
+  assert.ok(session);
+  f.render();
+  assert.equal(findSidebarSessions(6)[0].editor, session.editor);
+  const back = f.reader.body.querySelector(".zmd-reader-header button")!;
+  const save = t.mock.method(session.save, "request", async () => {
+    throw new Error("disk full");
+  });
+  back.click();
+  await nextTurn();
+  assert.equal(findSidebarSessions(6)[0].editor, session.editor);
+  assert.equal(f.reader.body.querySelector(".zmd-reader-list")?.hidden, true);
+  save.mock.mockImplementation(async () => {});
+  back.click();
+  await nextTurn();
+  assert.equal(findSidebarSessions(6).length, 0);
+  assert.equal(f.reader.body.querySelector(".zmd-reader-list")?.hidden, false);
+  assert.deepEqual(f.cards(), [[], ["Review"]]);
+  assert.ok(f.groups()[0].hidden);
+  f.info.click();
+  assert.equal(f.reader.root.querySelector(".zmd-sidebar-focus-section"), null);
+});
+
+test("standalone PDF has no item notes, supports library notes, and respects file permissions", async (t) => {
+  const f = readerFixture(t, true);
+  f.show();
+  await nextTurn();
+  const add = Array.from(
+    f.reader.body.querySelectorAll(".zmd-reader-group button:nth-child(2)"),
+  );
+  assert.deepEqual(f.cards(), [[], ["Ideas", "Review", "Reading"]]);
+  assert.deepEqual(
+    add.map((button) => button.disabled),
+    [true, false],
+  );
+  f.library.filesEditable = false;
+  f.render();
+  assert.deepEqual(
+    add.map((button) => button.disabled),
+    [true, true],
+  );
+  f.pdf.isPDFAttachment = () => false;
+  f.render();
+  assert.equal(f.reader.enabled(), false);
+  assert.equal(f.reader.root.querySelector(".zmd-sidebar-focus-section"), null);
+});
+
+test("a late note read cannot mount an editor after PDF closure", async (t) => {
+  const f = readerFixture(t);
+  f.show();
+  await nextTurn();
+  let finish!: (path: string) => void;
+  f.remote.getFilePathAsync = () =>
+    new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+  f.groups()[1].querySelectorAll("button")[1].click();
+  f.reader.destroy();
+  finish("/6.md");
+  await nextTurn();
+  assert.deepEqual(findSidebarSessions(6), []);
+  assert.equal(f.reader.body.querySelector("iframe"), null);
+});
+
+test("leaving a read-only PDF note does not try to rewrite the file or sync its title", async (t) => {
+  const f = readerFixture(t);
+  f.library.filesEditable = false;
+  f.render();
+  f.show();
+  await nextTurn();
+  f.groups()[1].querySelector("button")!.click();
+  await nextTurn();
+  const session = findSidebarSessions(7)[0];
+  assert.ok(session);
+  t.mock.method(
+    session.editor,
+    "requestSnapshot",
+    async () => "# Original note",
+  );
+  f.reader.body.querySelector(".zmd-reader-header button")!.click();
+  await nextTurn();
+  assert.deepEqual(f.reads, [7]);
+  assert.equal(findSidebarSessions(7).length, 0);
+});
+
+test("returning to the PDF note list picks up a renamed paper without reading note files", async (t) => {
+  const f = readerFixture(t);
+  f.show();
+  await nextTurn();
+  f.info.click();
+  f.remote.parentItem!.getField = () => "Climate";
+  f.show();
+  await nextTurn();
+  assert.equal(
+    f.groups()[1].querySelector(".zmd-reader-parent")?.textContent,
+    "Climate",
+  );
+  assert.deepEqual(f.reads, []);
 });

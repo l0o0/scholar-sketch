@@ -7,11 +7,35 @@ import { SidebarControllerRegistry } from "./markdown/sidebar-state";
 import { isWhiteboardAttachment } from "./whiteboard/detect";
 import { WhiteboardSidebar } from "./whiteboard/sidebar";
 
-type ViewKind = "markdown" | "whiteboard";
+type ViewKind = "markdown" | "whiteboard" | "reader";
 type SidebarView = ReturnType<typeof createMarkdownSidebar>;
 type CollapsibleSection = HTMLElement & { open: boolean; collapsible: boolean };
 
-function viewForItem(item: Zotero.Item | null): ViewKind | undefined {
+// Reader sections receive the bibliographic parent for child PDFs. Resolve
+// the attachment from this section's tab, including while a different tab is active.
+function sectionItem({
+  body,
+  item,
+  tabType,
+}: _ZoteroTypes.ItemPaneManagerSection.SectionHookArgs) {
+  if (tabType !== "reader") return item;
+  const tabID = body.closest<HTMLElement>("item-details")?.dataset.tabId;
+  const win = body.ownerDocument.defaultView as _ZoteroTypes.MainWindow | null;
+  if (!tabID || !win) return null;
+  const id = win.Zotero_Tabs.getTabInfo(tabID)?.data?.itemID;
+  const pdf = typeof id === "number" && Zotero.Items.get(id);
+  return pdf &&
+    pdf.isPDFAttachment() &&
+    (pdf.id === item?.id || pdf.parentID === item?.id)
+    ? pdf
+    : null;
+}
+
+function viewForItem(
+  item: Zotero.Item | null,
+  reader: boolean,
+): ViewKind | undefined {
+  if (reader && item) return "reader";
   if (item && isMarkdownAttachment(item)) return "markdown";
   if (item && isWhiteboardAttachment(item)) return "whiteboard";
   return undefined;
@@ -42,13 +66,17 @@ class ScholarSketchSidebar {
   private containerStatus?: HTMLElement;
   private containerID?: number;
 
-  select(item: Zotero.Item | null, setEnabled: (enabled: boolean) => void) {
+  select(
+    item: Zotero.Item | null,
+    setEnabled: (enabled: boolean) => void,
+    reader: boolean,
+  ) {
     this.stopContainerStatus?.();
     this.stopContainerStatus = undefined;
     this.containerID = undefined;
     this.containerStatus?.remove();
     this.containerStatus = undefined;
-    if (viewForItem(item)) {
+    if (viewForItem(item, reader)) {
       setEnabled(true);
       return;
     }
@@ -75,9 +103,9 @@ class ScholarSketchSidebar {
     });
   }
 
-  enabled(item: Zotero.Item | null) {
+  enabled(item: Zotero.Item | null, reader: boolean) {
     return (
-      !!viewForItem(item) ||
+      !!viewForItem(item, reader) ||
       !!(
         item &&
         this.containerID === item.id &&
@@ -98,12 +126,13 @@ class ScholarSketchSidebar {
     item: Zotero.Item | null,
     editable: boolean,
     summary: (value: string) => void,
+    reader = false,
   ) {
     if (this.disposed) return;
     this.item = item;
     this.editable = editable;
     this.summary = summary;
-    this.active = viewForItem(item);
+    this.active = viewForItem(item, reader);
     this.renderActiveView();
   }
 
@@ -117,7 +146,8 @@ class ScholarSketchSidebar {
       this.restoreNativeSection();
       return;
     }
-    this.prepareNativeSection();
+    if (this.active === "reader") this.restoreNativeSection();
+    else this.prepareNativeSection();
     let view = this.views.get(this.active);
     if (!view) {
       const body = this.body.ownerDocument.createElement("div");
@@ -125,9 +155,9 @@ class ScholarSketchSidebar {
       body.dataset.view = this.active;
       this.body.append(body);
       const controller =
-        this.active === "markdown"
-          ? createMarkdownSidebar(this.win, body)
-          : new WhiteboardSidebar(this.win);
+        this.active === "whiteboard"
+          ? new WhiteboardSidebar(this.win)
+          : createMarkdownSidebar(this.win, body, this.active === "reader");
       view = { body, controller };
       this.views.set(this.active, view);
     }
@@ -216,13 +246,21 @@ export function registerItemPane() {
       if (old) void closeController(old);
       controllers.bind(win, body, new ScholarSketchSidebar(win, body));
     },
-    onItemChange: ({ body, item, setEnabled }) => {
-      controllers.get(body)?.select(item, setEnabled);
+    onItemChange: (args) => {
+      const reader = args.tabType === "reader";
+      const item = sectionItem(args);
+      const controller = controllers.get(args.body);
+      controller?.select(item, args.setEnabled, reader);
+      // A collapsed reader section can receive its first navigation click before onRender.
+      if (reader && item)
+        controller?.render(item, args.editable, args.setSectionSummary, true);
     },
-    onRender: ({ body, item, editable, setSectionSummary, setEnabled }) => {
-      const controller = controllers.get(body);
-      controller?.render(item, editable, setSectionSummary);
-      setEnabled(controller?.enabled(item) ?? false);
+    onRender: (args) => {
+      const controller = controllers.get(args.body);
+      const item = sectionItem(args);
+      const reader = args.tabType === "reader";
+      controller?.render(item, args.editable, args.setSectionSummary, reader);
+      args.setEnabled(controller?.enabled(item, reader) ?? false);
     },
     onDestroy: ({ doc, body }) => {
       const controller = controllers.release(doc.defaultView!, body);

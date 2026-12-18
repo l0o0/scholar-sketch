@@ -40,7 +40,14 @@ When a paper is selected, the new note becomes its attachment. With no paper sel
 
 Markdown notes are saved as `.md` files and are separate from Zotero's built-in rich-text notes. Double-click the `.md` attachment to continue editing. You can also edit in the Markdown section of Zotero's item pane, then use its menu to open the note in a tab or a standalone window.
 
-Zotero’s right sidebar uses one **Scholar Sketch** icon. Selecting a `.md` or `.canvas` attachment shows the corresponding content. When a parent paper is selected, switch between **Markdown** and **Whiteboard** inside the panel to access both kinds of attachments.
+In the Zotero library, select a single `.md` or `.canvas` attachment to edit it in the **Scholar Sketch** pane on the right. Selecting a parent item or another file type hides the editor.
+
+In a PDF tab, click **Scholar Sketch** in the right sidebar to take notes while reading. Search both collapsible groups by note title, filename, or parent item title.
+
+- **Item Notes** lists Markdown notes attached to the same paper as the PDF. Click **+** to add a child note. A standalone PDF needs a parent item before you can add a child note.
+- **All Notes** lists every Markdown note in the current library, including the item notes above. Click **+** to create a standalone note in that library.
+
+Child notes show the parent title at the top of the card. Click a card to edit it. The back arrow saves your work and returns to the list. If saving fails, the draft stays open. Fix the problem and click the arrow again to retry.
 
 ![Markdown editor with a table, note links, an outline, and a backlinks sidebar](screenshots/markdown-linked-notes.jpg)
 
