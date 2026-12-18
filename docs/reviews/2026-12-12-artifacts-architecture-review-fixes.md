@@ -1,6 +1,6 @@
 # 白板与幻灯片架构评估修复记录
 
-原报告以 `71feb5d` 为基线。修复提交为 `42ce3de` 至 `3379f7a`，共 10 个，仍是本地提交、未推送。下表沿用报告编号。逐轮的实现说明、失败用例和变异检查见原报告第六至十节。
+原报告以 `71feb5d` 为基线。修复提交为 `42ce3de` 至 `3379f7a`，共 10 个，经 [PR #118](https://github.com/l0o0/scholar-sketch/pull/118) 合入，包含在 [v0.2.31](https://github.com/l0o0/scholar-sketch/releases/tag/v0.2.31) 和 [v0.2.33](https://github.com/l0o0/scholar-sketch/releases/tag/v0.2.33) 中。下表沿用报告编号。逐轮的实现说明、失败用例和变异检查见原报告第六至十节。
 
 ## 处理状态
 
@@ -26,6 +26,6 @@
 
 主要回归用例在 [幻灯片领域测试](../../test/slides-domain.test.ts)（同会话合并、修订回收、内容寻址读取、图片配额）、[草稿恢复](../../test/fake-zotero-slides-recovery.test.ts)（截断历史提示、撤销恢复图片）、[iframe 产物隔离](../../test/iframe-bundle-isolation.test.ts) 和 [白板保存集成](../../test/whiteboard-save-integration.test.ts)（拖放解析）中。
 
-最后一次全量运行结果：`pnpm run test:unit` 共 2,463 项，2,457 通过，0 失败，6 跳过（与基线相同的环境相关跳过）；`pnpm run test:fake-zotero` 77 项全部通过。`tsc --noEmit`、对改动文件的 eslint 和 prettier 检查，以及 `pnpm run build` 均通过。全仓 `pnpm run lint:check` 仍会失败，原因全部来自未跟踪的 `.agents/` 等目录。
+最后一次全量运行结果：`pnpm run test:unit` 共 2,463 项，2,457 通过，0 失败，6 跳过（与基线相同的环境相关跳过）；`pnpm run test:fake-zotero` 77 项全部通过。`tsc --noEmit`、对改动文件的 eslint 和 prettier 检查，以及 `pnpm run build` 均通过。当时的全仓 `pnpm run lint:check` 受工作区内未跟踪的 `.agents/` 等目录影响而失败。
 
 **未验证**：没有在真实 Zotero 中编辑演示稿、触发修订回收或图片配额清理，也没有验证跨设备同步和旧版插件读取截断历史的实际表现。
