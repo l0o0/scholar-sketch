@@ -290,6 +290,7 @@ sidebar-section-label =
     .label = Markdown
 sidebar-section-tooltip =
     .tooltiptext = Редактор Markdown
+reader-notes-title = Заметки Markdown
 reader-notes-search = Поиск по названию заметки или записи
 reader-notes-item = Заметки записи
 reader-notes-all = Все заметки

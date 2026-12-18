@@ -578,6 +578,7 @@ export type FluentMessageId =
   | 'reader-notes-no-match'
   | 'reader-notes-no-parent'
   | 'reader-notes-search'
+  | 'reader-notes-title'
   | 'review-awaiting-acknowledgment'
   | 'revision-history-confirm'
   | 'revision-history-failed'

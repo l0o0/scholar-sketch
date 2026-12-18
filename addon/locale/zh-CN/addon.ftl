@@ -288,6 +288,7 @@ sidebar-section-label =
     .label = Markdown
 sidebar-section-tooltip =
     .tooltiptext = Markdown 编辑器
+reader-notes-title = Markdown 笔记
 reader-notes-search = 搜索笔记或条目标题
 reader-notes-item = 条目笔记
 reader-notes-all = 所有笔记

@@ -14,6 +14,7 @@ import {
 type NoteRow = Awaited<ReturnType<typeof listReaderNotes>>[number];
 type Group = "item" | "all";
 const pageSize = 40;
+const markdownIcon = "bamboo-attachment-markdown";
 
 function snippet(row: NoteRow) {
   if (!row.preview) return "";
@@ -58,6 +59,12 @@ export class ReaderNotes {
     const doc = win.document;
     this.list = doc.createElement("div");
     this.list.className = "zmd-reader-list";
+    const heading = doc.createElement("h2");
+    heading.className = "zmd-reader-list-title";
+    heading.append(
+      this.itemIcon(markdownIcon),
+      getString("reader-notes-title"),
+    );
     this.search = doc.createElement("input");
     this.search.type = "search";
     this.search.placeholder = getString("reader-notes-search");
@@ -70,7 +77,7 @@ export class ReaderNotes {
     this.status = doc.createElement("div");
     this.status.className = "zmd-reader-message";
     this.status.setAttribute("role", "status");
-    this.list.append(this.search, this.status);
+    this.list.append(heading, this.search, this.status);
     this.groups = (["item", "all"] as const).map((kind) => {
       const bar = doc.createElement("div");
       bar.className = "zmd-reader-group";
@@ -108,7 +115,7 @@ export class ReaderNotes {
     const back = this.button(getString("reader-notes-back"), iconChevronDown());
     back.onclick = () => void this.back();
     this.title = doc.createElement("strong");
-    this.header.append(back, this.title);
+    this.header.append(back, this.itemIcon(markdownIcon), this.title);
     root.prepend(this.list, this.header);
     // Zotero keeps the previous item-details mounted when the user switches PDF tabs.
     this.visibility = new win.IntersectionObserver(
@@ -280,6 +287,14 @@ export class ReaderNotes {
     }
   }
 
+  private itemIcon(type: string) {
+    const icon = this.win.document.createElement("span");
+    icon.className = "icon icon-css icon-item-type";
+    icon.dataset.itemType = type;
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+  }
+
   private card(row: NoteRow) {
     const doc = this.win.document;
     const button = doc.createElement("button");
@@ -288,17 +303,19 @@ export class ReaderNotes {
     if (row.parentTitle) {
       const parent = doc.createElement("span");
       parent.className = "zmd-reader-parent";
-      const icon = doc.createElement("span");
-      icon.className = "icon icon-css icon-item-type";
-      icon.dataset.itemType = row.parentType || "document";
-      icon.setAttribute("aria-hidden", "true");
-      parent.append(icon, row.parentTitle);
+      parent.append(
+        this.itemIcon(row.parentType || "document"),
+        row.parentTitle,
+      );
       parent.title = row.parentTitle;
       button.append(parent);
     }
+    const line = doc.createElement("span");
+    line.className = "zmd-reader-note-title";
     const title = doc.createElement("strong");
     title.textContent = row.title;
-    button.append(title);
+    line.append(this.itemIcon(markdownIcon), title);
+    button.append(line);
     const preview = snippet(row);
     if (preview) {
       const text = doc.createElement("span");

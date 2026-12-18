@@ -2478,6 +2478,20 @@ ${sidebarEditorGeometryCSS()}
   min-block-size: 0;
   max-block-size: none;
 }
+.zmd-reader-list-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--zmd-text);
+}
+.zmd-reader-list-title .icon {
+  inline-size: 20px;
+  block-size: 20px;
+}
 .zmd-reader-list > input {
   position: sticky;
   inset-block-start: 0;
@@ -2503,6 +2517,7 @@ ${sidebarEditorGeometryCSS()}
   padding-block: 4px;
 }
 .zmd-reader-header {
+  gap: 5px;
   border-block-start: 0;
   border-block-end: 1px solid var(--zmd-border);
   padding: 1px 8px 1px 4px;
@@ -2570,6 +2585,15 @@ button.zmd-reader-note {
   cursor: pointer;
 }
 .zmd-reader-note:is(:hover,:focus-visible) { border-color: var(--zmd-accent); }
+.zmd-reader-note-title {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+}
+.zmd-reader-note-title .icon {
+  flex: none;
+  margin-block-start: calc((1lh - 16px) / 2);
+}
 .zmd-reader-note strong, .zmd-reader-note .zmd-reader-excerpt {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -2578,6 +2602,7 @@ button.zmd-reader-note {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.zmd-reader-note-title strong { min-inline-size: 0; text-wrap: balance; }
 .zmd-reader-note .zmd-reader-parent, .zmd-reader-note time {
   font-size: 12px;
   color: var(--zmd-text-muted);

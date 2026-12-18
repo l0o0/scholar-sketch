@@ -287,6 +287,7 @@ sidebar-section-label =
     .label = Markdown
 sidebar-section-tooltip =
     .tooltiptext = Markdown エディター
+reader-notes-title = Markdown ノート
 reader-notes-search = ノート名またはアイテム名を検索
 reader-notes-item = アイテムのノート
 reader-notes-all = すべてのノート

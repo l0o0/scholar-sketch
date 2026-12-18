@@ -288,6 +288,7 @@ sidebar-section-label =
     .label = Markdown
 sidebar-section-tooltip =
     .tooltiptext = Markdown editor
+reader-notes-title = Markdown Notes
 reader-notes-search = Search note or item titles
 reader-notes-item = Item Notes
 reader-notes-all = All Notes
