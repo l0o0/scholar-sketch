@@ -54,6 +54,7 @@ import {
 } from "./workspace-assets";
 import { exportSlidesPdf } from "./pdf";
 import { exportSlidesPng } from "./png";
+import { exportSlidesHtml } from "./html";
 import { reviewStyle } from "./styles";
 import { renderMermaid } from "../markdown/mermaid";
 import { editorControlThemeCss } from "../../ui/theme";
@@ -787,6 +788,8 @@ export function mountSlidesWorkspace(
         );
       else if (format === "png")
         await exportSlidesPng(win, current, active, style);
+      else if (format === "html")
+        await exportSlidesHtml(win, current, active, style);
       else if (format === "package") {
         const directory = await new ztoolkit.FilePicker(
           getString("slides-view-export"),
