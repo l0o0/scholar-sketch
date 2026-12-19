@@ -1474,6 +1474,7 @@ slides-title = Presentation title
 slides-file = JSON slide deck
 slides-add = Add slide deck
 slides-from-canvas = Create slides from outline…
+slides-from-note-incomplete = The note is longer than a deck can hold (200 slides, 63 blocks per slide, 32,768 characters of notes per slide). The rest was left out; split the note or shorten it.
 slides-select-attachment = Select an imported slide deck available to this canvas.
 slides-linked = Import the slide deck into Zotero to read and review it here.
 slides-open-error = Could not open the slide deck. Check that its file has downloaded.

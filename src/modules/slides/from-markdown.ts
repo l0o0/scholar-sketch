@@ -8,7 +8,10 @@ export type SlideImageResolver = (source: string) => string | null;
 interface Section {
   heading?: string;
   level: number;
+  /** What the audience sees. */
   body: string;
+  /** Speaker notes: everything after a `Note:` line, never shown. */
+  notes: string;
   /** The first H1 of a heading-structured note becomes the cover. */
   cover?: boolean;
 }
@@ -16,7 +19,25 @@ interface Section {
 const HEADINGS = /^(?:ATX|Setext)Heading(\d)$/;
 // Advanced Slides convention: text after a line that is only `Note:` is spoken, not shown.
 // Requiring the marker on its own line keeps ordinary "Note: ..." sentences visible.
-const NOTES = /^[ \t]*(?:notes?|备注|讲稿)[ \t]*[:：][ \t]*$/im;
+const NOTES = /^[ \t]*(?:notes?|备注|讲稿)[ \t]*[:：][ \t]*$/i;
+
+/** Where a part's speaker notes start: a `Note:` line in a top-level paragraph. */
+function notesMarker(
+  markdown: string,
+  top: readonly { name: string; from: number; to: number }[],
+  from: number,
+  to: number,
+): { from: number; to: number } | null {
+  for (const node of top) {
+    if (node.from < from || node.to > to || node.name !== "Paragraph") continue;
+    let at = node.from;
+    for (const line of markdown.slice(node.from, node.to).split("\n")) {
+      if (NOTES.test(line)) return { from: at, to: at + line.length };
+      at += line.length + 1;
+    }
+  }
+  return null;
+}
 
 function stripFrontmatter(markdown: string) {
   const match = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(markdown);
@@ -54,6 +75,18 @@ function sections(markdown: string): Section[] {
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling)
     top.push({ name: node.name, from: node.from, to: node.to });
   const result: Section[] = [];
+  /**
+   * Splits a part into what is shown and what is spoken before anything is
+   * taken from it, so a heading in the notes never titles a public slide.
+   * Code blocks are separate nodes, so a `Note:` line in code is just code.
+   */
+  const split = (from: number, to: number) => {
+    const marker = notesMarker(markdown, top, from, to);
+    return {
+      end: marker ? marker.from : to,
+      notes: marker ? markdown.slice(marker.to, to).trim() : "",
+    };
+  };
   if (top.some((node) => node.name === "HorizontalRule")) {
     // Explicit slide breaks. The first heading of each part names that slide.
     let start = 0;
@@ -65,12 +98,13 @@ function sections(markdown: string): Section[] {
       }
     parts.push([start, markdown.length]);
     for (const [from, to] of parts) {
+      const { end, notes } = split(from, to);
       const heading = top.find(
         (node) =>
-          node.from >= from && node.to <= to && HEADINGS.test(node.name),
+          node.from >= from && node.to <= end && HEADINGS.test(node.name),
       );
       if (!heading) {
-        result.push({ level: 0, body: markdown.slice(from, to) });
+        result.push({ level: 0, body: markdown.slice(from, end), notes });
         continue;
       }
       const level = Number(HEADINGS.exec(heading.name)![1]);
@@ -79,18 +113,23 @@ function sections(markdown: string): Section[] {
         level,
         cover: level === 1 && !result.length,
         body:
-          markdown.slice(from, heading.from) + markdown.slice(heading.to, to),
+          markdown.slice(from, heading.from) + markdown.slice(heading.to, end),
+        notes,
       });
     }
-    return result.filter((part) => part.heading || part.body.trim());
+    return result.filter(
+      (part) => part.heading || part.body.trim() || part.notes,
+    );
   }
   // Heading structure: a leading H1 is the cover, later H1s open sections and
   // H2s open content slides. Deeper headings stay inside their slide.
-  let current: Section = { level: 0, body: "" };
+  let current: Omit<Section, "body" | "notes"> = { level: 0 };
   let cursor = 0;
-  const flush = (end: number) => {
-    current.body += markdown.slice(cursor, end);
-    if (current.heading || current.body.trim()) result.push(current);
+  const flush = (to: number) => {
+    const { end, notes } = split(cursor, to);
+    const body = markdown.slice(cursor, end);
+    if (current.heading || body.trim() || notes)
+      result.push({ ...current, body, notes });
   };
   for (const node of top) {
     const match = HEADINGS.exec(node.name);
@@ -100,7 +139,6 @@ function sections(markdown: string): Section[] {
     current = {
       heading: headingText(markdown.slice(node.from, node.to), level),
       level,
-      body: "",
       cover: level === 1 && !result.some((s) => s.heading),
     };
     cursor = node.to;
@@ -109,21 +147,43 @@ function sections(markdown: string): Section[] {
   return result;
 }
 
+/** Text in pieces a text block can hold, broken between paragraphs. */
+function textPieces(value: string): string[] {
+  const pieces: string[] = [];
+  let piece = "";
+  for (const paragraph of value.split(/\n{2,}/)) {
+    const joined = piece ? `${piece}\n\n${paragraph}` : paragraph;
+    if (joined.length <= SLIDES_LIMITS.text) {
+      piece = joined;
+      continue;
+    }
+    if (piece) pieces.push(piece);
+    piece = paragraph;
+    while (piece.length > SLIDES_LIMITS.text) {
+      pieces.push(piece.slice(0, SLIDES_LIMITS.text));
+      piece = piece.slice(SLIDES_LIMITS.text);
+    }
+  }
+  if (piece) pieces.push(piece);
+  return pieces;
+}
+
 function blocksFromBody(
   id: string,
   body: string,
   resolveImage: SlideImageResolver,
+  report: ConversionReport,
 ): SlideBlock[] {
   const blocks: SlideBlock[] = [];
   let text: string[] = [];
   const pushText = () => {
     const value = slideTextFromMarkdown(text.join("\n\n").trim());
     text = [];
-    if (value)
+    for (const piece of value ? textPieces(value) : [])
       blocks.push({
         id: `${id}-text-${blocks.length + 1}`,
         type: "text",
-        text: value.slice(0, SLIDES_LIMITS.text),
+        text: piece,
       });
   };
   // Blank lines separate paragraphs. Fenced code keeps its blank lines.
@@ -163,30 +223,38 @@ function blocksFromBody(
     });
   }
   pushText();
-  return blocks.slice(0, SLIDES_LIMITS.blocksPerSlide - 1);
+  const room = SLIDES_LIMITS.blocksPerSlide - 1;
+  if (blocks.length > room) report.lost = true;
+  return blocks.slice(0, room);
+}
+
+interface ConversionReport {
+  /** Something did not fit the deck's limits and was left out. */
+  lost: boolean;
 }
 
 /**
  * Turn a Markdown note into a slide deck. Slides break at `---` rules when the
  * note has them, otherwise at H1 (cover, sections) and H2 (content) headings.
+ * `lost` says that part of the note did not fit the deck's limits.
  */
-export function deckSlidesFromMarkdown(
+export function convertMarkdownToSlides(
   title: string,
   markdown: string,
   resolveImage: SlideImageResolver = () => null,
-): Slide[] {
+): { slides: Slide[]; lost: boolean } {
   const slides: Slide[] = [];
-  for (const section of sections(stripFrontmatter(markdown))) {
-    if (slides.length >= SLIDES_LIMITS.slides) break;
+  const report: ConversionReport = { lost: false };
+  const parts = sections(stripFrontmatter(markdown));
+  for (const section of parts) {
+    if (slides.length >= SLIDES_LIMITS.slides) {
+      report.lost = true;
+      break;
+    }
     const id = `slide-${slides.length + 1}`;
-    const notesAt = NOTES.exec(section.body);
-    const visible = notesAt
-      ? section.body.slice(0, notesAt.index)
-      : section.body;
-    const notes = notesAt
-      ? section.body.slice(notesAt.index + notesAt[0].length).trim()
-      : "";
-    const body = blocksFromBody(id, visible, resolveImage);
+    const notes = section.notes;
+    if (notes.length > SLIDES_LIMITS.text) report.lost = true;
+    const body = blocksFromBody(id, section.body, resolveImage, report);
     const heading: SlideBlock[] = section.heading
       ? [
           {
@@ -218,5 +286,13 @@ export function deckSlidesFromMarkdown(
       layout: "title",
       blocks: [{ id: "slide-cover-heading", type: "heading", text: title }],
     });
-  return slides;
+  return { slides, lost: report.lost };
+}
+
+export function deckSlidesFromMarkdown(
+  title: string,
+  markdown: string,
+  resolveImage: SlideImageResolver = () => null,
+): Slide[] {
+  return convertMarkdownToSlides(title, markdown, resolveImage).slides;
 }

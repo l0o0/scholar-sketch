@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  convertMarkdownToSlides,
   deckSlidesFromMarkdown,
   slideTextFromMarkdown,
 } from "../src/modules/slides/from-markdown";
-import { parseSlideDeck } from "../src/modules/slides/schema";
+import { SLIDES_LIMITS, parseSlideDeck } from "../src/modules/slides/schema";
 
 const valid = (
   title: string,
@@ -152,4 +153,71 @@ test("an empty note still produces a valid single cover slide", () => {
   const slides = valid("Empty", "");
   assert.equal(slides.length, 1);
   assert.equal(slides[0].layout, "title");
+});
+
+const shown = (slide: { blocks: { type: string; text?: string }[] }) =>
+  slide.blocks.map((block) => block.text ?? "").join("\n");
+
+test("a heading in the speaker notes never titles the public slide", () => {
+  const slides = valid(
+    "Talk",
+    [
+      "公开摘要",
+      "",
+      "Note:",
+      "",
+      "## 仅供讲者",
+      "",
+      "不公开的说明",
+      "",
+      "---",
+      "",
+      "## 研究结果",
+      "",
+      "正文",
+    ].join("\n"),
+  );
+  const first = slides.find((slide) => shown(slide).includes("公开摘要"))!;
+  assert.doesNotMatch(shown(first), /仅供讲者|不公开/);
+  assert.match(first.notes ?? "", /## 仅供讲者[\s\S]*不公开的说明/);
+  assert.ok(
+    slides.every((slide) => !shown(slide).includes("仅供讲者")),
+    "the notes heading appears on no slide",
+  );
+  assert.equal(slides.at(-1)!.blocks[0].text, "研究结果");
+});
+
+test("a Note: line inside fenced code stays code on the slide", () => {
+  const [, slide] = valid(
+    "Talk",
+    ["## Config", "", "```", "Note:", "public value", "```", "", "After"].join(
+      "\n",
+    ),
+  );
+  assert.match(shown(slide), /Note:\npublic value/);
+  assert.match(shown(slide), /After/);
+  assert.equal(slide.notes, undefined);
+});
+
+test("long text is split across blocks, and what cannot fit is reported", () => {
+  const paragraph = "word ".repeat(2000).trim();
+  const body = Array.from({ length: 6 }, () => paragraph).join("\n\n");
+  const long = convertMarkdownToSlides(
+    "Talk",
+    `## Long\n\n${body}\n\nEND-MARK`,
+  );
+  parseSlideDeck({ schemaVersion: 1, title: "Talk", slides: long.slides });
+  assert.equal(long.lost, false);
+  assert.match(shown(long.slides[1]), /END-MARK$/, "the end is kept");
+  assert.ok(long.slides[1].blocks.length > 2);
+
+  const many = convertMarkdownToSlides(
+    "Talk",
+    Array.from({ length: SLIDES_LIMITS.slides + 5 }, (_, i) => `## S${i}`).join(
+      "\n\n",
+    ),
+  );
+  assert.equal(many.slides.length, SLIDES_LIMITS.slides);
+  assert.equal(many.lost, true, "slides past the limit are reported");
+  assert.equal(convertMarkdownToSlides("Talk", "## A\n\nshort").lost, false);
 });

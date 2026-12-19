@@ -802,6 +802,7 @@ export type FluentMessageId =
   | 'slides-feedback-export-failed'
   | 'slides-file'
   | 'slides-from-canvas'
+  | 'slides-from-note-incomplete'
   | 'slides-import'
   | 'slides-linked'
   | 'slides-new'

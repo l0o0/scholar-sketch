@@ -2,7 +2,7 @@ import { getString } from "../../utils/locale";
 import { imageAssetFromMap } from "../markdown/images/model";
 import { resolveImageAssets } from "../markdown/images/service";
 import { ASSET_TYPES, type AssetInput } from "../research-package/schema";
-import { deckSlidesFromMarkdown } from "./from-markdown";
+import { convertMarkdownToSlides } from "./from-markdown";
 import { slidesService } from "./service";
 import { openSlidesView } from "./view";
 
@@ -31,24 +31,35 @@ export async function createSlidesFromMarkdown(
   if (!active()) return;
   const assets: AssetInput[] = [];
   const paths = new Map<string, string>();
-  const slides = deckSlidesFromMarkdown(title, source, (reference) => {
-    const entry = imageAssetFromMap(reference, resolved);
-    const match = entry?.dataUrl && IMAGE_DATA_URL.exec(entry.dataUrl);
-    if (!match) return null;
-    const known = paths.get(match[2]);
-    if (known) return known;
-    const mimeType = match[1] as AssetInput["mimeType"];
-    const id = `note-image-${assets.length + 1}`;
-    assets.push({ id, mimeType, base64: match[2] });
-    const path = `assets/${id}.${ASSET_TYPES[mimeType]}`;
-    paths.set(match[2], path);
-    return path;
-  });
+  const { slides, lost } = convertMarkdownToSlides(
+    title,
+    source,
+    (reference) => {
+      const entry = imageAssetFromMap(reference, resolved);
+      const match = entry?.dataUrl && IMAGE_DATA_URL.exec(entry.dataUrl);
+      if (!match) return null;
+      const known = paths.get(match[2]);
+      if (known) return known;
+      const mimeType = match[1] as AssetInput["mimeType"];
+      const id = `note-image-${assets.length + 1}`;
+      assets.push({ id, mimeType, base64: match[2] });
+      const path = `assets/${id}.${ASSET_TYPES[mimeType]}`;
+      paths.set(match[2], path);
+      return path;
+    },
+  );
   const result = await slidesService.create({
     deck: { schemaVersion: 1, title, slides },
     assets,
     libraryID: note.libraryID,
   });
+  if (lost)
+    new ztoolkit.ProgressWindow(addon.data.config.addonName)
+      .createLine({
+        text: getString("slides-from-note-incomplete"),
+        type: "fail",
+      })
+      .show();
   if (active()) {
     const mainWindows = Zotero.getMainWindows();
     const owner =

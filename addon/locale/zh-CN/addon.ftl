@@ -1459,6 +1459,7 @@ slides-title = 演示文稿标题
 slides-file = JSON 幻灯片
 slides-add = 添加幻灯片
 slides-from-canvas = 从白板提纲创建幻灯片…
+slides-from-note-incomplete = 笔记内容超出演示文稿的上限（200 页、每页 63 个内容块、每页讲稿 32768 字符），超出部分未加入。请拆分或精简笔记。
 slides-select-attachment = 请选择此白板可引用的已导入幻灯片附件。
 slides-linked = 请将幻灯片导入 Zotero，然后在此阅读和审阅。
 slides-open-error = 无法打开幻灯片，请检查附件是否已下载。

@@ -1457,6 +1457,7 @@ slides-title = プレゼンテーションのタイトル
 slides-file = JSON 形式のスライド
 slides-add = スライドを追加
 slides-from-canvas = アウトラインからスライドを作成…
+slides-from-note-incomplete = ノートがプレゼンテーションの上限（200 枚、1 枚あたり 63 ブロック、1 枚あたりのノート 32,768 文字）を超えているため、超えた部分は含めていません。ノートを分割するか短くしてください。
 slides-select-attachment = インポート済みのスライドのうち、このホワイトボードで利用できるものを選択してください。
 slides-linked = ここでスライドを閲覧してレビューするには、Zotero にインポートしてください。
 slides-open-error = スライドを開けませんでした。ファイルがダウンロード済みか確認してください。
