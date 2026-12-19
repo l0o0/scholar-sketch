@@ -75,6 +75,7 @@ export interface WhiteboardLabels {
   askCards?: string;
   saveAsNote?: string;
   minimap?: string;
+  pen?: string;
   presentFrames?: string;
   presentPrevious?: string;
   presentNext?: string;
@@ -1153,6 +1154,7 @@ const whiteboardLabelStringKeys: Record<
   askCards: true,
   saveAsNote: true,
   minimap: true,
+  pen: true,
   presentFrames: true,
   presentPrevious: true,
   presentNext: true,
@@ -1453,6 +1455,7 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
     "askCards",
     "saveAsNote",
     "minimap",
+    "pen",
     "presentFrames",
     "presentPrevious",
     "presentNext",

@@ -6,6 +6,7 @@ import {
   type CanvasNodeUiTextStyle,
 } from "../model/academic";
 import { canvasNodeLinkUrl, linkCardHost } from "../model/link-card";
+import { canvasNodeInk, inkPath, type InkStroke } from "../model/ink";
 import { labelTextStyle, verticalAlignmentStyle } from "../whiteboard/document";
 import { IconText } from "../whiteboard/icons";
 import {
@@ -202,6 +203,50 @@ function DiamondSurface({
   );
 }
 
+function InkShape({
+  stroke,
+  style,
+  selected,
+  width,
+  height,
+}: {
+  stroke: InkStroke;
+  style: CanvasFlowNode["data"]["model"]["style"];
+  selected: boolean;
+  width: number;
+  height: number;
+}) {
+  return (
+    <div className={`zmd-board-ink${selected ? " is-selected" : ""}`}>
+      <NodeHandles />
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        aria-hidden="true"
+      >
+        <path
+          d={inkPath(stroke, width, height)}
+          fill="none"
+          stroke={style?.stroke ?? "var(--zmd-board-text, #1f2937)"}
+          strokeWidth={style?.strokeWidth ?? 3}
+          strokeOpacity={style?.strokeOpacity ?? 1}
+          strokeDasharray={
+            style?.strokeStyle === "dashed"
+              ? "8 6"
+              : style?.strokeStyle === "dotted"
+                ? "1 6"
+                : undefined
+          }
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
+  );
+}
+
 export function RectNode({
   data,
   selected,
@@ -210,6 +255,17 @@ export function RectNode({
 }: NodeProps<CanvasFlowNode>) {
   const model = data.model;
   if (model.kind !== "rect") return null;
+  const ink = canvasNodeInk(model);
+  if (ink)
+    return (
+      <InkShape
+        stroke={ink}
+        style={model.style}
+        selected={selected}
+        width={width ?? model.width}
+        height={height ?? model.height}
+      />
+    );
   const diamond = model.style?.shape === "diamond";
   const textStyle = effectiveCanvasNodeUiTextStyle(model.kind, model.style, {
     width: width ?? model.width,

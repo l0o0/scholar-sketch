@@ -17,6 +17,7 @@ import {
   pastedWebUrl,
 } from "../model/link-card";
 import { cardNoteText, linkCardToNote } from "../model/card-note";
+import { canvasNodeInk, createInkNode, livePath } from "../model/ink";
 import {
   FramePresentation,
   presentationFrames,
@@ -3176,6 +3177,59 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [flowPoint, snapshotNow, heldController],
   );
 
+  const inkRef = useRef<{
+    pointerId: number;
+    points: { x: number; y: number }[];
+  } | null>(null);
+  const [inkPreview, setInkPreview] = useState<string | null>(null);
+  const finishInk = useCallback(
+    (commit: boolean) => {
+      const session = inkRef.current;
+      inkRef.current = null;
+      setInkPreview(null);
+      if (!session || !commit || !editableRef.current) return;
+      const model = createInkNode(session.points, newId("ink"));
+      if (!model) return;
+      const [created] = canvasDocumentToFlow({
+        version: 2,
+        nodes: [model],
+        connections: [],
+      }).nodes;
+      pushHistory();
+      setNodes((current) => [
+        ...current.map((node) =>
+          node.selected ? { ...node, selected: false } : node,
+        ),
+        created,
+      ]);
+      bump();
+    },
+    [bump, pushHistory, setNodes],
+  );
+  useEffect(() => {
+    const onMove = (event: PointerEvent) => {
+      const session = inkRef.current;
+      if (!session || event.pointerId !== session.pointerId) return;
+      const events = event.getCoalescedEvents?.() ?? [event];
+      for (const item of events.length ? events : [event])
+        session.points.push(flowPoint(item.clientX, item.clientY));
+      setInkPreview(livePath(session.points));
+    };
+    const onUp = (event: PointerEvent) => {
+      const session = inkRef.current;
+      if (!session || event.pointerId !== session.pointerId) return;
+      finishInk(event.type === "pointerup");
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [finishInk, flowPoint]);
+
   const eraseNode = useCallback(
     (id: string) => {
       deleteCanvasElements([id]);
@@ -3299,7 +3353,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   const startEdit = useCallback((nodeId: string) => {
     const model = nodesRef.current.find((node) => node.id === nodeId)?.data
       .model;
-    if (!model || hasOpaqueCanvasNode(model)) return;
+    if (!model || hasOpaqueCanvasNode(model) || canvasNodeInk(model)) return;
     const transition = beginNodeEditing(nodesRef.current, nodeId);
     if (!transition) return;
     setMenu(null);
@@ -5282,7 +5336,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               APPEARANCE_FONT_FAMILY.system,
           } as CSSProperties
         }
-        className={`zmd-board-host${eraser ? " is-eraser" : ""}${activeTool === "hand" ? " is-hand" : ""}${isDrawTool(activeTool) ? " is-draw" : ""}${fileDropTargetId ? " is-file-drop-target" : ""}${formatPainting ? " is-format-painter" : ""}`}
+        className={`zmd-board-host${eraser ? " is-eraser" : ""}${activeTool === "hand" ? " is-hand" : ""}${isDrawTool(activeTool) || activeTool === "pen" ? " is-draw" : ""}${activeTool === "pen" ? " is-pen" : ""}${fileDropTargetId ? " is-file-drop-target" : ""}${formatPainting ? " is-format-painter" : ""}`}
         data-theme={theme}
         data-sidebar={sidebar || undefined}
         data-file-drop-target={fileDropTargetId ?? undefined}
@@ -5381,6 +5435,17 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         }}
         onPointerDown={(event) => {
           if (event.button !== 0 || editing) return;
+          if (activeToolRef.current === "pen") {
+            const target = event.target as HTMLElement | null;
+            if (!editableRef.current || !target?.closest(".react-flow__pane"))
+              return;
+            event.preventDefault();
+            inkRef.current = {
+              pointerId: event.pointerId,
+              points: [flowPoint(event.clientX, event.clientY)],
+            };
+            return;
+          }
           if (!isDrawTool(activeToolRef.current)) return;
           const target = event.target as HTMLElement | null;
           if (!target?.closest(".react-flow__pane")) return;
@@ -6120,6 +6185,18 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             revision={documentHistory.revision}
           />
           <ViewportPortal>
+            {inkPreview ? (
+              <svg className="zmd-board-ink-live" width="1" height="1">
+                <path
+                  d={inkPreview}
+                  fill="none"
+                  stroke="var(--zmd-board-text, #1f2937)"
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : null}
             <SmartGuides
               guides={smartGuides.guides}
               gaps={smartGuides.gaps}

@@ -60,6 +60,7 @@ whiteboard-save-as-note = Markdown ノートとして保存
 whiteboard-save-as-note-done = Markdown ノートとして保存しました。
 whiteboard-save-as-note-stale = 保存中にカードが変更されました。Markdown ノートは残っています。必要ならライブラリから再配置してください。
 whiteboard-minimap = ミニマップ
+whiteboard-pen = ペン
 whiteboard-present-frames = フレームで発表
 whiteboard-present-previous = 前のフレーム
 whiteboard-present-next = 次のフレーム

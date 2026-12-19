@@ -62,6 +62,7 @@ whiteboard-save-as-note = Сохранить как заметку Markdown
 whiteboard-save-as-note-done = Сохранено как заметка Markdown.
 whiteboard-save-as-note-stale = Карточка изменилась во время сохранения. Заметка Markdown сохранена; при необходимости добавьте её из библиотеки.
 whiteboard-minimap = Мини-карта
+whiteboard-pen = Перо
 whiteboard-present-frames = Показ по рамкам
 whiteboard-present-previous = Предыдущая рамка
 whiteboard-present-next = Следующая рамка

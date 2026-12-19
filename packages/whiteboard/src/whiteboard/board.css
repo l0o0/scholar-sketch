@@ -3520,3 +3520,27 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 .zmd-board-presentation-bar button:hover:not(:disabled) {
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
+
+.zmd-board-ink {
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+}
+.zmd-board-ink svg {
+  display: block;
+  overflow: visible;
+}
+.zmd-board-ink.is-selected {
+  outline: 1px dashed var(--zmd-board-accent, #2563eb);
+  outline-offset: 2px;
+}
+.zmd-board-ink-live {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.zmd-board-host.is-pen .react-flow__pane {
+  cursor: crosshair;
+}

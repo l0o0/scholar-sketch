@@ -29,6 +29,7 @@ import {
   IconDistributeV,
   IconEllipse,
   IconEraser,
+  IconPen,
   IconFile,
   IconFitView,
   IconFrame,
@@ -57,7 +58,8 @@ type ToolbarLabel =
   | "groupSelection"
   | "fitSelection"
   | "addRoundedRect"
-  | "addDiamond";
+  | "addDiamond"
+  | "pen";
 
 function toolbarLabel(
   labels: WhiteboardLabels,
@@ -307,6 +309,11 @@ export function TopIsland(props: TopIslandProps) {
       tool: "line",
       title: shortcutTitle(labels.addLine, "line"),
       icon: <IconLine />,
+    },
+    {
+      tool: "pen",
+      title: toolbarLabel(labels, "pen", "Pen"),
+      icon: <IconPen />,
     },
     {
       tool: "eraser",

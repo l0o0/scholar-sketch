@@ -60,6 +60,7 @@ whiteboard-save-as-note = 保存为 Markdown 笔记
 whiteboard-save-as-note-done = 已保存为 Markdown 笔记。
 whiteboard-save-as-note-stale = 保存期间卡片已被修改。Markdown 笔记已保留，如有需要可从文库重新放入白板。
 whiteboard-minimap = 小地图
+whiteboard-pen = 画笔
 whiteboard-present-frames = 按分组演示
 whiteboard-present-previous = 上一个分组
 whiteboard-present-next = 下一个分组

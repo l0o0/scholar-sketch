@@ -880,6 +880,7 @@ function mountWhiteboardUI(
       askCards: getString("whiteboard-ask-cards"),
       saveAsNote: getString("whiteboard-save-as-note"),
       minimap: getString("whiteboard-minimap"),
+      pen: getString("whiteboard-pen"),
       presentFrames: getString("whiteboard-present-frames"),
       presentPrevious: getString("whiteboard-present-previous"),
       presentNext: getString("whiteboard-present-next"),

@@ -4,6 +4,7 @@ export type CanvasTool =
   | "select"
   | "hand"
   | "eraser"
+  | "pen"
   | "roundedRect"
   | "diamond"
   | Exclude<CanvasNodeKind, "item" | "pdf" | "attachment" | "quote">;
@@ -18,5 +19,7 @@ export function isPlaceTool(
   | Exclude<CanvasNodeKind, "item" | "pdf" | "attachment" | "quote">
   | "roundedRect"
   | "diamond" {
-  return tool !== "select" && tool !== "hand" && tool !== "eraser";
+  return (
+    tool !== "select" && tool !== "hand" && tool !== "eraser" && tool !== "pen"
+  );
 }

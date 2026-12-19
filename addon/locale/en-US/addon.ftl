@@ -60,6 +60,7 @@ whiteboard-save-as-note = Save as Markdown note
 whiteboard-save-as-note-done = Saved as a Markdown note.
 whiteboard-save-as-note-stale = The card changed while it was being saved. The Markdown note was kept; link it again from the library if needed.
 whiteboard-minimap = Minimap
+whiteboard-pen = Pen
 whiteboard-present-frames = Present frames
 whiteboard-present-previous = Previous frame
 whiteboard-present-next = Next frame

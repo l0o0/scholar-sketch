@@ -488,6 +488,8 @@ On a large board, click **Minimap** among the zoom buttons at the bottom right t
 
 If the board has frames, click **Present frames** among the zoom buttons (or right-click empty canvas) to show the frames one at a time, like slides, ordered top to bottom and then left to right. Arrow keys, Space, Page Up/Down or a click move between frames (click the left third to go back); Home and End jump to the first and last frame; `Esc` ends the presentation and returns to the view you had before. Cards can't be moved or changed while presenting.
 
+To annotate by hand, choose **Pen** from the drawing tools on the toolbar and drag on empty canvas. Each stroke becomes a card you can select, move, resize and delete, and the style panel changes its color, width and dashes; resizing stretches the stroke. The pen stays active so you can keep writing; press `V` or choose another tool to stop. Strokes are saved in the `.canvas` file; other JSON Canvas apps show them as empty rectangles.
+
 Copying a group keeps its member nodes, styles, and internal connections. Copying across whiteboards preserves Zotero source references; it does not copy the original PDFs or automatically transfer images referenced by relative paths in Markdown text. While typing, copy, paste, and similar keys continue to operate on the text being edited.
 
 ### Find cards on a whiteboard

@@ -1143,6 +1143,7 @@ export type FluentMessageId =
   | 'whiteboard-paste-style'
   | 'whiteboard-pdf-page-prompt'
   | 'whiteboard-pdf-page-title'
+  | 'whiteboard-pen'
   | 'whiteboard-position-x'
   | 'whiteboard-position-y'
   | 'whiteboard-present-exit'
