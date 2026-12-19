@@ -71,6 +71,9 @@ export const slideLayout = `${typeof __SLIDES_MATH_CSS__ === "string" ? __SLIDES
 .zmd-slides-page :is(.hljs-title,.hljs-section,.hljs-name,.hljs-tag) { color:var(--heading); font-weight:600; }
 .zmd-slides-page .hljs-deletion { color:#c2410c; }
 .zmd-slides-mermaid { margin:0; min-height:0; display:grid; place-items:center; }
+.zmd-slides-chart { margin:0; min-height:0; display:grid; place-items:center; color:var(--ink); }
+.zmd-slides-chart svg { display:block; width:100%; height:auto; max-height:100%; overflow:visible; }
+.zmd-slides-chart[data-chart-error] pre { border-inline-start:3px solid #dc2626; padding-inline-start:.6em; white-space:pre-wrap; }
 /* Mermaid draws with its light palette; a white card keeps it legible on dark themes. */
 ${calloutCss(".zmd-slides-block")}
 .zmd-slides-mermaid img { display:block; max-width:100%; max-height:100%; object-fit:contain; background:#fff; padding:.4em; border-radius:var(--zmd-slide-radius,6px); box-sizing:border-box; }

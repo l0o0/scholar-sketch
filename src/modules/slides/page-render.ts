@@ -1,3 +1,4 @@
+import { renderChartFence } from "./chart";
 import { katex } from "@mdit/plugin-katex";
 import MarkdownIt from "markdown-it";
 import { element } from "../research-package/ui-content";
@@ -93,6 +94,7 @@ markdown.renderer.rules.fence = (tokens, index) => {
   const escape = markdown.utils.escapeHtml;
   if (language === "mermaid")
     return `<figure class="zmd-slides-mermaid" data-slides-mermaid=""><pre><code>${escape(token.content)}</code></pre></figure>\n`;
+  if (language === "chart") return renderChartFence(token.content);
   const source = token.content.replace(/\n$/, "");
   const highlighted = highlightFencedCode(source, language) ?? escape(source);
   const lines = splitHighlightedLines(highlighted)
