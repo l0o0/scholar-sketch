@@ -1,4 +1,5 @@
 import { getString } from "../../utils/locale";
+import { exportTarget, writeExportTarget } from "./export-target";
 import { withRenderDocument } from "../print-document";
 import { element } from "../research-package/ui-content";
 import { prepareSlideExportPage, slideExportBasename } from "./export-page";
@@ -148,7 +149,7 @@ export async function exportSlidesHtml(
   const item = await Zotero.Items.getAsync(snapshot.itemID);
   if (!item || item.deleted)
     throw new Error(getString("slides-view-print-unavailable"));
-  let target = await new ztoolkit.FilePicker(
+  const target = await new ztoolkit.FilePicker(
     getString("slides-view-export"),
     "save",
     [["HTML", "*.html"]],
@@ -156,7 +157,7 @@ export async function exportSlidesHtml(
     win,
   ).open();
   if (!target) return false;
-  if (!/\.html?$/i.test(target)) target += ".html";
+  const destination = await exportTarget(target, /\.html?$/i, ".html");
   check();
   const pages: string[] = [];
   await withRenderDocument(win, snapshot.deck.title, async (doc, signal) => {
@@ -186,6 +187,6 @@ export async function exportSlidesHtml(
     pages,
     Zotero.locale || "en",
   );
-  await IOUtils.writeUTF8(target, html, { tmpPath: `${target}.tmp` });
+  await writeExportTarget(destination, new TextEncoder().encode(html), check);
   return true;
 }

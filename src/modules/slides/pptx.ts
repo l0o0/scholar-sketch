@@ -308,12 +308,17 @@ export async function exportSlidesPptx(
   isCurrent: () => boolean,
   styleCss?: string,
 ): Promise<boolean> {
-  const [{ getString }, { renderSlidePngs }, { slideExportBasename }] =
-    await Promise.all([
-      import("../../utils/locale"),
-      import("./png"),
-      import("./export-page"),
-    ]);
+  const [
+    { getString },
+    { renderSlidePngs },
+    { slideExportBasename },
+    { exportTarget, writeExportTarget },
+  ] = await Promise.all([
+    import("../../utils/locale"),
+    import("./png"),
+    import("./export-page"),
+    import("./export-target"),
+  ]);
   const { SLIDE_WIDTH, SLIDE_HEIGHT } = await import("./styles");
   const check = () => {
     if (!isCurrent())
@@ -322,7 +327,7 @@ export async function exportSlidesPptx(
   const item = await Zotero.Items.getAsync(snapshot.itemID);
   if (!item || item.deleted)
     throw new Error(getString("slides-view-print-unavailable"));
-  let target = await new ztoolkit.FilePicker(
+  const target = await new ztoolkit.FilePicker(
     getString("slides-view-export"),
     "save",
     [["PowerPoint", "*.pptx"]],
@@ -330,7 +335,7 @@ export async function exportSlidesPptx(
     win,
   ).open();
   if (!target) return false;
-  if (!/\.pptx$/i.test(target)) target += ".pptx";
+  const destination = await exportTarget(target, /\.pptx$/i, ".pptx");
   check();
   const slides: PptxSlide[] = [];
   await renderSlidePngs(
@@ -349,6 +354,6 @@ export async function exportSlidesPptx(
     width: SLIDE_WIDTH,
     height: SLIDE_HEIGHT,
   });
-  await IOUtils.write(target, bytes, { tmpPath: `${target}.tmp` });
+  await writeExportTarget(destination, bytes, check);
   return true;
 }

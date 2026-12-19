@@ -833,6 +833,8 @@ export type FluentMessageId =
   | 'slides-view-comment'
   | 'slides-view-export'
   | 'slides-view-export-cancelled'
+  | 'slides-view-export-conflict'
+  | 'slides-view-export-exists'
   | 'slides-view-export-png'
   | 'slides-view-missing-citation'
   | 'slides-view-missing-image'
