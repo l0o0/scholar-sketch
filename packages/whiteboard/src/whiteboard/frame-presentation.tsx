@@ -42,6 +42,8 @@ const FIT = { padding: 0.04, duration: 300 } as const;
  * from being edited; clicks advance (left third goes back). Leaving restores
  * the viewport the presentation started from.
  */
+const EDITING_KEYS = new Set(["Delete", "Backspace"]);
+
 export function FramePresentation({
   frames,
   labels,
@@ -74,7 +76,16 @@ export function FramePresentation({
     );
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      // Board shortcuts never see a key while presenting: Delete, undo and
+      // the like would change the board behind the presentation.
+      event.stopPropagation();
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        // Block the browser's own editing commands (paste, cut, undo);
+        // other shortcuts, such as closing the window, still work.
+        if (/^[xvzy]$/i.test(event.key)) event.preventDefault();
+        return;
+      }
+      if (EDITING_KEYS.has(event.key)) event.preventDefault();
       const actions: Record<string, () => void> = {
         ArrowRight: () => move(1),
         ArrowDown: () => move(1),
@@ -90,12 +101,21 @@ export function FramePresentation({
       const action = actions[event.key];
       if (!action) return;
       event.preventDefault();
-      event.stopPropagation();
       action();
     };
+    // Paste, cut and drops would add or remove cards; swallow them too.
+    const block = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const blocked = ["paste", "cut", "drop", "dragover"] as const;
     // Capture so board shortcuts (Delete, arrows nudging) never see the keys.
     window.addEventListener("keydown", keydown, true);
-    return () => window.removeEventListener("keydown", keydown, true);
+    for (const type of blocked) window.addEventListener(type, block, true);
+    return () => {
+      window.removeEventListener("keydown", keydown, true);
+      for (const type of blocked) window.removeEventListener(type, block, true);
+    };
   }, [exit, frames.length]);
   if (!frame) return null;
   return (

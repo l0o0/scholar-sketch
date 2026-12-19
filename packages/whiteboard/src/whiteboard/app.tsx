@@ -1325,6 +1325,10 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   const [presentation, setPresentation] = useState<PresentationFrame[] | null>(
     null,
   );
+  // While frames are presented the board is shown, not edited: keyboard
+  // commands, paste and drops must not reach the document.
+  const presentingRef = useRef(false);
+  presentingRef.current = presentation !== null;
   const startPresentation = useCallback(() => {
     const frames = presentationFrames(workingSnapshot().nodes);
     if (!frames.length) return;
@@ -3018,6 +3022,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const onCanvasDragOver = useCallback(
     (event: DragEvent) => {
+      if (presentingRef.current) return;
       if (!isNativeFileTransfer(event.dataTransfer)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
@@ -3044,6 +3049,10 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const onCanvasDrop = useCallback(
     (event: DragEvent) => {
+      if (presentingRef.current) {
+        event.preventDefault();
+        return;
+      }
       if (!isNativeFileTransfer(event.dataTransfer)) return;
       event.preventDefault();
       const files = Array.from(event.dataTransfer.files);
@@ -3738,6 +3747,10 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       event.preventDefault();
     };
     const onPaste = (event: ClipboardEvent) => {
+      if (presentingRef.current) {
+        event.preventDefault();
+        return;
+      }
       if (!editableRef.current || !allowed(event) || !event.clipboardData)
         return;
       const imageItem = Array.from(event.clipboardData.items ?? []).find(
@@ -4379,6 +4392,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const onCanvasKeyDown = useCallback(
     (event: KeyboardEvent) => {
+      if (presentingRef.current) return;
       if (reservedBatch.current || markdownExportOpen) return;
       if (
         formatPainterRef.current &&
