@@ -143,13 +143,21 @@ function decodeURIValue(value: string): string | null {
   }
 }
 
+/** `^id` names a block: letters, digits and dashes, as Obsidian writes. */
+const BLOCK_REFERENCE = /^\^[A-Za-z0-9-]{1,64}$/;
+
+/** A heading part is either heading text or a well-formed block reference. */
+function validFragment(heading: string | undefined | null): boolean {
+  return !heading?.startsWith("^") || BLOCK_REFERENCE.test(heading);
+}
+
 function splitTarget(
   value: string,
 ): { target: string; heading?: string } | null {
   const hash = value.indexOf("#");
   const target = hash < 0 ? value : value.slice(0, hash);
   const heading = hash < 0 ? undefined : value.slice(hash + 1);
-  if ((!target && !heading) || heading?.startsWith("^") || target.includes("^"))
+  if ((!target && !heading) || !validFragment(heading) || target.includes("^"))
     return null;
   return { target, ...(heading ? { heading } : {}) };
 }
@@ -184,7 +192,7 @@ export function parseNoteLink(href: string): ParsedNoteLink | null {
     const heading = split.heading
       ? (decodeURIValue(split.heading) ?? split.heading)
       : undefined;
-    if (split.heading && (heading == null || heading.startsWith("^")))
+    if (split.heading && (heading == null || !validFragment(heading)))
       return null;
     return {
       target: unescapeWiki(split.target.trim()),
@@ -205,7 +213,7 @@ export function parseNoteLink(href: string): ParsedNoteLink | null {
   const heading = split.heading ? decodeURIValue(split.heading) : undefined;
   if (
     target === null ||
-    (split.heading && (heading == null || heading.startsWith("^"))) ||
+    (split.heading && (heading == null || !validFragment(heading))) ||
     (target !== "" && unsafeRelative(target))
   ) {
     return null;
@@ -274,10 +282,15 @@ function noteMatchesTarget(note: PortableNote, target: string): boolean {
 function unsupportedHref(href: string): boolean {
   const value = typeof href === "string" ? href.trim() : "";
   const hash = value.indexOf("#");
-  let block = /#\^/.test(value);
-  if (!block && hash >= 0) {
+  // Block references are supported; only malformed ones are refused.
+  let block = false;
+  if (hash >= 0) {
+    const fragment = value
+      .slice(hash + 1)
+      .replace(/(?:\|[^\]]*)?\]\]$/, "")
+      .trim();
     try {
-      block = decodeURIComponent(value.slice(hash + 1)).startsWith("^");
+      block = !validFragment(decodeURIComponent(fragment));
     } catch {
       // A malformed escape is handled as an unresolved destination below.
     }
@@ -689,6 +702,20 @@ function headingSlug(value: string): string {
     .replace(/[^\p{L}\p{N}\s-]/gu, "")
     .trim()
     .replace(/[\s-]+/g, "-");
+}
+
+/**
+ * Where the section that starts with the heading at `from` ends: at the next
+ * heading of the same or a higher level (outside code), or the note's end.
+ */
+export function noteSectionEnd(content: string, from: number): number {
+  const headings = noteHeadings(content);
+  const start = headings.find((heading) => heading.from === from);
+  if (!start) return content.length;
+  const next = headings.find(
+    (heading) => heading.from > from && heading.level <= start.level,
+  );
+  return next ? next.from : content.length;
 }
 
 export function noteHeadingPosition(

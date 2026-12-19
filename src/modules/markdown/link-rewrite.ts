@@ -85,14 +85,10 @@ export function renamedLinkPlan(
   const notesAfter = notes.map((note) => (same(note) ? after : note));
   const currentAfter = same(current) ? after : current;
   const points = (href: string) => leadsTo(href, current, notes);
-  const stillPoints = (href: string) =>
-    leadsTo(probe(href), currentAfter, notesAfter);
+  const stillPoints = (href: string) => leadsTo(href, currentAfter, notesAfter);
   // A stable `Name--KEY` target resolves by key whatever the note is called.
   const stable = (target: string) =>
     new RegExp(`--${before.key}(?:\\.md)?$`, "i").test(target.trim());
-  // Block references (`#^id`) name the note the same way; resolve the note
-  // part alone, since the parser accepts headings but not block ids.
-  const probe = (href: string) => href.replace(/#\^[^|\]]*/, "");
   const edits: TextEdit[] = [];
   let skipped = 0;
   const propose = (edit: TextEdit, href: string) => {
@@ -100,7 +96,7 @@ export function renamedLinkPlan(
     else skipped += 1;
   };
   for (const link of extractNoteLinks(content)) {
-    const href = link.syntax === "wiki" ? probe(link.href) : link.href;
+    const href = link.href;
     const parsed = parseNoteLink(href);
     if (!parsed || !parsed.target || stable(parsed.target)) continue;
     if (!points(href)) continue;
@@ -141,7 +137,7 @@ export function renamedLinkPlan(
     const from = match.index!;
     if (ignored.some((range) => from >= range.from && from < range.to))
       continue;
-    const href = probe(`[[${match[1]}]]`);
+    const href = `[[${match[1]}]]`;
     const parsed = parseNoteLink(href);
     if (!parsed || !parsed.target || stable(parsed.target)) continue;
     if (!points(href)) continue;

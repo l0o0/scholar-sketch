@@ -8,7 +8,11 @@ import {
 } from "./frontmatter";
 import { highlightFencedCode } from "./code-highlight";
 import { parseDocumentLink, isPdfDocumentLink } from "./document-link-shared";
-import { parseNoteLink, noteHeadingPosition } from "./note-links";
+import {
+  parseNoteLink,
+  noteHeadingPosition,
+  noteSectionEnd,
+} from "./note-links";
 import { parseHtmlImage } from "./images/html";
 import { isWikiImageTarget, parseWikiImage } from "./images/reference";
 import { configureInlineHtml } from "./inline-html";
@@ -422,13 +426,16 @@ export function markdownPreviewFragment(
   }
   const position = heading ? noteHeadingPosition(source, heading) : 0;
   if (position === null) return { source: "", headingFound: false };
-  const selected = source.slice(position, position + maxChars);
+  // A heading names its section: it ends before the next heading of the
+  // same or a higher level, keeping its subheadings.
+  const end = heading ? noteSectionEnd(source, position) : source.length;
+  const selected = source.slice(position, Math.min(end, position + maxChars));
+  const cut = end - position > maxChars;
   const line = selected.lastIndexOf("\n");
+  const kept = cut && line > 0 ? selected.slice(0, line) : selected;
   return {
-    source:
-      selected.length === maxChars && line > 0
-        ? selected.slice(0, line)
-        : selected,
+    // Say that the section goes on rather than end it silently.
+    source: cut && heading ? `${kept.replace(/\s+$/, "")}\n\n…` : kept,
     ...(heading ? { headingFound: true } : {}),
   };
 }

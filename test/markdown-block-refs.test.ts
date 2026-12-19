@@ -6,7 +6,11 @@ import {
   markdownPreviewFragment,
   renderMarkdownCore,
 } from "../src/modules/markdown/preview-render-core";
-import { noteHeadingPosition } from "../src/modules/markdown/note-links";
+import {
+  noteHeadingPosition,
+  parseNoteLink,
+  resolveNoteLink,
+} from "../src/modules/markdown/note-links";
 import { parseInlineL2 } from "../src/editor/live-preview/inline";
 
 const note = [
@@ -116,4 +120,78 @@ test("live preview dims the marker but not code or link text", () => {
   assert.deepEqual(kinds("^abc"), ["^abc"]);
   assert.deepEqual(kinds("`code ^abc`"), []);
   assert.deepEqual(kinds("x^abc"), []);
+});
+
+test("block references go through the parser, resolver and renderer whole", () => {
+  assert.deepEqual(parseNoteLink("[[Old#^finding]]"), {
+    target: "Old",
+    heading: "^finding",
+    syntax: "wiki",
+  });
+  assert.deepEqual(parseNoteLink("[[Old#^finding|the finding]]"), {
+    target: "Old",
+    heading: "^finding",
+    label: "the finding",
+    syntax: "wiki",
+  });
+  assert.equal(parseNoteLink("[[Old#^not valid]]"), null);
+  const old = {
+    libraryID: 1,
+    key: "OLDKEY12",
+    filename: "Old.md",
+    title: "Old",
+  };
+  assert.deepEqual(resolveNoteLink("[[Old#^finding]]", old, [old]), {
+    status: "resolved",
+    note: old,
+    heading: "^finding",
+  });
+  const win = new Window();
+  try {
+    win.document.body.innerHTML = renderMarkdownCore(
+      "See [[Old#^finding]] and\n\n![[Old#^finding]]",
+    );
+    const doc = win.document;
+    assert.equal(
+      doc.querySelector("p > .zmd-wikilink")?.getAttribute("data-zmd-wikilink"),
+      "Old#^finding",
+    );
+    assert.equal(
+      doc.querySelector(".zmd-note-embed")?.getAttribute("data-zmd-embed"),
+      "Old#^finding",
+    );
+  } finally {
+    void win.happyDOM.close();
+  }
+});
+
+test("a heading embed holds its section only, subheadings included", () => {
+  const source = [
+    "# Paper",
+    "## A",
+    "Text of A.",
+    "### A.1",
+    "Detail.",
+    "```",
+    "## not a heading",
+    "```",
+    "## B",
+    "Unrelated.",
+  ].join("\n");
+  const section = markdownPreviewFragment(source, {
+    maxChars: 1000,
+    heading: "A",
+  }).source;
+  assert.match(section, /^## A\nText of A\.\n### A\.1\nDetail\./);
+  assert.match(section, /## not a heading/, "code is not a boundary");
+  assert.doesNotMatch(section, /## B|Unrelated/);
+  assert.doesNotMatch(
+    markdownPreviewFragment(source, { maxChars: 1000, heading: "B" }).source,
+    /Paper/,
+  );
+  // A section longer than the limit says that it goes on.
+  const long = `## A\n${"word ".repeat(50)}\n${"more ".repeat(50)}\n## B\n`;
+  const cut = markdownPreviewFragment(long, { maxChars: 300, heading: "A" });
+  assert.ok(cut.source.endsWith("\n\n…"), cut.source);
+  assert.doesNotMatch(cut.source, /## B/);
 });

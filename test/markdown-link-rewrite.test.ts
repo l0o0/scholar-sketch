@@ -39,11 +39,7 @@ const rewrite = (content: string, current = other) => {
   // Whatever was rewritten must find the renamed note afterwards.
   for (const link of extractNoteLinks(next))
     if (link.href.includes("New")) {
-      const result = resolveNoteLink(
-        link.href.replace(/#\^[^|\]]*/, ""),
-        current,
-        [after, other],
-      );
+      const result = resolveNoteLink(link.href, current, [after, other]);
       assert.equal(
         result.status === "resolved" && result.note.key,
         before.key,

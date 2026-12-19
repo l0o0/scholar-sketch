@@ -145,6 +145,8 @@ Put `!` before a note link to show the target note's content in read-only previe
 ![[Reading notes#Methods]]
 ```
 
+A section runs to the next heading of the same or a higher level and includes its subheadings; `#` lines inside code blocks are not headings. A section longer than about 12,000 characters ends with "…"; click the title to read the rest in the note.
+
 The embed shows the target note's title at the top; click it to open the note. If the target is open in the same window, the embed shows its current edits; otherwise it reads the saved file. Embedded content omits images, and embeds inside an embed stay as links. If the target cannot be found, the link remains. Links with an image extension, such as `![[figure.png]]`, are still images. Live preview and source mode show the Markdown as written; HTML and PDF exports keep the link.
 
 To embed a whiteboard, add `.canvas` to its name, for example `![[Study map.canvas]]`. Read-only preview shows an overview of the whole board, with frames, the first lines of each card, connections and pen strokes, under a title link that opens the board. The overview is for orientation: it doesn't reproduce card styles or images, and boards with more than 400 cards show the first 400. If the board is open in the same window, its current state is shown. If several boards share the name, or none matches, the link remains.
