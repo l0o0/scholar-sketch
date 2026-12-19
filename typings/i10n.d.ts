@@ -443,6 +443,7 @@ export type FluentMessageId =
   | 'modal-size'
   | 'modal-storage-type'
   | 'more-cleanup-images'
+  | 'more-create-slides'
   | 'more-document-info'
   | 'more-export'
   | 'more-export-docx'

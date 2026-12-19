@@ -1993,6 +1993,9 @@ export function mountMoreMenu(session: OpenSession) {
       if (item.action === "insert-citation")
         button.disabled =
           readOnlySessions.has(session) || session.mode === "preview";
+      // A deck is created in the note's library, so it needs write access.
+      if (item.action === "create-slides")
+        button.disabled = readOnlySessions.has(session);
       button.append(
         item.action === "open-window" && session.surface === "window"
           ? getString("more-open-tab")
@@ -2190,6 +2193,11 @@ export function mountMoreMenu(session: OpenSession) {
             setStatus(session, "info", getString("paper-export-complete"));
         })
         .catch(reportPaperError);
+      return;
+    }
+    if (action === "create-slides") {
+      close();
+      void createSessionSlides(session);
       return;
     }
     if (action === "export-html") {
@@ -3021,6 +3029,28 @@ async function renderedExportHtml(session: OpenSession) {
       style: currentMarkdownStyle(),
     }),
   };
+}
+
+async function createSessionSlides(session: OpenSession) {
+  const current = () =>
+    !session.closing && sessionRegistry.get(session.tabID) === session;
+  try {
+    // Use the visible draft, including edits that are not saved yet.
+    const source =
+      (await session.editor?.requestSnapshot()) ??
+      session.editor?.getValue() ??
+      "";
+    const item = Zotero.Items.get(session.itemID);
+    if (!item || !current()) return;
+    const { createSlidesFromMarkdown } =
+      await import("../slides/create-from-note");
+    await createSlidesFromMarkdown(item, source, session.win, current);
+  } catch (error) {
+    ztoolkit.log("Creating slides from Markdown failed", error);
+    new ztoolkit.ProgressWindow(addon.data.config.addonName)
+      .createLine({ text: getString("slides-action-error"), type: "fail" })
+      .show();
+  }
 }
 
 async function exportSessionHtml(session: OpenSession) {

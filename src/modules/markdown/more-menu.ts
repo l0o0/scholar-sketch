@@ -16,6 +16,7 @@ export type MoreMenuAction =
   | "export-html"
   | "export-docx"
   | "insert-citation"
+  | "create-slides"
   | "export-obsidian"
   | "export-markdown"
   | "shortcuts"
@@ -54,7 +55,7 @@ export const MORE_MENU_SECTIONS: readonly (readonly MoreMenuItem[])[] = [
     { action: "search-library" },
     { action: "find", shortcut: findShortcutLabel() },
   ],
-  [{ action: "export", submenu: true }],
+  [{ action: "export", submenu: true }, { action: "create-slides" }],
   [
     { action: "import-external-images" },
     { action: "repair-images" },

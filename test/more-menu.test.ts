@@ -16,7 +16,7 @@ describe("more menu", () => {
       [
         ["document-info", "history", "rename", "show-in-folder", "open-window"],
         ["insert-citation", "search-library", "find"],
-        ["export"],
+        ["export", "create-slides"],
         [
           "import-external-images",
           "repair-images",
