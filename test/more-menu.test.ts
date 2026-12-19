@@ -15,7 +15,7 @@ describe("more menu", () => {
       MORE_MENU_SECTIONS.map((section) => section.map((item) => item.action)),
       [
         ["document-info", "history", "rename", "show-in-folder", "open-window"],
-        ["insert-citation", "search-library", "find"],
+        ["insert-citation", "properties", "search-library", "tags", "find"],
         ["export", "create-slides"],
         [
           "import-external-images",

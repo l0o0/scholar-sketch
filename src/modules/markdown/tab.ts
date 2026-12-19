@@ -2198,6 +2198,36 @@ export function mountMoreMenu(session: OpenSession) {
       close();
       return;
     }
+    if (action === "properties") {
+      close();
+      const editor = session.editor;
+      const item = Zotero.Items.get(session.itemID);
+      if (editor && item)
+        void import("./properties-panel").then(({ showPropertiesPanel }) =>
+          showPropertiesPanel(session.win, {
+            read: () => editor.getValue(),
+            replace: (from, to, insert) =>
+              editor.replaceRange(from, to, insert),
+            readOnly: !item.isEditable(),
+          }),
+        );
+      return;
+    }
+    if (action === "tags") {
+      close();
+      const item = Zotero.Items.get(session.itemID);
+      if (item)
+        void import("./properties-panel")
+          .then(({ showTagPane }) =>
+            showTagPane(session.win, item, (query) => {
+              void showNoteSearch(session.win, item, query).catch((error) =>
+                session.win.alert(String(error)),
+              );
+            }),
+          )
+          .catch((error) => session.win.alert(String(error)));
+      return;
+    }
     if (action === "search-library") {
       close();
       const item = Zotero.Items.get(session.itemID);

@@ -6,6 +6,7 @@ import {
 import { formatNoteLink, type NoteDocument } from "./note-links";
 import { openDocumentLink } from "./document-links";
 import { parseTagAt, tagSearchPattern } from "./tag-syntax";
+import { frontmatterTags } from "./properties";
 
 function searchTerms(query: string): RegExp[] {
   return query
@@ -21,6 +22,14 @@ function searchTerms(query: string): RegExp[] {
     });
 }
 
+/**
+ * The index prefilter sees `#tag` as `tag`, so notes that list the tag only
+ * in frontmatter stay candidates; matching still uses the full query.
+ */
+export function candidateQuery(query: string): string {
+  return query.replace(/(^|\s)#(?=\S)/g, "$1");
+}
+
 export interface NoteSearchMatch {
   note: NoteDocument;
   position: number;
@@ -32,7 +41,11 @@ function matchNote(
   terms: readonly RegExp[],
 ): NoteSearchMatch | undefined {
   if (note.readError || !terms.length) return undefined;
-  const searchable = `${note.title}\n${note.filename}\n${note.content}`;
+  // Frontmatter `tags` join as `#tag` text so tag searches find them too.
+  const listed = frontmatterTags(note.content)
+    .map((tag) => `#${tag}`)
+    .join(" ");
+  const searchable = `${note.title}\n${note.filename}\n${note.content}\n${listed}`;
   if (!terms.every((term) => term.test(searchable))) return undefined;
   const position =
     terms
@@ -139,7 +152,7 @@ export async function showNoteSearch(
       const isCancelled = () => token !== sequence || !dialog.isConnected;
       const notes = await readLibrarySearchCandidates(
         currentItem.libraryID,
-        text,
+        candidateQuery(text),
         isCancelled,
       );
       if (isCancelled()) return;

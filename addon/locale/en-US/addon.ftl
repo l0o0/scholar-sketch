@@ -808,6 +808,29 @@ whiteboard-search-canvas = Search canvas
 whiteboard-duplicate-selection = Duplicate selection
 whiteboard-layout-all-confirm = No cards are selected. Arrange the entire canvas? This can be undone.
 more-search-library = Search library notes…
+more-properties = Properties…
+more-tags = Tags…
+tag-pane-title = Tags
+tag-pane-placeholder = Filter tags
+tag-pane-empty = No tags in this library yet.
+tag-pane-count = { $count ->
+    [one] 1 note
+   *[other] { $count } notes
+}
+properties-title = Properties
+properties-unsupported = This frontmatter uses YAML the panel cannot edit safely (comments, nested or inline values). Edit it in source mode.
+properties-read-only = This note is read-only.
+properties-key = Property name
+properties-value = Value
+properties-list-value = Values
+properties-list-hint = Separate items with commas
+properties-remove = Remove { $key }
+properties-empty = No properties yet.
+properties-add = Add property
+properties-cancel = Cancel
+properties-save = Save
+properties-invalid-key = Property names must be unique and use only letters, digits, - and _.
+properties-changed = The note changed while this panel was open. Close it and try again.
 note-search-placeholder = Search titles and note content
 note-search-hint = Search saved Markdown notes in the current library.
 note-search-loading = Searching…

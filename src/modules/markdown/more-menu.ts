@@ -6,6 +6,8 @@ export type MoreMenuAction =
   | "redo"
   | "open-window"
   | "search-library"
+  | "properties"
+  | "tags"
   | "history"
   | "document-info"
   | "rename"
@@ -52,7 +54,9 @@ export const MORE_MENU_SECTIONS: readonly (readonly MoreMenuItem[])[] = [
   ],
   [
     { action: "insert-citation" },
+    { action: "properties" },
     { action: "search-library" },
+    { action: "tags" },
     { action: "find", shortcut: findShortcutLabel() },
   ],
   [{ action: "export", submenu: true }, { action: "create-slides" }],

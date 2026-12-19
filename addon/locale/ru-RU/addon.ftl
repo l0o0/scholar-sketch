@@ -775,6 +775,30 @@ whiteboard-search-canvas = Поиск по холсту
 whiteboard-duplicate-selection = Создать копию выделенного
 whiteboard-layout-all-confirm = Карточки не выбраны. Упорядочить весь холст? Это действие можно отменить.
 more-search-library = Поиск по заметкам библиотеки…
+more-properties = Свойства…
+more-tags = Теги…
+tag-pane-title = Теги
+tag-pane-placeholder = Фильтр тегов
+tag-pane-empty = В библиотеке пока нет тегов.
+tag-pane-count = { $count ->
+    [one] { $count } заметка
+    [few] { $count } заметки
+   *[other] { $count } заметок
+}
+properties-title = Свойства
+properties-unsupported = Во frontmatter есть YAML, который панель не может безопасно изменить (комментарии, вложенные или встроенные значения). Измените его в режиме исходника.
+properties-read-only = Эта заметка доступна только для чтения.
+properties-key = Имя свойства
+properties-value = Значение
+properties-list-value = Значения
+properties-list-hint = Разделяйте элементы запятыми
+properties-remove = Удалить { $key }
+properties-empty = Свойств пока нет.
+properties-add = Добавить свойство
+properties-cancel = Отмена
+properties-save = Сохранить
+properties-invalid-key = Имена свойств должны быть уникальными и содержать только буквы, цифры, - и _.
+properties-changed = Заметка изменилась, пока панель была открыта. Закройте её и повторите.
 note-search-placeholder = Поиск по заголовкам и содержимому заметок
 note-search-hint = Поиск по сохранённым заметкам Markdown в текущей библиотеке.
 note-search-loading = Поиск…

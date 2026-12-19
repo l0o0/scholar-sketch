@@ -162,6 +162,12 @@ Supported types are `note`, `info`, `tip`, `success`, `question`, `warning`, `fa
 
 Type `#tag` after a space or at the start of a line to add a tag, for example `#method` or `#to-do`; use `/` for levels, as in `#method/survey`. Numbers alone (such as `#2026`) are not tags, and `#` in code is ignored. Live preview and read-only preview show tags as colored chips. In read-only preview, click a tag (or focus it and press `Enter`) to open **Search library notes** for that tag. The results include nested tags (`#method/survey`) but not longer tag names (`#methods`).
 
+Tags listed under `tags` in frontmatter count as the note's tags too, and `#tag` searches find those notes. Choose **More → Tags…** to list every tag in the library with the number of notes using it; type to filter, and choose a tag to search for it.
+
+### Edit note properties
+
+Choose **More → Properties…** (or search for "Properties" in the command palette) to view and edit frontmatter as a table: change names and values, add properties or remove them. List properties such as `tags` and `authors` take comma-separated items; plain numbers and `true`/`false` are saved as numbers and booleans. Saving rewrites only the frontmatter, as one ordinary edit you can undo; common fields such as `title` and `tags` are written in a fixed order. If the frontmatter has comments, nested values, inline `[a, b]` lists or multi-line text, the panel is read-only so nothing is lost; edit it in source mode instead. If the note changes while the panel is open, saving is refused.
+
 ## Choose an editing mode
 
 In note tabs and standalone windows, the toolbar floats at the top center of the editor while the document scrolls beneath it, without reserving a separate row. Narrow windows group the controls into menus. Choose whether the toolbar stays visible, hides automatically, or stays hidden in [settings](#customize-appearance-and-shortcuts).
