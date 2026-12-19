@@ -14,7 +14,14 @@ describe("more menu", () => {
     assert.deepEqual(
       MORE_MENU_SECTIONS.map((section) => section.map((item) => item.action)),
       [
-        ["document-info", "history", "rename", "show-in-folder", "open-window"],
+        [
+          "document-info",
+          "history",
+          "rename",
+          "show-in-folder",
+          "open-window",
+          "split-preview",
+        ],
         [
           "insert-citation",
           "insert-template",

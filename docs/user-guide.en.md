@@ -176,6 +176,8 @@ In note tabs and standalone windows, the toolbar floats at the top center of the
 
 The toolbar mode button shows the current mode. Click it to choose **Live**, **Source**, or **Read-only preview**. In Reading mode, formatting and undo controls are hidden. Switch back to Live Preview to edit. Wide tables and long equations scroll horizontally within the reading column.
 
+Choose **More → Side-by-side preview** to show the rendered note to the right of the editor. It refreshes about 0.3 seconds after you stop typing and keeps its scroll position; links, tags and in-page anchors work as in read-only preview. Choose the command again to close it. The side preview does not scroll with the editor, and Mermaid diagrams show as code there.
+
 For Markdown attachments stored in Zotero, the status bar at the bottom right shows the document’s collaboration mode. In **Suggestions** mode, agent edits appear in **Review** for you to accept or reject. Click **Suggestions** and confirm to switch to **Auto-draft**. An agent can then update a passage directly when it proposes a single revision that does not conflict with your edits.
 
 The **More actions** button (the three dots at the right end of the editor toolbar) opens the **More** menu, where you can find exports, local history, and settings.

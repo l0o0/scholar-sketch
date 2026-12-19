@@ -177,6 +177,15 @@ import { mountMarkdownAgentDraft } from "./agent-draft-view";
 import { mountMarkdownReview } from "./review-sidebar";
 
 const responsiveToolbars = new WeakMap<OpenSession, ResponsiveToolbar>();
+const splitPreviews = new WeakMap<
+  OpenSession,
+  import("./split-preview").SplitPreview
+>();
+/** The read-only preview's click handling, shared with the side preview. */
+const previewClicks = new WeakMap<
+  OpenSession,
+  (host: HTMLElement, event: Event) => void
+>();
 const modeMenus = new WeakMap<OpenSession, ModeMenuController>();
 const linkPreviews = new WeakMap<OpenSession, LinkPreviewController>();
 const moreMenuRunners = new WeakMap<
@@ -1526,7 +1535,7 @@ function mountEditorUI(
     );
     return true;
   };
-  view.previewEl.addEventListener("click", (event) => {
+  const handlePreviewClick = (host: HTMLElement, event: Event) => {
     const target = event.target as Element | null;
     if (searchTag(target)) {
       event.preventDefault();
@@ -1541,8 +1550,12 @@ function mountEditorUI(
         : null);
     if (!href) return;
     event.preventDefault();
-    if (!scrollPreviewToFragment(view.previewEl, href)) navigateLink(href);
-  });
+    if (!scrollPreviewToFragment(host, href)) navigateLink(href);
+  };
+  previewClicks.set(session, handlePreviewClick);
+  view.previewEl.addEventListener("click", (event) =>
+    handlePreviewClick(view.previewEl, event),
+  );
   view.previewEl.addEventListener("keydown", (event) => {
     const key = (event as KeyboardEvent).key;
     const target = event.target as Element | null;
@@ -1651,6 +1664,7 @@ function mountEditorUI(
       session.agentDraft?.contentChanged(!reserved);
       review.edited(value, changes);
       linkPreview.hide();
+      splitPreviews.get(session)?.schedule();
       if (deletedImages?.length) session.deletedImages?.record(deletedImages);
       const appliedTitleSync = !!session.applyingTitleSync;
       session.applyingTitleSync = false;
@@ -2226,6 +2240,50 @@ export function mountMoreMenu(session: OpenSession) {
             }),
           )
           .catch((error) => session.win.alert(String(error)));
+      return;
+    }
+    if (action === "split-preview") {
+      close();
+      const existing = splitPreviews.get(session);
+      if (existing) {
+        existing.dispose();
+        splitPreviews.delete(session);
+        return;
+      }
+      const host = session.view?.editorHost;
+      const editor = session.editor;
+      if (!host || !editor) return;
+      if (session.mode === "preview") setMode(session, "live");
+      void import("./split-preview").then(({ createSplitPreview }) => {
+        if (splitPreviews.has(session) || session.closing) return;
+        const split = createSplitPreview(host, {
+          label: getString("split-preview-label"),
+          read: () => editor.getValue(),
+          click: (pane, event) => previewClicks.get(session)?.(pane, event),
+          render: async (pane, source) => {
+            const rendered = await renderMarkdownAsync({ source });
+            if (!pane.isConnected) return;
+            mountPreviewHtml(pane, rendered, []);
+            applyPreviewStyle(
+              pane,
+              currentMarkdownStyle(),
+              resolveEditorTheme(session.win),
+            );
+            const item = Zotero.Items.get(session.itemID);
+            if (item)
+              void resolveImageAssets(item, source, () => false)
+                .then((assets) => {
+                  if (pane.isConnected && editor.getValue() === source)
+                    hydratePreviewImages(pane, assets);
+                })
+                .catch((error) =>
+                  ztoolkit.log("Side preview images failed", error),
+                );
+          },
+        });
+        splitPreviews.set(session, split);
+        void split.refresh();
+      });
       return;
     }
     if (action === "insert-template") {

@@ -10,6 +10,7 @@ export type MoreMenuAction =
   | "tags"
   | "graph"
   | "insert-template"
+  | "split-preview"
   | "history"
   | "document-info"
   | "rename"
@@ -53,6 +54,7 @@ export const MORE_MENU_SECTIONS: readonly (readonly MoreMenuItem[])[] = [
     { action: "rename" },
     { action: "show-in-folder" },
     { action: "open-window" },
+    { action: "split-preview" },
   ],
   [
     { action: "insert-citation" },
