@@ -1,7 +1,11 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useWhiteboardLabels } from "../chrome/labels";
 import type { AttachmentSource } from "../model/academic";
-import type { NoteEditStatus, WhiteboardLabels } from "../model/protocol";
+import {
+  MAX_NOTE_EDIT_CHARS,
+  type NoteEditStatus,
+  type WhiteboardLabels,
+} from "../model/protocol";
 import {
   NOTE_CHANGED_EVENT,
   NoteEditorContext,
@@ -85,6 +89,12 @@ export function NoteCardEditor({
   const save = async () => {
     if (state.phase !== "editing" || state.saving) return;
     const { expected, draft } = state;
+    // The host ignores requests over the limit, which would leave the editor
+    // waiting; keep the draft editable and say why instead.
+    if (draft.length > MAX_NOTE_EDIT_CHARS) {
+      setState({ ...state, notice: "tooLarge" });
+      return;
+    }
     setState({ ...state, saving: true, notice: undefined });
     const result = await edit({
       source,
@@ -144,7 +154,18 @@ export function NoteCardEditor({
         spellCheck
         aria-label={label("noteEdit", "Edit note")}
         readOnly={state.saving}
-        onChange={(event) => setState({ ...state, draft: event.target.value })}
+        onChange={(event) =>
+          setState({
+            ...state,
+            draft: event.target.value,
+            notice:
+              event.target.value.length > MAX_NOTE_EDIT_CHARS
+                ? "tooLarge"
+                : state.notice === "tooLarge"
+                  ? undefined
+                  : state.notice,
+          })
+        }
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === "Escape") {
@@ -164,7 +185,11 @@ export function NoteCardEditor({
         <button
           type="button"
           className="is-primary"
-          disabled={state.saving || state.draft === state.expected}
+          disabled={
+            state.saving ||
+            state.draft === state.expected ||
+            state.draft.length > MAX_NOTE_EDIT_CHARS
+          }
           onClick={() => void save()}
         >
           {labels.save}

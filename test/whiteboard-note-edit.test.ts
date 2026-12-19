@@ -273,4 +273,24 @@ test("the card loads the note, saves the draft and offers a reload after a confl
     container.querySelector("textarea")!.value,
     "# Changed in a tab",
   );
+
+  // A draft over the message limit would never get a reply; it is not sent.
+  const writes = calls.length;
+  await type("x".repeat(MAX_NOTE_EDIT_CHARS + 1));
+  assert.ok(button("Save")!.disabled, "an oversized draft cannot be saved");
+  assert.ok(container.querySelector('[role="alert"]'));
+  await act(async () => {
+    container.querySelector("textarea")!.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        key: "Enter",
+        metaKey: true,
+        bubbles: true,
+      }),
+    );
+  });
+  assert.equal(calls.length, writes, "nothing is sent");
+  assert.equal(container.querySelector("textarea")!.readOnly, false);
+  await type("# Short again");
+  assert.equal(button("Save")!.disabled, false, "the draft stays editable");
+  assert.equal(container.querySelector('[role="alert"]'), null);
 });

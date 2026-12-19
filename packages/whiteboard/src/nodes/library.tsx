@@ -192,7 +192,9 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
     isMarkdownCard(model.data.contentType, model.data.title)
       ? model.data.source
       : undefined;
-  const noteMarkdown = useNotePreview(noteSource, fullRender);
+  // Compact cards at low zoom do not mount this body, so a mounted card
+  // always reads its note; the edit button needs the text to appear.
+  const noteMarkdown = useNotePreview(noteSource, true);
   if (model.kind !== "attachment") return null;
   const contentType =
     model.data.contentType?.split(";", 1)[0]?.toLowerCase() ||
@@ -257,7 +259,7 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
           {label("fileUnavailable", labels.attachmentNotDownloaded)}
         </p>
       ) : null}
-      {noteMarkdown && noteSource ? (
+      {typeof noteMarkdown === "string" && noteSource ? (
         <NoteCardEditor
           source={noteSource}
           preview={
@@ -268,7 +270,7 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
           }
         />
       ) : null}
-      {preview && kind === "text" && !noteMarkdown ? (
+      {preview && kind === "text" && typeof noteMarkdown !== "string" ? (
         <p
           className="zmd-board-attachment-preview"
           style={nodeTextStyle(model.style ?? {})}
