@@ -414,6 +414,8 @@ Use **Open source** to return to the Zotero item; on an annotation card, it open
 
 When you drag a Markdown note from your library onto the board, its card renders the beginning of the note (without frontmatter, up to about 8,000 characters). After you edit the note in another tab, the card reads the latest text, including unsaved drafts, when you return to the whiteboard window. This text is not written to the `.canvas` file; use **Open source** to open the note and edit it.
 
+To keep a note or text card as a library note, right-click it and choose **Save as Markdown note**. The text becomes a new Markdown attachment beside the whiteboard (under the same parent item, or in the whiteboard's first collection), titled after its first heading or line. The card then becomes a preview of that note in the same place, keeping its connections; **Undo** restores the original card but leaves the note in the library. Cards with attached files, references or a Zotero note source don't offer this, because the note would not hold them. If the card is edited while the note is being created, the card is left as it is and the note is still created.
+
 ### Write question, viewpoint, and evidence cards
 
 Open the **Note** menu at the top, choose **Note**, **Question**, **Viewpoint**, **Evidence**, or **Summary**, then click the canvas to place a card. One way to organize your reading is:

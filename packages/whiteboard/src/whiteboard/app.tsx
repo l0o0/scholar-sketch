@@ -16,6 +16,7 @@ import {
   LINK_CARD_SIZE,
   pastedWebUrl,
 } from "../model/link-card";
+import { cardNoteText, linkCardToNote } from "../model/card-note";
 import { inferAttachmentContentType } from "../model/file-attachment";
 import { useCanvasAsset } from "./canvas-assets";
 import {
@@ -256,6 +257,7 @@ import {
   IconFormatPaint,
   IconGroup,
   IconOpen,
+  IconSave,
   IconTrash,
 } from "./icons";
 import {
@@ -4560,6 +4562,32 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           ? { status: "placed", nodeIds }
           : { status: "failed", code: "SELECTION_CHANGED" };
       }
+      if (input.command === "linkNote") {
+        const target = nodesRef.current.find(
+          (node) => node.id === input.nodeId,
+        );
+        if (
+          !target ||
+          editingRef.current?.nodeId === input.nodeId ||
+          cardNoteText(target.data.model) !== input.text
+        )
+          return { status: "failed", code: "SELECTION_CHANGED" };
+        const [linked] = canvasDocumentToFlow({
+          version: 2,
+          nodes: [linkCardToNote(target.data.model, input.source, input.title)],
+          connections: [],
+        }).nodes;
+        pushHistory();
+        setNodes((current) =>
+          current.map((node) =>
+            node.id === input.nodeId
+              ? { ...linked, selected: node.selected }
+              : node,
+          ),
+        );
+        bump();
+        return { status: "placed", nodeIds: [input.nodeId] };
+      }
 
       const document = workingSnapshot();
       const positions = findCanvasPlacementPositions(document, 1, {
@@ -6280,6 +6308,24 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                   >
                     <IconEdit />
                     <span>{labels.askCards ?? "Ask about cards"}</span>
+                  </button>
+                ) : null}
+                {editable &&
+                props.onCardAction &&
+                cardNoteText(menuNode.data.model) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      propsRef.current.onCardAction?.({
+                        action: "save-as-note",
+                        generation: sourceGenerationRef.current,
+                        nodeId: menuNode.id,
+                      });
+                    }}
+                  >
+                    <IconSave />
+                    <span>{labels.saveAsNote ?? "Save as Markdown note"}</span>
                   </button>
                 ) : null}
                 {hasOpenTarget(menuNode) && (

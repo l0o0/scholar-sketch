@@ -73,6 +73,7 @@ export interface WhiteboardLabels {
   slidesAdd?: string;
   slidesFromCanvas?: string;
   askCards?: string;
+  saveAsNote?: string;
   pasteAssetsFailed?: string;
   searchCanvas?: string;
   annotationColorFilter?: string;
@@ -583,7 +584,15 @@ export type CanvasCardCommand =
     }
   | { command: "finishAgentBatch"; batchId: string; commit: boolean }
   | { command: "paste"; pasteId: string; expiresAt: number }
-  | { command: "ask"; question: string; nodeIds: string[] };
+  | { command: "ask"; question: string; nodeIds: string[] }
+  | {
+      command: "linkNote";
+      nodeId: string;
+      /** The card text that was saved; the card is left alone if it changed. */
+      text: string;
+      source: AttachmentSource;
+      title: string;
+    };
 
 export interface CanvasCardRequest {
   requestId: string;
@@ -1137,6 +1146,7 @@ const whiteboardLabelStringKeys: Record<
   slidesAdd: true,
   slidesFromCanvas: true,
   askCards: true,
+  saveAsNote: true,
   pasteAssetsFailed: true,
   openTab: true,
   sidebarFocus: true,
@@ -1431,6 +1441,7 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
     "slidesAdd",
     "slidesFromCanvas",
     "askCards",
+    "saveAsNote",
     "pasteAssetsFailed",
     "shortcutPan",
     "shortcutNudgeUp",
@@ -1986,6 +1997,15 @@ function isCanvasCardCommand(value: unknown): boolean {
       isNonEmptyString(value.pasteId) &&
       Number.isSafeInteger(value.expiresAt)
     );
+  if (value.command === "linkNote")
+    return (
+      hasExactKeys(value, ["command", "nodeId", "text", "source", "title"]) &&
+      isNonEmptyString(value.nodeId) &&
+      isNonEmptyString(value.text) &&
+      isAttachmentSource(value.source) &&
+      typeof value.title === "string" &&
+      value.title.length <= 200
+    );
   if (value.command === "ask") {
     return (
       hasExactKeys(value, ["command", "question", "nodeIds"]) &&
@@ -2104,6 +2124,11 @@ function validateWhiteboardToParentMessageForChannel(
         return false;
       if (payload.action === "create-slides")
         return hasExactKeys(payload, ["action", "generation"]);
+      if (payload.action === "save-as-note")
+        return (
+          hasExactKeys(payload, ["action", "generation", "nodeId"]) &&
+          isNonEmptyString(payload.nodeId)
+        );
       if (payload.action === "ask") {
         return (
           hasExactKeys(payload, ["action", "generation", "nodeIds"]) &&
