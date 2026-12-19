@@ -288,6 +288,8 @@ export function SlidesApp({
     adjustButton = useRef<HTMLButtonElement>(null),
     showButton = useRef<HTMLDivElement>(null),
     images = useRef(new Map<string, Promise<string>>());
+  // Diagrams are cached by source for this tab so thumbnails and the stage share one render.
+  const diagrams = useRef(new Map<string, Promise<string>>());
   const activeRef = useRef(active);
   activeRef.current = active;
   const msg = slidesWebMessages(info.locale);
@@ -378,6 +380,17 @@ export function SlidesApp({
             throw e;
           });
           images.current.set(asset, cached);
+        }
+        return cached;
+      },
+      renderDiagram: (source: string) => {
+        let cached = diagrams.current.get(source);
+        if (!cached) {
+          cached = port.request("diagram", { source }).catch((e) => {
+            diagrams.current.delete(source);
+            throw e;
+          });
+          diagrams.current.set(source, cached);
         }
         return cached;
       },

@@ -4,6 +4,7 @@ import { element } from "../research-package/ui-content";
 import { mountRenderedMarkdown } from "../markdown/preview-dom";
 import { parseDocumentLink } from "../markdown/document-link-shared";
 import { citationOccurrences } from "../markdown/paper/citation-occurrences";
+import { highlightFencedCode } from "../markdown/code-highlight";
 import type { ManuscriptCitation } from "../markdown/paper/citations";
 import type {
   Slide,
@@ -33,6 +34,69 @@ markdown.renderer.rules.image = (tokens, index) =>
   markdown.utils.escapeHtml(
     String(tokens[index].content || tokens[index].attrGet("alt") || ""),
   );
+
+/** Parse a fence info string such as `python {2,4-6}` into its language and focus lines. */
+export function parseSlideFenceInfo(info: string): {
+  language: string;
+  focus: Set<number>;
+} {
+  const match = /^\s*([^\s{]*)\s*(?:\{([\d,\s-]*)\})?/.exec(info);
+  const focus = new Set<number>();
+  for (const part of (match?.[2] ?? "").split(",")) {
+    const range = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(part);
+    if (!range) continue;
+    const from = Number(range[1]);
+    // Bound user ranges so a typo such as {1-99999} cannot allocate a huge set.
+    const to = Math.min(Number(range[2] ?? range[1]), from + 500);
+    for (let line = from; line <= to; line++) if (line > 0) focus.add(line);
+  }
+  return { language: (match?.[1] ?? "").toLowerCase(), focus };
+}
+
+/**
+ * Split highlighted HTML into lines. highlight.js spans may cross line breaks
+ * (block comments, template strings), so close and reopen them at each break.
+ */
+export function splitHighlightedLines(html: string): string[] {
+  const lines: string[] = [];
+  const open: string[] = [];
+  let current = "";
+  const tag = /<\/?span[^>]*>|\n/g;
+  let last = 0;
+  for (let match = tag.exec(html); match; match = tag.exec(html)) {
+    current += html.slice(last, match.index);
+    last = tag.lastIndex;
+    if (match[0] === "\n") {
+      lines.push(current + "</span>".repeat(open.length));
+      current = open.join("");
+    } else if (match[0].startsWith("</")) {
+      open.pop();
+      current += match[0];
+    } else {
+      open.push(match[0]);
+      current += match[0];
+    }
+  }
+  lines.push(current + html.slice(last));
+  return lines;
+}
+
+markdown.renderer.rules.fence = (tokens, index) => {
+  const token = tokens[index];
+  const { language, focus } = parseSlideFenceInfo(token.info);
+  const escape = markdown.utils.escapeHtml;
+  if (language === "mermaid")
+    return `<figure class="zmd-slides-mermaid" data-slides-mermaid=""><pre><code>${escape(token.content)}</code></pre></figure>\n`;
+  const source = token.content.replace(/\n$/, "");
+  const highlighted = highlightFencedCode(source, language) ?? escape(source);
+  const lines = splitHighlightedLines(highlighted)
+    .map(
+      (line, i) =>
+        `<span class="zmd-slides-code-line"${focus.has(i + 1) ? " data-focus" : ""}>${line || "&#8203;"}</span>`,
+    )
+    .join("");
+  return `<pre class="zmd-slides-code"${focus.size ? " data-line-focus" : ""}${language ? ` data-language="${escape(language)}"` : ""}><code class="hljs">${lines}</code></pre>\n`;
+};
 
 // Build citation tokens before the normal link rule. Code spans and fenced
 // blocks are consumed by Markdown-it and never become live citations.
@@ -118,6 +182,38 @@ interface WebSlideOptions extends SlideTextOptions {
   missingImage: string;
   onImageError?(asset: string, error: unknown): void;
   commentBlock?(block: SlideBlock): HTMLElement;
+  /** Resolve a Mermaid source to an image URL. Without it, the source stays visible as code. */
+  renderDiagram?(source: string): Promise<string>;
+  /** Shown above the retained source when a diagram cannot be drawn. */
+  diagramError?: string;
+}
+
+async function upgradeDiagrams(page: HTMLElement, options: WebSlideOptions) {
+  const render = options.renderDiagram;
+  if (!render) return;
+  const doc = page.ownerDocument;
+  await Promise.all(
+    [...page.querySelectorAll<HTMLElement>("[data-slides-mermaid]")].map(
+      async (figure) => {
+        const source = figure.querySelector("code")?.textContent ?? "";
+        try {
+          const img = element(doc, "img");
+          img.src = await render(source);
+          img.alt = "Mermaid";
+          figure.replaceChildren(img);
+          figure.dataset.slidesMermaid = "rendered";
+        } catch {
+          // Keep the escaped source so a malformed diagram stays editable and visible.
+          figure.dataset.slidesMermaid = "failed";
+          if (options.diagramError) {
+            const note = element(doc, "p", options.diagramError);
+            note.className = "zmd-slides-missing";
+            figure.prepend(note);
+          }
+        }
+      },
+    ),
+  );
 }
 
 export function renderWebSlideText(
@@ -531,6 +627,7 @@ export async function renderWebSlide(
         slide.overlays.map((o) => overlayElement(doc, o, options, citations)),
       )),
     );
+  await upgradeDiagrams(page, options);
   if (options.styleCss !== undefined) applySlideStyle(page, options.styleCss);
   return page;
 }

@@ -62,6 +62,7 @@ export interface SlidesOperations {
     { revision: string; visualReviewSlideIds?: string[] }
   >;
   image: Operation<{ asset: string }, string>;
+  diagram: Operation<{ source: string }, string>;
   insertImage: Operation<
     Record<string, never>,
     { asset: string; url: string } | null

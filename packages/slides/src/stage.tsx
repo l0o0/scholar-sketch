@@ -26,6 +26,7 @@ export type PageOptions = {
   citations: Map<string, ManuscriptCitation>;
   thumbnailCache: Map<Slide, HTMLElement>;
   imageUrl: (asset: string) => Promise<string>;
+  renderDiagram?: (source: string) => Promise<string>;
   openLink: (href: string) => void;
 };
 export const PageContext = createContext<PageOptions>(null!);
@@ -65,6 +66,8 @@ export function Page({
       const source = currentDeck.current;
       void renderWebSlide(document, source, slide, {
         imageUrl: opts.imageUrl,
+        renderDiagram: opts.renderDiagram,
+        diagramError: msg.diagramFailed,
         citations: opts.citations,
         styleCss: opts.styleCss,
         missingImage: msg.missingImage,

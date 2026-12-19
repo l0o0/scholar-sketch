@@ -255,6 +255,8 @@ export async function browserWorkspace(
       return value;
     },
     insertImage: () => saveImage(msg),
+    // The standalone workbench has no Mermaid renderer; diagrams stay as source.
+    diagram: unavailable,
     pickCitation: unavailable,
     openLink({ href }) {
       const url = new URL(href);

@@ -55,6 +55,7 @@ import {
 import { exportSlidesPdf } from "./pdf";
 import { exportSlidesPng } from "./png";
 import { reviewStyle } from "./styles";
+import { renderMermaid } from "../markdown/mermaid";
 import { editorControlThemeCss } from "../../ui/theme";
 
 const historyTheme = editorControlThemeCss(".zmd-slides-history");
@@ -577,6 +578,15 @@ export function mountSlidesWorkspace(
     image: async ({ asset }) => {
       const value = await assets.read(asset);
       return "data:" + value.mimeType + ";base64," + value.base64;
+    },
+    diagram: async ({ source }) => {
+      if (typeof source !== "string") invalid("diagram source");
+      const result = await renderMermaid(source, {
+        document: win.document,
+        theme: "light",
+        signal: controller.signal,
+      });
+      return result.dataUrl;
     },
     insertImage: async () => {
       assertWritable();
