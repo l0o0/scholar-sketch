@@ -132,6 +132,19 @@ function createLivePreviewStyles(
     ".zmd-lp-strike": {
       textDecoration: "line-through",
     },
+    ".zmd-lp-callout-marker": {
+      color: "var(--zmd-callout-color)",
+      backgroundColor:
+        "color-mix(in srgb, var(--zmd-callout-color) 14%, transparent)",
+      borderRadius: "4px",
+      padding: "0 3px",
+      fontSize: "0.85em",
+      fontWeight: "600",
+    },
+    ".zmd-lp-callout-title": {
+      color: "var(--zmd-callout-color)",
+      fontWeight: "600",
+    },
     ".zmd-lp-highlight": {
       // Matches the preview's <mark> so both modes look alike.
       backgroundColor:

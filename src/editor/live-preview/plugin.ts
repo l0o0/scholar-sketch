@@ -43,6 +43,10 @@ import {
 import { htmlTableBlocks, HtmlTableWidget } from "./html-table";
 import { renderMath } from "../../modules/markdown/math";
 import {
+  calloutColor,
+  calloutHeader,
+} from "../../modules/markdown/callout-syntax";
+import {
   parseInlineHtmlRanges,
   type InlineHtmlRange,
 } from "../../modules/markdown/inline-html";
@@ -1796,6 +1800,30 @@ export function buildLivePreviewDecorations(
               ? hideRange(base, base + quote.markEnd)
               : syntaxRange(base, base + quote.markEnd),
           );
+          // A callout header stays editable text; it is only styled.
+          const header =
+            line.number > 1 &&
+            cachedLineParse(state.doc.line(line.number - 1).text, false).quote
+              ? null
+              : calloutHeader(line.text.slice(quote.markEnd));
+          if (header) {
+            const markerFrom = base + quote.markEnd;
+            const markerTo = markerFrom + header.markerEnd;
+            const style = `--zmd-callout-color:${calloutColor(header.type)}`;
+            ranges.push(
+              Decoration.mark({
+                class: "zmd-lp-callout-marker",
+                attributes: { style },
+              }).range(markerFrom, markerTo),
+            );
+            if (line.to > markerTo)
+              ranges.push(
+                Decoration.mark({
+                  class: "zmd-lp-callout-title",
+                  attributes: { style },
+                }).range(markerTo, line.to),
+              );
+          }
         }
       }
     }

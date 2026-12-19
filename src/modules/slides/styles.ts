@@ -1,3 +1,5 @@
+import { calloutCss } from "../markdown/callout-syntax";
+
 export const SLIDE_WIDTH = 1280;
 export const SLIDE_HEIGHT = 720;
 
@@ -70,6 +72,7 @@ export const slideLayout = `${typeof __SLIDES_MATH_CSS__ === "string" ? __SLIDES
 .zmd-slides-page .hljs-deletion { color:#c2410c; }
 .zmd-slides-mermaid { margin:0; min-height:0; display:grid; place-items:center; }
 /* Mermaid draws with its light palette; a white card keeps it legible on dark themes. */
+${calloutCss(".zmd-slides-block")}
 .zmd-slides-mermaid img { display:block; max-width:100%; max-height:100%; object-fit:contain; background:#fff; padding:.4em; border-radius:var(--zmd-slide-radius,6px); box-sizing:border-box; }
 .zmd-slides-block table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:.92em; }
 .zmd-slides-block :is(th,td) { padding:.38em .75em; border-bottom:1px solid var(--line); text-align:start; }

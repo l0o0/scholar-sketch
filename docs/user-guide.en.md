@@ -147,6 +147,15 @@ The embed shows the target note's title at the top; click it to open the note. I
 
 As in Obsidian, wrap text in two equals signs to highlight it, for example `==key finding==`. Other formatting such as bold and links works inside a highlight. There must be no space between the equals signs and the text, so `a == b` stays as written. Highlights appear in live preview, read-only preview, HTML/PDF exports and slides.
 
+A callout is a quote whose first line starts with `[!type] Title`:
+
+```markdown
+> [!warning] Small sample
+> Group two has only 12 participants.
+```
+
+Supported types are `note`, `info`, `tip`, `success`, `question`, `warning`, `failure`, `danger`, `bug`, `example`, `quote`, `abstract` and `todo`, plus Obsidian's aliases such as `faq` and `caution`; unknown types look like `note`. Without a title, the type name is used. `[!tip]-` starts folded and `[!tip]+` starts open; click the title to toggle. Read-only preview, HTML/PDF exports and slides show the full callout; live preview keeps the source text and only colors the type marker and title.
+
 ## Choose an editing mode
 
 In note tabs and standalone windows, the toolbar floats at the top center of the editor while the document scrolls beneath it, without reserving a separate row. Narrow windows group the controls into menus. Choose whether the toolbar stays visible, hides automatically, or stays hidden in [settings](#customize-appearance-and-shortcuts).
