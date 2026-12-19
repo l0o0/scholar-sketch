@@ -388,6 +388,9 @@ export type AcademicSourceDescriptor =
   | { kind: "quote"; source: QuoteSource }
   | { kind: "attachment"; source: AttachmentSource };
 
+/** A card shows the start of a note; the host trims longer notes. */
+export const MAX_NOTE_PREVIEW_CHARS = 8000;
+
 export type SourceResolutionPriority = "selected" | "visible" | "idle";
 
 export type AcademicAcquisition =
@@ -623,6 +626,11 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
         payload: { requestId: string; result: CanvasAssetReadResult };
       }
     | {
+        /** Current Markdown of a referenced note, or null when unreadable. */
+        type: "notePreviewResult";
+        payload: { requestId: string; markdown: string | null };
+      }
+    | {
         type: "canvasPasteAssetsReady";
         payload: { requestId: string; ok: boolean };
       }
@@ -755,6 +763,10 @@ export type WhiteboardToParentBody =
       type: "readCanvasAsset";
       payload: { requestId: string; path: string; mode: CanvasAssetReadMode };
     }
+  | {
+      type: "readNotePreview";
+      payload: { requestId: string; source: AttachmentSource };
+    }
   | { type: "canvasCardReply"; payload: CanvasCardReply }
   | { type: "canvasCardAction"; payload: CanvasCardAction }
   | { type: "save" }
@@ -860,6 +872,7 @@ const activeWhiteboardToParentTypes = {
   change: true,
   snapshot: true,
   readCanvasAsset: true,
+  readNotePreview: true,
   canvasCardReply: true,
   canvasCardAction: true,
   save: true,
@@ -899,6 +912,7 @@ const activeParentToWhiteboardTypes = {
   loadSnapshot: true,
   requestSnapshot: true,
   canvasAssetResult: true,
+  notePreviewResult: true,
   canvasPasteAssetsReady: true,
   canvasCardCommand: true,
   command: true,
@@ -2056,6 +2070,13 @@ function validateWhiteboardToParentMessageForChannel(
             isCanvasGeneration(payload.selectionState.generation) &&
             isCanvasNodeIds(payload.selectionState.selectedNodeIds)))
       );
+    case "readNotePreview":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "source"]) &&
+        isNonEmptyString(payload.requestId) &&
+        isAttachmentSource(payload.source)
+      );
     case "readCanvasAsset":
       return (
         isPlainRecord(payload) &&
@@ -2411,6 +2432,15 @@ function validateParentToWhiteboardMessageForChannel(
         isPlainRecord(payload) &&
         hasExactKeys(payload, ["requestId"]) &&
         isNonEmptyString(payload.requestId)
+      );
+    case "notePreviewResult":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "markdown"]) &&
+        isNonEmptyString(payload.requestId) &&
+        (payload.markdown === null ||
+          (typeof payload.markdown === "string" &&
+            payload.markdown.length <= MAX_NOTE_PREVIEW_CHARS))
       );
     case "canvasAssetResult":
       return (

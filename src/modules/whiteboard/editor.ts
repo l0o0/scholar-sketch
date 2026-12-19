@@ -47,6 +47,7 @@ import {
 } from "./protocol";
 import type { CanvasDocument } from "./snapshot";
 import type { AnnotationListSource, NoteSource } from "./snapshot";
+import type { AttachmentSource as AttachmentPreviewSource } from "../../../packages/whiteboard/src/model/academic";
 import type { NoteTemplate } from "../../../packages/whiteboard/src/model/note-template";
 
 interface WhiteboardSnapshot {
@@ -437,6 +438,10 @@ export function createWhiteboardEditor(
       path: string,
       mode: CanvasAssetReadMode,
     ) => Promise<CanvasAssetReadResult>;
+    /** Current Markdown of a referenced note for its card preview. */
+    onReadNotePreview?: (
+      source: AttachmentPreviewSource,
+    ) => Promise<string | null>;
     importFile?: (
       files: CanvasFileImportInput[],
       accept: (results: CanvasFileImportResult[]) => Promise<boolean>,
@@ -709,6 +714,21 @@ export function createWhiteboardEditor(
       case "openLink":
         options.onOpenLink?.(data.payload.href);
         break;
+      case "readNotePreview": {
+        const { requestId, source } = data.payload;
+        const reply = (markdown: string | null) => {
+          if (!destroyed)
+            post({
+              source: WHITEBOARD_MESSAGE_SOURCE,
+              type: "notePreviewResult",
+              payload: { requestId, markdown },
+            });
+        };
+        if (options.onReadNotePreview)
+          void options.onReadNotePreview(source).then(reply, () => reply(null));
+        else reply(null);
+        break;
+      }
       case "readCanvasAsset": {
         const { requestId, path, mode } = data.payload;
         const reply = (result: CanvasAssetReadResult) => {

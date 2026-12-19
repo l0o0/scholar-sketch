@@ -9,6 +9,8 @@ import {
 import { nodeTextStyle } from "../whiteboard/document";
 import { IconFile } from "../whiteboard/icons";
 import { originalImagePreview } from "../whiteboard/file-import";
+import { isMarkdownCard, useNotePreview } from "../whiteboard/note-preview";
+import { MarkdownCardBody } from "./markdown";
 import { useFullCanvasRender } from "../whiteboard/rendering";
 import { CardShell } from "./CardShell";
 import type { CanvasFlowNode } from "./types";
@@ -183,6 +185,13 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
     fullRender,
   );
   const displayImage = typeof bitmap === "string" ? bitmap : imagePreview;
+  const noteSource =
+    model.kind === "attachment" &&
+    model.data.source &&
+    isMarkdownCard(model.data.contentType, model.data.title)
+      ? model.data.source
+      : undefined;
+  const noteMarkdown = useNotePreview(noteSource, fullRender);
   if (model.kind !== "attachment") return null;
   const contentType =
     model.data.contentType?.split(";", 1)[0]?.toLowerCase() ||
@@ -247,7 +256,13 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
           {label("fileUnavailable", labels.attachmentNotDownloaded)}
         </p>
       ) : null}
-      {preview && kind === "text" ? (
+      {noteMarkdown ? (
+        <MarkdownCardBody
+          className="zmd-board-card-markdown zmd-board-note-preview nowheel"
+          value={noteMarkdown}
+        />
+      ) : null}
+      {preview && kind === "text" && !noteMarkdown ? (
         <p
           className="zmd-board-attachment-preview"
           style={nodeTextStyle(model.style ?? {})}

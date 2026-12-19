@@ -2542,6 +2542,15 @@ html[data-theme="dark"] .zmd-board-pdf-page,
   stroke-width: 1.5 !important;
 }
 
+.zmd-board-note-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .zmd-board-attachment-preview {
   margin: 8px 0 0;
   white-space: pre-wrap;

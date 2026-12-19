@@ -397,6 +397,8 @@ Supported types are highlights, underlines, sticky notes, text annotations, imag
 
 Use **Open source** to return to the Zotero item; on an annotation card, it opens the attachment at the annotation. The whiteboard stores source references and display information. Removing a card does not delete the original Zotero item or annotation. If source information changes, use **Refresh source** to update the card.
 
+When you drag a Markdown note from your library onto the board, its card renders the beginning of the note (without frontmatter, up to about 8,000 characters). After you edit the note in another tab, the card reads the latest text, including unsaved drafts, when you return to the whiteboard window. This text is not written to the `.canvas` file; use **Open source** to open the note and edit it.
+
 ### Write question, viewpoint, and evidence cards
 
 Open the **Note** menu at the top, choose **Note**, **Question**, **Viewpoint**, **Evidence**, or **Summary**, then click the canvas to place a card. One way to organize your reading is:

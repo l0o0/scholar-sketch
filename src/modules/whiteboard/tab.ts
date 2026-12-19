@@ -23,6 +23,7 @@ import {
 } from "../markdown/preferences";
 import { rememberDocument, forgetOpenDocument } from "../workspace-state";
 import { navigateDocumentLink } from "../markdown/document-links";
+import { readNotePreview, zoteroNotePreviewDependencies } from "./note-preview";
 import { resolveEditorTheme } from "../markdown/editor";
 import { getString } from "../../utils/locale";
 import { ensureDOMGlobals } from "../../utils/dom";
@@ -1230,6 +1231,16 @@ function mountWhiteboardUI(
     },
     onCardAction(action) {
       void handleCanvasCardAction(session, action, toast);
+    },
+    async onReadNotePreview(source) {
+      if (session.closing) return null;
+      // Lazy: link-preview-content pulls in the Markdown preview worker.
+      const { markdownContent } =
+        await import("../markdown/link-preview-content");
+      return readNotePreview(
+        source,
+        zoteroNotePreviewDependencies((item) => markdownContent(item, win)),
+      );
     },
     async onReadCanvasAsset(path, mode) {
       // The first render requests thumbnails before this surface is registered.
