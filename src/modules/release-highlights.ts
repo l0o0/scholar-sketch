@@ -15,6 +15,19 @@ export interface ReleaseHighlights {
  */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "0.2.34",
+    features: [
+      {
+        title: "feature-updates-reader-notes-title",
+        body: "feature-updates-reader-notes-body",
+      },
+      {
+        title: "feature-updates-save-pdf-title",
+        body: "feature-updates-save-pdf-body",
+      },
+    ],
+  },
+  {
     version: "0.2.33",
     features: [
       {

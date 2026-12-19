@@ -1036,6 +1036,10 @@ feature-updates-annotation-hover-title = Быстрые действия со с
 feature-updates-annotation-hover-body = Наведите указатель на ссылку, чтобы показать запись или перейти к аннотации. Отключите предпросмотр PDF в настройках Markdown, чтобы при наведении отображались только действия.
 feature-updates-custom-shortcuts-title = Настраиваемые горячие клавиши в Markdown и на доске
 feature-updates-custom-shortcuts-body = В настройках можно изменить горячие клавиши, в том числе клавиши для удержания и перетаскивания на доске, или восстановить настройки по умолчанию.
+feature-updates-reader-notes-title = Заметки Markdown рядом с PDF
+feature-updates-reader-notes-body = Нажмите значок Scholar Sketch справа в окне чтения PDF. В разделе «Заметки записи» можно открыть или создать заметку к текущей публикации, а в разделе «Все заметки» — найти и отредактировать другие заметки.
+feature-updates-save-pdf-title = Сохранение PDF из окна предпросмотра
+feature-updates-save-pdf-body = В редакторе Markdown выберите «Другие действия → Экспорт → PDF», затем нажмите «Сохранить как PDF…» в правом верхнем углу окна предпросмотра.
 feature-updates-canvas-asset-migration-title = Перенос ресурсов досок
 feature-updates-canvas-asset-migration-body = При открытии редактируемой доски встроенные файлы переносятся в ресурсы доски или во вложения Zotero. Перед открытием обновите Scholar Sketch до версии 0.2.31 или новее на всех устройствах, где вы редактируете доски.
 

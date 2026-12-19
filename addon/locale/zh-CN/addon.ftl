@@ -1120,6 +1120,10 @@ feature-updates-annotation-hover-title = 批注引注的悬停操作
 feature-updates-annotation-hover-body = 悬停引注可显示条目或跳到原批注。在 Markdown 设置中关闭 PDF 预览后，悬停仅显示操作。
 feature-updates-custom-shortcuts-title = 自定义 Markdown 和白板快捷键
 feature-updates-custom-shortcuts-body = 在设置中修改快捷键，包括白板的按住键和拖动修饰键，也可恢复默认。
+feature-updates-reader-notes-title = 边读 PDF 边写 Markdown 笔记
+feature-updates-reader-notes-body = 点击 PDF 阅读器右侧的 Scholar Sketch 图标，在「条目笔记」中查看或新建当前文献的笔记，也可以在「所有笔记」中搜索并编辑其他笔记。
+feature-updates-save-pdf-title = 从预览窗口保存 PDF
+feature-updates-save-pdf-body = 在 Markdown 编辑器中选择「更多操作 → 导出 → PDF」，再点击预览窗口右上角的「保存为 PDF…」。
 feature-updates-canvas-asset-migration-title = 白板资源迁移
 feature-updates-canvas-asset-migration-body = 打开可编辑的白板时，内嵌文件会移至白板资源或 Zotero 附件。打开前，请将所有用于编辑白板的设备升级到 Scholar Sketch 0.2.31 或更高版本。
 

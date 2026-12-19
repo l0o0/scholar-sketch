@@ -1118,6 +1118,10 @@ feature-updates-annotation-hover-title = 注釈リンクから項目や注釈を
 feature-updates-annotation-hover-body = 注釈の引用（リンク）にポインターを合わせると、項目を表示したり、注釈へ移動したりできます。操作だけを表示するには、Markdown の設定で PDF のプレビューを無効にします。
 feature-updates-custom-shortcuts-title = Markdown とホワイトボードのショートカットを変更
 feature-updates-custom-shortcuts-body = ホワイトボードで押したまま使うキーや、ドラッグ中に使うキーも含めて、ショートカットを編集できます。設定から既定の割り当てに戻せます。
+feature-updates-reader-notes-title = PDF を読みながら Markdown ノートを編集
+feature-updates-reader-notes-body = PDF リーダー右側の Scholar Sketch アイコンをクリックします。「アイテムのノート」で現在の文献のノートを開いたり作成したりでき、「すべてのノート」では他のノートも検索・編集できます。
+feature-updates-save-pdf-title = プレビューから PDF を保存
+feature-updates-save-pdf-body = Markdown エディターで「その他の操作 → エクスポート → PDF」を選び、プレビュー右上の「PDF として保存…」をクリックします。
 feature-updates-canvas-asset-migration-title = ホワイトボードの埋め込みファイルの移行
 feature-updates-canvas-asset-migration-body = 編集可能なホワイトボードを開くと、埋め込みファイルがホワイトボードのリソースまたは Zotero の添付ファイルに移動します。開く前に、ホワイトボードの編集に使うすべての端末で Scholar Sketch を 0.2.31 以降に更新してください。
 

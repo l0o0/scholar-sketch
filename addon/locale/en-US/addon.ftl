@@ -1120,6 +1120,10 @@ feature-updates-annotation-hover-title = Quick actions for annotation links
 feature-updates-annotation-hover-body = Hover over an annotation citation to show its item or go to the annotation. Turn off PDF previews in Markdown settings to show just the actions.
 feature-updates-custom-shortcuts-title = Customize Markdown and whiteboard shortcuts
 feature-updates-custom-shortcuts-body = Edit shortcuts, including whiteboard keys you hold or use while dragging, and restore defaults from settings.
+feature-updates-reader-notes-title = Write Markdown notes alongside a PDF
+feature-updates-reader-notes-body = Click the Scholar Sketch icon on the right of the PDF reader. Open or create notes for the current paper in Item Notes, or search and edit other notes in All Notes.
+feature-updates-save-pdf-title = Save a PDF from the preview
+feature-updates-save-pdf-body = In the Markdown editor, choose More actions → Export → PDF, then click Save as PDF… in the upper right of the preview.
 feature-updates-canvas-asset-migration-title = Whiteboard asset migration
 feature-updates-canvas-asset-migration-body = When you open an editable whiteboard, embedded files move to the whiteboard’s resources or to Zotero attachments. Before opening it, update every device you use to edit whiteboards to Scholar Sketch 0.2.31 or later.
 
