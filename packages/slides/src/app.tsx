@@ -1025,6 +1025,7 @@ export function SlidesApp({
               ["pdf", "PDF…", <IconPdf />],
               ["png", msg.exportAllPng, <IconImage />],
               ["html", msg.exportHtml, <IconExport />],
+              ["pptx", msg.exportPptx, <IconExport />],
               ["package", msg.slidePackage, <IconArchive />],
               ["attachPdf", msg.attachPdf, <IconFile />],
             ] as const

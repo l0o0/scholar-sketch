@@ -790,7 +790,10 @@ export function mountSlidesWorkspace(
         await exportSlidesPng(win, current, active, style);
       else if (format === "html")
         await exportSlidesHtml(win, current, active, style);
-      else if (format === "package") {
+      else if (format === "pptx") {
+        const { exportSlidesPptx } = await import("./pptx");
+        await exportSlidesPptx(win, current, active, style);
+      } else if (format === "package") {
         const directory = await new ztoolkit.FilePicker(
           getString("slides-view-export"),
           "folder",

@@ -94,7 +94,7 @@ export interface SlidesOperations {
   history: Operation<Record<string, never>>;
   reload: Operation<{ agentCommit?: SlideCommit }>;
   export: Operation<{
-    format: "pdf" | "attachPdf" | "png" | "html" | "package";
+    format: "pdf" | "attachPdf" | "png" | "html" | "pptx" | "package";
     styleCss: string;
   }>;
 }

@@ -24,6 +24,8 @@ Use the Zotero tab for library citation and PDF excerpt selection, review thread
 
 **Export → Web page (HTML)…** saves the deck as one `.html` file that plays in any current browser without a network connection: images, styles and math fonts are embedded. Arrow keys, Space, Page Up/Down and clicks step through build steps and slides (click the left third to go back); Home and End jump to the first and last slide; F toggles full screen. The address ends in `#3` for the third slide, so a link can open at a page. Printing the page prints every slide with all steps shown. Speaker notes and review threads are not included, and a slide that overflows stops the export as it does for PDF.
 
+**Export → PowerPoint (pictures)…** saves a `.pptx` with one full-slide picture per slide, rendered at twice the slide size exactly as PDF and PNG exports render it, in a 16:9 page. Speaker notes become PowerPoint notes; slides without notes get no notes page. Text, math and charts are pictures, so they cannot be edited in PowerPoint, and build steps are shown all at once. The file is built without Office; it opens in python-pptx, and has not yet been checked in PowerPoint, Keynote or LibreOffice.
+
 ## Open file format
 
 A portable deck uses UTF-8 JSON. Its image files travel beside it under `assets/`. Slide IDs and block IDs within a slide identify review targets. Keep them stable when editing content or moving slides.
