@@ -4,6 +4,8 @@ import { Window } from "happy-dom";
 import {
   CHART_LIMITS,
   chartSvg,
+  formatTicks,
+  formatValue,
   niceTicks,
   parseChart,
   renderChartFence,
@@ -141,4 +143,39 @@ test("slides render chart fences and keep invalid ones as source", (t) => {
   assert.equal(bad.getAttribute("data-chart-error"), "value");
   assert.equal(bad.querySelector("code")?.textContent, "A: one\n");
   assert.match(renderChartFence("A: <b>"), /&lt;b&gt;/);
+});
+
+test("small values keep their digits on the axis and in tooltips", (t) => {
+  const win = new Window();
+  t.after(() => void win.happyDOM.close());
+  const doc = win.document;
+  doc.body.innerHTML = renderChartFence(
+    "type: line\nlabels: A, B\nSamples: 0.001, 0.002",
+  );
+  const tooltips = [...doc.querySelectorAll("circle title")].map(
+    (title) => title.textContent,
+  );
+  assert.deepEqual(tooltips, ["Samples, A: 0.001", "Samples, B: 0.002"]);
+  const axis = [...doc.querySelectorAll('text[text-anchor="end"]')].map(
+    (text) => text.textContent,
+  );
+  assert.equal(new Set(axis).size, axis.length, `ticks differ: ${axis}`);
+  assert.ok(axis.includes("0.0010") && axis.includes("0.0020"), `${axis}`);
+});
+
+test("tick labels use the decimals of their step, or e-notation", () => {
+  assert.deepEqual(formatTicks([0, 0.25, 0.5]), ["0.00", "0.25", "0.50"]);
+  assert.deepEqual(formatTicks([-20, 0, 20], " mg")!, [
+    "-20 mg",
+    "0 mg",
+    "20 mg",
+  ]);
+  assert.deepEqual(formatTicks([0, 5e-6, 1e-5]), ["0", "5.0e-6", "1.0e-5"]);
+  assert.deepEqual(formatTicks([0, 1e16, 2e16]), ["0", "1e16", "2e16"]);
+  assert.deepEqual(
+    [0.001, 0.0015, -0.25, 0, 1234.5678, 1e-7, 0.1 + 0.2].map((v) =>
+      formatValue(v),
+    ),
+    ["0.001", "0.0015", "-0.25", "0", "1,234.5678", "1e-7", "0.3"],
+  );
 });

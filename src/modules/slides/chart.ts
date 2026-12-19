@@ -143,8 +143,68 @@ export function niceTicks(min: number, max: number, target = 5): number[] {
   return ticks.map((v) => Number(v.toPrecision(12)));
 }
 
-const formatValue = (value: number, unit?: string) =>
-  `${Number(value.toPrecision(12)).toLocaleString("en-US", { maximumFractionDigits: 2 })}${unit ?? ""}`;
+/** Drops float noise (0.1 + 0.2) but keeps every digit that was written. */
+const clean = (value: number) => Number(value.toPrecision(12));
+
+/**
+ * A data value as written, for tooltips: digits are never rounded away, so
+ * 0.001 and 0.002 stay apart. Very small or large values use e-notation.
+ */
+export function formatValue(value: number, unit = ""): string {
+  const v = clean(value);
+  const size = Math.abs(v);
+  const text =
+    v !== 0 && (size < 1e-4 || size >= 1e15)
+      ? v.toExponential().replace("e+", "e")
+      : v.toLocaleString("en-US", { maximumFractionDigits: 20 });
+  return `${text}${unit}`;
+}
+
+/** Decimal places a tick step needs: 0.25 needs two, 50 needs none. */
+function stepDecimals(step: number): number {
+  const [mantissa, exponent] = clean(step).toExponential().split("e");
+  const fraction = mantissa.split(".")[1]?.length ?? 0;
+  return Math.max(0, fraction - Number(exponent));
+}
+
+/**
+ * Axis labels for evenly spaced ticks: just enough decimals to tell each
+ * tick apart; tiny or huge scales switch to e-notation.
+ */
+export function formatTicks(ticks: readonly number[], unit = ""): string[] {
+  const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
+  const largest = Math.max(...ticks.map(Math.abs));
+  const decimals = stepDecimals(step);
+  if (decimals > 4 || largest >= 1e15) {
+    const digits = Math.min(
+      12,
+      Math.max(
+        0,
+        stepDecimals(step / 10 ** Math.floor(Math.log10(largest || 1))),
+      ),
+    );
+    return ticks.map((tick) =>
+      tick === 0
+        ? `0${unit}`
+        : `${clean(tick).toExponential(digits).replace("e+", "e")}${unit}`,
+    );
+  }
+  return ticks.map(
+    (tick) =>
+      `${clean(tick).toLocaleString("en-US", {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      })}${unit}`,
+  );
+}
+
+/** Shares of a pie: whole percents, with a decimal for small slices. */
+const percent = (share: number) => {
+  const value = share * 100;
+  return value > 0 && value < 10
+    ? `${clean(Math.round(value * 10) / 10)}%`
+    : `${Math.round(value)}%`;
+};
 
 const W = 640,
   H = 360;
@@ -193,7 +253,7 @@ export function chartSvg(chart: ChartSpec): string {
       if (!total || value <= 0) return;
       const sweep = (value / total) * Math.PI * 2;
       const color = CHART_COLORS[i % CHART_COLORS.length];
-      const title = `<title>${escapeXml(`${chart.labels[i]}: ${formatValue(value, chart.unit)} (${Math.round((value / total) * 100)}%)`)}</title>`;
+      const title = `<title>${escapeXml(`${chart.labels[i]}: ${formatValue(value, chart.unit)} (${percent(value / total)})`)}</title>`;
       if (sweep >= Math.PI * 2 - 1e-9) {
         parts.push(
           `<circle cx="${fixed(cx)}" cy="${fixed(cy)}" r="${fixed(r)}" fill="${color}">${title}</circle>`,
@@ -208,7 +268,7 @@ export function chartSvg(chart: ChartSpec): string {
         const mid = angle + sweep / 2;
         if (sweep > 0.3)
           parts.push(
-            `<text x="${fixed(cx + r * 0.62 * Math.cos(mid))}" y="${fixed(cy + r * 0.62 * Math.sin(mid) + 5)}" font-size="13" text-anchor="middle" fill="#fff" font-weight="700">${Math.round((value / total) * 100)}%</text>`,
+            `<text x="${fixed(cx + r * 0.62 * Math.cos(mid))}" y="${fixed(cy + r * 0.62 * Math.sin(mid) + 5)}" font-size="13" text-anchor="middle" fill="#fff" font-weight="700">${percent(value / total)}</text>`,
           );
         angle = end;
       }
@@ -220,7 +280,7 @@ export function chartSvg(chart: ChartSpec): string {
     const ticks = niceTicks(Math.min(0, ...all), Math.max(0, ...all));
     const low = ticks[0],
       high = ticks[ticks.length - 1];
-    const tickLabels = ticks.map((v) => formatValue(v, chart.unit));
+    const tickLabels = formatTicks(ticks, chart.unit);
     const left = 16 + Math.max(...tickLabels.map((t) => t.length)) * 7.5;
     const right = W - 16;
     const plotBottom = bottom - 26;
