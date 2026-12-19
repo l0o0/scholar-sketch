@@ -484,6 +484,8 @@ The format painter copies compatible appearance properties, without copying text
 | `Delete`                                                 | Delete the selection                                       |
 | `Ctrl/Cmd + Z`                                           | Undo                                                       |
 
+On a large board, click **Minimap** among the zoom buttons at the bottom right to show an overview of the whole canvas: drag it to pan and scroll over it to zoom. Click again to hide it; the choice is remembered.
+
 Copying a group keeps its member nodes, styles, and internal connections. Copying across whiteboards preserves Zotero source references; it does not copy the original PDFs or automatically transfer images referenced by relative paths in Markdown text. While typing, copy, paste, and similar keys continue to operate on the text being edited.
 
 ### Find cards on a whiteboard

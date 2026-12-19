@@ -59,6 +59,7 @@ whiteboard-ask-cards = Ask about cards
 whiteboard-save-as-note = Save as Markdown note
 whiteboard-save-as-note-done = Saved as a Markdown note.
 whiteboard-save-as-note-stale = The card changed while it was being saved. The Markdown note was kept; link it again from the library if needed.
+whiteboard-minimap = Minimap
 whiteboard-ask-cards-prompt = What would you like to ask about these cards?
 whiteboard-ask-cards-too-long = Keep the question under 2,000 characters.
 whiteboard-paste-assets-failed = Could not copy the selected file assets. Check that their files are available and try again.

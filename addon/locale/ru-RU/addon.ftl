@@ -61,6 +61,7 @@ whiteboard-ask-cards = Задать вопрос о карточках
 whiteboard-save-as-note = Сохранить как заметку Markdown
 whiteboard-save-as-note-done = Сохранено как заметка Markdown.
 whiteboard-save-as-note-stale = Карточка изменилась во время сохранения. Заметка Markdown сохранена; при необходимости добавьте её из библиотеки.
+whiteboard-minimap = Мини-карта
 whiteboard-ask-cards-prompt = Что вы хотите узнать об этих карточках?
 whiteboard-ask-cards-too-long = Длина вопроса не должна превышать 2 000 символов.
 whiteboard-paste-assets-failed = Не удалось скопировать выбранные файлы. Проверьте, доступны ли они, и повторите попытку.

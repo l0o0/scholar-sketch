@@ -59,6 +59,7 @@ whiteboard-ask-cards = カードについて質問
 whiteboard-save-as-note = Markdown ノートとして保存
 whiteboard-save-as-note-done = Markdown ノートとして保存しました。
 whiteboard-save-as-note-stale = 保存中にカードが変更されました。Markdown ノートは残っています。必要ならライブラリから再配置してください。
+whiteboard-minimap = ミニマップ
 whiteboard-ask-cards-prompt = これらのカードについて何を質問しますか？
 whiteboard-ask-cards-too-long = 質問は 2,000 文字未満にしてください。
 whiteboard-paste-assets-failed = 選択したファイルをコピーできませんでした。ファイルにアクセスできることを確認して、もう一度お試しください。

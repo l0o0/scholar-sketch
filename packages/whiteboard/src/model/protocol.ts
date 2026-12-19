@@ -74,6 +74,7 @@ export interface WhiteboardLabels {
   slidesFromCanvas?: string;
   askCards?: string;
   saveAsNote?: string;
+  minimap?: string;
   pasteAssetsFailed?: string;
   searchCanvas?: string;
   annotationColorFilter?: string;
@@ -1147,6 +1148,7 @@ const whiteboardLabelStringKeys: Record<
   slidesFromCanvas: true,
   askCards: true,
   saveAsNote: true,
+  minimap: true,
   pasteAssetsFailed: true,
   openTab: true,
   sidebarFocus: true,
@@ -1442,6 +1444,7 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
     "slidesFromCanvas",
     "askCards",
     "saveAsNote",
+    "minimap",
     "pasteAssetsFailed",
     "shortcutPan",
     "shortcutNudgeUp",

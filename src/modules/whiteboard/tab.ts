@@ -879,6 +879,7 @@ function mountWhiteboardUI(
       slidesFromCanvas: getString("slides-from-canvas"),
       askCards: getString("whiteboard-ask-cards"),
       saveAsNote: getString("whiteboard-save-as-note"),
+      minimap: getString("whiteboard-minimap"),
       pasteAssetsFailed: getString("whiteboard-paste-assets-failed"),
       attachFile: getString("whiteboard-attach-file"),
       fileImage: getString("whiteboard-file-image"),

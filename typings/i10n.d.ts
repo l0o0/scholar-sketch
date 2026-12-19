@@ -1122,6 +1122,7 @@ export type FluentMessageId =
   | 'whiteboard-layout-all-confirm'
   | 'whiteboard-link-card'
   | 'whiteboard-link-open'
+  | 'whiteboard-minimap'
   | 'whiteboard-more'
   | 'whiteboard-no-custom-templates'
   | 'whiteboard-no-groups'

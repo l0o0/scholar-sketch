@@ -84,7 +84,9 @@ import {
   BackgroundVariant,
   ConnectionLineType,
   ConnectionMode,
+  ControlButton,
   Controls,
+  MiniMap,
   getBezierPath,
   MarkerType,
   Position,
@@ -766,6 +768,25 @@ const SOURCE_PRIORITY_ORDER: Record<SourceResolutionPriority, number> = {
   idle: 2,
 };
 
+const MINIMAP_PREFERENCE = "zmd-board-minimap";
+
+// Storage may be unavailable in sandboxed frames; the minimap then starts off.
+function readMinimapPreference(): boolean {
+  try {
+    return window.localStorage.getItem(MINIMAP_PREFERENCE) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeMinimapPreference(value: boolean) {
+  try {
+    window.localStorage.setItem(MINIMAP_PREFERENCE, value ? "1" : "0");
+  } catch {
+    // The choice then lasts for this board session only.
+  }
+}
+
 export function canvasNoticeText(
   labels: WhiteboardLabels,
   notice: CanvasNotice,
@@ -1294,6 +1315,13 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     value: string;
   } | null>(null);
   const editingRef = useRef(editing);
+  const [minimap, setMinimap] = useState(readMinimapPreference);
+  const toggleMinimap = useCallback(() => {
+    setMinimap((value) => {
+      writeMinimapPreference(!value);
+      return !value;
+    });
+  }, []);
   const setEditing = useCallback((next: typeof editing) => {
     // Snapshot requests can arrive synchronously from the change callback.
     editingRef.current = next;
@@ -6011,7 +6039,30 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          <Controls showInteractive={false} position="bottom-right" />
+          <Controls showInteractive={false} position="bottom-right">
+            <ControlButton
+              className="zmd-board-minimap-toggle"
+              aria-pressed={minimap}
+              title={labels.minimap ?? "Minimap"}
+              aria-label={labels.minimap ?? "Minimap"}
+              onClick={() => toggleMinimap()}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+                <rect x="8" y="8" width="5" height="4" rx="0.5" />
+              </svg>
+            </ControlButton>
+          </Controls>
+          {minimap ? (
+            <MiniMap
+              className="zmd-board-minimap"
+              position="bottom-right"
+              pannable
+              zoomable
+              ariaLabel={labels.minimap ?? "Minimap"}
+              nodeBorderRadius={4}
+            />
+          ) : null}
           <AgentPresenceOverlay
             presence={agentPresence}
             notices={noticesRef.current}
