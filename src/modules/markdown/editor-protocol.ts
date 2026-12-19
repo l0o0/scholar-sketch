@@ -61,6 +61,9 @@ export interface ImageAssetMap {
 }
 
 /** Serializable metadata shown by the [[…]] completion popup. */
+/** Mod-O opens the note switcher; Mod-P opens the command palette. */
+export type EditorPaletteKind = "switcher" | "commands";
+
 export type EditorLinkFilter = "all" | "regular" | "notes-attachments" | "open";
 
 export interface EditorLinkLabels {
@@ -500,6 +503,11 @@ export type EditorToParentMessage = (
       payload: EditorTextSelection | null;
     }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "save" }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "palette";
+      payload: { kind: EditorPaletteKind };
+    }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "importImage" }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "insertAnnotations" }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "insertTable" }
@@ -629,6 +637,14 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
     data.type === "insertTable"
   )
     return data.payload === undefined;
+  if (data.type === "palette") {
+    const payload = data.payload as { kind?: unknown } | null;
+    return (
+      !!payload &&
+      typeof payload === "object" &&
+      (payload.kind === "switcher" || payload.kind === "commands")
+    );
+  }
   if (data.type === "reserveRangeEdit" || data.type === "releaseRangeEdit") {
     const payload = data.payload as { requestId?: unknown } | null;
     return !!payload && validRequestID(payload.requestId);

@@ -300,6 +300,15 @@ Choose **More → Search library notes…** and enter keywords to search the tit
 
 All entered keywords must match. Up to 100 notes are shown. Content that has not been downloaded, could not be read, or has not yet been saved may be absent from the results. To search only the current document, use `Ctrl/Cmd + F`.
 
+### Open notes and run commands quickly
+
+In a Markdown tab:
+
+- `Ctrl/Cmd + O` opens the quick switcher. With no input, it lists recently opened notes, whiteboards and slide decks. Type a name to fuzzy-match Markdown notes and whiteboards in the current library by title; type `note name#` to pick a heading.
+- `Ctrl/Cmd + P` opens the command palette. Fuzzy-search the commands in the **More** menu, each export format and the editing modes. Commands that are currently unavailable, such as inserting a citation in a read-only note, are not listed.
+
+Use the arrow keys to choose, `Enter` to run and `Esc` to close. These two shortcuts are fixed and work in the editor and in read-only preview.
+
 ## Quote PDF text and return to the passage
 
 Select text in Zotero's PDF reader and paste it into Markdown, or drag it to the insertion point. Scholar Sketch inserts a blockquote and a source link containing the attachment, page, and text-region coordinates. The link survives saving and reopening.

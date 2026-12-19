@@ -1,4 +1,8 @@
-import { rememberRecentDocument } from "../recent-documents";
+import {
+  recentDocumentKind,
+  recentDocuments,
+  rememberRecentDocument,
+} from "../recent-documents";
 import { MARKDOWN_COMMAND_ACTIONS } from "./markdown-command-shortcuts";
 import { readMarkdownCommandShortcuts } from "./command-shortcut-preferences";
 import { currentMarkdownStyle } from "./style-preferences";
@@ -49,6 +53,7 @@ import {
 } from "./responsive-toolbar";
 import { tableInsertTemplate } from "./insert-template";
 import {
+  EDITOR_MODE_OPTIONS,
   EXPORT_OPTIONS,
   submenuPosition,
   MORE_MENU_SECTIONS,
@@ -126,7 +131,11 @@ import {
 import { ensureDOMGlobals, getDOMDocument } from "../../utils/dom";
 import { getString } from "../../utils/locale";
 import { getPref, setPref } from "../../utils/prefs";
-import type { EditorOutlineItem, EditorTheme } from "./editor-protocol";
+import type {
+  EditorOutlineItem,
+  EditorPaletteKind,
+  EditorTheme,
+} from "./editor-protocol";
 import { mountOutlineSidebar } from "./outline-sidebar";
 import { documentSyncRegistry } from "./document-sync";
 import { registerRangeEditSurface } from "./collab-transaction";
@@ -159,7 +168,9 @@ import {
   MARKDOWN_INSERT_COMMANDS,
   markdownShortcutLabel,
   markdownRedoShortcutLabel,
+  isMacPlatform,
 } from "./shortcut";
+import { filterPaletteItems, showPalette } from "./palette";
 import { readMarkdownInsertShortcuts } from "./insert-shortcut-preferences";
 
 import { mountMarkdownAgentDraft } from "./agent-draft-view";
@@ -168,6 +179,13 @@ import { mountMarkdownReview } from "./review-sidebar";
 const responsiveToolbars = new WeakMap<OpenSession, ResponsiveToolbar>();
 const modeMenus = new WeakMap<OpenSession, ModeMenuController>();
 const linkPreviews = new WeakMap<OpenSession, LinkPreviewController>();
+const moreMenuRunners = new WeakMap<
+  OpenSession,
+  {
+    enabled(action: MoreMenuAction): boolean;
+    run(action: MoreMenuAction): void;
+  }
+>();
 // Each tab owns one loader (and its worker) for `![[note]]` embeds in preview.
 const noteEmbedLoaders = new WeakMap<
   OpenSession,
@@ -1371,6 +1389,19 @@ function mountEditorUI(
   linkPreviews.set(session, linkPreview);
   linkPreview.bindLinks(root);
   noteEmbedLoaders.set(session, createLinkPreviewContentLoader());
+  // The editor iframe sends Mod-O/Mod-P itself; this covers host focus such
+  // as read-only preview and the toolbar.
+  root.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey) return;
+    const accel = isMacPlatform(win.navigator.platform)
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+    const key = event.key.toLowerCase();
+    if (!accel || event.shiftKey || (key !== "o" && key !== "p")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openSessionPalette(session, key === "o" ? "switcher" : "commands");
+  });
   const sidebar = mountDocumentSidebar(
     root,
     view.backlinksSidebarEl,
@@ -1633,6 +1664,7 @@ function mountEditorUI(
         void requestSave(session, { force: true });
       }
     },
+    onPalette: (kind) => openSessionPalette(session, kind),
     onInsertAnnotations: () => openSessionAnnotationInsert(session),
     onInsertTable: () => executeToolbarCommand(session, "table"),
     onPasteImage: ({ bytes, mimeType }) =>
@@ -2111,7 +2143,17 @@ export function mountMoreMenu(session: OpenSession) {
     const action = target
       ?.closest?.("[data-menu-action]")
       ?.getAttribute("data-menu-action") as MoreMenuAction | null;
-    if (!action) return;
+    if (action) runMenuAction(action);
+  };
+  // The command palette runs the same entries; a disabled entry stays
+  // unavailable there too.
+  moreMenuRunners.set(session, {
+    enabled: (action) =>
+      !menu.querySelector<HTMLButtonElement>(`[data-menu-action="${action}"]`)
+        ?.disabled,
+    run: (action) => runMenuAction(action),
+  });
+  const runMenuAction = (action: MoreMenuAction) => {
     if (action === "save" || action === "redo") {
       executeToolbarCommand(session, action);
       close();
@@ -2903,6 +2945,134 @@ async function refreshRepairedImageAssets(item: Zotero.Item) {
 
 function updateModeToggle(session: OpenSession) {
   modeMenus.get(session)?.sync(session.mode);
+}
+
+/** Quick switcher (Mod-O) and command palette (Mod-P) for a Markdown tab. */
+function openSessionPalette(session: OpenSession, kind: EditorPaletteKind) {
+  const item = Zotero.Items.get(session.itemID);
+  if (!item || session.closing) return;
+  const win = session.win;
+  if (kind === "commands") {
+    const runner = moreMenuRunners.get(session);
+    const actions = [
+      ...MORE_MENU_SECTIONS.flat().map((entry) => entry.action),
+      ...EXPORT_OPTIONS.map((option) => option.action),
+    ].filter(
+      (action): action is MoreMenuAction =>
+        action !== "export" && !!runner?.enabled(action as MoreMenuAction),
+    );
+    const commands = [
+      ...EDITOR_MODE_OPTIONS.filter(({ mode }) => mode !== session.mode).map(
+        ({ mode }) => ({
+          id: `mode:${mode}`,
+          label: modeLabel(mode),
+          detail: getString("palette-mode"),
+        }),
+      ),
+      {
+        id: "switcher",
+        label: getString("palette-switcher-title"),
+        detail: isMacPlatform(win.navigator.platform) ? "⌘O" : "Ctrl+O",
+      },
+      ...actions.map((action) => {
+        const option = EXPORT_OPTIONS.find((entry) => entry.action === action);
+        return {
+          id: `menu:${action}`,
+          label: option
+            ? `${getString("more-export")}: ${option.action === "export-docx" ? moreMenuLabel(option.action) : option.label}`
+            : moreMenuLabel(action),
+        };
+      }),
+    ];
+    showPalette(win, {
+      title: getString("palette-commands-title"),
+      placeholder: getString("palette-commands-placeholder"),
+      empty: getString("palette-empty"),
+      items: (query) => filterPaletteItems(commands, query),
+      choose: ({ id }) => {
+        if (session.closing) return;
+        if (id === "switcher") openSessionPalette(session, "switcher");
+        else if (id.startsWith("mode:"))
+          setMode(session, id.slice(5) as "live" | "source" | "preview");
+        else runner?.run(id.slice(5) as MoreMenuAction);
+      },
+    });
+    return;
+  }
+  const targets = new Map<string, () => void>();
+  showPalette(win, {
+    title: getString("palette-switcher-title"),
+    placeholder: getString("palette-switcher-placeholder"),
+    empty: getString("palette-empty"),
+    items: async (query) => {
+      targets.clear();
+      if (!query.trim()) {
+        const recent = (await recentDocuments()).filter(
+          (entry) => entry.item.id !== item.id,
+        );
+        return recent.map(({ item: target, kind: targetKind }) => {
+          const id = `recent:${target.id}`;
+          targets.set(id, () => void openRecentFromPalette(target.id));
+          return {
+            id,
+            label: target.getDisplayTitle(),
+            detail: getString(
+              targetKind === "markdown"
+                ? "palette-kind-markdown"
+                : targetKind === "canvas"
+                  ? "palette-kind-canvas"
+                  : "palette-kind-slides",
+            ),
+          };
+        });
+      }
+      const candidates = await searchDocumentLinks(item, query, false, {
+        filter: "notes-attachments",
+        win,
+      });
+      return candidates
+        .filter(
+          (candidate) =>
+            candidate.kind === "markdown" || candidate.kind === "canvas",
+        )
+        .map((candidate, index) => {
+          const id = `link:${index}`;
+          targets.set(id, () =>
+            navigateDocumentLink(item, win, candidate.href),
+          );
+          return {
+            id,
+            label: candidate.heading
+              ? `${candidate.title} › ${candidate.heading}`
+              : candidate.title,
+            detail: candidate.kindLabel,
+          };
+        });
+    },
+    choose: ({ id }) => targets.get(id)?.(),
+  });
+}
+
+// Tabs open in the main window, also from a standalone note window.
+async function openRecentFromPalette(itemID: number) {
+  try {
+    const target = await Zotero.Items.getAsync(itemID);
+    const kind = await recentDocumentKind(target);
+    if (!target || !kind) return;
+    if (kind === "markdown") await openMarkdownTab(target);
+    else if (kind === "canvas") {
+      const { openWhiteboardTab } = await import("../whiteboard/tab");
+      await openWhiteboardTab(target);
+    } else {
+      const { openSlidesView } = await import("../slides/view");
+      await openSlidesView(target.id);
+    }
+  } catch (error) {
+    ztoolkit.log("Cannot open document from switcher", error);
+    new ztoolkit.ProgressWindow(addon.data.config.addonName)
+      .createLine({ text: getString("whiteboard-open-failed"), type: "fail" })
+      .show();
+  }
 }
 
 function setMode(session: OpenSession, mode: "live" | "source" | "preview") {

@@ -1241,6 +1241,7 @@ function postToParent(message: {
     | "textSelection"
     | "suggestionAction"
     | "save"
+    | "palette"
     | "importImage"
     | "insertAnnotations"
     | "insertTable"
@@ -1567,6 +1568,31 @@ function buildExtensions(
       commandShortcutExtension(
         init.commandShortcuts ?? defaultMarkdownCommandShortcuts(),
       ),
+    ),
+    // Fixed, like Obsidian. Settings reserve these keys, so no user binding
+    // can collide, and the host owns both pickers. A handled key is
+    // prevented; a declined one reaches Zotero unchanged.
+    keymap.of(
+      (
+        [
+          ["Mod-o", "switcher"],
+          ["Mod-p", "commands"],
+        ] as const
+      ).map(([key, kind]) => ({
+        key,
+        scope: "markdown-command search-panel table-navigation",
+        run: (view: EditorView) => {
+          // The PDF sidebar has no pickers; leave the key to Zotero there.
+          if (
+            runtime.surface === "sidebar" ||
+            runtime.composing ||
+            view.compositionStarted
+          )
+            return false;
+          postToParent({ type: "palette", payload: { kind } });
+          return true;
+        },
+      })),
     ),
     insertShortcutsCompartment.of(
       insertShortcutExtension(

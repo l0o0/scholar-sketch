@@ -2,6 +2,7 @@ import type {
   EditorAgentDraft,
   EditorAgentRange,
   EditorDocChange,
+  EditorPaletteKind,
   EditorReviewRange,
 } from "./editor-protocol";
 import { readMarkdownCommandShortcuts } from "./command-shortcut-preferences";
@@ -227,6 +228,7 @@ export function createMarkdownEditor(
     ) => void;
     onOutlineActive?: (activeID: string | null) => void;
     onSave?: () => void;
+    onPalette?: (kind: EditorPaletteKind) => void;
     onInsertAnnotations?: () => void;
     onInsertTable?: () => void;
     onPasteImage?: (payload: {
@@ -269,6 +271,7 @@ export function createMarkdownEditor(
     onOutline,
     onOutlineActive,
     onSave,
+    onPalette,
     onInsertAnnotations,
     onInsertTable,
     onPasteImage,
@@ -887,6 +890,10 @@ export function createMarkdownEditor(
       }
       case "save": {
         onSave?.();
+        break;
+      }
+      case "palette": {
+        onPalette?.(data.payload.kind);
         break;
       }
       case "pasteImage": {
