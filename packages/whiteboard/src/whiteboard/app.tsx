@@ -17,6 +17,11 @@ import {
   pastedWebUrl,
 } from "../model/link-card";
 import { cardNoteText, linkCardToNote } from "../model/card-note";
+import {
+  FramePresentation,
+  presentationFrames,
+  type PresentationFrame,
+} from "./frame-presentation";
 import { inferAttachmentContentType } from "../model/file-attachment";
 import { useCanvasAsset } from "./canvas-assets";
 import {
@@ -1316,6 +1321,16 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   } | null>(null);
   const editingRef = useRef(editing);
   const [minimap, setMinimap] = useState(readMinimapPreference);
+  const [presentation, setPresentation] = useState<PresentationFrame[] | null>(
+    null,
+  );
+  const startPresentation = useCallback(() => {
+    const frames = presentationFrames(workingSnapshot().nodes);
+    if (!frames.length) return;
+    setMenu(null);
+    setPresentation(frames);
+  }, [workingSnapshot]);
+  const exitPresentation = useCallback(() => setPresentation(null), []);
   const toggleMinimap = useCallback(() => {
     setMinimap((value) => {
       writeMinimapPreference(!value);
@@ -6052,7 +6067,32 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                 <rect x="8" y="8" width="5" height="4" rx="0.5" />
               </svg>
             </ControlButton>
+            <ControlButton
+              className="zmd-board-present-toggle"
+              title={labels.presentFrames ?? "Present frames"}
+              aria-label={labels.presentFrames ?? "Present frames"}
+              disabled={!nodes.some((node) => node.data.model.kind === "frame")}
+              onClick={() => startPresentation()}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="9" rx="1.5" />
+                <path d="M7 5.2v3.6L10 7z" />
+                <path d="M8 11.5v2.5M5.5 14h5" />
+              </svg>
+            </ControlButton>
           </Controls>
+          {presentation ? (
+            <FramePresentation
+              frames={presentation}
+              exit={exitPresentation}
+              labels={{
+                previous: labels.presentPrevious ?? "Previous frame",
+                next: labels.presentNext ?? "Next frame",
+                exit: labels.presentExit ?? "Exit",
+                untitled: labels.addFrame ?? "Frame",
+              }}
+            />
+          ) : null}
           {minimap ? (
             <MiniMap
               className="zmd-board-minimap"
@@ -6563,6 +6603,18 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                   <IconCopy />
                   <span>{labels.addFrame}</span>
                 </button>
+                {nodes.some((node) => node.data.model.kind === "frame") ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      startPresentation();
+                    }}
+                  >
+                    <IconOpen />
+                    <span>{labels.presentFrames ?? "Present frames"}</span>
+                  </button>
+                ) : null}
                 {([1, 2, 4] as const).map((scale) => (
                   <button
                     key={scale}

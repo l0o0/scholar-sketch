@@ -486,6 +486,8 @@ The format painter copies compatible appearance properties, without copying text
 
 On a large board, click **Minimap** among the zoom buttons at the bottom right to show an overview of the whole canvas: drag it to pan and scroll over it to zoom. Click again to hide it; the choice is remembered.
 
+If the board has frames, click **Present frames** among the zoom buttons (or right-click empty canvas) to show the frames one at a time, like slides, ordered top to bottom and then left to right. Arrow keys, Space, Page Up/Down or a click move between frames (click the left third to go back); Home and End jump to the first and last frame; `Esc` ends the presentation and returns to the view you had before. Cards can't be moved or changed while presenting.
+
 Copying a group keeps its member nodes, styles, and internal connections. Copying across whiteboards preserves Zotero source references; it does not copy the original PDFs or automatically transfer images referenced by relative paths in Markdown text. While typing, copy, paste, and similar keys continue to operate on the text being edited.
 
 ### Find cards on a whiteboard

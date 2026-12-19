@@ -75,6 +75,10 @@ export interface WhiteboardLabels {
   askCards?: string;
   saveAsNote?: string;
   minimap?: string;
+  presentFrames?: string;
+  presentPrevious?: string;
+  presentNext?: string;
+  presentExit?: string;
   pasteAssetsFailed?: string;
   searchCanvas?: string;
   annotationColorFilter?: string;
@@ -1149,6 +1153,10 @@ const whiteboardLabelStringKeys: Record<
   askCards: true,
   saveAsNote: true,
   minimap: true,
+  presentFrames: true,
+  presentPrevious: true,
+  presentNext: true,
+  presentExit: true,
   pasteAssetsFailed: true,
   openTab: true,
   sidebarFocus: true,
@@ -1445,6 +1453,10 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
     "askCards",
     "saveAsNote",
     "minimap",
+    "presentFrames",
+    "presentPrevious",
+    "presentNext",
+    "presentExit",
     "pasteAssetsFailed",
     "shortcutPan",
     "shortcutNudgeUp",
