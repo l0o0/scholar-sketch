@@ -3488,7 +3488,13 @@ async function hydrateSessionNoteEmbeds(
   try {
     await hydrateNoteEmbeds(
       host,
-      loader,
+      {
+        load: (href, context) => loader.load(href, context),
+        loadWhiteboard: async (name, context) => {
+          const { loadWhiteboardEmbed } = await import("./whiteboard-embed");
+          return loadWhiteboardEmbed(name, context);
+        },
+      },
       { currentItem: item, win: session.win },
       () =>
         !session.closing &&

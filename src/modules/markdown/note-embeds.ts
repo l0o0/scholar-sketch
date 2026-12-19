@@ -12,6 +12,24 @@ export interface NoteEmbedLoader {
     href: string,
     context: LinkPreviewContentOptions,
   ): Promise<LinkPreviewContent>;
+  /** `![[Board.canvas]]`: a whiteboard's title and overview SVG, or null. */
+  loadWhiteboard?(
+    name: string,
+    context: LinkPreviewContentOptions,
+  ): Promise<{ title: string; svg: string } | null>;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function embedHeader(doc: Document, placeholder: HTMLElement, title: string) {
+  const link = placeholder.querySelector("[data-zmd-wikilink]");
+  const header = doc.createElementNS(HTML_NS, "span") as HTMLElement;
+  header.className = "zmd-note-embed-header";
+  if (link) {
+    link.textContent = title;
+    header.append(link);
+  } else header.textContent = title;
+  return header;
 }
 
 /**
@@ -36,6 +54,35 @@ export async function hydrateNoteEmbeds(
     placeholders.map(async (placeholder) => {
       const name = placeholder.dataset.zmdEmbed!;
       placeholder.dataset.embedState = "loading";
+      if (/\.canvas$/i.test(name) && loader.loadWhiteboard) {
+        const board = await loader.loadWhiteboard(name, context);
+        if (!isCurrent() || !placeholder.isConnected) return;
+        const parsed =
+          board?.svg &&
+          new doc.defaultView!.DOMParser().parseFromString(
+            board.svg,
+            "image/svg+xml",
+          ).documentElement;
+        if (!board || !parsed || parsed.namespaceURI !== SVG_NS) {
+          placeholder.dataset.embedState = "unavailable";
+          return;
+        }
+        const body = doc.createElementNS(HTML_NS, "span") as HTMLElement;
+        body.className = "zmd-note-embed-body zmd-board-embed";
+        const svg = doc.importNode(parsed, true) as SVGElement;
+        svg.setAttribute("aria-label", board.title);
+        svg.removeAttribute("width");
+        svg.removeAttribute("height");
+        body.append(svg);
+        const header = embedHeader(doc, placeholder, board.title);
+        // Navigation matches exact titles; the resolved title always opens it.
+        header
+          .querySelector<HTMLElement>("[data-zmd-wikilink]")
+          ?.setAttribute("data-zmd-wikilink", board.title);
+        placeholder.replaceChildren(header, body);
+        placeholder.dataset.embedState = "loaded";
+        return;
+      }
       const content = await loader.load(`[[${name}]]`, {
         ...context,
         pdfEnabled: false,
@@ -49,13 +96,7 @@ export async function hydrateNoteEmbeds(
         placeholder.dataset.embedState = "unavailable";
         return;
       }
-      const link = placeholder.querySelector("[data-zmd-wikilink]");
-      const header = doc.createElementNS(HTML_NS, "span") as HTMLElement;
-      header.className = "zmd-note-embed-header";
-      if (link) {
-        link.textContent = content.title;
-        header.append(link);
-      } else header.textContent = content.title;
+      const header = embedHeader(doc, placeholder, content.title);
       const body = doc.createElementNS(HTML_NS, "span") as HTMLElement;
       body.className = "zmd-note-embed-body";
       if (content.bodyHtml) {
@@ -94,4 +135,16 @@ ${scope} .zmd-note-embed-header {
 }
 ${scope} .zmd-note-embed-body { display: block; }
 ${scope} .zmd-note-embed[data-embed-state="loading"] { opacity: 0.7; }
+${scope} .zmd-board-embed {
+  overflow: auto;
+  max-height: 480px;
+  margin-bottom: 0.6em;
+  border-radius: 4px;
+  background: #fbfbfc;
+}
+${scope} .zmd-board-embed > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
 `;
