@@ -898,6 +898,8 @@ function mountWhiteboardUI(
       fileDimensions: getString("whiteboard-file-dimensions"),
       filePages: getString("whiteboard-file-pages"),
       addText: getString("whiteboard-add-text"),
+      linkCard: getString("whiteboard-link-card"),
+      linkOpen: getString("whiteboard-link-open"),
       addRect: getString("whiteboard-add-rect"),
       addRoundedRect: getString("whiteboard-add-rounded-rect"),
       addDiamond: getString("whiteboard-add-diamond"),

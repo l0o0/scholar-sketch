@@ -10,6 +10,12 @@ import {
   type CanvasAgentPreview,
 } from "../model/agent-operations";
 import { hasOpaqueCanvasNode } from "../model/canvas-file";
+import {
+  canvasNodeLinkUrl,
+  createLinkCardNode,
+  LINK_CARD_SIZE,
+  pastedWebUrl,
+} from "../model/link-card";
 import { inferAttachmentContentType } from "../model/file-attachment";
 import { useCanvasAsset } from "./canvas-assets";
 import {
@@ -2317,6 +2323,42 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [bump, edgesRef, pushHistory],
   );
 
+  const addLinkCard = useCallback(
+    (url: string) => {
+      const center = flowRef.current?.screenToFlowPosition({
+        x: window.innerWidth / 2,
+        y: window.innerHeight / 2,
+      }) ?? { x: 120, y: 120 };
+      const nodeId = newId("text");
+      setActiveTool("select");
+      pushHistory();
+      const created = canvasDocumentToFlow({
+        version: 2,
+        nodes: [
+          createLinkCardNode(
+            url,
+            {
+              x: center.x - LINK_CARD_SIZE.width / 2,
+              y: center.y - LINK_CARD_SIZE.height / 2,
+            },
+            nodeId,
+          ),
+        ],
+        connections: [],
+      }).nodes[0];
+      setNodes((current) => [
+        ...current.map((node) =>
+          node.selected ? { ...node, selected: false } : node,
+        ),
+        { ...created, selected: true },
+      ]);
+      bump();
+    },
+    [bump, pushHistory],
+  );
+  const addLinkCardRef = useRef(addLinkCard);
+  addLinkCardRef.current = addLinkCard;
+
   const addNode = useCallback(
     (kind: CanvasNodeKind, position?: { x: number; y: number }) => {
       const center = position ??
@@ -3608,10 +3650,16 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         void addImportedFiles([imageFile]);
         return;
       }
-      const selection = readSelection(
-        event.clipboardData.getData("text/plain"),
-      );
-      if (!selection) return;
+      const pastedText = event.clipboardData.getData("text/plain");
+      const selection = readSelection(pastedText);
+      if (!selection) {
+        const url = pastedWebUrl(pastedText);
+        if (url) {
+          event.preventDefault();
+          addLinkCardRef.current(url);
+        }
+        return;
+      }
       event.preventDefault();
       const paths = canvasAssetReferences(selection.document);
       if (
@@ -5726,6 +5774,19 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           onNodeClick={(event, node) => {
             if (editingRef.current && editingRef.current.nodeId !== node.id)
               commitEdit();
+            const linkButton = (event.target as Element).closest?.(
+              "[data-zmd-link-open]",
+            );
+            const linkUrl = canvasNodeLinkUrl(node.data.model);
+            if (linkButton && linkUrl) {
+              event.preventDefault();
+              event.stopPropagation();
+              // The host opens web pages in the system browser.
+              if (propsRef.current.onOpenLink)
+                propsRef.current.onOpenLink(linkUrl);
+              else window.open(linkUrl, "_blank", "noopener,noreferrer");
+              return;
+            }
             const sourceButton = (event.target as Element).closest?.(
               "[data-zmd-note-source]",
             );

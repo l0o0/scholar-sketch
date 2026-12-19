@@ -5,6 +5,7 @@ import {
   effectiveCanvasNodeUiTextStyle,
   type CanvasNodeUiTextStyle,
 } from "../model/academic";
+import { canvasNodeLinkUrl, linkCardHost } from "../model/link-card";
 import { labelTextStyle, verticalAlignmentStyle } from "../whiteboard/document";
 import { IconText } from "../whiteboard/icons";
 import {
@@ -29,10 +30,53 @@ function strokeDasharray(style: CanvasFlowNode["data"]["model"]["style"]) {
       : undefined;
 }
 
+function LinkCard({
+  model,
+  url,
+  selected,
+}: {
+  model: Extract<CanvasFlowNode["data"]["model"], { kind: "text" }>;
+  url: string;
+  selected: boolean;
+}) {
+  const labels = useWhiteboardLabels();
+  const host = linkCardHost(url);
+  const title = model.data.title.trim();
+  return (
+    <CardShell
+      kind="text"
+      kindLabel={labels.linkCard ?? "Web link"}
+      kindIcon={<IconText />}
+      showKindLabel={false}
+      selected={selected}
+      nodeStyle={model.style}
+    >
+      <div className="zmd-board-link-card">
+        <p className="zmd-board-card-title">
+          {title && title !== url ? title : host}
+        </p>
+        <p className="zmd-board-link-url" title={url}>
+          {url}
+        </p>
+        <button
+          type="button"
+          className="zmd-board-link-open nodrag"
+          data-zmd-link-open={url}
+          aria-label={`${labels.linkOpen ?? "Open link"}: ${host}`}
+        >
+          {labels.linkOpen ?? "Open link"} ↗
+        </button>
+      </div>
+    </CardShell>
+  );
+}
+
 export function TextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
   const labels = useWhiteboardLabels();
   const model = data.model;
   if (model.kind !== "text") return null;
+  const url = canvasNodeLinkUrl(model);
+  if (url) return <LinkCard model={model} url={url} selected={selected} />;
   const style = model.style ?? {};
   return (
     <CardShell

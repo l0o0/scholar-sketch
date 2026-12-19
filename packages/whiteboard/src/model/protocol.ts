@@ -136,6 +136,9 @@ export interface WhiteboardLabels {
   fileDimensions: string;
   filePages: string;
   addText: string;
+  /** Kind label and open action of a web link card. */
+  linkCard?: string;
+  linkOpen?: string;
   addRect: string;
   addRoundedRect: string;
   addDiamond: string;
@@ -1188,6 +1191,8 @@ const whiteboardLabelStringKeys: Record<
   fileDimensions: true,
   filePages: true,
   addText: true,
+  linkCard: true,
+  linkOpen: true,
   addRect: true,
   addRoundedRect: true,
   addDiamond: true,
@@ -1403,6 +1408,8 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
   if (!isPlainRecord(value)) return false;
   const optional = [
     "noteAttachmentLimit",
+    "linkCard",
+    "linkOpen",
     "attachmentSyncPending",
     "attachmentSynced",
     "attachmentSyncNow",

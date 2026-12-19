@@ -954,6 +954,8 @@ export type FluentMessageId =
   | 'whiteboard-add-selected-annotations'
   | 'whiteboard-add-summary'
   | 'whiteboard-add-text'
+  | 'whiteboard-link-card'
+  | 'whiteboard-link-open'
   | 'whiteboard-align-bottom'
   | 'whiteboard-align-horizontal'
   | 'whiteboard-align-left'
