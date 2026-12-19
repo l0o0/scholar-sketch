@@ -1,4 +1,5 @@
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
+import { retainSlideSteps } from "../../../src/modules/slides/schema";
 import { slidesWebMessages } from "./locale";
 import type { SlidesInitial, SlidesPort, SlideCommit } from "./protocol";
 
@@ -309,8 +310,19 @@ export function splitSlide(slide: Slide): [Slide, Slide] {
       ),
     };
   };
+  // Overlays stay on the first page, so only its build steps keep them.
+  const firstSteps = retainSlideSteps(slide.steps, {
+    blocks: first,
+    overlays: slide.overlays,
+  });
+  const restSteps = retainSlideSteps(slide.steps, { blocks: rest });
   return [
-    { ...slide, blocks: first, ...coordinates(first) },
+    {
+      ...slide,
+      blocks: first,
+      ...coordinates(first),
+      steps: firstSteps,
+    },
     {
       id: sid(),
       layout: slide.layout,
@@ -318,6 +330,7 @@ export function splitSlide(slide: Slide): [Slide, Slide] {
       columnRatio: slide.columnRatio,
       blocks: rest,
       ...coordinates(rest),
+      ...(restSteps ? { steps: restSteps } : {}),
     },
   ];
 }

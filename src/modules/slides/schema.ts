@@ -62,6 +62,7 @@ export const SLIDES_LIMITS = {
   slides: 200,
   blocksPerSlide: 64,
   text: 32_768,
+  buildSteps: 20,
 } as const;
 
 export type SlideLayout = (typeof SLIDE_LAYOUTS)[number];
@@ -77,6 +78,8 @@ export interface Slide {
   positioning?: "layout" | "free";
   placements?: Record<string, SlidePlacement>;
   overlays?: SlideOverlay[];
+  /** Presentation build order: element ID (block or overlay) to the step that reveals it. */
+  steps?: Record<string, number>;
 }
 export interface SlideDeck {
   schemaVersion: 1;
@@ -166,7 +169,40 @@ const slideFields = [
   "positioning",
   "placements",
   "overlays",
+  "steps",
 ];
+
+function parseSlideSteps(
+  value: unknown,
+  ids: Iterable<string>,
+): Record<string, number> {
+  const input = record(value, [...ids], "slide build steps");
+  return Object.fromEntries(
+    Object.entries(input).map(([key, step]) => {
+      if (
+        !Number.isSafeInteger(step) ||
+        (step as number) < 1 ||
+        (step as number) > SLIDES_LIMITS.buildSteps
+      )
+        invalid("slide build step");
+      return [key, step as number];
+    }),
+  );
+}
+
+/** Keep only build steps whose element still exists on the page. */
+export function retainSlideSteps(
+  steps: Record<string, number> | undefined,
+  slide: Pick<Slide, "blocks" | "overlays">,
+): Record<string, number> | undefined {
+  if (!steps) return undefined;
+  const ids = new Set([
+    ...slide.blocks.map((b) => b.id),
+    ...(slide.overlays ?? []).map((o) => o.id),
+  ]);
+  const kept = Object.entries(steps).filter(([key]) => ids.has(key));
+  return kept.length ? Object.fromEntries(kept) : undefined;
+}
 
 export function parseSlide(value: unknown): Slide {
   const input = record(value, slideFields, "slide");
@@ -179,15 +215,24 @@ export function parseSlide(value: unknown): Slide {
     (block) => block.id,
     "slide block IDs",
   );
+  const visuals = parseSlideVisuals(
+    input,
+    new Set(blocks.map((b) => b.id)),
+    parseSlideAssetPath,
+  );
   return {
     id: id(input.id, "slide ID"),
     layout,
     blocks,
-    ...parseSlideVisuals(
-      input,
-      new Set(blocks.map((b) => b.id)),
-      parseSlideAssetPath,
-    ),
+    ...visuals,
+    ...(input.steps === undefined
+      ? {}
+      : {
+          steps: parseSlideSteps(input.steps, [
+            ...blocks.map((b) => b.id),
+            ...(visuals.overlays ?? []).map((o) => o.id),
+          ]),
+        }),
     ...(input.notes === undefined
       ? {}
       : { notes: text(input.notes, "slide notes", SLIDES_LIMITS.text, true) }),
@@ -262,13 +307,17 @@ export function inheritSlideVisuals(before: Slide, after: Slide): Slide {
     Object.fromEntries(
       Object.entries(before.placements).filter(([key]) => ids.has(key)),
     );
+  const overlays = after.overlays ?? before.overlays;
   return parseSlide({
     ...after,
     positioning,
     placements:
       positioning === "free" ? (after.placements ?? inherited) : undefined,
     columnRatio: after.columnRatio ?? before.columnRatio,
-    overlays: after.overlays ?? before.overlays,
+    overlays,
+    steps:
+      after.steps ??
+      retainSlideSteps(before.steps, { blocks: after.blocks, overlays }),
   });
 }
 
@@ -434,17 +483,32 @@ export function parseSlideDeckPreview(value: unknown) {
         reserved.add(placeholder);
         return { id: placeholder, type: "text", text: "" };
       });
-      const { columnRatio, positioning, placements, overlays, ...semantic } =
-        slide;
+      const {
+        columnRatio,
+        positioning,
+        placements,
+        overlays,
+        steps,
+        ...semantic
+      } = slide;
       const page = { ...semantic, blocks: validated };
       try {
+        const visuals = parseSlideVisuals(
+          { columnRatio, positioning, placements, overlays },
+          new Set(validated.map((block) => block.id)),
+          parseSlideAssetPath,
+        );
         return {
           ...page,
-          ...parseSlideVisuals(
-            { columnRatio, positioning, placements, overlays },
-            new Set(validated.map((block) => block.id)),
-            parseSlideAssetPath,
-          ),
+          ...visuals,
+          ...(steps === undefined
+            ? {}
+            : {
+                steps: parseSlideSteps(steps, [
+                  ...validated.map((b) => b.id),
+                  ...(visuals.overlays ?? []).map((o) => o.id),
+                ]),
+              }),
         };
       } catch (error) {
         if (!(error instanceof ArtifactError)) throw error;

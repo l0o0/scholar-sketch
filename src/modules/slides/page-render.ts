@@ -463,6 +463,8 @@ export async function renderWebSlide(
       row.dataset.blockId = block.id;
       row.dataset.blockType = block.type;
       row.tabIndex = -1;
+      const step = slide.steps?.[block.id];
+      if (step) row.dataset.step = String(step);
       if (block.type === "image") {
         const figure = element(doc, "figure");
         figure.className = "zmd-slides-figure";
@@ -624,12 +626,35 @@ export async function renderWebSlide(
   if (slide.overlays)
     page.append(
       ...(await Promise.all(
-        slide.overlays.map((o) => overlayElement(doc, o, options, citations)),
+        slide.overlays.map(async (o) => {
+          const node = await overlayElement(doc, o, options, citations);
+          const step = slide.steps?.[o.id];
+          if (step) node.setAttribute("data-step", String(step));
+          return node;
+        }),
       )),
     );
   await upgradeDiagrams(page, options);
   if (options.styleCss !== undefined) applySlideStyle(page, options.styleCss);
   return page;
+}
+
+/** Number of presentation clicks needed before the page shows every element. */
+export function slideStepCount(slide: Slide): number {
+  return Math.max(0, ...Object.values(slide.steps ?? {}));
+}
+
+/**
+ * Hide elements whose build step has not been reached yet. Pure CSS keyed on
+ * the rendered `data-step` attribute, so it applies whenever the page paints.
+ */
+export function slideBuildCss(scope: string, shown: number, total: number) {
+  const hidden = [];
+  for (let step = shown + 1; step <= total; step++)
+    hidden.push(`${scope} [data-step="${step}"]`);
+  return hidden.length
+    ? `${hidden.join(",")} { opacity:0; visibility:hidden; }`
+    : "";
 }
 
 /** Renumber a mounted page without replacing its text, images or equations. */
