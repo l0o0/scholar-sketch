@@ -300,6 +300,10 @@ On narrow windows, the outline starts collapsed. Sidebars open as overlays when 
 
 Collapse outline sections or drag the edge to resize the outline. Use Up/Down or Home/End to focus headings, Left/Right to collapse or expand a section, and Enter to jump. Escape closes the overlay and returns focus to its toolbar button. You can also use its close button or click the document to dismiss it.
 
+### See how notes link in the graph view
+
+Choose **More → Graph view…** (or search for it in the command palette) to see the network of links between notes. It starts with the current note, highlighted in the accent color, and the notes within two links of it; under **Show**, switch to the whole library and choose whether to include notes without links. Notes with more links have larger dots. Hover or `Tab` to a note to highlight its links; click it or press `Enter` to open it. Drag empty space to pan and scroll to zoom. In libraries with more than 300 linked notes, the whole-library view shows the 300 most linked. The graph uses saved note content.
+
 ### Explore outgoing links and backlinks
 
 The **References** tab in the right sidebar offers two directions and initially shows **Links to here**:

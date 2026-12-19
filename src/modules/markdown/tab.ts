@@ -2228,6 +2228,47 @@ export function mountMoreMenu(session: OpenSession) {
           .catch((error) => session.win.alert(String(error)));
       return;
     }
+    if (action === "graph") {
+      close();
+      const item = Zotero.Items.get(session.itemID);
+      if (item)
+        void Promise.all([
+          import("./graph-view"),
+          import("./note-library"),
+          import("./note-links"),
+          import("./document-links"),
+        ])
+          .then(
+            ([
+              { showNoteGraph },
+              { readLibraryNotes },
+              { resolveNoteLink, formatNoteLink },
+              { openDocumentLink },
+            ]) =>
+              showNoteGraph(session.win, item, {
+                notes: () => readLibraryNotes(item.libraryID),
+                resolve: (href, from, notes) => {
+                  const result = resolveNoteLink(href, from, notes);
+                  return result.status === "resolved"
+                    ? notes.find(
+                        (note) =>
+                          note.key === result.note.key &&
+                          note.libraryID === result.note.libraryID,
+                      )
+                    : undefined;
+                },
+                open: async (note) =>
+                  (
+                    await openDocumentLink(formatNoteLink(note), {
+                      currentItem: item,
+                      win: session.win,
+                    })
+                  ).status === "opened",
+              }),
+          )
+          .catch((error) => session.win.alert(String(error)));
+      return;
+    }
     if (action === "search-library") {
       close();
       const item = Zotero.Items.get(session.itemID);
