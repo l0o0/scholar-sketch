@@ -32,8 +32,11 @@ const encodeSegment = (value: string) =>
  * with `.md` kept when the old target had it.
  */
 function newTarget(oldTarget: string, note: PortableNote): string {
-  const name =
-    note.title.trim() || portableNoteFilename(note).replace(/\.md$/i, "");
+  // A title may still carry the file extension (Zotero stores "New.md" as
+  // the attachment title); the extension is added back only when wanted.
+  const strip = (value: string) =>
+    value.trim().replace(/\.(?:md|markdown|mdown|mkd|mkdn)$/i, "");
+  const name = strip(note.title) || strip(portableNoteFilename(note));
   return /\.md$/i.test(oldTarget.trim()) ? `${name}.md` : name;
 }
 
@@ -57,23 +60,33 @@ function rewriteWiki(raw: string, note: PortableNote): string | null {
  * Edits that point the links in `content` (a note in `notes`) at `renamed`'s
  * new filename. `notes` describes the library before the rename, so links
  * are resolved exactly as they were; links by Zotero key or to the current
- * note's own headings still work and are left alone.
+ * note's own headings still work and are left alone. Every rewritten link
+ * is resolved again against the library after the rename; one that would
+ * not lead back to the same note uniquely is kept as written and counted
+ * in `skipped`.
  */
-export function renamedLinkEdits(
+export function renamedLinkPlan(
   content: string,
   current: PortableNote,
   notes: readonly PortableNote[],
   before: PortableNote,
   after: PortableNote,
-): TextEdit[] {
-  const points = (href: string) => {
-    const result = resolveNoteLink(href, current, notes);
-    return (
-      result.status === "resolved" &&
-      result.note.libraryID === before.libraryID &&
-      result.note.key === before.key
-    );
+): { edits: TextEdit[]; skipped: number } {
+  const same = (note: PortableNote) =>
+    note.libraryID === before.libraryID && note.key === before.key;
+  const leadsTo = (
+    href: string,
+    from: PortableNote,
+    library: readonly PortableNote[],
+  ) => {
+    const result = resolveNoteLink(href, from, library);
+    return result.status === "resolved" && same(result.note);
   };
+  const notesAfter = notes.map((note) => (same(note) ? after : note));
+  const currentAfter = same(current) ? after : current;
+  const points = (href: string) => leadsTo(href, current, notes);
+  const stillPoints = (href: string) =>
+    leadsTo(probe(href), currentAfter, notesAfter);
   // A stable `Name--KEY` target resolves by key whatever the note is called.
   const stable = (target: string) =>
     new RegExp(`--${before.key}(?:\\.md)?$`, "i").test(target.trim());
@@ -81,6 +94,11 @@ export function renamedLinkEdits(
   // part alone, since the parser accepts headings but not block ids.
   const probe = (href: string) => href.replace(/#\^[^|\]]*/, "");
   const edits: TextEdit[] = [];
+  let skipped = 0;
+  const propose = (edit: TextEdit, href: string) => {
+    if (stillPoints(href)) edits.push(edit);
+    else skipped += 1;
+  };
   for (const link of extractNoteLinks(content)) {
     const href = link.syntax === "wiki" ? probe(link.href) : link.href;
     const parsed = parseNoteLink(href);
@@ -88,7 +106,11 @@ export function renamedLinkEdits(
     if (!points(href)) continue;
     if (link.syntax === "wiki") {
       const insert = rewriteWiki(content.slice(link.from, link.to), after);
-      if (insert) edits.push({ from: link.from, to: link.to, insert });
+      if (insert)
+        propose(
+          { from: link.from, to: link.to, insert },
+          insert.replace(/^!/, ""),
+        );
       continue;
     }
     // Markdown: replace only the path part of the destination.
@@ -108,11 +130,10 @@ export function renamedLinkEdits(
       ? path.slice(0, path.lastIndexOf("/") + 1)
       : "";
     const insert = folder + encodeSegment(newTarget(decoded, after));
-    edits.push({
-      from: link.from + at,
-      to: link.from + at + path.length,
-      insert,
-    });
+    propose(
+      { from: link.from + at, to: link.from + at + path.length, insert },
+      insert + link.href.slice(path.length),
+    );
   }
   // Note embeds are not links to extract, but name the note the same way.
   const ignored = noteIgnoredRanges(content);
@@ -125,11 +146,28 @@ export function renamedLinkEdits(
     if (!parsed || !parsed.target || stable(parsed.target)) continue;
     if (!points(href)) continue;
     const insert = rewriteWiki(match[0], after);
-    if (insert) edits.push({ from, to: from + match[0].length, insert });
+    if (insert)
+      propose(
+        { from, to: from + match[0].length, insert },
+        insert.replace(/^!/, ""),
+      );
   }
-  return edits
-    .filter((edit) => content.slice(edit.from, edit.to) !== edit.insert)
-    .sort((a, b) => a.from - b.from);
+  return {
+    edits: edits
+      .filter((edit) => content.slice(edit.from, edit.to) !== edit.insert)
+      .sort((a, b) => a.from - b.from),
+    skipped,
+  };
+}
+
+export function renamedLinkEdits(
+  content: string,
+  current: PortableNote,
+  notes: readonly PortableNote[],
+  before: PortableNote,
+  after: PortableNote,
+): TextEdit[] {
+  return renamedLinkPlan(content, current, notes, before, after).edits;
 }
 
 export function applyEdits(content: string, edits: readonly TextEdit[]) {
@@ -155,10 +193,16 @@ export async function rewriteRenamedLinks(
   before: PortableNote,
   after: PortableNote,
   deps: RenameLinkDependencies,
-): Promise<{ notes: number; links: number; failed: number }> {
+): Promise<{
+  notes: number;
+  links: number;
+  failed: number;
+  skipped: number;
+}> {
   let changed = 0,
     links = 0,
-    failed = 0;
+    failed = 0,
+    skipped = 0;
   for (const note of notes) {
     if (note.readError || note.libraryID !== before.libraryID) continue;
     // Cheap prefilter on the indexed text; the real check uses a fresh read.
@@ -168,7 +212,9 @@ export async function rewriteRenamedLinks(
     try {
       const content = await deps.read(itemID);
       const current = note.key === before.key ? before : note;
-      const edits = renamedLinkEdits(content, current, notes, before, after);
+      const plan = renamedLinkPlan(content, current, notes, before, after);
+      skipped += plan.skipped;
+      const edits = plan.edits;
       if (!edits.length) continue;
       await deps.write(itemID, applyEdits(content, edits), content);
       changed += 1;
@@ -177,5 +223,5 @@ export async function rewriteRenamedLinks(
       failed += 1;
     }
   }
-  return { notes: changed, links, failed };
+  return { notes: changed, links, failed, skipped };
 }

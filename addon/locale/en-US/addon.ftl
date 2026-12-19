@@ -582,6 +582,10 @@ rename-links-failed = Could not update links in { $count ->
     [one] 1 note
    *[other] { $count } notes
 }; they changed or could not be written.
+rename-links-kept = Kept { $count ->
+    [one] 1 link
+   *[other] { $count } links
+} as written; the new name would not point to this note alone.
 error-print-window = Could not open the print window. Check popup blocking.
 error-image-format = Only PNG, JPEG, GIF, and WebP images are supported.
 error-image-empty = The image is empty.

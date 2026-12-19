@@ -572,6 +572,7 @@ error-rename-exists = 変更先と同じ名前のファイルがすでに存在�
 error-rename-failed = 添付ファイルの名前を変更できませんでした。
 rename-links-updated = { $notes } 件のノートで { $links } 件のリンクを更新しました。
 rename-links-failed = { $count } 件のノートのリンクを更新できませんでした（内容が変更されたか、書き込めません）。
+rename-links-kept = { $count } 件のリンクはそのままにしました。新しい名前ではこのノートを一意に指せません。
 error-print-window = 印刷ウィンドウを開けませんでした。ポップアップのブロック設定を確認してください。
 error-image-format = PNG、JPEG、GIF、WebP の画像にのみ対応しています。
 error-image-empty = 画像データが空です。

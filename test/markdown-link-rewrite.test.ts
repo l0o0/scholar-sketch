@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   applyEdits,
   renamedLinkEdits,
+  renamedLinkPlan,
   rewriteRenamedLinks,
 } from "../src/modules/markdown/link-rewrite";
 import {
@@ -88,6 +89,49 @@ test("other notes, code, same-note headings and key links are left alone", () =>
   );
 });
 
+test("a title that still carries .md does not double the extension", () => {
+  // Zotero stores the attachment title as the filename, "New.md".
+  const old: PortableNote = {
+    libraryID: 1,
+    key: "OLDKEY12",
+    filename: "Old.md",
+    title: "Old",
+  };
+  const renamed = { ...old, filename: "New.md", title: "New.md" };
+  const content = "[Read](Old.md#Part) [[Old.md]] [[Old]] ![[Old#^b1]]";
+  const next = applyEdits(
+    content,
+    renamedLinkEdits(content, other, [old, other], old, renamed),
+  );
+  assert.equal(next, "[Read](New.md#Part) [[New.md]] [[New]] ![[New#^b1]]");
+  const indexed = { ...renamed, title: "New" };
+  for (const link of extractNoteLinks(next)) {
+    const result = resolveNoteLink(link.href, other, [indexed, other]);
+    assert.equal(
+      result.status === "resolved" && result.note.key,
+      old.key,
+      link.href,
+    );
+  }
+});
+
+test("a new name that another note already uses keeps the links", () => {
+  const taken = {
+    ...other,
+    key: "TAKEN123",
+    filename: "New Name.md",
+    title: "New Name",
+  };
+  const plan = renamedLinkPlan(
+    "[[Old Name]] and [x](Old%20Name.md)",
+    other,
+    [before, other, taken],
+    before,
+    after,
+  );
+  assert.deepEqual(plan, { edits: [], skipped: 2 });
+});
+
 test("ambiguous links are not guessed", () => {
   const twin = { ...before, key: "TWINKEY1" };
   const content = "[[Old Name]]";
@@ -126,7 +170,7 @@ test("every linking note is rewritten against what was read", async () => {
       },
     },
   );
-  assert.deepEqual(result, { notes: 1, links: 2, failed: 1 });
+  assert.deepEqual(result, { notes: 1, links: 2, failed: 1, skipped: 0 });
   assert.deepEqual(written, [1]);
   assert.equal(files.get(1), "[[New Name]] twice [[New Name|x]]");
 });

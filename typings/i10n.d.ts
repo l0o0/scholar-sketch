@@ -623,6 +623,7 @@ export type FluentMessageId =
   | 'reader-notes-search'
   | 'reader-notes-title'
   | 'rename-links-failed'
+  | 'rename-links-kept'
   | 'rename-links-updated'
   | 'review-awaiting-acknowledgment'
   | 'revision-history-confirm'

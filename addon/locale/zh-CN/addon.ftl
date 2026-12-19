@@ -573,6 +573,7 @@ error-rename-exists = 目标文件已存在。
 error-rename-failed = 重命名附件失败。
 rename-links-updated = 已更新 { $notes } 篇笔记中的 { $links } 个链接。
 rename-links-failed = 有 { $count } 篇笔记的链接未能更新（内容已变化或无法写入）。
+rename-links-kept = 有 { $count } 个链接保持原样：改用新名称后无法唯一指向这篇笔记。
 error-print-window = 无法打开打印窗口，请检查弹窗拦截。
 error-image-format = 仅支持 PNG、JPEG、GIF 和 WebP 图片。
 error-image-empty = 图片内容为空。

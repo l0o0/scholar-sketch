@@ -2805,16 +2805,22 @@ async function updateLinksAfterRename(
   notes: import("./note-links").NoteDocument[],
   before: import("./note-links").NoteDocument,
 ) {
-  const [{ rewriteRenamedLinks }, { markdownApi }] = await Promise.all([
-    import("./link-rewrite"),
-    import("./api"),
-  ]);
-  const after = {
-    ...before,
-    filename: String(item.attachmentFilename || before.filename),
-    title: String(item.getField("title") || before.title),
-  };
-  if (after.title.trim() === before.title.trim()) return;
+  const [{ rewriteRenamedLinks }, { markdownApi }, { noteMetadata }] =
+    await Promise.all([
+      import("./link-rewrite"),
+      import("./api"),
+      import("./note-library"),
+    ]);
+  // Describe the renamed note exactly as the library index will, so the
+  // new links resolve the same way (the title without its extension).
+  const metadata = noteMetadata(item);
+  if (!metadata) return;
+  const after = { ...before, ...metadata };
+  if (
+    after.title.trim() === before.title.trim() &&
+    after.filename === before.filename
+  )
+    return;
   const result = await rewriteRenamedLinks(notes, before, after, {
     itemID: (note) =>
       Zotero.Items.getIDFromLibraryAndKey(note.libraryID, note.key) ||
@@ -2829,7 +2835,7 @@ async function updateLinksAfterRename(
     },
   });
   invalidateNoteLibrary(item.libraryID);
-  if (!result.notes && !result.failed) return;
+  if (!result.notes && !result.failed && !result.skipped) return;
   const progress = new ztoolkit.ProgressWindow(addon.data.config.addonName);
   if (result.notes)
     progress.createLine({
@@ -2842,6 +2848,13 @@ async function updateLinksAfterRename(
     progress.createLine({
       text: getString("rename-links-failed", {
         args: { count: result.failed },
+      }),
+      type: "fail",
+    });
+  if (result.skipped)
+    progress.createLine({
+      text: getString("rename-links-kept", {
+        args: { count: result.skipped },
       }),
       type: "fail",
     });
