@@ -48,6 +48,24 @@ test("only cards whose whole content is text can become a note", () => {
     assert.equal(cardNoteText(note(extra)), undefined, JSON.stringify(extra));
   const link = createLinkCardNode("https://example.org", { x: 0, y: 0 }, "l");
   assert.equal(cardNoteText(link as CanvasNode), undefined);
+  // Pictures dropped on a card live in the board package; a new note
+  // would keep a path to a folder it does not have.
+  const asset = `assets/f-${"a".repeat(64)}.png`;
+  assert.equal(
+    cardNoteText(note({ content: `# Plot\n\n![plot](${asset})` })),
+    undefined,
+  );
+  assert.equal(
+    cardNoteText(note({ content: `See [data][d]\n\n[d]: ${asset}` })),
+    undefined,
+  );
+  assert.equal(
+    cardNoteText(
+      note({ content: "`![x](assets/f-1.png)` and ![web](https://a.b/c.png)" }),
+    ),
+    "`![x](assets/f-1.png)` and ![web](https://a.b/c.png)",
+    "code and web images are not board files",
+  );
 });
 
 test("note titles come from the first heading or line without Markdown", () => {

@@ -1,4 +1,5 @@
 import type { AttachmentSource, CanvasNode } from "./academic";
+import { canvasMarkdownAssets } from "./asset-references";
 import { canvasNodeLinkUrl } from "./link-card";
 
 /** Cards keep enough height to show the note's preview after linking. */
@@ -8,7 +9,9 @@ const MAX_TITLE_LENGTH = 80;
 /**
  * The Markdown a card would save as a note, or undefined if it has none.
  * Linking replaces the card, so cards that carry more than text (embedded
- * files, references or a Zotero note source) are not offered.
+ * files, references or a Zotero note source) are not offered. Neither are
+ * cards whose text shows whiteboard images (`assets/f-…`): those files live
+ * in the board package, and the new note could not find them.
  */
 export function cardNoteText(node: CanvasNode): string | undefined {
   if (
@@ -22,7 +25,8 @@ export function cardNoteText(node: CanvasNode): string | undefined {
       : node.kind === "text" && !canvasNodeLinkUrl(node)
         ? node.data.title
         : undefined;
-  return text?.trim() ? text.trim() : undefined;
+  if (!text?.trim() || canvasMarkdownAssets(text).length) return undefined;
+  return text.trim();
 }
 
 /** First heading, else the first line, without Markdown markers. */
