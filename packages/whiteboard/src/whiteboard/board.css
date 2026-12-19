@@ -3544,3 +3544,56 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 .zmd-board-host.is-pen .react-flow__pane {
   cursor: crosshair;
 }
+
+.zmd-board-note-edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.zmd-board-note-edit-bar button {
+  padding: 2px 8px;
+  border: 1px solid var(--zmd-board-border, #d1d5db);
+  border-radius: 6px;
+  background: var(--zmd-board-surface, #fff);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.zmd-board-note-edit-bar button.is-primary {
+  border-color: var(--zmd-board-accent, #2563eb);
+  background: var(--zmd-board-accent, #2563eb);
+  color: #fff;
+}
+.zmd-board-note-edit-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.zmd-board-note-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.zmd-board-note-editor textarea {
+  flex: 1;
+  min-height: 120px;
+  resize: none;
+  padding: 6px;
+  border: 1px solid var(--zmd-board-border, #d1d5db);
+  border-radius: 6px;
+  background: var(--zmd-board-bg, #fbfbfc);
+  color: inherit;
+  font:
+    12px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.zmd-board-note-editor p[role="alert"] {
+  margin: 4px 0 0;
+  color: #b91c1c;
+  font-size: 12px;
+}

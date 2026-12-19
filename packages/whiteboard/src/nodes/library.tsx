@@ -11,6 +11,7 @@ import { IconFile } from "../whiteboard/icons";
 import { originalImagePreview } from "../whiteboard/file-import";
 import { isMarkdownCard, useNotePreview } from "../whiteboard/note-preview";
 import { MarkdownCardBody } from "./markdown";
+import { NoteCardEditor } from "./note-card-editor";
 import { useFullCanvasRender } from "../whiteboard/rendering";
 import { CardShell } from "./CardShell";
 import type { CanvasFlowNode } from "./types";
@@ -256,10 +257,15 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
           {label("fileUnavailable", labels.attachmentNotDownloaded)}
         </p>
       ) : null}
-      {noteMarkdown ? (
-        <MarkdownCardBody
-          className="zmd-board-card-markdown zmd-board-note-preview nowheel"
-          value={noteMarkdown}
+      {noteMarkdown && noteSource ? (
+        <NoteCardEditor
+          source={noteSource}
+          preview={
+            <MarkdownCardBody
+              className="zmd-board-card-markdown zmd-board-note-preview nowheel"
+              value={noteMarkdown}
+            />
+          }
         />
       ) : null}
       {preview && kind === "text" && !noteMarkdown ? (

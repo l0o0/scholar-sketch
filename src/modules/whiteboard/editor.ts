@@ -8,6 +8,8 @@ import type {
   CanvasAssetReadResult,
   CanvasCardCommand,
   CanvasSelectionState,
+  NoteEditRequest,
+  NoteEditResult,
 } from "./protocol";
 import type { WhiteboardShortcuts } from "../../../packages/whiteboard/src/model/shortcuts";
 /**
@@ -442,6 +444,10 @@ export function createWhiteboardEditor(
     onReadNotePreview?: (
       source: AttachmentPreviewSource,
     ) => Promise<string | null>;
+    /** Reads or writes a referenced note edited on its card. */
+    onEditNote?: (
+      request: NoteEditRequest,
+    ) => Promise<Omit<NoteEditResult, "requestId">>;
     importFile?: (
       files: CanvasFileImportInput[],
       accept: (results: CanvasFileImportResult[]) => Promise<boolean>,
@@ -714,6 +720,23 @@ export function createWhiteboardEditor(
       case "openLink":
         options.onOpenLink?.(data.payload.href);
         break;
+      case "editNote": {
+        const { requestId } = data.payload;
+        const reply = (result: Omit<NoteEditResult, "requestId">) => {
+          if (!destroyed)
+            post({
+              source: WHITEBOARD_MESSAGE_SOURCE,
+              type: "noteEditResult",
+              payload: { requestId, ...result },
+            });
+        };
+        if (options.onEditNote)
+          void options
+            .onEditNote(data.payload)
+            .then(reply, () => reply({ status: "failed", markdown: null }));
+        else reply({ status: "unavailable", markdown: null });
+        break;
+      }
       case "readNotePreview": {
         const { requestId, source } = data.payload;
         const reply = (markdown: string | null) => {

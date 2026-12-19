@@ -13,7 +13,9 @@ import {
   createCanvasAssetClient,
 } from "./whiteboard/canvas-assets";
 import {
+  NoteEditorContext,
   NotePreviewReaderContext,
+  createNoteEditClient,
   createNotePreviewClient,
 } from "./whiteboard/note-preview";
 import { WhiteboardApp, type WhiteboardRuntime } from "./whiteboard/app";
@@ -117,6 +119,9 @@ function postToParent(message: WhiteboardToParentBody) {
 const canvasAssets = createCanvasAssetClient((requestId, path, mode) =>
   postToParent({ type: "readCanvasAsset", payload: { requestId, path, mode } }),
 );
+const noteEdits = createNoteEditClient((payload) =>
+  postToParent({ type: "editNote", payload }),
+);
 const notePreviews = createNotePreviewClient((requestId, source) =>
   postToParent({ type: "readNotePreview", payload: { requestId, source } }),
 );
@@ -171,6 +176,9 @@ function handleParentMessage(data: ParentToWhiteboardMessage) {
       break;
     case "notePreviewResult":
       notePreviews.accept(data.payload.requestId, data.payload.markdown);
+      break;
+    case "noteEditResult":
+      noteEdits.accept(data.payload);
       break;
     case "setSidebarFocus":
       sidebarFocused = data.payload.focused;
@@ -307,124 +315,130 @@ function boot() {
   reactRoot.render(
     <CanvasAssetReaderContext.Provider value={canvasAssets.read}>
       <NotePreviewReaderContext.Provider value={notePreviews.read}>
-        <WhiteboardApp
-          theme={theme}
-          editable={editable}
-          sidebar={sidebar}
-          sidebarFocused={sidebarFocused}
-          colorScheme={colorScheme}
-          appearance={appearance}
-          shortcuts={shortcuts}
-          labels={deferredLabels.current}
-          initialSnapshot={pendingSnapshot ?? emptyCanvasDocument()}
-          onReady={(next) => {
-            const firstMount = runtime === null;
-            runtime = next;
-            if (firstMount) next.setAgentPresence(pendingAgentPresence);
-            deferredLabels.attach(next);
-            if (firstMount) postToParent({ type: "ready" });
-          }}
-          onChange={(nextRev) => {
-            rev = nextRev;
-            if (!committingSavedBatch)
-              postToParent({ type: "change", payload: { rev } });
-          }}
-          onSave={() => postToParent({ type: "save" })}
-          onSyncAttachment={() => postToParent({ type: "syncAttachment" })}
-          onDeletedCanvasAssets={(paths) =>
-            postToParent({ type: "deletedCanvasAssets", payload: { paths } })
-          }
-          onCopyAssets={(token, paths) =>
-            postToParent({
-              type: "canvasCopyAssets",
-              payload: { token, paths },
-            })
-          }
-          onPasteSelection={(payload) =>
-            new Promise((resolve) => {
-              pasteRequests.set(payload.requestId, resolve);
-              postToParent({ type: "canvasPasteSelection", payload });
-            })
-          }
-          onPasteAssets={(token, paths) =>
-            new Promise((resolve) => {
-              const requestId = crypto.randomUUID();
-              pasteRequests.set(requestId, resolve);
+        <NoteEditorContext.Provider value={noteEdits.edit}>
+          <WhiteboardApp
+            theme={theme}
+            editable={editable}
+            sidebar={sidebar}
+            sidebarFocused={sidebarFocused}
+            colorScheme={colorScheme}
+            appearance={appearance}
+            shortcuts={shortcuts}
+            labels={deferredLabels.current}
+            initialSnapshot={pendingSnapshot ?? emptyCanvasDocument()}
+            onReady={(next) => {
+              const firstMount = runtime === null;
+              runtime = next;
+              if (firstMount) next.setAgentPresence(pendingAgentPresence);
+              deferredLabels.attach(next);
+              if (firstMount) postToParent({ type: "ready" });
+            }}
+            onChange={(nextRev) => {
+              rev = nextRev;
+              if (!committingSavedBatch)
+                postToParent({ type: "change", payload: { rev } });
+            }}
+            onSave={() => postToParent({ type: "save" })}
+            onSyncAttachment={() => postToParent({ type: "syncAttachment" })}
+            onDeletedCanvasAssets={(paths) =>
+              postToParent({ type: "deletedCanvasAssets", payload: { paths } })
+            }
+            onCopyAssets={(token, paths) =>
               postToParent({
-                type: "canvasPasteAssets",
-                payload: { requestId, token, paths },
-              });
-            })
-          }
-          onOpenSettings={() => postToParent({ type: "openSettings" })}
-          onSwitchWindow={() => postToParent({ type: "switchWindow" })}
-          onOpenTab={() => postToParent({ type: "openTab" })}
-          onToggleSidebarFocus={() =>
-            postToParent({ type: "toggleSidebarFocus" })
-          }
-          onSaveNoteTemplate={(template) =>
-            postToParent({ type: "saveNoteTemplate", payload: { template } })
-          }
-          onDeleteNoteTemplate={(templateId) =>
-            postToParent({
-              type: "deleteNoteTemplate",
-              payload: { templateId },
-            })
-          }
-          onPickAcademicSource={(requestId, nodeId, kind) =>
-            postToParent({
-              type: "pickAcademicSource",
-              payload: { requestId, nodeId, kind },
-            })
-          }
-          onOpenLink={(href) =>
-            postToParent({ type: "openLink", payload: { href } })
-          }
-          onCardAction={(payload) =>
-            postToParent({ type: "canvasCardAction", payload })
-          }
-          getFileStore={() => (fileImport ? storeImportedFile : undefined)}
-          onOpenFile={(payload) => postToParent({ type: "openFile", payload })}
-          onOpenItem={(payload) => postToParent({ type: "openItem", payload })}
-          onDropAcademicSources={(requestId, nodeId, sources) =>
-            postToParent({
-              type: "dropAcademicSources",
-              payload: { requestId, nodeId, sources },
-            })
-          }
-          onResolveAcademicSources={(
-            requestId,
-            generation,
-            priority,
-            sources,
-          ) =>
-            postToParent({
-              type: "resolveAcademicSources",
-              payload: { requestId, generation, priority, sources },
-            })
-          }
-          onOpenAcademicSource={(requestId, nodeId, source) =>
-            postToParent({
-              type: "openAcademicSource",
-              payload: { requestId, nodeId, source },
-            })
-          }
-          onListLiteratureAnnotations={(requestId, source) =>
-            postToParent({
-              type: "listLiteratureAnnotations",
-              payload: { requestId, source },
-            })
-          }
-          onRefreshZoteroNote={(requestId, nodeId, source) =>
-            postToParent({
-              type: "refreshZoteroNote",
-              payload: { requestId, nodeId, source },
-            })
-          }
-          onExportFile={(payload) =>
-            postToParent({ type: "exportFile", payload })
-          }
-        />
+                type: "canvasCopyAssets",
+                payload: { token, paths },
+              })
+            }
+            onPasteSelection={(payload) =>
+              new Promise((resolve) => {
+                pasteRequests.set(payload.requestId, resolve);
+                postToParent({ type: "canvasPasteSelection", payload });
+              })
+            }
+            onPasteAssets={(token, paths) =>
+              new Promise((resolve) => {
+                const requestId = crypto.randomUUID();
+                pasteRequests.set(requestId, resolve);
+                postToParent({
+                  type: "canvasPasteAssets",
+                  payload: { requestId, token, paths },
+                });
+              })
+            }
+            onOpenSettings={() => postToParent({ type: "openSettings" })}
+            onSwitchWindow={() => postToParent({ type: "switchWindow" })}
+            onOpenTab={() => postToParent({ type: "openTab" })}
+            onToggleSidebarFocus={() =>
+              postToParent({ type: "toggleSidebarFocus" })
+            }
+            onSaveNoteTemplate={(template) =>
+              postToParent({ type: "saveNoteTemplate", payload: { template } })
+            }
+            onDeleteNoteTemplate={(templateId) =>
+              postToParent({
+                type: "deleteNoteTemplate",
+                payload: { templateId },
+              })
+            }
+            onPickAcademicSource={(requestId, nodeId, kind) =>
+              postToParent({
+                type: "pickAcademicSource",
+                payload: { requestId, nodeId, kind },
+              })
+            }
+            onOpenLink={(href) =>
+              postToParent({ type: "openLink", payload: { href } })
+            }
+            onCardAction={(payload) =>
+              postToParent({ type: "canvasCardAction", payload })
+            }
+            getFileStore={() => (fileImport ? storeImportedFile : undefined)}
+            onOpenFile={(payload) =>
+              postToParent({ type: "openFile", payload })
+            }
+            onOpenItem={(payload) =>
+              postToParent({ type: "openItem", payload })
+            }
+            onDropAcademicSources={(requestId, nodeId, sources) =>
+              postToParent({
+                type: "dropAcademicSources",
+                payload: { requestId, nodeId, sources },
+              })
+            }
+            onResolveAcademicSources={(
+              requestId,
+              generation,
+              priority,
+              sources,
+            ) =>
+              postToParent({
+                type: "resolveAcademicSources",
+                payload: { requestId, generation, priority, sources },
+              })
+            }
+            onOpenAcademicSource={(requestId, nodeId, source) =>
+              postToParent({
+                type: "openAcademicSource",
+                payload: { requestId, nodeId, source },
+              })
+            }
+            onListLiteratureAnnotations={(requestId, source) =>
+              postToParent({
+                type: "listLiteratureAnnotations",
+                payload: { requestId, source },
+              })
+            }
+            onRefreshZoteroNote={(requestId, nodeId, source) =>
+              postToParent({
+                type: "refreshZoteroNote",
+                payload: { requestId, nodeId, source },
+              })
+            }
+            onExportFile={(payload) =>
+              postToParent({ type: "exportFile", payload })
+            }
+          />
+        </NoteEditorContext.Provider>
       </NotePreviewReaderContext.Provider>
     </CanvasAssetReaderContext.Provider>,
   );

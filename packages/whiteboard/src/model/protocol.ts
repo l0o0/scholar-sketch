@@ -76,6 +76,13 @@ export interface WhiteboardLabels {
   saveAsNote?: string;
   minimap?: string;
   pen?: string;
+  noteEdit?: string;
+  noteEditConflict?: string;
+  noteEditReadOnly?: string;
+  noteEditUnavailable?: string;
+  noteEditTooLarge?: string;
+  noteEditFailed?: string;
+  noteEditReload?: string;
   presentFrames?: string;
   presentPrevious?: string;
   presentNext?: string;
@@ -397,6 +404,35 @@ export type AcademicSourceDescriptor =
 
 /** A card shows the start of a note; the host trims longer notes. */
 export const MAX_NOTE_PREVIEW_CHARS = 8000;
+/** Notes longer than this are edited in their own tab, not on a card. */
+export const MAX_NOTE_EDIT_CHARS = 200_000;
+
+/** Read a note's full text, or replace it if it still equals `expected`. */
+export type NoteEditRequest =
+  | { requestId: string; source: AttachmentSource; action: "read" }
+  | {
+      requestId: string;
+      source: AttachmentSource;
+      action: "write";
+      expected: string;
+      markdown: string;
+    };
+export type NoteEditStatus =
+  "ok" | "conflict" | "readOnly" | "unavailable" | "tooLarge" | "failed";
+export interface NoteEditResult {
+  requestId: string;
+  status: NoteEditStatus;
+  /** The note's current text after a read or successful write. */
+  markdown: string | null;
+}
+const NOTE_EDIT_STATUSES: Record<NoteEditStatus, true> = {
+  ok: true,
+  conflict: true,
+  readOnly: true,
+  unavailable: true,
+  tooLarge: true,
+  failed: true,
+};
 
 export type SourceResolutionPriority = "selected" | "visible" | "idle";
 
@@ -645,6 +681,7 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
         type: "notePreviewResult";
         payload: { requestId: string; markdown: string | null };
       }
+    | { type: "noteEditResult"; payload: NoteEditResult }
     | {
         type: "canvasPasteAssetsReady";
         payload: { requestId: string; ok: boolean };
@@ -782,6 +819,7 @@ export type WhiteboardToParentBody =
       type: "readNotePreview";
       payload: { requestId: string; source: AttachmentSource };
     }
+  | { type: "editNote"; payload: NoteEditRequest }
   | { type: "canvasCardReply"; payload: CanvasCardReply }
   | { type: "canvasCardAction"; payload: CanvasCardAction }
   | { type: "save" }
@@ -888,6 +926,7 @@ const activeWhiteboardToParentTypes = {
   snapshot: true,
   readCanvasAsset: true,
   readNotePreview: true,
+  editNote: true,
   canvasCardReply: true,
   canvasCardAction: true,
   save: true,
@@ -928,6 +967,7 @@ const activeParentToWhiteboardTypes = {
   requestSnapshot: true,
   canvasAssetResult: true,
   notePreviewResult: true,
+  noteEditResult: true,
   canvasPasteAssetsReady: true,
   canvasCardCommand: true,
   command: true,
@@ -1155,6 +1195,13 @@ const whiteboardLabelStringKeys: Record<
   saveAsNote: true,
   minimap: true,
   pen: true,
+  noteEdit: true,
+  noteEditConflict: true,
+  noteEditReadOnly: true,
+  noteEditUnavailable: true,
+  noteEditTooLarge: true,
+  noteEditFailed: true,
+  noteEditReload: true,
   presentFrames: true,
   presentPrevious: true,
   presentNext: true,
@@ -1456,6 +1503,13 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
     "saveAsNote",
     "minimap",
     "pen",
+    "noteEdit",
+    "noteEditConflict",
+    "noteEditReadOnly",
+    "noteEditUnavailable",
+    "noteEditTooLarge",
+    "noteEditFailed",
+    "noteEditReload",
     "presentFrames",
     "presentPrevious",
     "presentNext",
@@ -2108,6 +2162,26 @@ function validateWhiteboardToParentMessageForChannel(
             isCanvasGeneration(payload.selectionState.generation) &&
             isCanvasNodeIds(payload.selectionState.selectedNodeIds)))
       );
+    case "editNote":
+      return (
+        isPlainRecord(payload) &&
+        isNonEmptyString(payload.requestId) &&
+        isAttachmentSource(payload.source) &&
+        (payload.action === "read"
+          ? hasExactKeys(payload, ["requestId", "source", "action"])
+          : payload.action === "write" &&
+            hasExactKeys(payload, [
+              "requestId",
+              "source",
+              "action",
+              "expected",
+              "markdown",
+            ]) &&
+            typeof payload.expected === "string" &&
+            typeof payload.markdown === "string" &&
+            payload.expected.length <= MAX_NOTE_EDIT_CHARS &&
+            payload.markdown.length <= MAX_NOTE_EDIT_CHARS)
+      );
     case "readNotePreview":
       return (
         isPlainRecord(payload) &&
@@ -2475,6 +2549,17 @@ function validateParentToWhiteboardMessageForChannel(
         isPlainRecord(payload) &&
         hasExactKeys(payload, ["requestId"]) &&
         isNonEmptyString(payload.requestId)
+      );
+    case "noteEditResult":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "status", "markdown"]) &&
+        isNonEmptyString(payload.requestId) &&
+        typeof payload.status === "string" &&
+        Object.hasOwn(NOTE_EDIT_STATUSES, payload.status) &&
+        (payload.markdown === null ||
+          (typeof payload.markdown === "string" &&
+            payload.markdown.length <= MAX_NOTE_EDIT_CHARS))
       );
     case "notePreviewResult":
       return (

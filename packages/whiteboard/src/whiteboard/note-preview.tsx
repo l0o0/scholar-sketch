@@ -1,5 +1,9 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type { AttachmentSource } from "../model/academic";
+import type { NoteEditRequest, NoteEditResult } from "../model/protocol";
+
+/** Cards showing a note listen for this to reread it after an edit. */
+export const NOTE_CHANGED_EVENT = "zmd-board-note-changed";
 
 export type NotePreviewReader = (
   source: AttachmentSource,
@@ -90,11 +94,55 @@ export function useNotePreview(
       });
     load();
     window.addEventListener("focus", load);
+    window.addEventListener(NOTE_CHANGED_EVENT, load);
     return () => {
       live = false;
       window.removeEventListener("focus", load);
+      window.removeEventListener(NOTE_CHANGED_EVENT, load);
     };
     // The source object is recreated on each render; its key is stable.
   }, [read, key, enabled]);
   return state?.key === key ? state.value : undefined;
+}
+
+type NoteEditInput =
+  | { source: AttachmentSource; action: "read" }
+  | {
+      source: AttachmentSource;
+      action: "write";
+      expected: string;
+      markdown: string;
+    };
+export type NoteEditor = (
+  input: NoteEditInput,
+) => Promise<Omit<NoteEditResult, "requestId">>;
+export const NoteEditorContext = createContext<NoteEditor | null>(null);
+
+/** Correlates note edit requests with host replies. */
+export function createNoteEditClient(send: (request: NoteEditRequest) => void) {
+  let next = 0;
+  const pending = new Map<
+    string,
+    (value: Omit<NoteEditResult, "requestId">) => void
+  >();
+  const edit: NoteEditor = (input) => {
+    const requestId = `note-edit-${++next}`;
+    const response = new Promise<Omit<NoteEditResult, "requestId">>((resolve) =>
+      pending.set(requestId, resolve),
+    );
+    send({ ...input, requestId } as NoteEditRequest);
+    return response;
+  };
+  return {
+    edit,
+    accept({ requestId, ...result }: NoteEditResult) {
+      pending.get(requestId)?.(result);
+      pending.delete(requestId);
+    },
+    clear() {
+      for (const resolve of pending.values())
+        resolve({ status: "unavailable", markdown: null });
+      pending.clear();
+    },
+  };
 }
