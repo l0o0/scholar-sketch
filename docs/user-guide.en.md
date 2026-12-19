@@ -317,6 +317,10 @@ In the Scholar Sketch menu on the library toolbar, choose **Today's Note** to op
 
 Choose **More → Graph view…** (or search for it in the command palette) to see the network of links between notes. It starts with the current note, highlighted in the accent color, and the notes within two links of it; under **Show**, switch to the whole library and choose whether to include notes without links. Notes with more links have larger dots. Hover or `Tab` to a note to highlight its links; click it or press `Enter` to open it. Drag empty space to pan and scroll to zoom. In libraries with more than 300 linked notes, the whole-library view shows the 300 most linked. The graph uses saved note content.
 
+### Links follow a renamed note
+
+When you rename a note with **More → Rename**, links to it in other notes in the library are updated to the new name: `[[Old name]]`, `[[Old name#Heading|alias]]`, `![[Old name]]`, `[[Old name#^block-id]]` and `[text](Old%20name.md#Heading)`. Headings, block IDs, aliases and the `.md` style stay as written, and the note's links to itself are updated too. Links in code, links by Zotero item or stable `Name--KEY` links (which keep working after a rename), and ambiguous links are left alone. Each note is saved as one ordinary write; a note that changed meanwhile or cannot be written is skipped, and the notice says how many were.
+
 ### Explore outgoing links and backlinks
 
 The **References** tab in the right sidebar offers two directions and initially shows **Links to here**:

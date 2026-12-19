@@ -570,6 +570,17 @@ error-open-window = Unable to open the standalone Markdown window.
 error-rename-missing = The attachment file does not exist.
 error-rename-exists = The target file already exists.
 error-rename-failed = Failed to rename the attachment.
+rename-links-updated = Updated { $links ->
+    [one] 1 link
+   *[other] { $links } links
+} in { $notes ->
+    [one] 1 note
+   *[other] { $notes } notes
+}.
+rename-links-failed = Could not update links in { $count ->
+    [one] 1 note
+   *[other] { $count } notes
+}; they changed or could not be written.
 error-print-window = Could not open the print window. Check popup blocking.
 error-image-format = Only PNG, JPEG, GIF, and WebP images are supported.
 error-image-empty = The image is empty.

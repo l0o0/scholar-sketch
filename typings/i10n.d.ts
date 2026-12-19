@@ -621,6 +621,8 @@ export type FluentMessageId =
   | 'reader-notes-no-parent'
   | 'reader-notes-search'
   | 'reader-notes-title'
+  | 'rename-links-failed'
+  | 'rename-links-updated'
   | 'review-awaiting-acknowledgment'
   | 'revision-history-confirm'
   | 'revision-history-failed'

@@ -2715,11 +2715,24 @@ async function openRenameModal(session: OpenSession) {
 async function renameSessionAttachment(session: OpenSession, filename: string) {
   const item = Zotero.Items.get(session.itemID);
   if (!item) throw new Error(getString("error-attachment-gone"));
+  // Links are resolved against the library as it was before the rename.
+  const { readLibraryNotes } = await import("./note-library");
+  const notesBefore = await readLibraryNotes(item.libraryID).catch(
+    (error: unknown) => {
+      ztoolkit.log("Cannot index notes before rename", error);
+      return null;
+    },
+  );
+  const before = notesBefore?.find((note) => note.key === item.key);
   const result = await renameMarkdownAttachment(item, filename);
   if (result === false) throw new Error(getString("error-rename-missing"));
   if (result === -1) throw new Error(getString("error-rename-exists"));
   if (result === -2) throw new Error(getString("error-rename-failed"));
   invalidateNoteLibrary(item.libraryID);
+  if (notesBefore && before)
+    void updateLinksAfterRename(item, notesBefore, before).catch((error) =>
+      ztoolkit.log("Updating links after rename failed", error),
+    );
   const newPath = (await item.getFilePathAsync()) || session.path;
   for (const openSession of sessionRegistry.all()) {
     if (openSession.itemID === session.itemID) openSession.path = newPath;
@@ -2727,6 +2740,54 @@ async function renameSessionAttachment(session: OpenSession, filename: string) {
   for (const openSession of sessionRegistry.all()) {
     if (openSession.itemID === session.itemID) openSession.updateTitle();
   }
+}
+
+async function updateLinksAfterRename(
+  item: Zotero.Item,
+  notes: import("./note-links").NoteDocument[],
+  before: import("./note-links").NoteDocument,
+) {
+  const [{ rewriteRenamedLinks }, { markdownApi }] = await Promise.all([
+    import("./link-rewrite"),
+    import("./api"),
+  ]);
+  const after = {
+    ...before,
+    filename: String(item.attachmentFilename || before.filename),
+    title: String(item.getField("title") || before.title),
+  };
+  if (after.title.trim() === before.title.trim()) return;
+  const result = await rewriteRenamedLinks(notes, before, after, {
+    itemID: (note) =>
+      Zotero.Items.getIDFromLibraryAndKey(note.libraryID, note.key) ||
+      undefined,
+    read: async (itemID) => (await markdownApi.read(itemID)).content,
+    write: async (itemID, content, expected) => {
+      await markdownApi.update(itemID, {
+        content,
+        expectedRevision: expected,
+        force: true,
+      });
+    },
+  });
+  invalidateNoteLibrary(item.libraryID);
+  if (!result.notes && !result.failed) return;
+  const progress = new ztoolkit.ProgressWindow(addon.data.config.addonName);
+  if (result.notes)
+    progress.createLine({
+      text: getString("rename-links-updated", {
+        args: { links: result.links, notes: result.notes },
+      }),
+      type: "success",
+    });
+  if (result.failed)
+    progress.createLine({
+      text: getString("rename-links-failed", {
+        args: { count: result.failed },
+      }),
+      type: "fail",
+    });
+  progress.show();
 }
 
 async function revealSessionFolder(session: OpenSession) {
