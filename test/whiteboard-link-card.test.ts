@@ -11,6 +11,7 @@ import {
   linkCardHost,
   pastedWebUrl,
 } from "../packages/whiteboard/src/model/link-card.ts";
+import { updateCanvasNodeText } from "../packages/whiteboard/src/whiteboard/document.ts";
 
 const NOW = "2026-12-19T00:00:00.000Z";
 
@@ -102,4 +103,11 @@ test("an imported Obsidian link node is a link card; unsafe or non-link markers 
     script: undefined,
     plain: undefined,
   });
+});
+
+test("editing a link card's title keeps its address", () => {
+  const node = createLinkCardNode("https://example.org", { x: 0, y: 0 }, "l");
+  const edited = updateCanvasNodeText(node, "Project site");
+  assert.equal(edited.kind === "text" && edited.data.title, "Project site");
+  assert.equal(canvasNodeLinkUrl(edited), "https://example.org");
 });

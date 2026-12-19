@@ -419,6 +419,8 @@ When you resize an image card, the image scales to fit the available space betwe
 
 Locally imported files are embedded in the `.canvas` document, with a limit of 15 MB per file and 30 MB per batch. Referenced Zotero attachments remain source references; the original file is not copied again. Zotero attachments that have not been downloaded are not automatically downloaded just to preview them.
 
+Paste an `http` or `https` address on the canvas to add a web link card in the middle of the view. The card shows the site's domain and the full address; click **Open link** to open it in your browser. Double-click the card to change the displayed title; the address stays the same. Web link cards are saved as JSON Canvas `link` nodes, and link nodes from Obsidian canvases open as these cards.
+
 Under **Shapes and drawing**, you can add rectangles, rounded rectangles, diamonds, ovals, lines, arrows, and text. Double-click the relevant content to edit its text. Select an object to adjust its fill, stroke, and text styling.
 
 Manually chosen fill colors stay the same in light and dark modes. If you have not set a text color, the card selects a readable text color based on its fill.
