@@ -20,7 +20,9 @@ Undo and redo are available beside **Insert**. Open **More** (⋮) for speaker n
 
 Run `pnpm --dir packages/slides run dev` and open the local URL printed by Vite. The standalone workbench opens an editable _Attention Is All You Need_ sample using the same slide editor and renderer as the Zotero tab. Changes and imported images are stored by this browser at that origin, subject to its site storage quota. Reopen the same URL to resume. A concurrent save in another tab displays a revision conflict and allows the current draft to be downloaded before reloading.
 
-Use the Zotero tab for library citation and PDF excerpt selection, review threads, native sync, revision history, and PDF, PNG, HTML or portable package export.
+Use the Zotero tab for library citation and PDF excerpt selection, review threads, native sync, revision history, and PDF, PNG, HTML, PowerPoint or portable package export.
+
+Under **Insert → Add slide from template**, choose Agenda, Comparison, Key number, Statement, Chart, Quote or Thank you to add a slide after the current one with that layout and placeholder text in the interface language. The Chart template contains a `chart` block to edit. The templates are starting points; the new slide is an ordinary slide.
 
 **Export → Web page (HTML)…** saves the deck as one `.html` file that plays in any current browser without a network connection: images, styles and math fonts are embedded. Arrow keys, Space, Page Up/Down and clicks step through build steps and slides (click the left third to go back); Home and End jump to the first and last slide; F toggles full screen. The address ends in `#3` for the third slide, so a link can open at a page. Printing the page prints every slide with all steps shown. Speaker notes and review threads are not included, and a slide that overflows stops the export as it does for PDF.
 

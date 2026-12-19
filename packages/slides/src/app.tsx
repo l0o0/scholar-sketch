@@ -1,3 +1,4 @@
+import { templateSlide, type SlideTemplate } from "./slide-templates";
 import React, {
   useEffect,
   useMemo,
@@ -479,6 +480,17 @@ export function SlidesApp({
     requestAnimationFrame(() =>
       showButton.current?.querySelector("button")?.focus(),
     );
+  }
+  function addTemplate(template: SlideTemplate, id: string) {
+    if (!editable) return;
+    const current = editor.deck,
+      i = current.slides.findIndex((s) => s.id === id);
+    if (i < 0) return;
+    const fresh = templateSlide(template, msg, sid);
+    const slides = [...current.slides];
+    slides.splice(i + 1, 0, fresh);
+    editor.commit({ ...current, slides });
+    select(fresh.id, !grid);
   }
   function pageOp(action: PageAction, id: string, confirmed = false) {
     if (!editable) return;
@@ -1194,6 +1206,7 @@ export function SlidesApp({
                     content={(kind) => run(insert(kind))}
                     canvas={(kind) => run(insertCanvas(kind))}
                     addSlide={() => pageOp("new", slide.id)}
+                    addTemplate={(template) => addTemplate(template, slide.id)}
                   />
                 )}
                 {!tightToolbar && (
