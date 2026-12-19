@@ -1,6 +1,6 @@
 import {
-  applyFrontmatterPatch,
   parseFrontmatter,
+  replaceFrontmatter,
   stripFrontmatter,
 } from "./frontmatter";
 import { parseTagAt } from "./tag-syntax";
@@ -8,8 +8,52 @@ import { parseTagAt } from "./tag-syntax";
 export interface PropertyRow {
   key: string;
   value: string;
-  /** Lists edit as comma-separated text and save as YAML lists. */
+  /**
+   * Lists edit as comma-separated text and save as YAML lists. An item
+   * holding a comma or quote is shown in double quotes ("Doe, Jane").
+   */
   list: boolean;
+}
+
+/** List items as editable text; items with commas or quotes are quoted. */
+export function joinListItems(items: readonly string[]): string {
+  return items
+    .map((item) =>
+      /[,"]/.test(item) || item !== item.trim()
+        ? `"${item.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+        : item,
+    )
+    .join(", ");
+}
+
+/** The inverse of joinListItems: commas split, except inside quotes. */
+export function splitListItems(text: string): string[] {
+  const items: string[] = [];
+  let index = 0;
+  while (index < text.length) {
+    while (text[index] === " " || text[index] === "\t") index++;
+    if (index >= text.length) break;
+    let item = "";
+    if (text[index] === '"') {
+      index++;
+      while (index < text.length && text[index] !== '"') {
+        if (text[index] === "\\" && index + 1 < text.length) index++;
+        item += text[index++];
+      }
+      index++;
+      // Anything between the closing quote and the next comma is kept.
+      const comma = text.indexOf(",", index);
+      const tail = text.slice(index, comma < 0 ? text.length : comma).trim();
+      if (tail) item += tail;
+      index = comma < 0 ? text.length : comma + 1;
+    } else {
+      const comma = text.indexOf(",", index);
+      item = text.slice(index, comma < 0 ? text.length : comma).trim();
+      index = comma < 0 ? text.length : comma + 1;
+    }
+    if (item) items.push(item);
+  }
+  return items;
 }
 
 export const PROPERTY_KEY = /^[A-Za-z0-9_-]+$/;
@@ -44,7 +88,7 @@ export function readProperties(source: string): {
     editable: frontmatterEditable(frontmatter),
     rows: Object.entries(data).map(([key, value]) =>
       Array.isArray(value)
-        ? { key, value: value.map(String).join(", "), list: true }
+        ? { key, value: joinListItems(value.map(String)), list: true }
         : { key, value: value === undefined ? "" : String(value), list: false },
     ),
   };
@@ -52,11 +96,7 @@ export function readProperties(source: string): {
 
 function rowValue(row: PropertyRow): unknown {
   const text = row.value.trim();
-  if (row.list)
-    return text
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
+  if (row.list) return splitListItems(text);
   if (/^-?\d+(?:\.\d+)?$/.test(text) && !/^-?0\d/.test(text))
     return Number(text);
   if (text === "true" || text === "false") return text === "true";
@@ -74,12 +114,31 @@ export function invalidPropertyRows(rows: readonly PropertyRow[]): number[] {
   });
 }
 
-/** The note with its frontmatter replaced by these properties. */
+/** Whether the rows differ from those the panel opened with. */
+export function propertiesChanged(
+  before: readonly PropertyRow[],
+  after: readonly PropertyRow[],
+): boolean {
+  return (
+    before.length !== after.length ||
+    before.some(
+      (row, index) =>
+        row.key !== after[index].key.trim() ||
+        row.value.trim() !== after[index].value.trim() ||
+        row.list !== after[index].list,
+    )
+  );
+}
+
+/**
+ * The note with its frontmatter replaced by these properties. The source
+ * is parsed once and the text after the frontmatter is kept as written,
+ * so a body that starts with `---` lines is never read as metadata.
+ */
 export function applyProperties(
   source: string,
   rows: readonly PropertyRow[],
 ): string {
-  const before = Object.keys(parseFrontmatter(source).data);
   const set: Record<string, unknown> = {};
   for (const row of rows) {
     const value = rowValue(row);
@@ -87,12 +146,9 @@ export function applyProperties(
     if (Array.isArray(value) ? value.length : value !== "")
       set[row.key.trim()] = value;
   }
-  // Rebuild from the rows: known fields (title, tags…) keep the standard
-  // order of the writer, other properties follow in the panel's order.
-  const cleared = applyFrontmatterPatch(source, { delete: before });
-  return Object.keys(set).length
-    ? applyFrontmatterPatch(cleared, { set })
-    : cleared;
+  // Known fields (title, tags…) keep the standard order of the writer,
+  // other properties follow in the panel's order.
+  return replaceFrontmatter(source, set);
 }
 
 /** The smallest single replacement turning `before` into `after`. */

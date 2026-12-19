@@ -1,6 +1,7 @@
 import {
   applyFrontmatterPatch,
   parseFrontmatter,
+  prependFrontmatter,
   stripFrontmatter,
 } from "./frontmatter";
 import { frontmatterEditable } from "./properties";
@@ -97,7 +98,8 @@ export function newNoteFromTemplate(
     return `---\ntitle: ${JSON.stringify(values.title)}\n---\n\n# ${values.title}\n\n`;
   const { properties, body } = templateContent(template, values);
   if (!("title" in properties)) properties.title = values.title;
-  return applyFrontmatterPatch(body, { set: properties });
+  // The body is not parsed again: it may start with its own `---` lines.
+  return prependFrontmatter(properties, body);
 }
 
 /**

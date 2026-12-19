@@ -94,6 +94,45 @@ export function applyFrontmatterPatch(
   return `---${eol}${yaml}---${eol}${eol}${bodyText}`;
 }
 
+/**
+ * Prepends a frontmatter block to a body without reading the body, so a
+ * body that itself starts with `---` lines is never taken for metadata.
+ */
+export function prependFrontmatter(
+  data: FrontmatterData,
+  body: string,
+  eol = "\n",
+): string {
+  const yaml = serializeFrontmatter(data);
+  if (!yaml) return body;
+  const lines = yaml.replace(/\n/g, eol);
+  return `---${eol}${lines}---${eol}${eol}${body.replace(/^(?:\r?\n)+/, "")}`;
+}
+
+/**
+ * Replaces the frontmatter block with `data`, parsing the source once and
+ * keeping the text after the block exactly as it was.
+ */
+export function replaceFrontmatter(
+  source: string,
+  data: FrontmatterData,
+): string {
+  const match = source.match(FM_RE);
+  const rest = match ? source.slice(match[0].length) : source;
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const yaml = serializeFrontmatter(data);
+  if (!yaml) {
+    if (!match) return source;
+    // Without metadata the body becomes the note; leading blank lines go
+    // unless dropping them would turn a `---` body line into frontmatter.
+    const trimmed = rest.replace(/^(?:\r?\n)+/, "");
+    return FM_RE.test(trimmed) ? rest : trimmed;
+  }
+  const block = `---${eol}${yaml.replace(/\n/g, eol)}---${eol}`;
+  if (match) return block + rest;
+  return block + eol + source;
+}
+
 /** Update only frontmatter title while preserving the rest of the document. */
 export function syncFrontmatterTitle(source: string, title: string): string {
   const normalized = title.trim();

@@ -9,9 +9,13 @@ import {
   invalidPropertyRows,
   libraryTagCounts,
   minimalEdit,
+  joinListItems,
   noteTags,
+  propertiesChanged,
   readProperties,
+  splitListItems,
 } from "../src/modules/markdown/properties";
+import { newNoteFromTemplate } from "../src/modules/markdown/note-templates";
 import { showPropertiesPanel } from "../src/modules/markdown/properties-panel";
 import { candidateQuery, searchNotes } from "../src/modules/markdown/search";
 import type { NoteDocument } from "../src/modules/markdown/note-links";
@@ -74,6 +78,75 @@ test("saving properties rewrites only the frontmatter", () => {
       { key: "bad key", value: "", list: false },
     ]),
     [5, 6],
+  );
+});
+
+// The body opens with a thematic break and a paragraph closed by a setext
+// underline; parsing the text after the frontmatter again would read that
+// paragraph as a second frontmatter block and drop it.
+const dashedBody = `---
+title: Old
+authors:
+  - "Doe, Jane"
+  - Smith
+---
+
+---
+
+Study data
+---
+
+The rest.
+`;
+const dashedRest = dashedBody.slice(dashedBody.indexOf("\n\n---\n\nStudy"));
+
+test("saving properties keeps a body that starts with --- lines", () => {
+  const { rows } = readProperties(dashedBody);
+  assert.deepEqual(rows[1], {
+    key: "authors",
+    value: '"Doe, Jane", Smith',
+    list: true,
+  });
+  assert.equal(
+    propertiesChanged(
+      rows,
+      rows.map((row) => ({ ...row })),
+    ),
+    false,
+  );
+  const same = applyProperties(dashedBody, rows);
+  assert.ok(same.endsWith(dashedRest), same);
+  const renamed = applyProperties(
+    dashedBody,
+    rows.map((row) => (row.key === "title" ? { ...row, value: "New" } : row)),
+  );
+  assert.equal(
+    renamed,
+    `---\ntitle: New\nauthors:\n  - "Doe, Jane"\n  - Smith\n---\n${dashedRest.slice(1)}`,
+  );
+  const cleared = applyProperties(dashedBody, []);
+  assert.ok(cleared.includes("Study data"), "removing all properties keeps it");
+  assert.equal(cleared, dashedRest.slice(1));
+  assert.deepEqual(readProperties(cleared).rows, []);
+});
+
+test("list items with commas or quotes survive editing as text", () => {
+  const items = ["Doe, Jane", 'say "hi"', "plain"];
+  assert.equal(joinListItems(items), '"Doe, Jane", "say \\"hi\\"", plain');
+  assert.deepEqual(splitListItems(joinListItems(items)), items);
+  assert.deepEqual(splitListItems(" a , ,b,"), ["a", "b"]);
+  assert.deepEqual(splitListItems('"open, quote'), ["open, quote"]);
+});
+
+test("a new note from a template keeps a body that starts with ---", () => {
+  const template = `---\ntemplate: daily\n---\n\n---\n\nStudy data\n---\n\nEnd\n`;
+  const made = newNoteFromTemplate(template, {
+    title: "2026-12-19",
+    date: new Date(2026, 11, 19),
+  });
+  assert.equal(
+    made,
+    `---\ntitle: 2026-12-19\n---\n\n---\n\nStudy data\n---\n\nEnd\n`,
   );
 });
 
@@ -180,11 +253,26 @@ test("the panel saves edits as one replacement and refuses a changed note", (t) 
   );
   assert.equal(dialog.isConnected, false, "saving closes the panel");
 
+  // Saving untouched properties closes without any edit.
+  text = dashedBody;
+  dialog = showPropertiesPanel(
+    win as unknown as Window,
+    target,
+  ) as unknown as HTMLElement;
+  button(dialog, "properties-save").click();
+  assert.equal(replaced.length, 1, "an unchanged panel does not edit");
+  assert.equal(text, dashedBody);
+  assert.equal(dialog.isConnected, false);
+  text = note
+    .replace("Reading", "Reading 2")
+    .replace("  - to-read\n", "  - to-read\nstatus: draft\n");
+
   dialog = showPropertiesPanel(
     win as unknown as Window,
     target,
   ) as unknown as HTMLElement;
   text += "typed meanwhile";
+  type(dialog.querySelectorAll("input")[1], "Reading 3");
   button(dialog, "properties-save").click();
   assert.equal(replaced.length, 1, "a changed note is not overwritten");
   assert.match(dialog.textContent!, /properties-changed/);

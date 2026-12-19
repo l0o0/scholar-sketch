@@ -5,6 +5,7 @@ import {
   invalidPropertyRows,
   libraryTagCounts,
   minimalEdit,
+  propertiesChanged,
   readProperties,
   type PropertyRow,
 } from "./properties";
@@ -158,6 +159,11 @@ export function showPropertiesPanel(win: Window, target: PropertiesTarget) {
       notice.textContent = getString("properties-invalid-key");
       render();
       table.querySelectorAll("input")[invalid[0] * 2]?.focus();
+      return;
+    }
+    // Saving without changes must not rewrite the note in any way.
+    if (!propertiesChanged(start, rows)) {
+      dialog.close();
       return;
     }
     const current = target.read();
