@@ -5,6 +5,7 @@ import { mountRenderedMarkdown } from "../markdown/preview-dom";
 import { parseDocumentLink } from "../markdown/document-link-shared";
 import { citationOccurrences } from "../markdown/paper/citation-occurrences";
 import { highlightFencedCode } from "../markdown/code-highlight";
+import { highlightSyntax } from "../markdown/highlight-syntax";
 import type { ManuscriptCitation } from "../markdown/paper/citations";
 import type {
   Slide,
@@ -21,6 +22,7 @@ const markdown = new MarkdownIt({
   linkify: false,
   typographer: false,
 });
+markdown.use(highlightSyntax);
 markdown.use(katex, {
   output: "htmlAndMathml",
   trust: false,

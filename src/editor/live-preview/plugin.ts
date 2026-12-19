@@ -1854,6 +1854,10 @@ export function buildLivePreviewDecorations(
         ranges.push(
           Decoration.mark({ class: "zmd-lp-strike" }).range(from, to),
         );
+      } else if (r.kind === "highlight") {
+        ranges.push(
+          Decoration.mark({ class: "zmd-lp-highlight" }).range(from, to),
+        );
       } else if (r.kind === "code") {
         ranges.push(Decoration.mark({ class: "zmd-lp-code" }).range(from, to));
       }

@@ -12,6 +12,7 @@ import { parseNoteLink, noteHeadingPosition } from "./note-links";
 import { parseHtmlImage } from "./images/html";
 import { isWikiImageTarget, parseWikiImage } from "./images/reference";
 import { configureInlineHtml } from "./inline-html";
+import { highlightSyntax } from "./highlight-syntax";
 import { parseHtmlTable, type HtmlTable } from "./html-table";
 import {
   isSafeAttachmentDataUrl,
@@ -49,6 +50,7 @@ const md = new MarkdownItCtor({
 });
 
 md.use(footnote);
+md.use(highlightSyntax);
 configureMath(md);
 configureInlineHtml(md);
 

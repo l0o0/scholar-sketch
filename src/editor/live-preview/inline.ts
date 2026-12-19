@@ -158,6 +158,31 @@ function parseInline(
       }
     }
 
+    // Highlight ==...== (Obsidian). Content may not touch the delimiters
+    // with whitespace, so `a == b == c` stays literal.
+    if (
+      !isEscaped &&
+      line[i] === "=" &&
+      line[i + 1] === "=" &&
+      line[i - 1] !== "=" &&
+      line[i + 2] !== undefined &&
+      !/[\s=]/.test(line[i + 2])
+    ) {
+      let close = line.indexOf("==", i + 2);
+      while (
+        close !== -1 &&
+        (line[close - 1] === "\\" || /\s/.test(line[close - 1]))
+      )
+        close = line.indexOf("==", close + 1);
+      if (close !== -1) {
+        out.push({ from: i, to: i + 2, kind: "mark" });
+        out.push({ from: i + 2, to: close, kind: "highlight" });
+        out.push({ from: close, to: close + 2, kind: "mark" });
+        i = close + 2;
+        continue;
+      }
+    }
+
     // Emphasis *...* (single asterisk, not part of **)
     if (!isEscaped && line[i] === "*" && line[i + 1] !== "*") {
       let j = i + 1;

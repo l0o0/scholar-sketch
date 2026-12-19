@@ -132,6 +132,12 @@ function createLivePreviewStyles(
     ".zmd-lp-strike": {
       textDecoration: "line-through",
     },
+    ".zmd-lp-highlight": {
+      // Matches the preview's <mark> so both modes look alike.
+      backgroundColor:
+        "color-mix(in srgb, var(--zmd-style-accent, #facc15) 30%, transparent)",
+      borderRadius: "2px",
+    },
     ".zmd-lp-html-sup, .zmd-lp-html-sub, .zmd-lp-html-table sup, .zmd-lp-html-table sub":
       {
         fontSize: "0.75em",
