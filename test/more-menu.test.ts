@@ -17,6 +17,7 @@ describe("more menu", () => {
         ["document-info", "history", "rename", "show-in-folder", "open-window"],
         [
           "insert-citation",
+          "insert-template",
           "properties",
           "search-library",
           "tags",

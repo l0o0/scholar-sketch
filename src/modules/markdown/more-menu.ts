@@ -9,6 +9,7 @@ export type MoreMenuAction =
   | "properties"
   | "tags"
   | "graph"
+  | "insert-template"
   | "history"
   | "document-info"
   | "rename"
@@ -55,6 +56,7 @@ export const MORE_MENU_SECTIONS: readonly (readonly MoreMenuItem[])[] = [
   ],
   [
     { action: "insert-citation" },
+    { action: "insert-template" },
     { action: "properties" },
     { action: "search-library" },
     { action: "tags" },

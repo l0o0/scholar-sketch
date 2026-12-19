@@ -300,6 +300,19 @@ On narrow windows, the outline starts collapsed. Sidebars open as overlays when 
 
 Collapse outline sections or drag the edge to resize the outline. Use Up/Down or Home/End to focus headings, Left/Right to collapse or expand a section, and Enter to jump. Escape closes the overlay and returns focus to its toolbar button. You can also use its close button or click the document to dismiss it.
 
+### Note templates and today's note
+
+Any Markdown note becomes a template when its frontmatter has `template: true`. In the editor, choose **More → Insert template…** and pick one: its body is inserted at the cursor, and properties the current note does not have yet (such as `tags` or `status`) are added to its frontmatter. Existing values are never replaced. Templates can use these variables:
+
+- `{{title}}`: the current note's title
+- `{{date}}`: today's date, such as `2026-12-19`
+- `{{time}}`: the current time, such as `09:05`
+- `{{date:FORMAT}}`: a custom format with `YYYY`, `YY`, `MMMM` (full month name), `MMM`, `MM`, `M`, `DD`, `D`, `dddd` (full weekday name), `ddd`, `HH`, `mm` and `ss`; text in square brackets is kept as written, as in `{{date:dddd, MMMM D [at] HH:mm}}`
+
+Other `{{…}}` text is left unchanged. The template note itself is never modified.
+
+In the Scholar Sketch menu on the library toolbar, choose **Today's Note** to open the note in the current library titled with today's date (`YYYY-MM-DD`). If there is none, a new one is created in the selected collection. When a note has `template: daily` in its frontmatter, new daily notes start from it; otherwise they contain only a title. Link to a day's note with `[[2026-12-19]]`.
+
 ### See how notes link in the graph view
 
 Choose **More → Graph view…** (or search for it in the command palette) to see the network of links between notes. It starts with the current note, highlighted in the accent color, and the notes within two links of it; under **Show**, switch to the whole library and choose whether to include notes without links. Notes with more links have larger dots. Hover or `Tab` to a note to highlight its links; click it or press `Enter` to open it. Drag empty space to pan and scroll to zoom. In libraries with more than 300 linked notes, the whole-library view shows the 300 most linked. The graph uses saved note content.

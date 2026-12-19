@@ -2228,6 +2228,24 @@ export function mountMoreMenu(session: OpenSession) {
           .catch((error) => session.win.alert(String(error)));
       return;
     }
+    if (action === "insert-template") {
+      close();
+      const editor = session.editor;
+      const item = Zotero.Items.get(session.itemID);
+      if (editor && item && item.isEditable())
+        void import("./template-actions")
+          .then(({ showTemplatePicker }) =>
+            showTemplatePicker(session.win, item.libraryID, {
+              read: () => editor.getValue(),
+              replace: (from, to, insert) =>
+                editor.replaceRange(from, to, insert),
+              insert: (text) => editor.insertText(text),
+              title: item.getDisplayTitle(),
+            }),
+          )
+          .catch((error) => session.win.alert(String(error)));
+      return;
+    }
     if (action === "graph") {
       close();
       const item = Zotero.Items.get(session.itemID);
