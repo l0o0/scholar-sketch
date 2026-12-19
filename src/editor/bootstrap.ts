@@ -1,3 +1,4 @@
+import { vim } from "@replit/codemirror-vim";
 import {
   reportAgentInput,
   agentNavigation,
@@ -208,6 +209,7 @@ const guttersCompartment = new Compartment();
 const modeAttrCompartment = new Compartment();
 const insertShortcutsCompartment = new Compartment();
 const commandShortcutsCompartment = new Compartment();
+const vimCompartment = new Compartment();
 
 const fromParentAnnotation = Annotation.define<boolean>();
 const committedRangeAnnotation = Annotation.define<boolean>();
@@ -1480,6 +1482,11 @@ const reviewDecorations = StateField.define<DecorationSet>({
 });
 const reviewMark = Decoration.mark({ class: "zmd-review-anchor" });
 
+/** Vim key bindings with a status line for pending commands and `:` input. */
+function vimExtension(enabled: boolean): Extension {
+  return enabled ? vim({ status: true }) : [];
+}
+
 function buildExtensions(
   init: EditorInitPayload,
   disableLivePreview = false,
@@ -1497,6 +1504,8 @@ function buildExtensions(
   runtime.tableInsertion = init.tableInsertion === true;
 
   return [
+    // Vim reads keys before every other keymap, as its docs require.
+    vimCompartment.of(vimExtension(init.vimMode === true)),
     editorLinkHover((payload) => postToParent({ type: "linkHover", payload })),
     editorTextSelection({
       getRevision: () => runtime.docRev,
@@ -2388,6 +2397,12 @@ function handleParentMessage(data: ParentToEditorMessage) {
       });
       break;
     }
+    case "setVimMode": {
+      runtime.view?.dispatch({
+        effects: vimCompartment.reconfigure(vimExtension(data.payload.enabled)),
+      });
+      break;
+    }
     case "setSlashSearchLanguage": {
       runtime.slashSearchLanguage = data.payload.language;
       if (runtime.view && runtime.slashCompletion)
@@ -2574,6 +2589,7 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "setFontSize",
   "setAppearance",
   "setSlashSearchLanguage",
+  "setVimMode",
   "setInsertShortcuts",
   "setCommandShortcuts",
   "setReadOnly",

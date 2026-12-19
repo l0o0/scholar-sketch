@@ -116,6 +116,8 @@ Use the mouse wheel or trackpad inside a PDF card to read consecutive pages with
 
 **Settings → Markdown → Preview PDFs on hover** is on by default. Clear the checkbox and choose **Done** to skip loading PDF pages when you hover over links. Annotation links still offer **Show Item** and **Go to Annotation**.
 
+Select **Settings → Markdown → Vim key bindings** and choose **Done** to switch open editors to Vim keys: `Esc` enters normal mode and `i`, `a` or `o` insert mode, with the usual motions, operators, visual mode, `.` repeat, `/` search and `:` commands such as `:s/old/new/g`; a status line at the bottom shows the pending command. Notes still save automatically, so `:w` is not needed. It is off by default.
+
 ### Translate selected text
 
 Select text in Markdown's Live, Source, or reading-preview mode and choose the translation icon beside the selection. This works in tabs and standalone windows. The icon's tooltip is **Translate**; the compact popup expands when loading a result. It requires **Translate for Zotero (Zotero PDF Translate)** and initially uses that plugin's configured service, source language, and target language. Open the vertical three-dot menu to choose a translation service provided by the plugin. Choosing one immediately translates the current selection and remembers the choice in this document window. **Follow plugin default** restores the default behavior without changing the plugin's global settings. Configure any required credentials in the translation plugin. Selecting text alone sends no translation request. Choosing the icon loads the result asynchronously while you continue reading and scrolling. Typing and input-method composition dismiss the popup.

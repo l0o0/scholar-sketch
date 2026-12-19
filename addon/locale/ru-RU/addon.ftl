@@ -450,6 +450,7 @@ settings-tablist-label = Разделы настроек
 settings-enable-editor = Открывать вложения .md в редакторе Markdown
 settings-frontmatter = Добавлять YAML-метаданные при создании заметок
 settings-markdown-pdf-preview = Предпросмотр PDF при наведении
+settings-vim-mode = Сочетания клавиш Vim
 settings-font-size = Размер шрифта редактора
 settings-font-family = Шрифт по умолчанию
 settings-font-system = Системный

@@ -19,6 +19,7 @@ declare namespace _ZoteroTypes {
       "markdownToolbarVisible": boolean;
       "markdownToolbarMode": string;
       "markdownSlashSearchLanguage": string;
+      "markdownVimMode": boolean;
       "markdown.linkPreview.pdfEnabled": boolean;
       "whiteboardColorScheme": string;
       "whiteboardFontFamily": string;

@@ -158,6 +158,8 @@ export interface EditorInitPayload {
   linkLabels?: EditorLinkLabels;
   slashLabels?: EditorSlashLabels;
   slashSearchLanguage?: ResolvedSlashSearchLanguage;
+  /** Vim key bindings; off unless enabled in settings. */
+  vimMode?: boolean;
   mermaidLabels?: EditorMermaidLabels;
   viewState?: DocumentViewState;
 }
@@ -345,6 +347,11 @@ export type ParentToEditorMessage = (
       source: typeof EDITOR_MESSAGE_SOURCE;
       type: "setSlashSearchLanguage";
       payload: { language: ResolvedSlashSearchLanguage };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "setVimMode";
+      payload: { enabled: boolean };
     }
   | {
       source: typeof EDITOR_MESSAGE_SOURCE;
@@ -590,6 +597,7 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
       insertShortcuts?: unknown;
       commandShortcuts?: unknown;
       appearance?: { style?: unknown };
+      vimMode?: unknown;
     } | null;
     return (
       !!payload &&
@@ -604,6 +612,7 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
         isInsertShortcutPayload(payload.insertShortcuts)) &&
       (payload.appearance?.style === undefined ||
         isMarkdownStyle(payload.appearance.style)) &&
+      (payload.vimMode === undefined || typeof payload.vimMode === "boolean") &&
       ((data.type === "init" && payload.topInset === undefined) ||
         (typeof payload.topInset === "number" &&
           Number.isFinite(payload.topInset) &&
@@ -727,6 +736,15 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
       (payload.backgroundColor === "" ||
         /^#[\da-f]{6}$/i.test(payload.backgroundColor)) &&
       (payload.style === undefined || isMarkdownStyle(payload.style))
+    );
+  }
+  if (data.type === "setVimMode") {
+    const payload = data.payload as Record<string, unknown> | null;
+    return (
+      !!payload &&
+      typeof payload === "object" &&
+      Object.keys(payload).length === 1 &&
+      typeof payload.enabled === "boolean"
     );
   }
   if (data.type === "setSlashSearchLanguage") {

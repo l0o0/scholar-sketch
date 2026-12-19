@@ -451,6 +451,7 @@ settings-tablist-label = 設定のカテゴリ
 settings-enable-editor = .md の添付ファイルを Markdown エディターで開く
 settings-frontmatter = ノートの作成時に YAML フロントマターを記入
 settings-markdown-pdf-preview = ポインターを合わせると PDF をプレビュー
+settings-vim-mode = Vim キーバインド
 settings-font-size = エディターのフォントサイズ
 settings-font-family = 既定のフォント
 settings-font-system = システム

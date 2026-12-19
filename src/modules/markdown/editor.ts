@@ -165,6 +165,7 @@ type PendingCommand = Extract<
       | "setFontSize"
       | "setAppearance"
       | "setSlashSearchLanguage"
+      | "setVimMode"
       | "setInsertShortcuts"
       | "setCommandShortcuts"
       | "setReadOnly"
@@ -490,6 +491,7 @@ export function createMarkdownEditor(
         message.type === "setFontSize" ||
         message.type === "setAppearance" ||
         message.type === "setSlashSearchLanguage" ||
+        message.type === "setVimMode" ||
         message.type === "setInsertShortcuts" ||
         message.type === "setCommandShortcuts" ||
         message.type === "setReadOnly" ||
@@ -639,6 +641,7 @@ export function createMarkdownEditor(
               getPref("markdownSlashSearchLanguage"),
               Zotero.locale || "en-US",
             ),
+            vimMode: getPref("markdownVimMode") === true,
             theme: currentTheme,
             mode: currentMode,
             surface,
@@ -1000,6 +1003,11 @@ export function createMarkdownEditor(
       source: EDITOR_MESSAGE_SOURCE,
       type: "setAppearance",
       payload: resolveAppearance(),
+    });
+    sendOrQueue({
+      source: EDITOR_MESSAGE_SOURCE,
+      type: "setVimMode",
+      payload: { enabled: getPref("markdownVimMode") === true },
     });
     sendOrQueue({
       source: EDITOR_MESSAGE_SOURCE,

@@ -754,6 +754,7 @@ export type FluentMessageId =
   | 'settings-theme-light'
   | 'settings-theme-system'
   | 'settings-user-guide'
+  | 'settings-vim-mode'
   | 'settings-whiteboard-color-preview'
   | 'settings-whiteboard-color-scheme'
   | 'settings-whiteboard-color-scheme-classic'
