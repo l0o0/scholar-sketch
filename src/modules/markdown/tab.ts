@@ -142,6 +142,8 @@ import {
   createLinkPreviewController,
   type LinkPreviewController,
 } from "./link-preview";
+import { createLinkPreviewContentLoader } from "./link-preview-content";
+import { hydrateNoteEmbeds } from "./note-embeds";
 import { mountReadingSelectionPopup } from "./reading-selection-popup";
 import {
   getReadingTranslationServices,
@@ -166,6 +168,11 @@ import { mountMarkdownReview } from "./review-sidebar";
 const responsiveToolbars = new WeakMap<OpenSession, ResponsiveToolbar>();
 const modeMenus = new WeakMap<OpenSession, ModeMenuController>();
 const linkPreviews = new WeakMap<OpenSession, LinkPreviewController>();
+// Each tab owns one loader (and its worker) for `![[note]]` embeds in preview.
+const noteEmbedLoaders = new WeakMap<
+  OpenSession,
+  ReturnType<typeof createLinkPreviewContentLoader>
+>();
 const readingSelections = new WeakMap<
   OpenSession,
   { popup: ReturnType<typeof mountReadingSelectionPopup>; dispose(): void }
@@ -1363,6 +1370,7 @@ function mountEditorUI(
   });
   linkPreviews.set(session, linkPreview);
   linkPreview.bindLinks(root);
+  noteEmbedLoaders.set(session, createLinkPreviewContentLoader());
   const sidebar = mountDocumentSidebar(
     root,
     view.backlinksSidebarEl,
@@ -2973,6 +2981,7 @@ async function showReadOnlyPreview(session: OpenSession) {
     );
     bindPreviewOutlineTracking(session);
     void hydrateSessionPreviewImages(session, source);
+    void hydrateSessionNoteEmbeds(session, generation);
     setStatus(session, "saved", getString("status-preview"));
   } catch (e) {
     ztoolkit.log("Preview render error", e);
@@ -3275,6 +3284,33 @@ async function refreshImageAssets(session: OpenSession) {
   } catch (error) {
     Zotero.debug(`[Bamboo][ImageDebug] asset-refresh-error ${String(error)}`);
     ztoolkit.log("Failed to refresh markdown image assets", error);
+  }
+}
+
+async function hydrateSessionNoteEmbeds(
+  session: OpenSession,
+  generation: number,
+) {
+  const loader = noteEmbedLoaders.get(session);
+  const item = Zotero.Items.get(session.itemID);
+  const host = session.view?.previewEl;
+  if (!loader || !item || !host) return;
+  try {
+    await hydrateNoteEmbeds(
+      host,
+      loader,
+      { currentItem: item, win: session.win },
+      () =>
+        !session.closing &&
+        session.mode === "preview" &&
+        isCurrentPreviewGeneration(
+          generation,
+          session.previewRenderGeneration ?? 0,
+        ),
+    );
+  } catch (error) {
+    // Embeds keep their links when loading fails; the preview stays usable.
+    ztoolkit.log("Note embed failed", error);
   }
 }
 
@@ -3637,6 +3673,8 @@ export async function closeMarkdownSession(
     session.unbindPreviewOutline?.();
     linkPreviews.get(session)?.dispose();
     linkPreviews.delete(session);
+    noteEmbedLoaders.get(session)?.dispose();
+    noteEmbedLoaders.delete(session);
     readingSelections.get(session)?.dispose();
     readingSelections.delete(session);
     markdownReviews.get(session)?.dispose();

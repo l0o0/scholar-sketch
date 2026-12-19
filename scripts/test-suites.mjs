@@ -65,6 +65,7 @@ export const testSuites = {
       "test/reading-selection*.test.ts",
       "test/reading-translation.test.ts",
       "test/markdown-api-guards.test.ts",
+      "test/markdown-note-embeds.test.ts",
       "test/markdown-annotation-dialog.test.ts",
       "test/markdown-annotation-sources.test.ts",
       "test/markdown-annotation-insert-session.test.ts",

@@ -42,7 +42,11 @@ export {
 export type { MarkdownImageReference } from "./html";
 import { parseHtmlImage } from "./html";
 import type { MarkdownImageReference } from "./html";
-import { normalizeAssetReference, parseWikiImage } from "./reference";
+import {
+  isWikiImageTarget,
+  normalizeAssetReference,
+  parseWikiImage,
+} from "./reference";
 export { normalizeAssetReference, parseWikiImage } from "./reference";
 
 export function validateImageInput(mimeType: string, size: number): string {
@@ -221,8 +225,11 @@ export function parseMarkdownImages(source: string): MarkdownImageReference[] {
     }
     images.push(image);
   }
-  for (const match of source.matchAll(/!\[\[[^\]\n]+\]\]/g)) {
+  for (const match of source.matchAll(/!\[\[([^\]\n]+)\]\]/g)) {
     if (
+      // A note embed is not an image. referencedAssets still counts every
+      // `![[…]]` target separately, so cleanup stays conservative.
+      !isWikiImageTarget(match[1]) ||
       images.some(
         (image) => image.from <= match.index && image.to > match.index,
       )

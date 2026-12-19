@@ -1,3 +1,4 @@
+import { noteEmbedCss } from "./note-embeds";
 import { CODE_FONT_FAMILY } from "../../ui/theme";
 import { DEFAULT_MARKDOWN_STYLE } from "./style-presets";
 
@@ -212,5 +213,6 @@ ${scope} img {
 }
 ${scope} > :first-child { margin-block-start: 0; }
 ${scope} > :last-child { margin-block-end: 0; }
+${noteEmbedCss(scope)}
 `.trim();
 }

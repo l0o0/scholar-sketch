@@ -16,6 +16,15 @@ export function normalizeAssetReference(source: string): string | null {
   return `assets/${name}`;
 }
 
+/**
+ * `![[name.png]]` embeds an image; any other `![[target]]` embeds a note, as in
+ * Obsidian. The extension list matches the note exporter.
+ */
+export function isWikiImageTarget(target: string): boolean {
+  const path = target.split("|", 1)[0].trim();
+  return /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|tiff?)$/i.test(path);
+}
+
 /** Wiki images are attachment-local assets, never arbitrary file paths. */
 export function parseWikiImage(
   source: string,

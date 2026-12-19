@@ -133,6 +133,16 @@ After `[[`, enter a note name followed by `#` to choose a heading in that note. 
 
 The text after `|` is the displayed label. Markdown note links inserted from the candidate list usually include an attachment identifier to distinguish notes with the same name. For everyday use, simply select a result from the list.
 
+### Embed another note
+
+Put `!` before a note link to show the target note's content in read-only preview. With `#heading`, only that section appears:
+
+```markdown
+![[Reading notes#Methods]]
+```
+
+The embed shows the target note's title at the top; click it to open the note. If the target is open in the same window, the embed shows its current edits; otherwise it reads the saved file. Embedded content omits images, and embeds inside an embed stay as links. If the target cannot be found, the link remains. Links with an image extension, such as `![[figure.png]]`, are still images. Live preview and source mode show the Markdown as written; HTML and PDF exports keep the link.
+
 ## Choose an editing mode
 
 In note tabs and standalone windows, the toolbar floats at the top center of the editor while the document scrolls beneath it, without reserving a separate row. Narrow windows group the controls into menus. Choose whether the toolbar stays visible, hides automatically, or stays hidden in [settings](#customize-appearance-and-shortcuts).
