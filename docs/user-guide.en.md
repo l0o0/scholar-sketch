@@ -156,6 +156,8 @@ A callout is a quote whose first line starts with `[!type] Title`:
 
 Supported types are `note`, `info`, `tip`, `success`, `question`, `warning`, `failure`, `danger`, `bug`, `example`, `quote`, `abstract` and `todo`, plus Obsidian's aliases such as `faq` and `caution`; unknown types look like `note`. Without a title, the type name is used. `[!tip]-` starts folded and `[!tip]+` starts open; click the title to toggle. Read-only preview, HTML/PDF exports and slides show the full callout; live preview keeps the source text and only colors the type marker and title.
 
+Type `#tag` after a space or at the start of a line to add a tag, for example `#method` or `#to-do`; use `/` for levels, as in `#method/survey`. Numbers alone (such as `#2026`) are not tags, and `#` in code is ignored. Live preview and read-only preview show tags as colored chips. In read-only preview, click a tag (or focus it and press `Enter`) to open **Search library notes** for that tag. The results include nested tags (`#method/survey`) but not longer tag names (`#methods`).
+
 ## Choose an editing mode
 
 In note tabs and standalone windows, the toolbar floats at the top center of the editor while the document scrolls beneath it, without reserving a separate row. Narrow windows group the controls into menus. Choose whether the toolbar stays visible, hides automatically, or stays hidden in [settings](#customize-appearance-and-shortcuts).

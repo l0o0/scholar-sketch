@@ -1515,8 +1515,23 @@ function mountEditorUI(
     },
     { mount: root, about: markdownSettingsAbout() },
   );
+  // A tag opens the library note search for that tag.
+  const searchTag = (target: Element | null) => {
+    const tag = target
+      ?.closest?.("[data-zmd-tag]")
+      ?.getAttribute("data-zmd-tag");
+    if (!tag) return false;
+    void showNoteSearch(session.win, item, `#${tag}`).catch((error) =>
+      session.win.alert(String(error)),
+    );
+    return true;
+  };
   view.previewEl.addEventListener("click", (event) => {
     const target = event.target as Element | null;
+    if (searchTag(target)) {
+      event.preventDefault();
+      return;
+    }
     const anchor = target?.closest?.("a");
     const wiki = target?.closest?.("[data-zmd-wikilink]");
     const href =
@@ -1529,8 +1544,13 @@ function mountEditorUI(
     if (!scrollPreviewToFragment(view.previewEl, href)) navigateLink(href);
   });
   view.previewEl.addEventListener("keydown", (event) => {
-    if ((event as KeyboardEvent).key !== "Enter") return;
+    const key = (event as KeyboardEvent).key;
     const target = event.target as Element | null;
+    if ((key === "Enter" || key === " ") && searchTag(target)) {
+      event.preventDefault();
+      return;
+    }
+    if (key !== "Enter") return;
     const wiki = target?.closest?.("[data-zmd-wikilink]");
     const name = wiki?.getAttribute("data-zmd-wikilink");
     if (!name) return;

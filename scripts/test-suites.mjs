@@ -67,6 +67,7 @@ export const testSuites = {
       "test/markdown-api-guards.test.ts",
       "test/markdown-callouts.test.ts",
       "test/markdown-highlight.test.ts",
+      "test/markdown-tags.test.ts",
       "test/markdown-note-embeds.test.ts",
       "test/markdown-palette.test.ts",
       "test/markdown-annotation-dialog.test.ts",

@@ -5,15 +5,20 @@ import {
 } from "./note-library";
 import { formatNoteLink, type NoteDocument } from "./note-links";
 import { openDocumentLink } from "./document-links";
+import { parseTagAt, tagSearchPattern } from "./tag-syntax";
 
 function searchTerms(query: string): RegExp[] {
   return query
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map(
-      (term) => new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"),
-    );
+    .map((term) => {
+      // `#tag` matches the tag and its nested tags, not longer tag names.
+      const tag = parseTagAt(term, 0);
+      return tag && tag.end === term.length
+        ? tagSearchPattern(tag.tag)
+        : new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+    });
 }
 
 export interface NoteSearchMatch {
@@ -89,7 +94,11 @@ export async function searchNotesAsync(
   return { ...result, cancelled: cancelled() };
 }
 
-export async function showNoteSearch(win: Window, currentItem: Zotero.Item) {
+export async function showNoteSearch(
+  win: Window,
+  currentItem: Zotero.Item,
+  initialQuery = "",
+) {
   const doc = win.document;
   const element = <K extends keyof HTMLElementTagNameMap>(tag: K) =>
     doc.createElementNS(
@@ -214,6 +223,7 @@ export async function showNoteSearch(win: Window, currentItem: Zotero.Item) {
   dialog.append(title, query, status, results, close);
   doc.documentElement.append(dialog);
   dialog.showModal();
+  query.value = initialQuery;
   query.focus();
   await search();
 }

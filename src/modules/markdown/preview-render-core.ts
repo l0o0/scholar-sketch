@@ -14,6 +14,7 @@ import { isWikiImageTarget, parseWikiImage } from "./images/reference";
 import { configureInlineHtml } from "./inline-html";
 import { highlightSyntax } from "./highlight-syntax";
 import { calloutSyntax } from "./callout-syntax";
+import { tagSyntax } from "./tag-syntax";
 import { parseHtmlTable, type HtmlTable } from "./html-table";
 import {
   isSafeAttachmentDataUrl,
@@ -53,6 +54,7 @@ const md = new MarkdownItCtor({
 md.use(footnote);
 md.use(highlightSyntax);
 md.use(calloutSyntax);
+md.use(tagSyntax);
 configureMath(md);
 configureInlineHtml(md);
 

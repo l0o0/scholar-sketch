@@ -1,6 +1,7 @@
 import type { InlineRange } from "./types";
 import { parseNoteLink } from "../../modules/markdown/note-links";
 import { parseMathRanges } from "./math-syntax";
+import { parseTagAt } from "../../modules/markdown/tag-syntax";
 
 /**
  * L2 inline ranges for a single line (offsets relative to the line string).
@@ -154,6 +155,16 @@ function parseInline(
         out.push({ from: i + 2, to: close, kind: "strike" });
         out.push({ from: close, to: close + 2, kind: "mark" });
         i = close + 2;
+        continue;
+      }
+    }
+
+    // Tag #name (Obsidian). Only styled; the text stays as typed.
+    if (!isEscaped && line[i] === "#") {
+      const tag = parseTagAt(line, i);
+      if (tag) {
+        out.push({ from: i, to: tag.end, kind: "tag" });
+        i = tag.end;
         continue;
       }
     }

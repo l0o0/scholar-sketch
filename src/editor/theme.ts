@@ -145,6 +145,13 @@ function createLivePreviewStyles(
       color: "var(--zmd-callout-color)",
       fontWeight: "600",
     },
+    ".zmd-lp-tag": {
+      color: "var(--zmd-style-link, var(--zmd-accent, #2563eb))",
+      backgroundColor:
+        "color-mix(in srgb, var(--zmd-style-link, var(--zmd-accent, #2563eb)) 12%, transparent)",
+      borderRadius: "999px",
+      padding: "0 0.3em",
+    },
     ".zmd-lp-highlight": {
       // Matches the preview's <mark> so both modes look alike.
       backgroundColor:
