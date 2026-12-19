@@ -132,6 +132,19 @@ function createLivePreviewStyles(
     ".zmd-lp-strike": {
       textDecoration: "line-through",
     },
+    ".cm-line.zmd-lp-quote.zmd-lp-callout": {
+      borderLeftColor: "var(--zmd-callout-color)",
+      backgroundColor:
+        "color-mix(in srgb, var(--zmd-callout-color) 8%, transparent)",
+    },
+    ".cm-line.zmd-lp-callout-first": {
+      borderTopRightRadius: "6px",
+      paddingTop: "0.25em",
+    },
+    ".cm-line.zmd-lp-callout-last": {
+      borderBottomRightRadius: "6px",
+      paddingBottom: "0.25em",
+    },
     ".zmd-lp-callout-marker": {
       color: "var(--zmd-callout-color)",
       backgroundColor:

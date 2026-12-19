@@ -158,7 +158,7 @@ A callout is a quote whose first line starts with `[!type] Title`:
 > Group two has only 12 participants.
 ```
 
-Supported types are `note`, `info`, `tip`, `success`, `question`, `warning`, `failure`, `danger`, `bug`, `example`, `quote`, `abstract` and `todo`, plus Obsidian's aliases such as `faq` and `caution`; unknown types look like `note`. Without a title, the type name is used. `[!tip]-` starts folded and `[!tip]+` starts open; click the title to toggle. Read-only preview, HTML/PDF exports and slides show the full callout; live preview keeps the source text and only colors the type marker and title.
+Supported types are `note`, `info`, `tip`, `success`, `question`, `warning`, `failure`, `danger`, `bug`, `example`, `quote`, `abstract` and `todo`, plus Obsidian's aliases such as `faq` and `caution`; unknown types look like `note`. Without a title, the type name is used. `[!tip]-` starts folded and `[!tip]+` starts open; click the title to toggle. Read-only preview, HTML/PDF exports and slides show the full callout; live preview keeps the source text editable and tints the whole callout with its type color, including the border, type marker and title; folding applies only in read-only preview.
 
 Type `#tag` after a space or at the start of a line to add a tag, for example `#method` or `#to-do`; use `/` for levels, as in `#method/survey`. Numbers alone (such as `#2026`) are not tags, and `#` in code is ignored. Live preview and read-only preview show tags as colored chips. In read-only preview, click a tag (or focus it and press `Enter`) to open **Search library notes** for that tag. The results include nested tags (`#method/survey`) but not longer tag names (`#methods`).
 
