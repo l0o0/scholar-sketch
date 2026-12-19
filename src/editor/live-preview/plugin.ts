@@ -1884,6 +1884,10 @@ export function buildLivePreviewDecorations(
         );
       } else if (r.kind === "tag") {
         ranges.push(Decoration.mark({ class: "zmd-lp-tag" }).range(from, to));
+      } else if (r.kind === "blockId") {
+        ranges.push(
+          Decoration.mark({ class: "zmd-lp-block-id" }).range(from, to),
+        );
       } else if (r.kind === "highlight") {
         ranges.push(
           Decoration.mark({ class: "zmd-lp-highlight" }).range(from, to),

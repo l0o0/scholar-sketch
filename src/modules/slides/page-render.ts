@@ -7,6 +7,7 @@ import { citationOccurrences } from "../markdown/paper/citation-occurrences";
 import { highlightFencedCode } from "../markdown/code-highlight";
 import { highlightSyntax } from "../markdown/highlight-syntax";
 import { calloutSyntax } from "../markdown/callout-syntax";
+import { blockIdSyntax } from "../markdown/block-refs";
 import type { ManuscriptCitation } from "../markdown/paper/citations";
 import type {
   Slide,
@@ -25,6 +26,7 @@ const markdown = new MarkdownIt({
 });
 markdown.use(highlightSyntax);
 markdown.use(calloutSyntax);
+markdown.use(blockIdSyntax);
 markdown.use(katex, {
   output: "htmlAndMathml",
   trust: false,

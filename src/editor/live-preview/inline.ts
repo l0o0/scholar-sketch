@@ -2,6 +2,7 @@ import type { InlineRange } from "./types";
 import { parseNoteLink } from "../../modules/markdown/note-links";
 import { parseMathRanges } from "./math-syntax";
 import { parseTagAt } from "../../modules/markdown/tag-syntax";
+import { BLOCK_ID_MARKER } from "../../modules/markdown/block-refs";
 
 /**
  * L2 inline ranges for a single line (offsets relative to the line string).
@@ -220,6 +221,15 @@ function parseInline(
     }
 
     i++;
+  }
+  // Block ID `^id` at the end of a line (Obsidian): dimmed, kept as typed.
+  const blockId = BLOCK_ID_MARKER.exec(line);
+  if (blockId) {
+    const from = blockId.index + blockId[0].indexOf("^");
+    const to = from + blockId[1].length + 1;
+    // Skip it when another syntax (code, a link) already covers those chars.
+    if (!out.some((range) => range.from < to && range.to > from))
+      out.push({ from, to, kind: "blockId" });
   }
   return out;
 }

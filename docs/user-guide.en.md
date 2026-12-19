@@ -133,6 +133,8 @@ After `[[`, enter a note name followed by `#` to choose a heading in that note. 
 
 The text after `|` is the displayed label. Markdown note links inserted from the candidate list usually include an attachment identifier to distinguish notes with the same name. For everyday use, simply select a result from the list.
 
+To link to a single paragraph or list item, add a space and a block ID to the end of its last line, as in Obsidian: `…the result holds. ^finding`. For tables, quotes and other blocks, put `^table-1` on its own line after a blank line below the block. Block IDs may contain letters, digits and hyphens. Then `[[Reading notes#^finding]]` jumps to that paragraph, `![[Reading notes#^finding]]` embeds only that paragraph, and hover previews show only that paragraph. Type block IDs yourself; read-only preview, exports and slides hide them, and live preview dims them.
+
 ### Embed another note
 
 Put `!` before a note link to show the target note's content in read-only preview. With `#heading`, only that section appears:

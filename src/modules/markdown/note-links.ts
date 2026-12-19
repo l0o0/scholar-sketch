@@ -1,6 +1,7 @@
 import { isPdfDocumentLink, parseDocumentLink } from "./document-link-shared";
 import { GFM, parser as markdownParser } from "@lezer/markdown";
 import MarkdownIt from "markdown-it";
+import { noteBlockRange } from "./block-refs";
 
 export interface PortableNote {
   libraryID: number;
@@ -694,6 +695,10 @@ export function noteHeadingPosition(
   content: string,
   heading: string,
 ): number | null {
+  // `#^id` names a block rather than a heading.
+  const decoded = decodeHeading(heading);
+  if (decoded.startsWith("^"))
+    return noteBlockRange(content, decoded)?.from ?? null;
   const wantedText = headingText(decodeHeading(heading)).toLocaleLowerCase();
   const wantedSlug = headingSlug(heading);
   const headings = noteHeadings(content);

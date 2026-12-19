@@ -15,6 +15,7 @@ import { configureInlineHtml } from "./inline-html";
 import { highlightSyntax } from "./highlight-syntax";
 import { calloutSyntax } from "./callout-syntax";
 import { tagSyntax } from "./tag-syntax";
+import { blockIdSyntax, noteBlockRange } from "./block-refs";
 import { parseHtmlTable, type HtmlTable } from "./html-table";
 import {
   isSafeAttachmentDataUrl,
@@ -55,6 +56,7 @@ md.use(footnote);
 md.use(highlightSyntax);
 md.use(calloutSyntax);
 md.use(tagSyntax);
+md.use(blockIdSyntax);
 configureMath(md);
 configureInlineHtml(md);
 
@@ -409,6 +411,15 @@ export function markdownPreviewFragment(
   source: string,
   { maxChars, heading }: { maxChars: number; heading?: string },
 ): { source: string; headingFound?: boolean } {
+  if (heading?.startsWith("^")) {
+    // A block reference shows just that block, without its ID marker.
+    const block = noteBlockRange(source, heading);
+    if (!block) return { source: "", headingFound: false };
+    return {
+      source: source.slice(block.from, block.markerFrom).slice(0, maxChars),
+      headingFound: true,
+    };
+  }
   const position = heading ? noteHeadingPosition(source, heading) : 0;
   if (position === null) return { source: "", headingFound: false };
   const selected = source.slice(position, position + maxChars);

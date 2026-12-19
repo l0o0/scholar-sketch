@@ -152,6 +152,10 @@ function createLivePreviewStyles(
       borderRadius: "999px",
       padding: "0 0.3em",
     },
+    ".zmd-lp-block-id": {
+      opacity: "0.45",
+      fontSize: "0.85em",
+    },
     ".zmd-lp-highlight": {
       // Matches the preview's <mark> so both modes look alike.
       backgroundColor:
