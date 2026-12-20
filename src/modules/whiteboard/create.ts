@@ -239,6 +239,9 @@ export async function createWhiteboardAttachment(
       title: filename,
       contentType: "application/json",
       charset: "utf-8",
+      // Selecting during import opens the sidebar before embedded assets
+      // are externalized, racing this same attachment's initial write.
+      saveOptions: { skipSelect: true },
     });
 
     if (!attachment?.id) {

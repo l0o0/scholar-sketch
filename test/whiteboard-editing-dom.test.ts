@@ -779,12 +779,41 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       target: [],
       ghosts: [],
     };
+    await act(async () =>
+      api.setAgentPresence({
+        ...presence,
+        ghosts: [
+          {
+            id: "next",
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+            draft: { type: "claim", text: "Draft <em>only</em>" },
+          },
+        ],
+      }),
+    );
+    const preview = container.querySelector<HTMLButtonElement>(
+      '.zmd-board-agent button[data-action="preview"]',
+    )!;
+    assert.equal(preview.getAttribute("aria-label"), "Pause");
+    await act(async () => preview.click());
+    assert.equal(preview.getAttribute("aria-label"), "Resume");
+    assert.equal(container.querySelector(".zmd-agent-ghost"), null);
+    await act(async () => preview.click());
+    const ghost = container.querySelector(".zmd-agent-ghost")!;
+    assert.ok(ghost.textContent?.includes("Draft <em>only</em>"));
+    assert.equal(ghost.querySelector("em"), null);
+    assert.deepEqual(api.getSnapshot(), base);
     await act(async () => api.setAgentPresence(presence));
     const follow = () =>
       container.querySelector<HTMLButtonElement>(
         ".zmd-board-agent button[aria-pressed]",
       );
+    assert.equal(follow()?.getAttribute("aria-label"), "Follow");
     await act(async () => follow()?.click());
+    assert.equal(follow()?.getAttribute("aria-label"), "Stop");
     assert.equal(follow()?.getAttribute("aria-pressed"), "true");
     assert.equal(api.applyCardCommand(generation, batch).status, "placed");
     const confirm = {

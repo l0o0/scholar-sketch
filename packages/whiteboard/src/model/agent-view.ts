@@ -1,4 +1,8 @@
-import type { CanvasAgentPreview } from "./agent-operations";
+import { NOTE_TYPES } from "./academic";
+import {
+  CANVAS_DRAFT_LIMIT,
+  type CanvasAgentPreview,
+} from "./agent-operations";
 
 export interface CanvasAgentPresence {
   sessionId: string;
@@ -66,8 +70,17 @@ export function isCanvasAgentPresence(
         box &&
         typeof box === "object" &&
         Object.keys(box).every((key) =>
-          ["id", "x", "y", "width", "height"].includes(key),
+          ["id", "x", "y", "width", "height", "draft"].includes(key),
         ) &&
+        (box.draft === undefined ||
+          (box.draft &&
+            typeof box.draft === "object" &&
+            Object.keys(box.draft).every(
+              (key) => key === "text" || key === "type",
+            ) &&
+            NOTE_TYPES.includes(box.draft.type) &&
+            typeof box.draft.text === "string" &&
+            box.draft.text.length <= CANVAS_DRAFT_LIMIT)) &&
         typeof box.id === "string" &&
         box.id.length > 0 &&
         box.width > 0 &&

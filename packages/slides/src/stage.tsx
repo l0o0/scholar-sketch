@@ -131,14 +131,7 @@ export interface EditField {
   prefix: string;
   suffix: string;
   text: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  fontSize: number;
-  fontFamily: string;
-  fontWeight: string;
-  colors: ReturnType<typeof slideTextColors>;
+  locate(row: HTMLElement): HTMLElement | null | undefined;
 }
 function tableFields(line: string) {
   const cells: Array<{ start: number; end: number }> = [];
@@ -161,7 +154,11 @@ function tableFields(line: string) {
   }
   return cells;
 }
-function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
+function sourceField(
+  block: SlideBlock,
+  target: Element,
+  row: HTMLElement,
+): Omit<EditField, "block"> {
   const source = block.type === "image" ? (block.caption ?? "") : block.text;
   const cell = target.closest<HTMLTableCellElement>("th,td");
   const item = target.closest<HTMLLIElement>("li");
@@ -202,7 +199,8 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
         tablesSeen === tableIndex &&
         cellRow === tableRow
       ) {
-        const field = tableFields(line)[cell.cellIndex];
+        const column = cell.cellIndex;
+        const field = tableFields(line)[column];
         if (field) {
           const from = pos + field.start,
             to = pos + field.end;
@@ -210,7 +208,10 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
             prefix: source.slice(0, from),
             text: source.slice(from, to),
             suffix: source.slice(to),
-            anchor: cell,
+            locate: (block) =>
+              block.querySelectorAll("table")[tableIndex]?.rows[cellRow]?.cells[
+                column
+              ],
           };
         }
       }
@@ -222,7 +223,7 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
           prefix: source.slice(0, from),
           text: source.slice(from, to),
           suffix: source.slice(to),
-          anchor: item,
+          locate: (block) => block.querySelectorAll("li")[itemIndex],
         };
       }
     }
@@ -241,7 +242,7 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
         prefix: parts.slice(0, ix).join(""),
         text: parts[ix],
         suffix: parts.slice(ix + 1).join(""),
-        anchor: paragraph,
+        locate: (block) => block.querySelectorAll("p")[ix / 2],
       };
     }
   }
@@ -249,10 +250,10 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
     prefix: "",
     text: source,
     suffix: "",
-    anchor:
+    locate:
       block.type === "image"
-        ? (row.querySelector("figcaption") ?? row)
-        : (row.firstElementChild ?? row),
+        ? (block) => block.querySelector("figcaption") ?? block
+        : (block) => block.querySelector<HTMLElement>(":scope > :first-child"),
   };
 }
 export function Stage({
@@ -383,21 +384,7 @@ export function Stage({
               (b) => b.id === row.dataset.blockId,
             );
             if (!block) return;
-            const field = sourceField(block, target, row),
-              rect = field.anchor.getBoundingClientRect();
-            const textStyle = getComputedStyle(field.anchor);
-            onField({
-              ...field,
-              block,
-              colors: slideTextColors(field.anchor),
-              x: (rect.left - base.left) / scale,
-              y: (rect.top - base.top) / scale,
-              width: Math.max(80, rect.width / scale),
-              height: Math.max(36, rect.height / scale),
-              fontSize: parseFloat(textStyle.fontSize) || 24,
-              fontFamily: textStyle.fontFamily,
-              fontWeight: textStyle.fontWeight,
-            });
+            onField({ ...sourceField(block, target, row), block });
           }}
         >
           <Page deck={deck} slide={slide} onReady={measure} />
@@ -406,6 +393,68 @@ export function Stage({
       </div>
     </div>
   );
+}
+// Page replaces its rendered DOM on each edit. Keep the focused textarea
+// alive and reattach only its geometry to the corresponding rendered field.
+function followField(node: HTMLTextAreaElement, field: EditField) {
+  const paper = node.closest(".ss-paper")!;
+  const mount = paper.querySelector(".ss-page-mount")!;
+  let anchor: HTMLElement | null | undefined;
+  const measure = () => {
+    if (!anchor) return;
+    const base = paper.getBoundingClientRect();
+    const scale = base.width / 1280;
+    if (!scale) return;
+    const rect = anchor.getBoundingClientRect();
+    const x = (rect.left - base.left) / scale;
+    const y = (rect.top - base.top) / scale;
+    const style = getComputedStyle(anchor);
+    const line =
+      parseFloat(style.lineHeight) || parseFloat(style.fontSize) || 24;
+    // Some heading fonts extend beyond the line box. Avoid scrolling the
+    // first line out of view when the caret moves to the next line.
+    const height = Math.max(rect.height / scale, line, anchor.scrollHeight);
+    Object.assign(node.style, {
+      left: x + "px",
+      top: y + "px",
+      width: Math.min(1280 - x, Math.ceil(rect.width / scale)) + "px",
+      height: Math.min(720 - y, Math.ceil(height)) + "px",
+      fontSize: style.fontSize,
+      fontFamily: style.fontFamily,
+      fontWeight: style.fontWeight,
+      lineHeight: style.lineHeight,
+      letterSpacing: style.letterSpacing,
+      textAlign: style.textAlign,
+      padding: style.padding,
+      ...slideTextColors(anchor),
+    });
+  };
+  const resize = new ResizeObserver(measure);
+  const bind = () => {
+    resize.disconnect();
+    const row = mount.querySelector<HTMLElement>(
+      `[data-block-id="${CSS.escape(field.block.id)}"]`,
+    );
+    anchor = row && field.locate(row);
+    if (!anchor) return;
+    anchor.style.visibility = "hidden";
+    if (!anchor.hasChildNodes()) anchor.style.minHeight = "1lh";
+    measure();
+    resize.observe(anchor);
+  };
+  bind();
+  const observer = new MutationObserver(bind);
+  observer.observe(mount, { childList: true });
+  mount.addEventListener("load", measure, true);
+  return () => {
+    observer.disconnect();
+    resize.disconnect();
+    mount.removeEventListener("load", measure, true);
+    if (anchor) {
+      anchor.style.removeProperty("visibility");
+      if (!anchor.hasChildNodes()) anchor.style.removeProperty("min-height");
+    }
+  };
 }
 export function InlineInput({
   field,
@@ -423,8 +472,10 @@ export function InlineInput({
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const node = ref.current!;
-    node.focus();
+    const stop = followField(node, field);
+    node.focus({ preventScroll: true });
     node.setSelectionRange(node.value.length, node.value.length);
+    return stop;
   }, [field]);
   return (
     <textarea
@@ -433,22 +484,10 @@ export function InlineInput({
       ref={ref}
       value={value}
       aria-label={slidesWebMessages(locale).editContent}
-      style={{
-        left: field.x,
-        top: field.y,
-        width: Math.min(field.width, 1280 - field.x),
-        height: Math.min(
-          720 - field.y,
-          Math.max(field.height, field.fontSize * 1.7),
-        ),
-        fontSize: field.fontSize,
-        fontFamily: field.fontFamily,
-        fontWeight: field.fontWeight,
-        ...field.colors,
-      }}
       onChange={(e) => onChange(e.target.value)}
       onBlur={close}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
         if (
           e.key === "Escape" ||
           (e.key === "Enter" && (e.ctrlKey || e.metaKey))

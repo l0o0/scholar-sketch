@@ -7,7 +7,13 @@ import {
 import { canvasNodeUiSurfaceDefaults } from "../model/academic";
 import { NoteTypeIcon } from "../whiteboard/icons";
 import { noteTypePrompt } from "./labels";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import type {
   WhiteboardAttachmentSyncState,
   WhiteboardLabels,
@@ -132,6 +138,32 @@ export function TopIsland(props: TopIslandProps) {
   const templateTriggerRef = useRef<HTMLButtonElement>(null);
   const drawTriggerRef = useRef<HTMLButtonElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
+
+  // The floating toolbar can wrap after a resize or a selection change.
+  // Keep notices and the available menu height aligned to its actual bottom.
+  useLayoutEffect(() => {
+    const toolbar = menuRef.current?.querySelector<HTMLElement>(
+      ".zmd-board-top-island",
+    );
+    const host = toolbar?.closest<HTMLElement>(".zmd-board-host");
+    if (props.sidebar || !toolbar || !host) return;
+    const measure = () => {
+      host.style.setProperty(
+        "--zmd-board-toolbar-bottom",
+        `${toolbar.offsetTop + toolbar.offsetHeight}px`,
+      );
+    };
+    measure();
+    const observer = new toolbar.ownerDocument.defaultView!.ResizeObserver(
+      measure,
+    );
+    observer.observe(toolbar);
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      host.style.removeProperty("--zmd-board-toolbar-bottom");
+    };
+  }, [props.sidebar]);
 
   const closeMoreMenu = () => {
     setOpenMenu(null);
@@ -847,6 +879,17 @@ export function TopIsland(props: TopIslandProps) {
     );
   }
 
+  const saveLabel =
+    props.saveState === "saving"
+      ? labels.saving
+      : props.saveState === "error"
+        ? labels.saveFailed
+        : props.attachmentSyncState.status === "pending"
+          ? (labels.attachmentSyncPending ?? labels.saved)
+          : props.attachmentSyncState.status === "synced"
+            ? (labels.attachmentSynced ?? labels.saved)
+            : labels.saved;
+
   return (
     <div ref={menuRef} className="zmd-board-toolbars">
       <div
@@ -1001,16 +1044,11 @@ export function TopIsland(props: TopIslandProps) {
             </div>
           ) : null}
         </div>
-        <span className={`zmd-board-save-state is-${props.saveState}`}>
-          {props.saveState === "saving"
-            ? labels.saving
-            : props.saveState === "error"
-              ? labels.saveFailed
-              : props.attachmentSyncState.status === "pending"
-                ? (labels.attachmentSyncPending ?? labels.saved)
-                : props.attachmentSyncState.status === "synced"
-                  ? (labels.attachmentSynced ?? labels.saved)
-                  : labels.saved}
+        <span
+          className={`zmd-board-save-state is-${props.saveState}`}
+          title={saveLabel}
+        >
+          {saveLabel}
         </span>
       </div>
     </div>

@@ -412,11 +412,13 @@ export function SlidesApp({
   }
   function undoEdit() {
     end();
-    editor.undo();
+    const id = editor.undo();
+    if (id && id !== active) select(id, !grid);
   }
   function redoEdit() {
     end();
-    editor.redo();
+    const id = editor.redo();
+    if (id && id !== active) select(id, !grid);
   }
   function toggleGrid() {
     end();
@@ -439,7 +441,7 @@ export function SlidesApp({
       editor.deck.slides[
         Math.max(0, Math.min(i, editor.deck.slides.length - 1))
       ];
-    if (page) select(page.id);
+    if (page) select(page.id, !grid);
   }
   function next(delta: number) {
     selectIndex(index + delta);
@@ -447,7 +449,10 @@ export function SlidesApp({
   function saveSlide(nextPage: Slide, key?: string) {
     pauseAgent();
     if (editable && editor.deck.slides.some((s) => s.id === nextPage.id))
-      editor.commit(replaceSlide(editor.deck, nextPage), key);
+      editor.commit(replaceSlide(editor.deck, nextPage), key, {
+        before: nextPage.id,
+        after: nextPage.id,
+      });
   }
   function closeAdjust() {
     setAdjust(false);
@@ -489,7 +494,10 @@ export function SlidesApp({
     const fresh = templateSlide(template, msg, sid);
     const slides = [...current.slides];
     slides.splice(i + 1, 0, fresh);
-    editor.commit({ ...current, slides });
+    editor.commit({ ...current, slides }, undefined, {
+      before: id,
+      after: fresh.id,
+    });
     select(fresh.id, !grid);
   }
   function pageOp(action: PageAction, id: string, confirmed = false) {
@@ -547,7 +555,10 @@ export function SlidesApp({
         break;
       }
     }
-    editor.commit({ ...current, slides });
+    editor.commit({ ...current, slides }, undefined, {
+      before: id,
+      after: chosen,
+    });
     select(chosen, !grid);
   }
   function reorder(from: string, to: string) {
@@ -557,7 +568,10 @@ export function SlidesApp({
       j = slides.findIndex((s) => s.id === to);
     if (i < 0 || j < 0) return;
     slides.splice(j, 0, slides.splice(i, 1)[0]);
-    editor.commit({ ...editor.deck, slides });
+    editor.commit({ ...editor.deck, slides }, undefined, {
+      before: from,
+      after: from,
+    });
   }
   async function pickImage() {
     const image = await port.request("insertImage", {});
@@ -1429,13 +1443,13 @@ export function SlidesApp({
                 }
                 previewAction={
                   live
-                    ? { label: msg.pausePreview, run: pauseAgent }
+                    ? { paused: false, run: pauseAgent }
                     : canWatch &&
                         editor.status === "saved" &&
                         activity &&
                         pausedAgent === activity.sessionId
                       ? {
-                          label: msg.resumePreview,
+                          paused: true,
                           run: () => setPausedAgent(null),
                         }
                       : undefined

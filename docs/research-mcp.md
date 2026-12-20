@@ -27,7 +27,7 @@ Agent 可以在正式提交前，连续发送一段 Markdown 或一页幻灯片�
 
 点击「跟随 Agent」可查看当前段落或幻灯片。开始本地编辑、选择或拖动时会停止跟随。Agent 主笔模式中的 Markdown 正式修改，以及演示稿中的已更新内容，会短暂高亮；人主笔模式的修改进入审阅建议。
 
-白板可用 `research_read({uri, canvasOffset: 0})` 查看卡片和连线 ID、位置及文字摘要，后续用同一修订和返回的 `nextCanvasOffset` 继续读取。Agent 可以先用 `canvas_preview` 展示虚线占位，再用 `canvas_edit` 提交。打开的白板通过编辑器保存，一次撤销可收回整批修改；关闭的白板先核对磁盘修订再写入。[白板操作与参数](canvas-api.md#mcp-editing-and-live-previews)
+白板可用 `research_read({uri, canvasOffset: 0})` 查看卡片和连线 ID、位置及文字摘要，后续用同一修订和返回的 `nextCanvasOffset` 继续读取。Agent 可以先用 `canvas_preview` 显示虚线轮廓和新增或修改的笔记摘要，再用 `canvas_edit` 提交。打开的白板通过编辑器保存，一次撤销可收回整批修改；关闭的白板先核对磁盘修订再写入。[白板操作与参数](canvas-api.md#mcp-editing-and-live-previews)
 
 允许使用客户端挂钩时，可让 Codex 或 Claude Code 在工具执行、等待许可和轮次结束时自动上报状态。示例在独立进程中发送请求，使用当前连接显式授权的文档。[客户端 Hook 配置与示例](../examples/mcp/README.md)
 

@@ -1,4 +1,12 @@
 import { createPortal } from "react-dom";
+import {
+  IconFollow,
+  IconPause,
+  IconPlay,
+  IconQuestion,
+  NoteTypeIcon,
+} from "../whiteboard/icons";
+import { noteTypeLabel, useWhiteboardLabels } from "./labels";
 import { getNoteType } from "../model/academic";
 import type { CanvasFlowNode } from "../nodes/types";
 import { isEditableTarget } from "../whiteboard/keyboard";
@@ -55,6 +63,7 @@ export function AgentPresenceOverlay({
   revision: number;
 }) {
   const flow = useReactFlow<CanvasFlowNode>();
+  const labels = useWhiteboardLabels();
   const [pausedSession, setPausedSession] = useState<string | null>(null);
   const manuallyPaused = Boolean(
     presence && pausedSession === presence.sessionId,
@@ -69,6 +78,10 @@ export function AgentPresenceOverlay({
     : undefined;
   const [followSession, setFollowSession] = useState<string | null>(null);
   const following = !!presence && followSession === presence.sessionId;
+  const followLabel = following ? presence?.stopLabel : presence?.followLabel;
+  const previewLabel = manuallyPaused
+    ? presence?.resumeLabel
+    : presence?.pauseLabel;
   const [hidden, setHidden] = useState("");
   const [flash, setFlash] = useState<Boxes>([]);
   const ref = useRef<HTMLDivElement>(null);
@@ -143,7 +156,17 @@ export function AgentPresenceOverlay({
     presence?.state === "done" && landing.length ? landing : ghosts;
   const ids = presence?.target;
   // Unchanged status text/progress must not restart an in-flight camera movement.
-  const signature = JSON.stringify(destination?.length ? destination : ids);
+  const signature = JSON.stringify(
+    destination?.length
+      ? destination.map(({ id, x, y, width, height }) => [
+          id,
+          x,
+          y,
+          width,
+          height,
+        ])
+      : ids,
+  );
   useEffect(() => {
     if (
       !following ||
@@ -215,6 +238,15 @@ export function AgentPresenceOverlay({
           height: box.height,
         }}
       >
+        {ghost && box.draft && (
+          <div className="zmd-agent-draft">
+            <div className="zmd-agent-draft-kind">
+              <NoteTypeIcon type={box.draft.type} />
+              {noteTypeLabel(labels, box.draft.type)}
+            </div>
+            <div dir="auto">{box.draft.text}</div>
+          </div>
+        )}
         <span>✦</span>
       </div>
     ));
@@ -254,35 +286,44 @@ export function AgentPresenceOverlay({
             {presence.state === "working" && (
               <button
                 type="button"
+                aria-label={followLabel}
+                title={followLabel}
                 aria-pressed={following}
                 disabled={guarded}
                 onClick={() =>
                   setFollowSession(following ? null : presence.sessionId)
                 }
               >
-                {following ? presence.stopLabel : presence.followLabel}
+                <IconFollow />
+                <span>{followLabel}</span>
               </button>
             )}
             {presence.state === "working" && !!ghosts?.length && (
               <button
                 type="button"
                 data-action="preview"
+                aria-label={previewLabel}
+                title={previewLabel}
                 aria-pressed={manuallyPaused}
                 disabled={guarded}
                 onClick={() =>
                   setPausedSession(manuallyPaused ? null : presence.sessionId)
                 }
               >
-                {manuallyPaused ? presence.resumeLabel : presence.pauseLabel}
+                {manuallyPaused ? <IconPlay /> : <IconPause />}
+                <span>{previewLabel}</span>
               </button>
             )}
             {question && (
               <button
                 type="button"
                 data-action="question"
+                aria-label={presence.questionLabel}
+                title={presence.questionLabel}
                 onClick={() => focusQuestion(question)}
               >
-                {presence.questionLabel}
+                <IconQuestion />
+                <span>{presence.questionLabel}</span>
               </button>
             )}
             {terminal && (

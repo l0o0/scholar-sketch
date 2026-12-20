@@ -144,7 +144,7 @@ async function mountWorkspace(
   const stage = (s: string) =>
     container.querySelector<typeof win.document.body>(".ss-paper " + s)!;
   const click = async (target: ReturnType<typeof stage>) => {
-    await act(() => {
+    await act(async () => {
       for (const type of ["pointerdown", "pointerup"])
         target.dispatchEvent(
           new win.PointerEvent(type, {
@@ -157,7 +157,7 @@ async function mountWorkspace(
     });
   };
   const key = (key: string, ctrlKey = false) =>
-    act(() => {
+    act(async () => {
       win.document.activeElement!.dispatchEvent(
         new win.KeyboardEvent("keydown", {
           bubbles: true,
@@ -168,13 +168,18 @@ async function mountWorkspace(
       );
     });
   // React tracks the element's own value setter, while typing calls the native setter.
-  const type = (input: HTMLTextAreaElement | HTMLInputElement, value: string) =>
-    act(() => {
+  const type = (
+    input: HTMLTextAreaElement | HTMLInputElement,
+    value: string,
+    caret?: number,
+  ) =>
+    act(async () => {
       const proto =
         input.tagName === "TEXTAREA"
           ? win.HTMLTextAreaElement.prototype
           : win.HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(input, value);
+      if (caret !== undefined) input.setSelectionRange(caret, caret);
       input.dispatchEvent(
         new win.Event("input", { bubbles: true }) as unknown as Event,
       );
@@ -208,6 +213,93 @@ async function mountWorkspace(
     emit: (event: SlidesEvent) => act(async () => listener?.(event)),
   };
 }
+test("inline editing follows a wrapped title and a reflowed table cell without resetting the caret", async (t) => {
+  const ui = await mountWorkspace(t, ({ deck }) => {
+    deck.slides[0].blocks = [
+      { id: "title", type: "heading", text: "Short" },
+      {
+        id: "table",
+        type: "text",
+        text: "| X | Y |\n| --- | --- |\n| One | Two |",
+      },
+    ];
+  });
+  const { win, stage, click, key, type } = ui;
+  // Model layout after an asynchronously replaced page. The edited element
+  // moves when a title wraps or a table column changes width.
+  const bounds = win.HTMLElement.prototype.getBoundingClientRect;
+  t.mock.method(
+    win.HTMLElement.prototype,
+    "getBoundingClientRect",
+    function (this: HTMLElement) {
+      if (this.matches("h2,td") && this.textContent?.includes("wrapping"))
+        return new win.DOMRect(110, 25, 240, 112);
+      return bounds.call(this);
+    },
+  );
+  for (const selector of ["h2", "td:last-child"]) {
+    await click(stage(selector));
+    const input = stage(".ss-inline-input") as unknown as HTMLTextAreaElement;
+    const original = stage(selector);
+    const replacement = "A wrapping line";
+    await type(input, replacement, 4);
+    assert.notEqual(stage(selector), original);
+    assert.equal(stage(selector).textContent, replacement);
+    assert.equal(win.document.activeElement, input);
+    assert.equal(input.selectionStart, 4);
+    assert.equal(input.style.left, "110px");
+    assert.equal(input.style.top, "25px");
+    assert.equal(input.style.width, "240px");
+    assert.equal(input.style.height, "112px");
+    assert.equal(win.getComputedStyle(stage(selector)).visibility, "hidden");
+    assert.notEqual(
+      win.getComputedStyle(stage("td:first-child")).visibility,
+      "hidden",
+    );
+    await key("Escape");
+    assert.notEqual(win.getComputedStyle(stage(selector)).visibility, "hidden");
+  }
+});
+test("undo and redo return to the relevant slide across page creation", async (t) => {
+  const { container, stage, draft, key } = await mountWorkspace(t);
+  const go = (name: string) =>
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+        .click(),
+    );
+  const current = () => stage(".zmd-slides-page").dataset.slideId;
+  await key("End");
+  assert.equal(current(), draft.slides[1].id);
+  await go("Add slide");
+  const added = current();
+  assert.ok(added && !draft.slides.some((page) => page.id === added));
+  await key("z", true);
+  assert.equal(current(), draft.slides[1].id);
+  await key("Home");
+  await go("Redo");
+  assert.equal(current(), added);
+});
+
+test("arrow navigation keeps thumbnail focus and stays in the grid until a page opens", async (t) => {
+  const { container, win, key, stage } = await mountWorkspace(t);
+  const selected = () =>
+    container.querySelector<HTMLButtonElement>(
+      '.ss-thumb-pick[aria-current="page"]',
+    )!;
+  await act(() => selected().focus());
+  await key("ArrowRight");
+  assert.equal(stage(".zmd-slides-page").dataset.slideId, "p2");
+  assert.ok(win.document.activeElement === selected());
+  await key("g");
+  await key("ArrowLeft");
+  assert.ok(container.querySelector(".ss-grid"));
+  assert.ok(win.document.activeElement === selected());
+  await act(() => selected().click());
+  assert.equal(container.querySelector(".ss-grid"), null);
+  assert.equal(stage(".zmd-slides-page").dataset.slideId, "p");
+});
+
 test("canvas selection owns nudge, undo and delete after inline editing, and saving reads pending geometry", async (t) => {
   const ui = await mountWorkspace(t);
   const { win, container, initial, writes, stage, click, key, type } = ui;
@@ -659,4 +751,149 @@ test("following respects reduced motion in the thumbnail rail and selecting a ca
   assert.ok(
     !ui.container.querySelector('.ss-agent-activity [aria-pressed="true"]'),
   );
+});
+
+test("clicking the audience slide reveals its steps before changing pages, without hijacking links, selections or ink", async (t) => {
+  const { container, stage, click, key, win, requests } = await mountWorkspace(
+    t,
+    ({ deck }) => {
+      deck.slides[0].blocks = [
+        { id: "h", type: "heading", text: "First" },
+        { id: "link", type: "text", text: "[Source](https://example.com/)" },
+        { id: "late", type: "text", text: "Result" },
+      ];
+      deck.slides[0].steps = { late: 1 };
+    },
+  );
+  const page = () => stage(".zmd-slides-page").dataset.slideId;
+  const step = () =>
+    container.querySelector(".ss-build-progress")?.textContent?.trim();
+  await click(container.querySelector('[aria-label="Present"]')!);
+  assert.match(step()!, /0\/1/);
+  await click(stage("a"));
+  assert.ok(requests.includes("openLink"));
+  const selection = win.document.getSelection()!;
+  selection.selectAllChildren(stage("h2"));
+  await click(stage("h2"));
+  selection.removeAllRanges();
+  const pen = container.querySelector('[aria-label="Pen"]')!;
+  await click(pen);
+  await act(() => {
+    stage(".ss-ink").dispatchEvent(
+      new win.MouseEvent("click", { bubbles: true }),
+    );
+  });
+  await click(pen);
+  assert.match(step()!, /0\/1/);
+  await click(stage("h2"));
+  assert.equal(page(), "p");
+  assert.match(step()!, /1\/1/);
+  await click(stage(".zmd-slides-page"));
+  assert.equal(page(), "p2");
+  await key("ArrowLeft");
+  assert.equal(page(), "p");
+  assert.match(step()!, /1\/1/);
+});
+
+test("private notes remain in presenter view and never appear on the audience screen", async (t) => {
+  const { container, win, click, key } = await mountWorkspace(t, ({ deck }) => {
+    deck.slides[0].notes = "Private rehearsal note";
+  });
+  await click(container.querySelector('[aria-label="Present"]')!);
+  await key("n");
+  assert.doesNotMatch(
+    container.textContent,
+    /Private rehearsal note|Speaker notes/,
+  );
+  await key("Escape");
+  await click(container.querySelector('[aria-label="More"]')!);
+  await click(
+    [...win.document.querySelectorAll('[role="menuitem"]')].find(
+      (b) => b.textContent === "Presenter view",
+    )!,
+  );
+  assert.match(container.textContent, /Private rehearsal note/);
+});
+
+test("pointer navigation releases the audience controls while keyboard activation retains focus", async (t) => {
+  const { container, stage, win, click, key } = await mountWorkspace(
+    t,
+    ({ deck }) => {
+      deck.slides.push({ id: "p3", layout: "content", blocks: [] });
+    },
+  );
+  await click(container.querySelector('[aria-label="Present"]')!);
+  await key("End");
+  const page = () => stage(".zmd-slides-page").dataset.slideId;
+  const previous = container.querySelector('[aria-label="Previous slide"]')!;
+  await act(() => {
+    previous.focus();
+    previous.dispatchEvent(
+      new win.MouseEvent("click", { bubbles: true, detail: 1 }),
+    );
+  });
+  assert.equal(page(), "p2");
+  assert.ok(
+    win.document.activeElement === container.querySelector(".ss-present"),
+  );
+  await key(" ");
+  assert.equal(page(), "p3");
+  await act(() => {
+    previous.focus();
+    previous.click();
+  });
+  assert.equal(page(), "p2");
+  assert.ok(win.document.activeElement === previous);
+});
+
+test("the first touch on an idle audience screen wakes controls without changing slides", async (t) => {
+  const { container, win, click, stage } = await mountWorkspace(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await click(container.querySelector('[aria-label="Present"]')!);
+  await act(async () => t.mock.timers.tick(2800));
+  const tap = async (clickTarget = stage("h2")) => {
+    await act(() => {
+      stage("h2").dispatchEvent(
+        new win.PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerType: "touch",
+        }),
+      );
+    });
+    await act(() => {
+      clickTarget.dispatchEvent(
+        new win.MouseEvent("click", { bubbles: true, detail: 1 }),
+      );
+    });
+  };
+  // Chromium retargets the synthetic click if a control appeared under
+  // the finger between pointerdown and the end of the tap.
+  await tap(container.querySelector('[aria-label="Exit presentation"]')!);
+  assert.ok(container.querySelector(".ss-present"));
+  await act(async () => t.mock.timers.tick(2800));
+  await tap();
+  assert.equal(stage(".zmd-slides-page").dataset.slideId, "p");
+  assert.ok(!container.querySelector(".ss-idle"));
+  await tap();
+  assert.equal(stage(".zmd-slides-page").dataset.slideId, "p2");
+});
+
+test("speaker notes scroll to the start on page changes but retain position between steps", async (t) => {
+  const { container, win, click, key } = await mountWorkspace(t, ({ deck }) => {
+    for (const page of deck.slides) page.notes = (page.id + "\n").repeat(80);
+    deck.slides[0].steps = { h: 1 };
+  });
+  await click(container.querySelector('[aria-label="More"]')!);
+  await click(
+    [...win.document.querySelectorAll('[role="menuitem"]')].find(
+      (b) => b.textContent === "Presenter view",
+    )!,
+  );
+  const notes = () => container.querySelector(".ss-presenter aside")!;
+  notes().scrollTop = 800;
+  await key("ArrowRight");
+  assert.equal(notes().scrollTop, 800);
+  await key("ArrowRight");
+  assert.match(notes().textContent, /p2/);
+  assert.equal(notes().scrollTop, 0);
 });

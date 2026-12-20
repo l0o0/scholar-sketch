@@ -260,6 +260,17 @@ export function Navigation({
   useLayoutEffect(() => {
     if (menu && !menu.trigger.isConnected) setMenu(null);
   }, [menu, deck.slides, editable]);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (
+      grid ||
+      (focused?.matches(".ss-thumb-pick") && nav.current?.contains(focused))
+    ) {
+      nav.current
+        ?.querySelector<HTMLElement>('[aria-current="page"]')
+        ?.focus({ preventScroll: true });
+    }
+  }, [active, grid]);
   useEffect(() => {
     nav.current
       ?.querySelector<HTMLElement>('[aria-current="page"]')

@@ -4,7 +4,14 @@ import { createWhiteboardAttachment } from "../src/modules/whiteboard/create.ts"
 
 test("whiteboard creation keeps the selected library and collection on both pane APIs", async (t) => {
   let pane: object;
-  let imported: { libraryID?: number; collections?: number[] } | undefined;
+  let imported:
+    | {
+        libraryID?: number;
+        collections?: number[];
+        saveOptions?: { skipSelect?: boolean };
+      }
+    | undefined;
+  const selected: number[] = [];
   const attachment = { id: 99, attachmentContentType: "application/json" };
   const globals = {
     Zotero: {
@@ -25,6 +32,8 @@ test("whiteboard creation keeps the selected library and collection on both pane
       Attachments: {
         importFromFile: async (options: typeof imported) => {
           imported = options;
+          // Zotero selects imported attachments unless asked to leave selection to the caller.
+          if (!options?.saveOptions?.skipSelect) selected.push(attachment.id);
           return attachment;
         },
       },
@@ -66,5 +75,9 @@ test("whiteboard creation keeps the selected library and collection on both pane
     );
     assert.equal(imported?.libraryID, 202);
     assert.deepEqual(imported?.collections, [303]);
+    assert.deepEqual(selected, []);
   }
+  pane = { selectItem: (id: number) => selected.push(id) };
+  await createWhiteboardAttachment(null, { filename: "New.canvas" });
+  assert.deepEqual(selected, [attachment.id]);
 });

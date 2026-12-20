@@ -6,6 +6,7 @@ export const SLIDE_TEMPLATES = [
   "agenda",
   "comparison",
   "key-number",
+  "metrics",
   "statement",
   "chart",
   "quote",
@@ -17,6 +18,7 @@ export const slideTemplateNames: Record<SlideTemplate, keyof SlidesMessages> = {
   agenda: "tplAgenda",
   comparison: "tplComparison",
   "key-number": "tplKeyNumber",
+  metrics: "tplMetrics",
   statement: "tplStatement",
   chart: "tplChart",
   quote: "tplQuote",
@@ -62,6 +64,18 @@ export function templateSlide(
         id: newId(),
         layout: "fact",
         blocks: [heading("42%"), body(msg.tplKeyNumberText)],
+      };
+    case "metrics":
+      return {
+        id: newId(),
+        layout: "fact",
+        blocks: [
+          heading("1.8 °C"),
+          body(msg.tplMetricSummary),
+          body(
+            `| ${msg.tplMetricHeaders} |\n| --- | --- | --- |\n| 1.2 °C | 1.8 °C | 2.4 °C |`,
+          ),
+        ],
       };
     case "statement":
       return {

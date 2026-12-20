@@ -1,5 +1,6 @@
 import {
   applyCanvasOperations,
+  CANVAS_DRAFT_LIMIT,
   CanvasOperationError,
   isCanvasOperations,
   type CanvasAgentOperation,
@@ -25,7 +26,24 @@ import {
   whiteboardRegistry,
   type WhiteboardSession,
 } from "../whiteboard/session-registry";
+import { getNoteType } from "../../../packages/whiteboard/src/model/academic";
 import { previewStep } from "./status";
+
+// Read only a short prefix, even for incomplete Markdown streamed by a client.
+// A link label can be shown without parsing its (possibly unfinished) destination.
+function draftExcerpt(content: string): string {
+  const excerpt = content
+    .slice(0, CANVAS_DRAFT_LIMIT)
+    .replace(/!?\[([^\]]*)\]\([^]*$/, "$1")
+    .replace(/(?:<img\b|\bdata:[\w.+-]+\/|\b(?:https?|zotero):\/\/)[^]*$/i, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/(\*\*|`)(.+?)\1/g, "$2")
+    .trim();
+  return content.length <= CANVAS_DRAFT_LIMIT
+    ? excerpt
+    : excerpt.slice(0, CANVAS_DRAFT_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "") +
+        "…";
+}
 
 function conflict(revision: string) {
   return new ArtifactError(
@@ -243,6 +261,25 @@ export async function runCanvasAgentTool(
         )
           throw conflict(expectedRevision);
         checkAccess();
+        // Only proposed text belongs in the overlay. Moving or connecting
+        // existing notes must not copy their contents into transient status.
+        const edited = new Set(
+          operations.flatMap((op) =>
+            op.op === "addNote" || op.op === "updateNote" ? [op.id] : [],
+          ),
+        );
+        if (edited.size) {
+          const boxes = new Map(
+            result.preview.nodes.map((box) => [box.id, box]),
+          );
+          for (const node of result.document.nodes) {
+            if (node.kind !== "note" || !edited.has(node.id)) continue;
+            boxes.get(node.id)!.draft = {
+              type: getNoteType(node),
+              text: draftExcerpt(node.content),
+            };
+          }
+        }
         publish({ ...meta, sequence, ...result.preview });
       });
     }

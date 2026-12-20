@@ -780,9 +780,38 @@ test("a closed canvas preview leaves the file intact and a saved batch can be re
   ];
   const args = { source: sampleSource, expectedRevision: revision, operations };
   await call("canvas_preview", { ...args, sequence: 1, progress: 25 });
-  assert.equal(currentAgentEdit(board.id)?.kind, "canvas");
+  const preview = currentAgentEdit(board.id);
+  assert.ok(preview?.kind === "canvas");
+  assert.deepEqual(preview.nodes.find((n) => n.id === "support")?.draft, {
+    type: "evidence",
+    text: "Evidence",
+  });
+  assert.equal(preview.nodes.find((n) => n.id === "part")?.draft, undefined);
   assert.equal(await fs.readFile(path, "utf8"), saved);
-  await call("canvas_preview", { ...args, operations: null, sequence: 2 });
+  await call("canvas_preview", {
+    ...args,
+    sequence: 2,
+    operations: [
+      ...operations,
+      {
+        op: "updateNote",
+        id: "claim",
+        content: "**Kept** [Title](https://example.org/a(1)?token=secret)",
+      },
+      { op: "updateNote", id: "support", content: "🌲".repeat(240) },
+    ],
+  });
+  const updated = currentAgentEdit(board.id);
+  assert.ok(updated?.kind === "canvas");
+  assert.equal(
+    updated.nodes.find((n) => n.id === "claim")?.draft?.text,
+    "Kept Title",
+  );
+  assert.equal(
+    updated.nodes.find((n) => n.id === "support")?.draft?.text,
+    "🌲".repeat(119) + "…",
+  );
+  await call("canvas_preview", { ...args, operations: null, sequence: 3 });
   assert.equal(currentAgentEdit(board.id), null);
   f.library.filesEditable = false;
   await assert.rejects(call("canvas_edit", args), { code: "READ_ONLY" });

@@ -38,6 +38,45 @@ test("every template makes a valid, localized slide with fresh IDs", () => {
   );
 });
 
+test("metric comparisons keep editable cells and fall back to an ordinary table for more rows", async (t) => {
+  const { renderWebSlide } = await import("../src/modules/slides/page-render");
+  const win = new Window();
+  t.after(() => win.close());
+  let next = 0;
+  const slide = templateSlide(
+    "metrics",
+    slidesWebMessages("zh-CN"),
+    () => `id${next++}`,
+  );
+  const render = () =>
+    renderWebSlide(
+      win.document as unknown as Document,
+      { schemaVersion: 1, title: "Study", slides: [slide] },
+      slide,
+      { missingImage: "", missingCitation: "", imageUrl: () => "" },
+    );
+  const page = await render();
+  const table = page.querySelector("table[data-metrics]");
+  assert.ok(table);
+  assert.deepEqual(
+    [...table.querySelectorAll("th")].map((h) => h.textContent),
+    ["街道 A", "街道 B", "街道 C"],
+  );
+  assert.equal(table.querySelectorAll("td").length, 3);
+  const block = slide.blocks[2];
+  assert.ok(block.type === "text");
+  const original = block.text;
+  block.text = original.replace("1.8 °C", "");
+  assert.ok((await render()).querySelector("table[data-metrics]"));
+  block.text =
+    "| A | B | C |\n| --- | --- | --- |\n| 基础模型 | 校正模型 | 敏感性分析 |";
+  assert.ok(!(await render()).querySelector("table[data-metrics]"));
+  block.text = original + "\n| 2 | 4 | 6 |";
+  const changed = await render();
+  assert.equal(changed.querySelectorAll("tbody tr").length, 2);
+  assert.equal(changed.querySelector("table[data-metrics]"), null);
+});
+
 test("the insert menu lists the templates and reports the chosen one", async () => {
   const win = new Window();
   const globals = Object.entries({
@@ -83,13 +122,16 @@ test("the insert menu lists the templates and reports the chosen one", async () 
         "Agenda",
         "Comparison",
         "Key number",
+        "Metric comparison",
         "Statement",
         "Chart",
         "Quote",
         "Thank you",
       ],
     );
-    await act(() => items[4].click());
+    await act(() =>
+      items.find((item) => item.textContent === "Chart")!.click(),
+    );
     assert.deepEqual(chosen, ["chart"]);
   } finally {
     await act(() => root.unmount());

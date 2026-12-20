@@ -27,6 +27,8 @@ export type CanvasAgentOperation =
       label?: string;
     }
   | { op: "removeConnection"; id: string };
+export const CANVAS_DRAFT_LIMIT = 240;
+
 export interface CanvasAgentPreview {
   kind: "canvas";
   nodes: Array<{
@@ -35,6 +37,7 @@ export interface CanvasAgentPreview {
     y: number;
     width: number;
     height: number;
+    draft?: { type: NoteType; text: string };
   }>;
   affectedNodeIds: string[];
 }

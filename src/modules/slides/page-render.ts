@@ -600,6 +600,34 @@ export async function renderWebSlide(
   }
   for (const table of blocks.querySelectorAll("table")) {
     const bodyRows = [...table.querySelectorAll("tbody > tr")];
+    // Limit the larger type to a fact slide ending in a single row of
+    // measurements. Keep the row stable while a value is being replaced.
+    if (
+      slide.layout === "fact" &&
+      slide.positioning !== "free" &&
+      rows.length === 3 &&
+      slide.blocks[0].type === "heading" &&
+      rows[2].contains(table) &&
+      table.parentElement?.childElementCount === 1 &&
+      bodyRows.length === 1
+    ) {
+      const values = [...bodyRows[0].children].map(
+        (cell) => cell.textContent?.trim() ?? "",
+      );
+      if (
+        values.length >= 2 &&
+        values.length <= 4 &&
+        values.some(Boolean) &&
+        values.every(
+          (value) => !value || (value.length <= 12 && /^[+−-]?\d/.test(value)),
+        ) &&
+        [...table.querySelectorAll("th")].every(
+          (cell) =>
+            !cell.style.textAlign && (cell.textContent?.length ?? 0) <= 20,
+        )
+      )
+        table.dataset.metrics = "";
+    }
     for (const [column, head] of [
       ...table.querySelectorAll<HTMLElement>("thead > tr:first-child > th"),
     ].entries()) {

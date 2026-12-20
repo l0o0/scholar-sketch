@@ -1,3 +1,9 @@
+import {
+  IconFollow,
+  IconPause,
+  IconPlay,
+  IconQuestion,
+} from "../../whiteboard/src/chrome";
 import type { AgentActivityStatus } from "../../../src/modules/agent-edit-activity";
 import type { SlidesMessages } from "./locale";
 
@@ -28,11 +34,15 @@ export function SlideAgentPresence({
   msg: SlidesMessages;
   following: boolean;
   toggleFollow?: () => void;
-  previewAction?: { label: string; run: () => void };
+  previewAction?: { paused: boolean; run: () => void };
   viewQuestion: () => void;
   dismiss: () => void;
 }) {
   const { state, agent, title, message, kind, progress } = status;
+  const previewLabel = previewAction?.paused
+    ? msg.resumePreview
+    : msg.pausePreview;
+  const followLabel = following ? msg.stopFollowing : msg.followAgent;
   const stateLabel =
     state === "working"
       ? msg.agentWorking
@@ -79,17 +89,37 @@ export function SlideAgentPresence({
       {state === "working" && (
         <>
           {previewAction && (
-            <button onClick={previewAction.run}>{previewAction.label}</button>
+            <button
+              title={previewLabel}
+              aria-label={previewLabel}
+              onClick={previewAction.run}
+            >
+              {previewAction.paused ? <IconPlay /> : <IconPause />}
+              <span>{previewLabel}</span>
+            </button>
           )}
           {toggleFollow && (
-            <button aria-pressed={following} onClick={toggleFollow}>
-              {following ? msg.stopFollowing : msg.followAgent}
+            <button
+              title={followLabel}
+              aria-label={followLabel}
+              aria-pressed={following}
+              onClick={toggleFollow}
+            >
+              <IconFollow />
+              <span>{followLabel}</span>
             </button>
           )}
         </>
       )}
       {state === "blocked" && kind === "question" && (
-        <button onClick={viewQuestion}>{msg.viewQuestion}</button>
+        <button
+          title={msg.viewQuestion}
+          aria-label={msg.viewQuestion}
+          onClick={viewQuestion}
+        >
+          <IconQuestion />
+          <span>{msg.viewQuestion}</span>
+        </button>
       )}
       {(state === "error" || state === "done") && (
         <button

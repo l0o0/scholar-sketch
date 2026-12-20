@@ -716,6 +716,7 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
         "native canvas controls must follow runtime theme changes",
       );
     }
+    const textContent = "# 研究问题\n\n树荫下是否更凉爽？";
     const textDocument = {
       version: 2 as const,
       nodes: [
@@ -725,7 +726,7 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
           position: { x: 200, y: 200 },
           width: 320,
           height: 180,
-          data: { title: "Title\n第二行" },
+          data: { title: textContent },
           style: { fontSize: 24, strokeWidth: 2 },
         },
       ],
@@ -733,6 +734,21 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
       viewport: { x: 0, y: 0, zoom: 0.5 },
     };
     await act(async () => runtime!.loadSnapshot(textDocument));
+    const textCard = container.querySelector(".zmd-board-card.is-text")!;
+    const textStyle = window.getComputedStyle(
+      textCard.querySelector(".zmd-board-card-title")!,
+    );
+    assert.equal(textStyle.whiteSpace, "pre-wrap");
+    assert.equal(
+      textStyle.overflow,
+      "visible",
+      "plain text must not clip the third line as if it were a card heading",
+    );
+    assert.equal(
+      window.getComputedStyle(textCard.querySelector(".zmd-board-card-body")!)
+        .overflowY,
+      "auto",
+    );
     await dispatch(
       container.querySelector('.react-flow__node[data-id="text"]')!,
       "click",
@@ -751,19 +767,11 @@ test("canvas editing keeps toolbars exclusive and preserves creation, history, a
     assert.equal(editor.style.width, "320px");
     assert.equal(editor.style.borderWidth, "2px");
     assert.equal(textarea.style.fontSize, "24px");
-    assert.equal(textarea.value, "Title\n第二行");
+    assert.equal(textarea.value, textContent);
     assert.equal(
       container.querySelector(".zmd-board-edit-measure")?.textContent,
-      "Title\n第二行\u200b",
+      textContent + "\u200b",
       "editor sizing must use the full multiline draft",
-    );
-    assert.equal(
-      window.getComputedStyle(
-        container.querySelector(
-          ".zmd-board-card.is-text .zmd-board-card-title",
-        )!,
-      ).whiteSpace,
-      "pre-wrap",
     );
     await exitTextEditing();
     assert.deepEqual(runtime!.getSnapshot().nodes, textDocument.nodes);

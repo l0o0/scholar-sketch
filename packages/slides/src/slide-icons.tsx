@@ -6,6 +6,7 @@ const paths = {
   previous: "m15 6-6 6 6 6",
   next: "m9 6 6 6-6 6",
   history: "M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v6l4 2",
+  reset: "M3 11a9 9 0 1 1 2.5 7.2 M3 5v6h6",
   present: "m7 4 13 8-13 8z",
   speaker: "M3 4h18v12H3z M12 16v4m-5 1 5-2 5 2",
   heading: "M4 5v14 M14 5v14 M4 12h10 M18 12l2-1v8",
