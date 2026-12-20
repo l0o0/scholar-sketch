@@ -70,7 +70,8 @@ export function MenuPanel({
       items.find((item) => item.id === anchor.focusId) ??
       items.at(anchor.last ? -1 : 0) ??
       menu;
-    focusTarget.focus({ preventScroll: true });
+    // ArrowUp can open a scrollable menu on its last command.
+    focusTarget.focus();
     const observer = new ResizeObserver(place);
     observer.observe(menu);
     window.addEventListener("resize", place);

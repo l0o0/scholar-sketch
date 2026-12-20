@@ -10,10 +10,19 @@ import { noteTypeLabel, useWhiteboardLabels } from "./labels";
 import { getNoteType } from "../model/academic";
 import type { CanvasFlowNode } from "../nodes/types";
 import { isEditableTarget } from "../whiteboard/keyboard";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   ViewportPortal,
+  getViewportForBounds,
   useReactFlow,
+  useStoreApi,
+  useStore,
   type Viewport,
   type Rect,
 } from "@xyflow/react";
@@ -78,6 +87,9 @@ export function AgentPresenceOverlay({
     : undefined;
   const [followSession, setFollowSession] = useState<string | null>(null);
   const following = !!presence && followSession === presence.sessionId;
+  const store = useStoreApi();
+  const viewportHeight = useStore((state) => (following ? state.height : 0));
+  const viewportWidth = useStore((state) => (following ? state.width : 0));
   const followLabel = following ? presence?.stopLabel : presence?.followLabel;
   const previewLabel = manuallyPaused
     ? presence?.resumeLabel
@@ -167,14 +179,38 @@ export function AgentPresenceOverlay({
         ])
       : ids,
   );
+  const trackTarget =
+    following &&
+    !guarded &&
+    !manuallyPaused &&
+    (presence?.state === "working" || presence?.state === "done");
+  // The toolbar writes its measured bottom to the board style. Wrapping moves
+  // the notice stack without changing its dimensions.
+  const [inset, setInset] = useState(0);
+  useLayoutEffect(() => {
+    const board = notices?.closest(".zmd-board-host");
+    if (!trackTarget || !board || !notices) return;
+    const measure = () =>
+      setInset(
+        ref.current
+          ? Math.ceil(
+              ref.current.getBoundingClientRect().bottom -
+                board.getBoundingClientRect().top,
+            ) + 12
+          : 0,
+      );
+    measure();
+    const offset = new window.MutationObserver(measure);
+    offset.observe(board, { attributes: true, attributeFilter: ["style"] });
+    const size = new ResizeObserver(measure);
+    size.observe(notices);
+    return () => {
+      offset.disconnect();
+      size.disconnect();
+    };
+  }, [notices, trackTarget]);
   useEffect(() => {
-    if (
-      !following ||
-      guarded ||
-      !presence ||
-      (presence.state !== "working" && presence.state !== "done")
-    )
-      return;
+    if (!trackTarget || !viewportWidth || !viewportHeight || !inset) return;
     const boxes: Rect[] = destination?.length
       ? destination
       : (ids ?? []).flatMap((id) => {
@@ -205,11 +241,17 @@ export function AgentPresenceOverlay({
     const reduced = window.matchMedia?.(
       "(prefers-reduced-motion: reduce)",
     )?.matches;
+    const { minZoom, maxZoom } = store.getState();
+    const viewport = getViewportForBounds(
+      { x: left, y: top, width: right - left, height: bottom - top },
+      viewportWidth,
+      viewportHeight,
+      minZoom,
+      maxZoom,
+      { x: 0.22, bottom: 0.22, top: `${inset}px` },
+    );
     void flow
-      .fitBounds(
-        { x: left, y: top, width: right - left, height: bottom - top },
-        { padding: 0.22, duration: reduced ? 0 : 300 },
-      )
+      .setViewport(viewport, { duration: reduced ? 0 : 300 })
       .finally(() => {
         if (active) {
           camera.current.active = false;
@@ -223,7 +265,16 @@ export function AgentPresenceOverlay({
       if (camera.current.active) camera.current.settled = flow.getViewport();
       camera.current.active = false;
     };
-  }, [camera, flow, following, guarded, signature, presence?.state]);
+  }, [
+    camera,
+    flow,
+    trackTarget,
+    signature,
+    inset,
+    store,
+    viewportHeight,
+    viewportWidth,
+  ]);
   function regions(boxes: Boxes | undefined, ghost: boolean) {
     return boxes?.map((box) => (
       <div
@@ -247,7 +298,7 @@ export function AgentPresenceOverlay({
             <div dir="auto">{box.draft.text}</div>
           </div>
         )}
-        <span>✦</span>
+        <span>{ghost ? "✦" : "✓"}</span>
       </div>
     ));
   }
@@ -255,7 +306,12 @@ export function AgentPresenceOverlay({
     <>
       <ViewportPortal>
         {!guarded && !manuallyPaused && regions(ghosts, true)}
-        {regions(flash, false)}
+        {!guarded &&
+          !manuallyPaused &&
+          !ghosts?.length &&
+          hidden !== key &&
+          presence?.state !== "error" &&
+          regions(flash, false)}
       </ViewportPortal>
       {presence &&
         hidden !== key &&
@@ -290,9 +346,10 @@ export function AgentPresenceOverlay({
                 title={followLabel}
                 aria-pressed={following}
                 disabled={guarded}
-                onClick={() =>
-                  setFollowSession(following ? null : presence.sessionId)
-                }
+                onClick={() => {
+                  setPausedSession(null);
+                  setFollowSession(following ? null : presence.sessionId);
+                }}
               >
                 <IconFollow />
                 <span>{followLabel}</span>
@@ -306,9 +363,10 @@ export function AgentPresenceOverlay({
                 title={previewLabel}
                 aria-pressed={manuallyPaused}
                 disabled={guarded}
-                onClick={() =>
-                  setPausedSession(manuallyPaused ? null : presence.sessionId)
-                }
+                onClick={() => {
+                  setFollowSession(null);
+                  setPausedSession(manuallyPaused ? null : presence.sessionId);
+                }}
               >
                 {manuallyPaused ? <IconPlay /> : <IconPause />}
                 <span>{previewLabel}</span>

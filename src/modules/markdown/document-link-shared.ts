@@ -126,3 +126,7 @@ export function parsePdfDocumentLink(value: string): PdfDocumentLink | null {
 export function isPdfDocumentLink(value: string): boolean {
   return parsePdfDocumentLink(value) !== null;
 }
+
+export function isZoteroDocumentLink(value: string): boolean {
+  return parseDocumentLink(value) !== null || isPdfDocumentLink(value);
+}

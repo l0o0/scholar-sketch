@@ -6,6 +6,7 @@ import {
   slideTextFromMarkdown,
 } from "../src/modules/slides/from-markdown";
 import { SLIDES_LIMITS, parseSlideDeck } from "../src/modules/slides/schema";
+import { pageTitle } from "../packages/slides/src/editor-state";
 
 const valid = (
   title: string,
@@ -140,12 +141,17 @@ test("a single figure beside text uses the image layout and fenced code keeps bl
   );
 });
 
-test("library links keep their visible text and portable citations stay", () => {
+test("wiki links keep their labels while Zotero locations and portable citations survive conversion", () => {
+  const [cover] = valid(
+    "Study",
+    "# [Paper \\[1\\]](zotero://select/library/items/ABCD1234)",
+  );
+  assert.equal(pageTitle(cover, ""), "Paper [1]");
   assert.equal(
     slideTextFromMarkdown(
       "See [[阅读笔记--ABCD1234|方法]] and [[Notes--ABCD1234#Results]], [p. 4](zotero://open-pdf/library/items/ABCD1234?page=4) [@zotero-user-ABCD1234]",
     ),
-    "See 方法 and Notes › Results, p. 4 [@zotero-user-ABCD1234]",
+    "See 方法 and Notes › Results, [p. 4](zotero://open-pdf/library/items/ABCD1234?page=4) [@zotero-user-ABCD1234]",
   );
 });
 

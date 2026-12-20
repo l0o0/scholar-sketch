@@ -11,6 +11,40 @@ import {
   setupSlides,
 } from "./helpers/slides-fixture.ts";
 
+test("a slide review quotes the visible measurement and source label", async (t) => {
+  await setupSlides(t);
+  const initial = await slidesApi.create({
+    deck: {
+      ...sampleDeck,
+      slides: [
+        {
+          id: "data",
+          layout: "fact",
+          blocks: [
+            { id: "mean", type: "heading", text: "{{mean}}" },
+            {
+              id: "citation",
+              type: "text",
+              text: "Source [p. 2](zotero://open-pdf/library/items/ABCD1234?page=2)",
+            },
+            { id: "table", type: "text", text: "A | B\n--- | ---\n1 | 2" },
+          ],
+        },
+      ],
+    },
+    source: sampleSource,
+  });
+  const review = await slidesReview.saveDraft(initial.ref, {
+    expectedRevision: initial.revision,
+    anchor: { slideId: "data" },
+    body: "Check the result",
+  });
+  assert.equal(
+    review.anchor.snapshot.text,
+    "1.5\nSource p. 2\nA | B\n--- | ---\n1 | 2",
+  );
+});
+
 test("slide review is private until submitted, follows specific feedback, and keeps deleted anchors", async (t) => {
   const fixture = await setupSlides(t);
   const initial = await slidesApi.create({

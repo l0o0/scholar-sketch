@@ -14,6 +14,66 @@ import {
   isSlideStyleSettings,
 } from "../src/modules/slides/style-settings.ts";
 import { createSlideStyleSettingsUI } from "../src/modules/slides/style-settings-ui.ts";
+import { pageTitle } from "../packages/slides/src/editor-state";
+import { templateSlide } from "../packages/slides/src/slide-templates";
+import { slidesWebMessages } from "../packages/slides/src/locale";
+
+test("the comparison headline follows the data in the saved template, never a partial or mixed-unit row", async (t) => {
+  const { renderWebSlide } = await import("../src/modules/slides/page-render");
+  const win = new Window();
+  t.after(() => win.close());
+  let index = 0;
+  const slide = templateSlide("metrics", slidesWebMessages("zh-CN"), () =>
+    String(++index),
+  );
+  const [heading, , table] = slide.blocks;
+  assert.ok(heading.type === "heading" && table.type === "text");
+  const check = async (expected: string) => {
+    const page = await renderWebSlide(
+      win.document as unknown as Document,
+      { schemaVersion: 1, title: "Results", slides: [slide] },
+      slide,
+      {
+        missingImage: "",
+        missingCitation: "",
+        imageUrl: () => "",
+        browserLinks: false,
+      },
+    );
+    assert.equal(page.querySelector("h2")?.textContent, expected);
+    assert.equal(pageTitle(slide, ""), expected);
+  };
+  await check("1.8 °C");
+  const original = table.text;
+  table.text = original.replace("1.8 °C", "2.4 °C");
+  await check("2 °C");
+  table.text = original.replace("1.8 °C", "");
+  await check("—");
+  table.text = original.replace("1.8 °C", "1.8 °F");
+  await check("—");
+  table.text = original + "\n| 2 | 4 | 6 |";
+  await check("—");
+  const figures = ["1.01", "1.12", "1.22", "1.35"];
+  for (const order of [figures, [...figures].reverse()]) {
+    table.text =
+      "A | B | C | D\n--- | --- | --- | ---\n" +
+      order.map((n) => n + " °C").join(" | ");
+    await check("1.18 °C");
+  }
+  table.text = "A | B\n--- | ---\n-1.00 °C | -1.01 °C";
+  await check("-1.01 °C");
+  table.text = original;
+  slide.blocks.push({ type: "text", id: "source", text: "Sample size" });
+  await check("1.8 °C");
+  slide.blocks.push({
+    type: "text",
+    id: "other",
+    text: "Min | Max\n--- | ---\n10 | 20",
+  });
+  await check("1.8 °C");
+  heading.text = "Primary result";
+  await check("Primary result");
+});
 
 test("the four built-in slide themes are complete portable snapshots with legible body text", () => {
   assert.deepEqual(
@@ -337,4 +397,19 @@ test("the shared page renders display and inline equations, vector arrows and a 
   assert.equal(link.textContent, "Research paper");
   link.click();
   assert.equal(opened, href);
+  const output = await renderWebSlide(
+    doc,
+    { ...sampleDeck, slides: [slide] },
+    slide,
+    {
+      imageUrl: () => "",
+      missingImage: "Missing",
+      missingCitation: "Missing",
+      citations: new Map([
+        [key, { id: key, exists: true, title: "Research paper" }],
+      ]),
+    },
+  );
+  assert.match(output.textContent!, /Research paper/);
+  assert.doesNotMatch(output.outerHTML, /zotero:\/\//);
 });

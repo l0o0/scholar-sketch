@@ -21,6 +21,7 @@ import { readCanvasFile } from "./file-io";
 import { persistCanvasAttachment } from "./persist";
 import { liveCanvasSession, whiteboardRegistry } from "./session-registry";
 import { createZoteroSourceGateway } from "./source-gateway";
+import { getString } from "../../utils/locale";
 
 export type CanvasApiErrorCode =
   | "INVALID_ARGUMENT"
@@ -277,6 +278,13 @@ export const canvasApi = {
         let markdown = buildCanvasMarkdown(document, {
           organization: "group",
           outlineOnly: true,
+          labels: {
+            source: getString("whiteboard-open-source"),
+            ungrouped: getString("whiteboard-export-ungrouped"),
+            quote: getString("whiteboard-kind-quote"),
+            note: getString("whiteboard-kind-note"),
+            evidence: getString("whiteboard-add-evidence"),
+          },
         });
         const { parseMarkdownImages } =
           await import("../markdown/images/model");

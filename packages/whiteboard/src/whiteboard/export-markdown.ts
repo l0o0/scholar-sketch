@@ -1,5 +1,6 @@
 import {
   attachmentSourceHref,
+  getNoteTitle,
   literatureSourceHref,
   noteReferenceHref,
   quoteSourceHref,
@@ -75,6 +76,9 @@ function basicKindLabel(kind: CanvasNode["kind"]): string {
 export interface CanvasMarkdownLabels {
   source: string;
   ungrouped: string;
+  evidence: string;
+  note: string;
+  quote: string;
 }
 
 export interface CanvasMarkdownOptions {
@@ -98,6 +102,9 @@ export function buildCanvasMarkdown(
   const labels: CanvasMarkdownLabels = {
     source: "Source",
     ungrouped: "Ungrouped",
+    evidence: "Evidence",
+    note: "Note",
+    quote: "Quote",
     ...options.labels,
   };
   const lines = ["# Academic Canvas", ""];
@@ -123,10 +130,36 @@ export function buildCanvasMarkdown(
       node.kind === "note" ||
       node.kind === "frame"
     ) {
-      lines.push(
-        `${"#".repeat(level ?? 2)} ${ACADEMIC_KIND_LABELS[node.kind]}: ${text}`,
-        "",
-      );
+      // A quote or multi-line note already supplies the slide body. Reusing
+      // it as a heading duplicates whole excerpts and PDF coordinate links.
+      const noteBody =
+        node.kind === "note" &&
+        (/\r?\n/.test(node.content) ||
+          (options.outlineOnly && node.content.includes("](zotero://")));
+      if (options.outlineOnly && (node.kind === "quote" || noteBody)) {
+        const title = node.kind === "note" && getNoteTitle(node);
+        if (level !== 3 || title) {
+          const fallback =
+            node.kind === "quote"
+              ? labels.quote
+              : node.kind === "note" && node.noteType === "evidence"
+                ? labels.evidence
+                : labels.note;
+          lines.push(
+            "#".repeat(level ?? 2) + " " + inlineText(title || fallback),
+            "",
+          );
+        }
+      } else {
+        lines.push(
+          "#".repeat(level ?? 2) +
+            " " +
+            ACADEMIC_KIND_LABELS[node.kind] +
+            ": " +
+            text,
+          "",
+        );
+      }
       if (node.kind === "literature") {
         const citation = [node.snapshot.creators, node.snapshot.year]
           .filter(Boolean)
@@ -171,7 +204,7 @@ export function buildCanvasMarkdown(
           `[${escapeMarkdownImageAlt(labels.source)}](${quoteSourceHref(node.source)})`,
           "",
         );
-      } else if (node.kind === "note" && /\r?\n/.test(node.content)) {
+      } else if (node.kind === "note" && noteBody) {
         lines.push(node.content, "");
       }
       if (node.kind === "note" && node.references?.length) {

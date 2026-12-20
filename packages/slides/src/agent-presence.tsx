@@ -22,6 +22,7 @@ export type SlidePresence = Pick<
 export function SlideAgentPresence({
   status,
   pageNumber,
+  visitPage,
   msg,
   following,
   toggleFollow,
@@ -31,6 +32,7 @@ export function SlideAgentPresence({
 }: {
   status: SlidePresence;
   pageNumber: number;
+  visitPage?: () => void;
   msg: SlidesMessages;
   following: boolean;
   toggleFollow?: () => void;
@@ -57,18 +59,19 @@ export function SlideAgentPresence({
               : kind === "auth"
                 ? msg.agentAuth
                 : msg.agentBlocked;
-  const label =
-    state === "working" && !title && pageNumber > 0
-      ? msg.agentEditingPage
-          .replace("{page}", String(pageNumber))
-          .replace("{agent}", () => agent)
-      : [
-          agent,
-          state === "working" ? title || stateLabel : stateLabel,
-          state === "working" ? undefined : title,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+  const pageLabel = `${msg.single} ${pageNumber}`;
+  const editingPage = state === "working" && !title && pageNumber > 0;
+  const label = editingPage
+    ? msg.agentEditingPage
+        .replace("{page}", String(pageNumber))
+        .replace("{agent}", () => agent)
+    : [
+        agent,
+        state === "working" ? title || stateLabel : stateLabel,
+        state === "working" ? undefined : title,
+      ]
+        .filter(Boolean)
+        .join(" · ");
   return (
     <div className="ss-agent-activity" data-state={state}>
       <span aria-hidden="true" className="ss-agent-symbol">
@@ -78,8 +81,29 @@ export function SlideAgentPresence({
             ? "!"
             : ""}
       </span>
+      {pageNumber > 0 &&
+        !editingPage &&
+        (state === "working" || state === "done") &&
+        (visitPage ? (
+          <button
+            type="button"
+            className="ss-agent-target"
+            aria-label={pageLabel}
+            onClick={visitPage}
+          >
+            {pageLabel}
+          </button>
+        ) : (
+          <span className="ss-agent-target">{pageLabel}</span>
+        ))}
       <span role="status" title={[label, message].filter(Boolean).join(" · ")}>
-        {label}
+        {editingPage && visitPage ? (
+          <button type="button" className="ss-agent-jump" onClick={visitPage}>
+            {label}
+          </button>
+        ) : (
+          label
+        )}
         {message && <> · {message}</>}
         {progress !== undefined && <> · {progress}%</>}
       </span>

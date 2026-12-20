@@ -1,9 +1,13 @@
+import { slideHeading } from "./block-text";
 import { renderChartFence } from "./chart";
 import { katex } from "@mdit/plugin-katex";
 import MarkdownIt from "markdown-it";
 import { element } from "../research-package/ui-content";
 import { mountRenderedMarkdown } from "../markdown/preview-dom";
-import { parseDocumentLink } from "../markdown/document-link-shared";
+import {
+  isZoteroDocumentLink,
+  parseDocumentLink,
+} from "../markdown/document-link-shared";
 import { citationOccurrences } from "../markdown/paper/citation-occurrences";
 import { highlightFencedCode } from "../markdown/code-highlight";
 import { highlightSyntax } from "../markdown/highlight-syntax";
@@ -36,7 +40,8 @@ markdown.use(katex, {
   maxSize: 20,
   delimiters: "all",
 });
-markdown.validateLink = (href) => /^https?:\/\//i.test(href);
+markdown.validateLink = (href) =>
+  /^https?:\/\//i.test(href) || isZoteroDocumentLink(href);
 markdown.renderer.rules.image = (tokens, index) =>
   markdown.utils.escapeHtml(
     String(tokens[index].content || tokens[index].attrGet("alt") || ""),
@@ -237,6 +242,18 @@ export function renderWebSlideText(
     inline ? markdown.renderInline(text, env) : markdown.render(text, env),
   );
   const doc = destination.ownerDocument;
+  // Only Zotero can resolve these targets. Preserve their visible labels
+  // in thumbnails and static exports, without serializing library locations.
+  for (const link of destination.querySelectorAll<HTMLAnchorElement>(
+    'a[href^="zotero:"]',
+  )) {
+    if (!options.openCitation) {
+      link.replaceWith(...link.childNodes);
+      continue;
+    }
+    link.classList.add("zmd-slides-citation");
+    link.dataset.slidesSource = "";
+  }
   for (const span of destination.querySelectorAll<HTMLElement>(
     "[data-slides-citation]",
   )) {
@@ -265,7 +282,7 @@ export function renderWebSlideText(
     span.title = options.missingCitation;
   if (options.browserLinks !== false && !options.openLink) {
     for (const link of destination.querySelectorAll<HTMLAnchorElement>(
-      "a[href]:not([data-slides-citation])",
+      "a[href]:not([data-slides-citation],[data-slides-source])",
     )) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -275,13 +292,16 @@ export function renderWebSlideText(
     for (const link of destination.querySelectorAll<HTMLAnchorElement>(
       "a[href]",
     )) {
-      const navigate = link.hasAttribute("data-slides-citation")
+      const navigate = link.matches(
+        "[data-slides-citation],[data-slides-source]",
+      )
         ? options.openCitation
         : options.openLink;
       if (!navigate) continue;
       const open = (event: MouseEvent) => {
         if (event.type === "auxclick" && event.button !== 1) return;
         event.preventDefault();
+        event.stopPropagation();
         navigate(link.href);
       };
       link.addEventListener("click", open);
@@ -422,7 +442,9 @@ async function overlayElement(
   } else if (overlay.type === "citation-card") {
     const citation = citations.get(overlay.citationKey);
     const title = citation?.title ?? overlay.citationKey;
-    const href = overlay.href ?? citation?.href;
+    const href = options.openCitation
+      ? (overlay.href ?? citation?.href)
+      : undefined;
     if (overlay.excerpt)
       node.append(element(doc, "blockquote", overlay.excerpt));
     const label = element(doc, href ? "a" : "span", title);
@@ -431,6 +453,7 @@ async function overlayElement(
       if (options.openCitation)
         label.addEventListener("click", (event) => {
           event.preventDefault();
+          event.stopPropagation();
           options.openCitation!(href);
         });
     }
@@ -511,7 +534,9 @@ export async function renderWebSlide(
         const body = element(doc, block.type === "heading" ? "h2" : "div");
         renderWebSlideText(
           body,
-          block.text,
+          block.type === "heading"
+            ? slideHeading(slide, block.text)
+            : block.text,
           citations,
           options,
           block.type === "heading",

@@ -798,10 +798,21 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       '.zmd-board-agent button[data-action="preview"]',
     )!;
     assert.equal(preview.getAttribute("aria-label"), "Pause");
+    const tracking = container.querySelector<HTMLButtonElement>(
+      '.zmd-board-agent button[aria-label="Follow"]',
+    )!;
+    await act(async () => tracking.click());
+    assert.equal(tracking.getAttribute("aria-pressed"), "true");
     await act(async () => preview.click());
+    assert.equal(
+      tracking.getAttribute("aria-pressed"),
+      "false",
+      "pausing a preview must stop camera moves",
+    );
     assert.equal(preview.getAttribute("aria-label"), "Resume");
     assert.equal(container.querySelector(".zmd-agent-ghost"), null);
     await act(async () => preview.click());
+    assert.equal(tracking.getAttribute("aria-pressed"), "false");
     const ghost = container.querySelector(".zmd-agent-ghost")!;
     assert.ok(ghost.textContent?.includes("Draft <em>only</em>"));
     assert.equal(ghost.querySelector("em"), null);
@@ -984,6 +995,9 @@ test("the iframe follows a saved batch without reporting it as a human change", 
       ghosts: [],
     };
     await send("agentPresence", presence);
+    // Simulate a wrapped toolbar and notice stack in the layout-free DOM.
+    const banner = container.querySelector<HTMLElement>(".zmd-board-agent")!;
+    banner.getBoundingClientRect = () => new window.DOMRect(280, 130, 640, 40);
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(".zmd-board-agent button")!
@@ -1008,7 +1022,14 @@ test("the iframe follows a saved batch without reporting it as a human change", 
         expectedRev: rev,
         expiresAt: Date.now() + 10000,
         operations: [
-          { op: "addNote", id: "far", x: 4000, y: 3000, content: "Far" },
+          {
+            op: "addNote",
+            id: "far",
+            x: 4000,
+            y: 3000,
+            height: 720,
+            content: "Far",
+          },
         ],
       },
     });
@@ -1061,7 +1082,14 @@ test("the iframe follows a saved batch without reporting it as a human change", 
     assert.ok(moved);
     const [, x, y, zoom] = moved.map(Number);
     assert.ok(x + zoom * 4000 >= 0 && x + zoom * 4000 < container.clientWidth);
-    assert.ok(y + zoom * 3000 >= 0 && y + zoom * 3000 < container.clientHeight);
+    assert.ok(
+      y + zoom * 3000 > banner.getBoundingClientRect().bottom,
+      "the saved note clears the floating agent banner",
+    );
+    assert.ok(
+      y + zoom * 3720 <= container.clientHeight,
+      "the bottom of the note remains visible",
+    );
     assert.ok(container.querySelector(".zmd-agent-landing"));
     await send("agentPresence", null);
     assert.ok(

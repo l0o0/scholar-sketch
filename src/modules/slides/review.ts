@@ -3,6 +3,7 @@ import {
   humanReviewReceipts,
 } from "../mcp/feedback-receipts";
 import { withAttachmentWrite } from "../attachment-sync";
+import { slideBlockLabel } from "./block-text";
 import { itemRef, randomID } from "../research-package/repository";
 import {
   ArtifactError,
@@ -366,9 +367,7 @@ function makeAnchor(
       : slide.blocks.find(({ id }) => id === location.blockId);
   if (location.blockId !== undefined && !block) invalid("review block ID");
   const summary = (block ? [block] : slide.blocks)
-    .map((entry) =>
-      entry.type === "image" ? (entry.caption ?? "") : entry.text,
-    )
+    .map((entry) => slideBlockLabel(slide, entry))
     .filter(Boolean)
     .join("\n")
     .slice(0, MAX_REVIEW_QUOTE_LENGTH);

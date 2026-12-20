@@ -12,6 +12,7 @@ import {
   templateSlide,
 } from "../packages/slides/src/slide-templates";
 import { InsertMenu } from "../packages/slides/src/insert-menu";
+import { PageContext } from "../packages/slides/src/stage";
 
 test("every template makes a valid, localized slide with fresh IDs", () => {
   for (const locale of ["en-US", "zh-CN", "ru-RU", "ja-JP"]) {
@@ -77,7 +78,7 @@ test("metric comparisons keep editable cells and fall back to an ordinary table 
   assert.equal(changed.querySelector("table[data-metrics]"), null);
 });
 
-test("the insert menu lists the templates and reports the chosen one", async () => {
+test("the insert menu previews templates in the active theme and reports only the chosen one", async () => {
   const win = new Window();
   const globals = Object.entries({
     window: win,
@@ -98,15 +99,26 @@ test("the insert menu lists the templates and reports the chosen one", async () 
     Object.defineProperty(globalThis, key, { configurable: true, value });
   const root = createRoot(app as unknown as HTMLElement);
   const chosen: string[] = [];
+  const options = {
+    locale: "en-US",
+    styleCss: ":root { --zmd-slide-accent: #238756; }",
+    citations: new Map(),
+    thumbnailCache: new Map(),
+    imageUrl: async () => "",
+    openLink() {},
+  };
   try {
     await act(() =>
       root.render(
-        createElement(InsertMenu, {
-          locale: "en-US",
-          content() {},
-          canvas() {},
-          addSlide() {},
-          addTemplate: (template) => chosen.push(template),
+        createElement(PageContext.Provider, {
+          value: options,
+          children: createElement(InsertMenu, {
+            locale: "en-US",
+            content() {},
+            canvas() {},
+            addSlide() {},
+            addTemplate: (template) => chosen.push(template),
+          }),
         }),
       ),
     );
@@ -117,8 +129,9 @@ test("the insert menu lists the templates and reports the chosen one", async () 
     assert.ok(group, "the template section is labelled");
     const items = [...group.querySelectorAll<HTMLButtonElement>("button")];
     assert.deepEqual(
-      items.map((item) => item.textContent),
+      items.map((item) => item.getAttribute("aria-label") ?? item.textContent),
       [
+        "Cover",
         "Agenda",
         "Comparison",
         "Key number",
@@ -129,10 +142,43 @@ test("the insert menu lists the templates and reports the chosen one", async () 
         "Thank you",
       ],
     );
-    await act(() =>
-      items.find((item) => item.textContent === "Chart")!.click(),
-    );
+    for (const item of items) {
+      const slide = item.querySelector<HTMLElement>(
+        '[aria-hidden="true"] .zmd-slides-page',
+      );
+      assert.equal(
+        slide?.style.getPropertyValue("--zmd-slide-accent"),
+        "#238756",
+      );
+    }
+    assert.ok(items[0].querySelector('[data-layout="title"]'));
+    assert.ok(items[2].querySelector('[data-layout="two-column"]'));
+    const chart = items.find(
+      (item) => item.getAttribute("aria-label") === "Chart",
+    )!;
+    assert.ok(chart.querySelector("svg"), "the chart itself is visible");
+    const key = (key: string) =>
+      act(() => {
+        win.document.activeElement!.dispatchEvent(
+          new win.KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    await key("End");
+    assert.equal(win.document.activeElement === items.at(-1), true);
+    await key("ArrowLeft");
+    assert.equal(win.document.activeElement === items.at(-2), true);
+    assert.deepEqual(chosen, []);
+    await act(() => chart.click());
     assert.deepEqual(chosen, ["chart"]);
+    assert.equal(
+      options.thumbnailCache.size,
+      0,
+      "templates stay out of the document thumbnail cache",
+    );
   } finally {
     await act(() => root.unmount());
     await win.happyDOM.close();

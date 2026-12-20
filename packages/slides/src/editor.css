@@ -27,6 +27,7 @@ body,
   --line: var(--zmd-board-border);
   --selected: var(--zmd-board-accent);
   --selected-wash: var(--zmd-board-accent-soft);
+  --agent-confirm: light-dark(#18714e, #80d2a6);
   --ink: var(--zmd-board-text);
   --secondary: var(--zmd-board-muted);
   --hover: var(--zmd-board-hover);
@@ -188,18 +189,70 @@ body,
   color: var(--secondary);
   overflow-wrap: anywhere;
 }
-@media (min-width: 440px) {
-  .ss-dropdown:has(> .ss-insert-group) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: min(420px, calc(100vw - 12px));
-    align-items: start;
+.ss-dropdown:has(> .ss-insert-group) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  width: min(760px, calc(100vw - 12px));
+  max-height: min(520px, calc(100dvh - 62px));
+  padding: 7px;
+  gap: 6px;
+}
+.ss-insert-group + .ss-insert-group {
+  margin: 0;
+  padding: 0 0 0 6px;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+}
+.ss-insert-group button {
+  min-height: 32px;
+  height: auto;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
+.ss-template-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+}
+.ss-insert-group .ss-template-grid button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  align-content: start;
+  text-align: center;
+  padding: 6px;
+}
+.ss-template-grid button:is(:hover, :focus-visible) .ss-thumb-frame {
+  outline: 2px solid var(--selected);
+}
+.ss-template-grid .ss-thumb-frame .zmd-slides-chart svg {
+  width: 100%;
+  height: auto;
+}
+@media (min-width: 600px) {
+  .ss-dropdown:has(> .ss-template-gallery) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr) minmax(0, 2.9fr);
   }
-  .ss-insert-group + .ss-insert-group {
-    margin: 0;
-    padding: 0 0 0 4px;
+}
+@media (max-width: 599px) {
+  .ss-insert-group button {
+    min-height: 28px;
+    padding-block: 3px;
+  }
+  .ss-insert-group .ss-template-grid button {
+    padding: 4px;
+    gap: 4px;
+  }
+  .ss-insert-group.ss-template-gallery {
+    grid-column: 1 / -1;
+    padding: 5px 0 0;
     border: 0;
-    border-inline-start: 1px solid var(--line);
+    border-block-start: 1px solid var(--line);
+  }
+}
+@media (max-width: 316px) {
+  .ss-template-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 .zmd-editor-menu hr {
@@ -979,6 +1032,9 @@ body,
 .ss-agent-activity[data-state="working"] .ss-agent-symbol {
   margin: 0;
 }
+.ss-agent-activity[data-state="done"] .ss-agent-symbol {
+  color: var(--agent-confirm);
+}
 .ss-agent-activity[data-state="blocked"] .ss-agent-symbol {
   color: light-dark(#965e09, #f6c16c);
 }
@@ -1006,6 +1062,29 @@ body,
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
+}
+.ss-agent-activity .ss-agent-target {
+  flex: none;
+  border-radius: 5px;
+  padding: 3px 7px;
+  color: var(--secondary);
+  background: var(--hover);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ss-agent-activity button.ss-agent-target,
+.ss-agent-activity button.ss-agent-jump {
+  color: var(--selected);
+  background: var(--selected-wash);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ss-agent-activity button.ss-agent-jump {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
 }
 .ss-agent-activity button svg {
   width: 15px;
@@ -1053,10 +1132,11 @@ body,
   }
 }
 
-.ss-stage[data-agent-updated] .ss-paper-space,
+.ss-stage[data-agent-updated]:not(:has([data-block-id][data-agent-updated]))
+  .ss-paper-space,
 .ss-stage [data-block-id][data-agent-updated],
 .ss-thumb[data-agent-updated] .ss-thumb-frame {
-  outline: 2px solid var(--selected);
+  outline: 2px solid var(--agent-confirm);
   outline-offset: -2px;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1069,7 +1149,8 @@ body,
       opacity: 0.5;
     }
   }
-  .ss-stage[data-agent-updated] .ss-paper-space,
+  .ss-stage[data-agent-updated]:not(:has([data-block-id][data-agent-updated]))
+    .ss-paper-space,
   .ss-stage [data-block-id][data-agent-updated],
   .ss-thumb[data-agent-updated] .ss-thumb-frame {
     animation: ss-agent-updated 1.5s ease-out both;
@@ -1077,8 +1158,9 @@ body,
   @keyframes ss-agent-updated {
     0%,
     30% {
-      outline-color: var(--selected);
-      box-shadow: 0 0 0 4px var(--selected-wash);
+      outline-color: var(--agent-confirm);
+      box-shadow: 0 0 0 4px
+        color-mix(in srgb, var(--agent-confirm) 15%, transparent);
     }
     100% {
       outline-color: transparent;

@@ -150,7 +150,24 @@
   border-radius: 50%;
   padding: 0 3px;
 }
-.zmd-agent-landing,
+.zmd-agent-landing {
+  color: var(--zmd-agent-confirm);
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  animation: zmd-agent-confirm 1.3s ease-out both;
+}
+.zmd-agent-landing > span {
+  font-weight: 700;
+}
+@keyframes zmd-agent-confirm {
+  0%,
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
 .react-flow__edge.zmd-agent-edge {
   animation: zmd-agent-arrive 250ms ease-out;
 }
@@ -177,8 +194,11 @@
   border-radius: 50%;
   animation: zmd-agent-breathe 1.6s ease-in-out infinite alternate;
 }
+.zmd-board-host {
+  --zmd-agent-confirm: #18714e;
+}
 .zmd-board-agent[data-state="done"] .zmd-board-agent-icon {
-  color: #247246;
+  color: var(--zmd-agent-confirm);
 }
 @keyframes zmd-agent-breathe {
   to {
@@ -196,10 +216,8 @@
   .zmd-board-agent-icon {
   color: #fcba81;
 }
-.zmd-board-host[data-theme="dark"]
-  .zmd-board-agent[data-state="done"]
-  .zmd-board-agent-icon {
-  color: #80d2a6;
+.zmd-board-host[data-theme="dark"] {
+  --zmd-agent-confirm: #80d2a6;
 }
 .zmd-board-host[data-exporting]
   :is(.zmd-agent-ghost, .zmd-agent-landing, .zmd-board-agent) {

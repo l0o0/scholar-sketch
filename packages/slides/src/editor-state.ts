@@ -1,3 +1,4 @@
+import { slideBlockLabel } from "../../../src/modules/slides/block-text";
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { retainSlideSteps } from "../../../src/modules/slides/schema";
 import { slidesWebMessages } from "./locale";
@@ -258,7 +259,7 @@ export function pageTitle(slide: Slide, fallback: string) {
   const block =
     slide.blocks.find((b) => b.type === "heading") ??
     slide.blocks.find((b) => b.type === "text");
-  return (block && block.type !== "image" && block.text.trim()) || fallback;
+  return (block && slideBlockLabel(slide, block).trim()) || fallback;
 }
 export function replaceSlide(deck: SlideDeck, slide: Slide): SlideDeck {
   return {

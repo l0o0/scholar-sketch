@@ -299,7 +299,10 @@ export function SlidesApp({
     index = deck.slides.indexOf(slide),
     editable = info.editable;
   const activity =
-    agentPreview?.expectedRevision === editor.revision ? agentPreview : null;
+    agentPreview?.expectedRevision === editor.revision &&
+    (!agentStatus || agentStatus.sessionId === agentPreview.sessionId)
+      ? agentPreview
+      : null;
   const status: SlidePresence | null =
     agentStatus ??
     (activity
@@ -328,6 +331,7 @@ export function SlidesApp({
     : 0;
   const activeAgentPage =
     status?.state === "working" ? target?.slideId : undefined;
+  const agentPage = deck.slides[activityPage - 1];
   const interacting = !!(field || elementSelected || inputFocused || dragging);
   const busyViewing = !!(
     interacting ||
@@ -373,6 +377,7 @@ export function SlidesApp({
       styleCss: preview?.css ?? info.styleCss,
       citations: new Map(info.citations.map((c) => [c.id, c])),
       thumbnailCache: new Map<Slide, HTMLElement>(),
+      supportsLibraryLinks: port.supportsLibraryLinks,
       imageUrl: (asset: string) => {
         let cached = images.current.get(asset);
         if (!cached) {
@@ -692,11 +697,21 @@ export function SlidesApp({
       setDismissed(terminalKey);
     previousActivity.current = { humanEditing, terminalKey };
   }, [humanEditing, terminalKey]);
+  const clearHighlights =
+    busyViewing ||
+    editor.dirty ||
+    !!activity ||
+    statusDismissed ||
+    status?.state === "error";
   useEffect(() => {
     if (!agentUpdated) return;
+    if (clearHighlights) {
+      setAgentUpdated(undefined);
+      return;
+    }
     const timeout = setTimeout(() => setAgentUpdated(undefined), 1500);
     return () => clearTimeout(timeout);
-  }, [agentUpdated]);
+  }, [agentUpdated, clearHighlights]);
   const hadFullscreen = useRef(false);
   useEffect(() => {
     editor.activate();
@@ -1426,6 +1441,17 @@ export function SlidesApp({
               <SlideAgentPresence
                 status={status}
                 pageNumber={activityPage}
+                visitPage={
+                  agentPage &&
+                  (grid || agentPage !== slide) &&
+                  canWatch &&
+                  editor.status === "saved" &&
+                  pausedAgent !== status.sessionId &&
+                  (!agentStatus?.expectedRevision ||
+                    agentStatus.expectedRevision === editor.revision)
+                    ? () => select(agentPage.id)
+                    : undefined
+                }
                 msg={msg}
                 following={following === status.sessionId}
                 toggleFollow={

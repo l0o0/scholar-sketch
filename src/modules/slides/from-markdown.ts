@@ -1,5 +1,7 @@
 import { parser } from "@lezer/markdown";
 import { parseMarkdownImages } from "../markdown/images/model";
+import { isZoteroDocumentLink } from "../markdown/document-link-shared";
+import { SLIDE_SOURCE_LINK } from "./block-text";
 import { SLIDES_LIMITS, type Slide, type SlideBlock } from "./schema";
 
 /** Resolve an image source written in the note to a deck asset path, or null if unavailable. */
@@ -35,8 +37,8 @@ function headingText(source: string, level: number) {
 }
 
 /**
- * Wiki and Zotero links are navigation inside the library. A slide shows their
- * visible text; portable citations such as `[@zotero-user-KEY]` stay intact.
+ * Wiki links rely on the original note's context. Canonical Zotero targets
+ * already identify the library, attachment and selection without that context.
  */
 export function slideTextFromMarkdown(text: string) {
   return text
@@ -48,7 +50,9 @@ export function slideTextFromMarkdown(text: string) {
         .replace(/#/g, " › ")
         .trim(),
     )
-    .replace(/(?<!!)\[([^\]\n]+)\]\(zotero:\/\/[^)\s]*\)/g, "$1");
+    .replace(SLIDE_SOURCE_LINK, (source, label: string, href: string) =>
+      isZoteroDocumentLink(href) ? source : label,
+    );
 }
 
 function sections(markdown: string): Section[] {

@@ -413,6 +413,67 @@ test("live agent slides highlight streamed blocks, follow on request and leave t
   assert.ok(!ui.requests.includes("reload"));
 });
 
+test("a titled step can be visited once without following or leaving the preceding receipt on the next preview", async (t) => {
+  const ui = await mountWorkspace(t);
+  const target = { slideId: "p2", blockId: "h" };
+  const status = {
+    agent: "Pi",
+    expectedRevision: "r1",
+    sessionId: "draft",
+    title: "Comparing measurements",
+    target,
+    state: "working" as const,
+    sequence: 1,
+    updatedAt: 1,
+  };
+  const page = {
+    id: "p2",
+    layout: "content" as const,
+    blocks: [{ id: "h", type: "heading" as const, text: "Measurements" }],
+  };
+  await ui.emit({ type: "agentStatus", status });
+  await ui.emit({
+    type: "agentPreview",
+    preview: { ...status, page, blockId: "h" },
+  });
+  const targetButton = () =>
+    ui.container.querySelector<HTMLButtonElement>(
+      '.ss-agent-activity button[aria-label="Slide 2"]',
+    );
+  assert.ok(targetButton(), "a named step still identifies its page");
+  await act(async () => targetButton()!.click());
+  assert.equal(ui.stage("[data-agent-highlight]").textContent, "Measurements");
+  assert.equal(
+    ui.container.querySelector('.ss-agent-activity [aria-pressed="true"]'),
+    null,
+  );
+  const saved = {
+    ...ui.initial,
+    revision: "r2",
+    deck: { ...ui.initial.deck, slides: [ui.initial.deck.slides[0], page] },
+    agentStatus: { ...status, expectedRevision: "r2", state: "done" as const },
+  };
+  await ui.emit({
+    type: "snapshot",
+    initial: saved,
+    agentCommit: { base: "r1", revision: "r2", target },
+  });
+  assert.ok(ui.stage("[data-agent-updated]"));
+  const next = {
+    ...status,
+    expectedRevision: "r2",
+    sequence: 2,
+    target: { slideId: "p", blockId: "h" },
+  };
+  await ui.emit({ type: "agentStatus", status: next });
+  await ui.emit({
+    type: "agentPreview",
+    preview: { ...next, page: { ...page, id: "p" }, blockId: "h" },
+  });
+  assert.equal(ui.stage(".zmd-slides-page").dataset.slideId, "p2");
+  assert.equal(ui.container.querySelectorAll("[data-agent-updated]").length, 0);
+});
+
 test("slide presence follows page changes through a hot commit and exposes blocked and terminal actions", async (t) => {
   const status = {
     agent: "Codex",

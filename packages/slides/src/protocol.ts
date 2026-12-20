@@ -128,6 +128,7 @@ export type SlidesEvent =
   | { type: "pins"; pins: SlidePin[] }
   | { type: "external"; revision: string; changedPages: string[] };
 export interface SlidesPort {
+  readonly supportsLibraryLinks?: boolean;
   request<K extends SlidesOp>(
     op: K,
     args: SlidesOperations[K]["input"],

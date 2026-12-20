@@ -1,3 +1,7 @@
+import {
+  tableFields,
+  slideHeading,
+} from "../../../src/modules/slides/block-text";
 import React, {
   createContext,
   useContext,
@@ -21,6 +25,7 @@ import type { ManuscriptCitation } from "../../../src/modules/markdown/paper/cit
 import { slidesWebMessages } from "./locale";
 
 export type PageOptions = {
+  supportsLibraryLinks?: boolean;
   locale: string;
   styleCss: string;
   citations: Map<string, ManuscriptCitation>;
@@ -74,7 +79,8 @@ export function Page({
         missingCitation: msg.missingCitation,
         browserLinks: false,
         openLink: thumbnail ? undefined : opts.openLink,
-        openCitation: thumbnail ? undefined : opts.openLink,
+        openCitation:
+          !thumbnail && opts.supportsLibraryLinks ? opts.openLink : undefined,
       }).then(display, () => {
         if (!active || !mount.current) return;
         mount.current.dataset.renderFailed = "";
@@ -132,27 +138,6 @@ export interface EditField {
   suffix: string;
   text: string;
   locate(row: HTMLElement): HTMLElement | null | undefined;
-}
-function tableFields(line: string) {
-  const cells: Array<{ start: number; end: number }> = [];
-  let start = 0,
-    escaped = false;
-  for (let i = 0; i <= line.length; i++) {
-    if (i === line.length || (line[i] === "|" && !escaped)) {
-      if (i !== 0 && (i !== line.length || start !== line.length)) {
-        const raw = line.slice(start, i),
-          left = raw.search(/\S/u),
-          right = raw.trimEnd().length;
-        cells.push({
-          start: start + Math.max(left, 0),
-          end: start + Math.max(right, left, 0),
-        });
-      }
-      start = i + 1;
-    }
-    escaped = line[i] === "\\" ? !escaped : false;
-  }
-  return cells;
 }
 function sourceField(
   block: SlideBlock,
@@ -384,7 +369,10 @@ export function Stage({
               (b) => b.id === row.dataset.blockId,
             );
             if (!block) return;
-            onField({ ...sourceField(block, target, row), block });
+            const field = sourceField(block, target, row);
+            if (block.type === "heading")
+              field.text = slideHeading(slide, block.text);
+            onField({ ...field, block });
           }}
         >
           <Page deck={deck} slide={slide} onReady={measure} />

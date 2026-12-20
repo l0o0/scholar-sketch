@@ -28,6 +28,8 @@ import { ArtifactError, invalid } from "../research-package/schema";
 import { element, button } from "../research-package/ui-content";
 import { preserveFileDraft, readFileVersions } from "../file-safety";
 import { navigateDocumentLink } from "../markdown/document-links";
+import { isZoteroDocumentLink } from "../markdown/document-link-shared";
+import { slideBlockLabel } from "./block-text";
 import { resolveManuscriptCitations } from "../markdown/paper/citations";
 import type { SlideReviewThread } from "./review";
 import { mountSlidesReview } from "./review-panel";
@@ -616,7 +618,7 @@ export function mountSlidesWorkspace(
     openLink: ({ href }) => {
       if (typeof href !== "string") invalid("slide link");
       if (/^https?:\/\//i.test(href)) Zotero.launchURL(href);
-      else if (/^zotero:\/\/(select|open-pdf)\//i.test(href))
+      else if (isZoteroDocumentLink(href))
         navigateDocumentLink(item, win, href);
       else invalid("slide link");
     },
@@ -641,11 +643,7 @@ export function mountSlidesWorkspace(
         const block = page.blocks.find((b) => b.id === args.blockId);
         review.start(
           { anchor: { slideId: page.id, blockId: block?.id, pin: args.pin } },
-          block
-            ? block.type === "image"
-              ? (block.caption ?? "")
-              : block.text
-            : snapshot.deck.title,
+          block ? slideBlockLabel(page, block) : snapshot.deck.title,
         );
       } else if (args.threadId || args.question) {
         const query = args.question;

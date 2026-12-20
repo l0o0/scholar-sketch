@@ -1,5 +1,6 @@
 const en = {
   addSlideFromTemplate: "Add slide from template",
+  tplCoverByline: "Name · Affiliation · Date",
   tplAgenda: "Agenda",
   tplAgendaItems: "Background\nMethods\nResults\nDiscussion",
   tplComparison: "Comparison",
@@ -213,6 +214,7 @@ export type SlidesMessages = typeof en;
 
 const zh: SlidesMessages = {
   addSlideFromTemplate: "从模板新增一页",
+  tplCoverByline: "姓名 · 单位 · 日期",
   tplAgenda: "目录",
   tplAgendaItems: "研究背景\n研究方法\n主要结果\n讨论",
   tplComparison: "对比",
@@ -421,6 +423,7 @@ const zh: SlidesMessages = {
 
 const ru: SlidesMessages = {
   addSlideFromTemplate: "Добавить слайд из шаблона",
+  tplCoverByline: "Имя · Организация · Дата",
   tplAgenda: "План",
   tplAgendaItems: "Предпосылки\nМетоды\nРезультаты\nОбсуждение",
   tplComparison: "Сравнение",
@@ -633,6 +636,7 @@ const ru: SlidesMessages = {
 
 const ja: SlidesMessages = {
   addSlideFromTemplate: "テンプレートからスライドを追加",
+  tplCoverByline: "氏名 · 所属 · 日付",
   tplAgenda: "目次",
   tplAgendaItems: "背景\n方法\n結果\n考察",
   tplComparison: "比較",
