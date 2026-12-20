@@ -16,6 +16,11 @@ import { slidesWebMessages } from "./locale";
 import { MenuItem, SlideMenu } from "./menu";
 import { SlideIcon } from "./slide-icons";
 import { sid } from "./editor-state";
+import {
+  SLIDE_TEMPLATES,
+  slideTemplateNames,
+  type SlideTemplate,
+} from "./slide-templates";
 
 export type ContentTool = "heading" | "text" | "math" | "table" | "image";
 export type CanvasTool = SlideOverlay["type"] | "double-arrow" | "excerpt-card";
@@ -49,11 +54,13 @@ export function InsertMenu({
   content,
   canvas,
   addSlide,
+  addTemplate,
 }: {
   locale: string;
   content(tool: ContentTool): void;
   canvas(tool: CanvasTool): void;
   addSlide(): void;
+  addTemplate?(template: SlideTemplate): void;
 }) {
   const msg = slidesWebMessages(locale);
   const pageLabel = msg.pageContent;
@@ -93,6 +100,29 @@ export function InsertMenu({
           {msg.addSlide}
         </MenuItem>
       </div>
+      {addTemplate && (
+        <div
+          role="group"
+          aria-label={msg.addSlideFromTemplate}
+          className="ss-insert-group zmd-board-menu-section"
+        >
+          <span
+            className="ss-insert-group-title zmd-board-menu-section-label"
+            aria-hidden="true"
+          >
+            {msg.addSlideFromTemplate}
+          </span>
+          {SLIDE_TEMPLATES.map((template) => (
+            <MenuItem
+              key={template}
+              icon={<SlideIcon name="addPage" />}
+              onClick={() => addTemplate(template)}
+            >
+              {msg[slideTemplateNames[template]]}
+            </MenuItem>
+          ))}
+        </div>
+      )}
       <div
         role="group"
         aria-label={canvasLabel}

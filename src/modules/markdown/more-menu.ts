@@ -6,6 +6,11 @@ export type MoreMenuAction =
   | "redo"
   | "open-window"
   | "search-library"
+  | "properties"
+  | "tags"
+  | "graph"
+  | "insert-template"
+  | "split-preview"
   | "history"
   | "document-info"
   | "rename"
@@ -16,6 +21,7 @@ export type MoreMenuAction =
   | "export-html"
   | "export-docx"
   | "insert-citation"
+  | "create-slides"
   | "export-obsidian"
   | "export-markdown"
   | "shortcuts"
@@ -48,13 +54,18 @@ export const MORE_MENU_SECTIONS: readonly (readonly MoreMenuItem[])[] = [
     { action: "rename" },
     { action: "show-in-folder" },
     { action: "open-window" },
+    { action: "split-preview" },
   ],
   [
     { action: "insert-citation" },
+    { action: "insert-template" },
+    { action: "properties" },
     { action: "search-library" },
+    { action: "tags" },
+    { action: "graph" },
     { action: "find", shortcut: findShortcutLabel() },
   ],
-  [{ action: "export", submenu: true }],
+  [{ action: "export", submenu: true }, { action: "create-slides" }],
   [
     { action: "import-external-images" },
     { action: "repair-images" },

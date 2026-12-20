@@ -244,6 +244,7 @@ test("the library menu lists each create command directly before the transfer an
     ),
     [
       "menuitem#bamboo-create-markdown",
+      "menuitem#bamboo-create-daily",
       "menuitem#bamboo-create-manuscript",
       "menuitem#bamboo-create-whiteboard",
       "menuitem#bamboo-slides-new",

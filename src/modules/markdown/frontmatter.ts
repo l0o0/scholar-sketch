@@ -1,3 +1,5 @@
+import { frontmatterBounds } from "./note-lines";
+
 /**
  * YAML frontmatter helpers for Bamboo notes.
  * Lightweight: no full YAML engine — serialize known fields, parse simple keys.
@@ -26,18 +28,28 @@ export interface FrontmatterData {
   [key: string]: unknown;
 }
 
-const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+function byteOrderMark(source: string) {
+  return source.startsWith("\uFEFF") ? "\uFEFF" : "";
+}
+
+function fieldText(source: string, { from, to }: { from: number; to: number }) {
+  return source.slice(from, to).replace(/\r?\n$|\r$/, "");
+}
 
 /** Strip YAML frontmatter; return body only (for preview). */
 export function stripFrontmatter(source: string): {
   body: string;
   frontmatter: string | null;
 } {
-  const m = source.match(FM_RE);
-  if (!m) return { body: source, frontmatter: null };
+  const bounds = frontmatterBounds(source);
+  if (!bounds)
+    return {
+      body: source.slice(byteOrderMark(source).length),
+      frontmatter: null,
+    };
   return {
-    frontmatter: m[1],
-    body: source.slice(m[0].length),
+    frontmatter: fieldText(source, bounds),
+    body: source.slice(bounds.bodyStart),
   };
 }
 
@@ -48,7 +60,7 @@ export function parseFrontmatter(source: string): {
 } {
   const { frontmatter, body } = stripFrontmatter(source);
   if (frontmatter == null) {
-    return { data: {}, body: source };
+    return { data: {}, body };
   }
   return { data: parseYamlSimple(frontmatter), body };
 }
@@ -87,29 +99,86 @@ export function applyFrontmatterPatch(
   const yaml = serializeFrontmatter(next as FrontmatterData);
   if (!yaml) {
     // Frontmatter removed entirely — return the bare body.
-    return body.replace(/^[\r\n]+/, "");
+    return byteOrderMark(source) + body.replace(/^[\r\n]+/, "");
   }
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   const bodyText = body.replace(/^[\r\n]+/, "");
-  return `---${eol}${yaml}---${eol}${eol}${bodyText}`;
+  return byteOrderMark(source) + `---${eol}${yaml}---${eol}${eol}${bodyText}`;
+}
+
+/**
+ * Prepends a frontmatter block to a body without reading the body, so a
+ * body that itself starts with `---` lines is never taken for metadata.
+ */
+export function prependFrontmatter(
+  data: FrontmatterData,
+  body: string,
+  eol = "\n",
+): string {
+  const yaml = serializeFrontmatter(data);
+  if (!yaml) return body;
+  const lines = yaml.replace(/\n/g, eol);
+  return `---${eol}${lines}---${eol}${eol}${body.replace(/^(?:\r?\n)+/, "")}`;
+}
+
+/**
+ * Replaces the frontmatter block with `data`, parsing the source once and
+ * keeping the text after the block exactly as it was.
+ */
+export function replaceFrontmatter(
+  source: string,
+  data: FrontmatterData,
+  unchanged: ReadonlySet<string>,
+): string {
+  const match = frontmatterBounds(source);
+  const bom = byteOrderMark(source);
+  const rest = source.slice(match?.bodyStart ?? bom.length);
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  // Only used for simple editable YAML. Preserve the source of untouched
+  // fields, including quoted identifiers, spacing and list continuations.
+  const original = new Map<string, string>();
+  if (match && unchanged.size) {
+    for (const entry of fieldText(source, match).split(
+      /\r?\n(?=[A-Za-z0-9_-]+:)/,
+    )) {
+      const key = entry.slice(0, entry.indexOf(":"));
+      if (unchanged.has(key)) original.set(key, entry.replace(/\r\n/g, "\n"));
+    }
+  }
+  const yaml = serializeFrontmatter(data, original);
+  if (!yaml) {
+    if (!match) return source;
+    // Without metadata the body becomes the note; leading blank lines go
+    // unless dropping them would turn a `---` body line into frontmatter.
+    const trimmed = rest.replace(/^(?:\r?\n)+/, "");
+    if (!frontmatterBounds(trimmed)) return bom + trimmed;
+    return bom + (rest === trimmed ? eol + rest : rest);
+  }
+  const fields = yaml.replace(/\n/g, eol);
+  if (match)
+    return source.slice(0, match.from) + fields + source.slice(match.to);
+  return bom + "---" + eol + fields + "---" + eol + eol + rest;
 }
 
 /** Update only frontmatter title while preserving the rest of the document. */
 export function syncFrontmatterTitle(source: string, title: string): string {
   const normalized = title.trim();
   if (!normalized) return source;
-  const match = source.match(FM_RE);
+  const match = frontmatterBounds(source);
   if (!match) return source;
-  const frontmatter = match[1];
+  const frontmatter = fieldText(source, match);
   const titleLine = `title: ${yamlScalar(normalized)}`;
-  const lines = frontmatter.split(/\r?\n/);
+  const lines = frontmatter ? frontmatter.split(/\r?\n/) : [];
   const index = lines.findIndex((line) => /^title:\s*/.test(line));
   if (index >= 0) lines[index] = titleLine;
   else lines.unshift(titleLine);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const start = match.index || 0;
-  const updatedBlock = match[0].replace(match[1], lines.join(newline));
-  return `${source.slice(0, start)}${updatedBlock}${source.slice(start + match[0].length)}`;
+  return (
+    source.slice(0, match.from) +
+    lines.join(newline) +
+    newline +
+    source.slice(match.to)
+  );
 }
 
 export function frontmatterTitleChange(
@@ -199,7 +268,10 @@ export function frontmatterForPersonalNote(title: string): FrontmatterData {
 }
 
 /** Serialize FrontmatterData to YAML block body (no surrounding ---). */
-export function serializeFrontmatter(data: FrontmatterData): string {
+export function serializeFrontmatter(
+  data: FrontmatterData,
+  original?: ReadonlyMap<string, string>,
+): string {
   const lines: string[] = [];
   const order = [
     "title",
@@ -219,16 +291,12 @@ export function serializeFrontmatter(data: FrontmatterData): string {
     "created",
   ];
 
-  const written = new Set<string>();
-  for (const key of order) {
-    if (!(key in data) || data[key] === undefined || data[key] === "") continue;
-    lines.push(...formatYamlEntry(key, data[key]));
-    written.add(key);
-  }
-  for (const key of Object.keys(data)) {
-    if (written.has(key)) continue;
-    if (data[key] === undefined || data[key] === "") continue;
-    lines.push(...formatYamlEntry(key, data[key]));
+  for (const key of new Set([...order, ...Object.keys(data)])) {
+    if (!Object.hasOwn(data, key)) continue;
+    const raw = original?.get(key);
+    if (raw !== undefined) lines.push(raw);
+    else if (data[key] !== undefined && data[key] !== "")
+      lines.push(...formatYamlEntry(key, data[key]));
   }
   return lines.join("\n") + (lines.length ? "\n" : "");
 }
@@ -279,6 +347,10 @@ function parseYamlSimple(yaml: string): FrontmatterData {
       const arr: string[] = [];
       i++;
       while (i < lines.length) {
+        if (!lines[i].trim()) {
+          i++;
+          continue;
+        }
         const lm = lines[i].match(/^\s+-\s+(.*)$/);
         if (!lm) break;
         arr.push(unquote(lm[1].trim()));

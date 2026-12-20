@@ -1566,6 +1566,41 @@
   height: 100%;
 }
 
+.zmd-board-link-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+}
+
+.zmd-board-link-url {
+  overflow: hidden;
+  margin: 0;
+  color: var(--zmd-board-muted, #6b7280);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zmd-board-link-open {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--zmd-board-border, #d1d5db);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--zmd-board-accent, #2563eb);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.zmd-board-link-open:focus-visible {
+  outline: 2px solid var(--zmd-board-accent, #2563eb);
+  outline-offset: 2px;
+}
+
 .zmd-board-card-label-layout {
   display: flex;
   flex: 1;
@@ -2507,6 +2542,15 @@ html[data-theme="dark"] .zmd-board-pdf-page,
   stroke-width: 1.5 !important;
 }
 
+.zmd-board-note-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .zmd-board-attachment-preview {
   margin: 8px 0 0;
   white-space: pre-wrap;
@@ -3390,4 +3434,166 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 .zmd-board-host[data-exporting] .zmd-board-note-source-actions,
 .zmd-board-host[data-exporting] .zmd-board-note-source-menu {
   display: none;
+}
+
+/* Sit left of the zoom controls so neither covers the other. */
+.react-flow__minimap.zmd-board-minimap {
+  margin-right: 56px;
+  border: 1px solid var(--zmd-board-border, #d1d5db);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--zmd-board-surface, #fff);
+  --xy-minimap-mask-background-color: color-mix(
+    in srgb,
+    var(--zmd-board-bg, #fbfbfc) 70%,
+    transparent
+  );
+  --xy-minimap-node-background-color: color-mix(
+    in srgb,
+    currentColor 22%,
+    transparent
+  );
+}
+.zmd-board-minimap-toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+}
+.zmd-board-minimap-toggle[aria-pressed="true"] {
+  color: var(--zmd-board-accent, #2563eb);
+}
+
+.zmd-board-present-toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+}
+.zmd-board-present-toggle svg path:first-of-type {
+  fill: currentColor;
+  stroke: none;
+}
+/* Covers the canvas while presenting so cards cannot be edited by accident. */
+.zmd-board-presentation {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  cursor: pointer;
+  outline: none;
+}
+.zmd-board-presentation-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--zmd-board-border, #d1d5db);
+  border-radius: 8px;
+  background: var(--zmd-board-surface, #fff);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+  cursor: default;
+  font-size: 12px;
+  opacity: 0.35;
+  transition: opacity 0.2s ease;
+}
+.zmd-board-presentation-bar:hover,
+.zmd-board-presentation-bar:focus-within {
+  opacity: 1;
+}
+.zmd-board-presentation-bar span {
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zmd-board-presentation-bar button {
+  min-width: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.zmd-board-presentation-bar button:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.zmd-board-ink {
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+}
+.zmd-board-ink svg {
+  display: block;
+  overflow: visible;
+}
+.zmd-board-ink.is-selected {
+  outline: 1px dashed var(--zmd-board-accent, #2563eb);
+  outline-offset: 2px;
+}
+.zmd-board-ink-live {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.zmd-board-host.is-pen .react-flow__pane {
+  cursor: crosshair;
+}
+
+.zmd-board-note-edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.zmd-board-note-edit-bar button {
+  padding: 2px 8px;
+  border: 1px solid var(--zmd-board-border, #d1d5db);
+  border-radius: 6px;
+  background: var(--zmd-board-surface, #fff);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.zmd-board-note-edit-bar button.is-primary {
+  border-color: var(--zmd-board-accent, #2563eb);
+  background: var(--zmd-board-accent, #2563eb);
+  color: #fff;
+}
+.zmd-board-note-edit-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.zmd-board-note-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.zmd-board-note-editor textarea {
+  flex: 1;
+  min-height: 120px;
+  resize: none;
+  padding: 6px;
+  border: 1px solid var(--zmd-board-border, #d1d5db);
+  border-radius: 6px;
+  background: var(--zmd-board-bg, #fbfbfc);
+  color: inherit;
+  font:
+    12px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.zmd-board-note-editor p[role="alert"] {
+  margin: 4px 0 0;
+  color: #b91c1c;
+  font-size: 12px;
 }

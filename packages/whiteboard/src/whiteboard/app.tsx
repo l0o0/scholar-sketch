@@ -10,8 +10,22 @@ import {
   type CanvasAgentPreview,
 } from "../model/agent-operations";
 import { hasOpaqueCanvasNode } from "../model/canvas-file";
+import {
+  canvasNodeLinkUrl,
+  createLinkCardNode,
+  LINK_CARD_SIZE,
+  pastedWebUrl,
+} from "../model/link-card";
+import { cardNoteText, linkCardToNote } from "../model/card-note";
+import { canvasNodeInk, createInkNode, livePath } from "../model/ink";
+import {
+  FramePresentation,
+  presentationFrames,
+  type PresentationFrame,
+} from "./frame-presentation";
 import { inferAttachmentContentType } from "../model/file-attachment";
 import { useCanvasAsset } from "./canvas-assets";
+import { NoteEditorPinsContext, useNoteEditorPins } from "./note-preview";
 import {
   canvasQuestionNode,
   canvasPlacementFrameId,
@@ -77,7 +91,9 @@ import {
   BackgroundVariant,
   ConnectionLineType,
   ConnectionMode,
+  ControlButton,
   Controls,
+  MiniMap,
   getBezierPath,
   MarkerType,
   Position,
@@ -250,6 +266,7 @@ import {
   IconFormatPaint,
   IconGroup,
   IconOpen,
+  IconSave,
   IconTrash,
 } from "./icons";
 import {
@@ -757,6 +774,25 @@ const SOURCE_PRIORITY_ORDER: Record<SourceResolutionPriority, number> = {
   visible: 1,
   idle: 2,
 };
+
+const MINIMAP_PREFERENCE = "zmd-board-minimap";
+
+// Storage may be unavailable in sandboxed frames; the minimap then starts off.
+function readMinimapPreference(): boolean {
+  try {
+    return window.localStorage.getItem(MINIMAP_PREFERENCE) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeMinimapPreference(value: boolean) {
+  try {
+    window.localStorage.setItem(MINIMAP_PREFERENCE, value ? "1" : "0");
+  } catch {
+    // The choice then lasts for this board session only.
+  }
+}
 
 export function canvasNoticeText(
   labels: WhiteboardLabels,
@@ -1286,6 +1322,28 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     value: string;
   } | null>(null);
   const editingRef = useRef(editing);
+  const noteEditors = useNoteEditorPins();
+  const [minimap, setMinimap] = useState(readMinimapPreference);
+  const [presentation, setPresentation] = useState<PresentationFrame[] | null>(
+    null,
+  );
+  // While frames are presented the board is shown, not edited: keyboard
+  // commands, paste and drops must not reach the document.
+  const presentingRef = useRef(false);
+  presentingRef.current = presentation !== null;
+  const startPresentation = useCallback(() => {
+    const frames = presentationFrames(workingSnapshot().nodes);
+    if (!frames.length) return;
+    setMenu(null);
+    setPresentation(frames);
+  }, [workingSnapshot]);
+  const exitPresentation = useCallback(() => setPresentation(null), []);
+  const toggleMinimap = useCallback(() => {
+    setMinimap((value) => {
+      writeMinimapPreference(!value);
+      return !value;
+    });
+  }, []);
   const setEditing = useCallback((next: typeof editing) => {
     // Snapshot requests can arrive synchronously from the change callback.
     editingRef.current = next;
@@ -2317,6 +2375,42 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [bump, edgesRef, pushHistory],
   );
 
+  const addLinkCard = useCallback(
+    (url: string) => {
+      const center = flowRef.current?.screenToFlowPosition({
+        x: window.innerWidth / 2,
+        y: window.innerHeight / 2,
+      }) ?? { x: 120, y: 120 };
+      const nodeId = newId("text");
+      setActiveTool("select");
+      pushHistory();
+      const created = canvasDocumentToFlow({
+        version: 2,
+        nodes: [
+          createLinkCardNode(
+            url,
+            {
+              x: center.x - LINK_CARD_SIZE.width / 2,
+              y: center.y - LINK_CARD_SIZE.height / 2,
+            },
+            nodeId,
+          ),
+        ],
+        connections: [],
+      }).nodes[0];
+      setNodes((current) => [
+        ...current.map((node) =>
+          node.selected ? { ...node, selected: false } : node,
+        ),
+        { ...created, selected: true },
+      ]);
+      bump();
+    },
+    [bump, pushHistory],
+  );
+  const addLinkCardRef = useRef(addLinkCard);
+  addLinkCardRef.current = addLinkCard;
+
   const addNode = useCallback(
     (kind: CanvasNodeKind, position?: { x: number; y: number }) => {
       const center = position ??
@@ -2930,6 +3024,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const onCanvasDragOver = useCallback(
     (event: DragEvent) => {
+      if (presentingRef.current) return;
       if (!isNativeFileTransfer(event.dataTransfer)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
@@ -2956,6 +3051,10 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const onCanvasDrop = useCallback(
     (event: DragEvent) => {
+      if (presentingRef.current) {
+        event.preventDefault();
+        return;
+      }
       if (!isNativeFileTransfer(event.dataTransfer)) return;
       event.preventDefault();
       const files = Array.from(event.dataTransfer.files);
@@ -3089,6 +3188,59 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
     [flowPoint, snapshotNow, heldController],
   );
 
+  const inkRef = useRef<{
+    pointerId: number;
+    points: { x: number; y: number }[];
+  } | null>(null);
+  const [inkPreview, setInkPreview] = useState<string | null>(null);
+  const finishInk = useCallback(
+    (commit: boolean) => {
+      const session = inkRef.current;
+      inkRef.current = null;
+      setInkPreview(null);
+      if (!session || !commit || !editableRef.current) return;
+      const model = createInkNode(session.points, newId("ink"));
+      if (!model) return;
+      const [created] = canvasDocumentToFlow({
+        version: 2,
+        nodes: [model],
+        connections: [],
+      }).nodes;
+      pushHistory();
+      setNodes((current) => [
+        ...current.map((node) =>
+          node.selected ? { ...node, selected: false } : node,
+        ),
+        created,
+      ]);
+      bump();
+    },
+    [bump, pushHistory, setNodes],
+  );
+  useEffect(() => {
+    const onMove = (event: PointerEvent) => {
+      const session = inkRef.current;
+      if (!session || event.pointerId !== session.pointerId) return;
+      const events = event.getCoalescedEvents?.() ?? [event];
+      for (const item of events.length ? events : [event])
+        session.points.push(flowPoint(item.clientX, item.clientY));
+      setInkPreview(livePath(session.points));
+    };
+    const onUp = (event: PointerEvent) => {
+      const session = inkRef.current;
+      if (!session || event.pointerId !== session.pointerId) return;
+      finishInk(event.type === "pointerup");
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [finishInk, flowPoint]);
+
   const eraseNode = useCallback(
     (id: string) => {
       deleteCanvasElements([id]);
@@ -3212,7 +3364,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   const startEdit = useCallback((nodeId: string) => {
     const model = nodesRef.current.find((node) => node.id === nodeId)?.data
       .model;
-    if (!model || hasOpaqueCanvasNode(model)) return;
+    if (!model || hasOpaqueCanvasNode(model) || canvasNodeInk(model)) return;
     const transition = beginNodeEditing(nodesRef.current, nodeId);
     if (!transition) return;
     setMenu(null);
@@ -3597,6 +3749,10 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
       event.preventDefault();
     };
     const onPaste = (event: ClipboardEvent) => {
+      if (presentingRef.current) {
+        event.preventDefault();
+        return;
+      }
       if (!editableRef.current || !allowed(event) || !event.clipboardData)
         return;
       const imageItem = Array.from(event.clipboardData.items ?? []).find(
@@ -3608,10 +3764,16 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         void addImportedFiles([imageFile]);
         return;
       }
-      const selection = readSelection(
-        event.clipboardData.getData("text/plain"),
-      );
-      if (!selection) return;
+      const pastedText = event.clipboardData.getData("text/plain");
+      const selection = readSelection(pastedText);
+      if (!selection) {
+        const url = pastedWebUrl(pastedText);
+        if (url) {
+          event.preventDefault();
+          addLinkCardRef.current(url);
+        }
+        return;
+      }
       event.preventDefault();
       const paths = canvasAssetReferences(selection.document);
       if (
@@ -4232,6 +4394,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
 
   const onCanvasKeyDown = useCallback(
     (event: KeyboardEvent) => {
+      if (presentingRef.current) return;
       if (reservedBatch.current || markdownExportOpen) return;
       if (
         formatPainterRef.current &&
@@ -4511,6 +4674,32 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         return nodeIds
           ? { status: "placed", nodeIds }
           : { status: "failed", code: "SELECTION_CHANGED" };
+      }
+      if (input.command === "linkNote") {
+        const target = nodesRef.current.find(
+          (node) => node.id === input.nodeId,
+        );
+        if (
+          !target ||
+          editingRef.current?.nodeId === input.nodeId ||
+          cardNoteText(target.data.model) !== input.text
+        )
+          return { status: "failed", code: "SELECTION_CHANGED" };
+        const [linked] = canvasDocumentToFlow({
+          version: 2,
+          nodes: [linkCardToNote(target.data.model, input.source, input.title)],
+          connections: [],
+        }).nodes;
+        pushHistory();
+        setNodes((current) =>
+          current.map((node) =>
+            node.id === input.nodeId
+              ? { ...linked, selected: node.selected }
+              : node,
+          ),
+        );
+        bump();
+        return { status: "placed", nodeIds: [input.nodeId] };
       }
 
       const document = workingSnapshot();
@@ -5163,7 +5352,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               APPEARANCE_FONT_FAMILY.system,
           } as CSSProperties
         }
-        className={`zmd-board-host${eraser ? " is-eraser" : ""}${activeTool === "hand" ? " is-hand" : ""}${isDrawTool(activeTool) ? " is-draw" : ""}${fileDropTargetId ? " is-file-drop-target" : ""}${formatPainting ? " is-format-painter" : ""}`}
+        className={`zmd-board-host${eraser ? " is-eraser" : ""}${activeTool === "hand" ? " is-hand" : ""}${isDrawTool(activeTool) || activeTool === "pen" ? " is-draw" : ""}${activeTool === "pen" ? " is-pen" : ""}${fileDropTargetId ? " is-file-drop-target" : ""}${formatPainting ? " is-format-painter" : ""}`}
         data-theme={theme}
         data-sidebar={sidebar || undefined}
         data-file-drop-target={fileDropTargetId ?? undefined}
@@ -5262,6 +5451,17 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         }}
         onPointerDown={(event) => {
           if (event.button !== 0 || editing) return;
+          if (activeToolRef.current === "pen") {
+            const target = event.target as HTMLElement | null;
+            if (!editableRef.current || !target?.closest(".react-flow__pane"))
+              return;
+            event.preventDefault();
+            inkRef.current = {
+              pointerId: event.pointerId,
+              points: [flowPoint(event.clientX, event.clientY)],
+            };
+            return;
+          }
           if (!isDrawTool(activeToolRef.current)) return;
           const target = event.target as HTMLElement | null;
           if (!target?.closest(".react-flow__pane")) return;
@@ -5611,7 +5811,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           onlyRenderVisibleElements={shouldCullCanvasNodes(
             nodes.length,
             exportStatus === "busy",
-            Boolean(editing),
+            Boolean(editing) || noteEditors.ids.size > 0,
           )}
           colorMode={theme}
           nodes={renderedNodes}
@@ -5726,6 +5926,19 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           onNodeClick={(event, node) => {
             if (editingRef.current && editingRef.current.nodeId !== node.id)
               commitEdit();
+            const linkButton = (event.target as Element).closest?.(
+              "[data-zmd-link-open]",
+            );
+            const linkUrl = canvasNodeLinkUrl(node.data.model);
+            if (linkButton && linkUrl) {
+              event.preventDefault();
+              event.stopPropagation();
+              // The host opens web pages in the system browser.
+              if (propsRef.current.onOpenLink)
+                propsRef.current.onOpenLink(linkUrl);
+              else window.open(linkUrl, "_blank", "noopener,noreferrer");
+              return;
+            }
             const sourceButton = (event.target as Element).closest?.(
               "[data-zmd-note-source]",
             );
@@ -5922,7 +6135,55 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          <Controls showInteractive={false} position="bottom-right" />
+          <Controls showInteractive={false} position="bottom-right">
+            <ControlButton
+              className="zmd-board-minimap-toggle"
+              aria-pressed={minimap}
+              title={labels.minimap ?? "Minimap"}
+              aria-label={labels.minimap ?? "Minimap"}
+              onClick={() => toggleMinimap()}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+                <rect x="8" y="8" width="5" height="4" rx="0.5" />
+              </svg>
+            </ControlButton>
+            <ControlButton
+              className="zmd-board-present-toggle"
+              title={labels.presentFrames ?? "Present frames"}
+              aria-label={labels.presentFrames ?? "Present frames"}
+              disabled={!nodes.some((node) => node.data.model.kind === "frame")}
+              onClick={() => startPresentation()}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="9" rx="1.5" />
+                <path d="M7 5.2v3.6L10 7z" />
+                <path d="M8 11.5v2.5M5.5 14h5" />
+              </svg>
+            </ControlButton>
+          </Controls>
+          {presentation ? (
+            <FramePresentation
+              frames={presentation}
+              exit={exitPresentation}
+              labels={{
+                previous: labels.presentPrevious ?? "Previous frame",
+                next: labels.presentNext ?? "Next frame",
+                exit: labels.presentExit ?? "Exit",
+                untitled: labels.addFrame ?? "Frame",
+              }}
+            />
+          ) : null}
+          {minimap ? (
+            <MiniMap
+              className="zmd-board-minimap"
+              position="bottom-right"
+              pannable
+              zoomable
+              ariaLabel={labels.minimap ?? "Minimap"}
+              nodeBorderRadius={4}
+            />
+          ) : null}
           <AgentPresenceOverlay
             presence={agentPresence}
             notices={noticesRef.current}
@@ -5940,6 +6201,18 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
             revision={documentHistory.revision}
           />
           <ViewportPortal>
+            {inkPreview ? (
+              <svg className="zmd-board-ink-live" width="1" height="1">
+                <path
+                  d={inkPreview}
+                  fill="none"
+                  stroke="var(--zmd-board-text, #1f2937)"
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : null}
             <SmartGuides
               guides={smartGuides.guides}
               gaps={smartGuides.gaps}
@@ -6221,6 +6494,24 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                     <span>{labels.askCards ?? "Ask about cards"}</span>
                   </button>
                 ) : null}
+                {editable &&
+                props.onCardAction &&
+                cardNoteText(menuNode.data.model) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      propsRef.current.onCardAction?.({
+                        action: "save-as-note",
+                        generation: sourceGenerationRef.current,
+                        nodeId: menuNode.id,
+                      });
+                    }}
+                  >
+                    <IconSave />
+                    <span>{labels.saveAsNote ?? "Save as Markdown note"}</span>
+                  </button>
+                ) : null}
                 {hasOpenTarget(menuNode) && (
                   <button
                     type="button"
@@ -6405,6 +6696,18 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                   <IconCopy />
                   <span>{labels.addFrame}</span>
                 </button>
+                {nodes.some((node) => node.data.model.kind === "frame") ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      startPresentation();
+                    }}
+                  >
+                    <IconOpen />
+                    <span>{labels.presentFrames ?? "Present frames"}</span>
+                  </button>
+                ) : null}
                 {([1, 2, 4] as const).map((scale) => (
                   <button
                     key={scale}
@@ -6727,7 +7030,9 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
   );
   return (
     <FullCanvasRenderContext.Provider value={exportStatus === "busy"}>
-      {canvas}
+      <NoteEditorPinsContext.Provider value={noteEditors}>
+        {canvas}
+      </NoteEditorPinsContext.Provider>
     </FullCanvasRenderContext.Provider>
   );
 }

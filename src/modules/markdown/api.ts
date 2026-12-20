@@ -33,6 +33,7 @@ import { closeSidebarSessions, findSidebarSessions } from "./sidebar";
 import { renameMarkdownAttachment } from "./rename";
 import { normalizeMarkdownFilename } from "./storage-filename";
 import { invalidateNoteLibrary } from "./note-library";
+import { documentSyncRegistry } from "./document-sync";
 import { editorSnapshotChanged } from "./api-guards";
 import type { MarkdownEditorHandle } from "./editor";
 import type { SaveCoordinator } from "./save-coordinator";
@@ -367,12 +368,14 @@ async function writeContent(
   item: Zotero.Item,
   content: string,
   opts: Pick<UpdateOptions, "force" | "cleanupImages">,
-  observedContent?: string,
+  observedContent: string,
 ): Promise<WriteResult> {
   const sessions = liveEditorSessions(item);
-  for (const { save, editor } of sessions) {
+  function assertWritable({ save, editor }: (typeof sessions)[number]) {
     if (
-      observedContent !== undefined &&
+      editor.isComposing() ||
+      save.rangeEditReserved ||
+      save.writing ||
       editorSnapshotChanged(observedContent, editor.getValue())
     ) {
       throw apiError(
@@ -380,23 +383,25 @@ async function writeContent(
         `Markdown item ${item.id} changed in the editor while the API update was in progress`,
       );
     }
-    if (!opts.force) {
-      if (save.dirty) {
-        throw apiError(
-          "WRITE_CONFLICT",
-          `Markdown item ${item.id} has unsaved editor changes; pass force: true to overwrite`,
-        );
-      }
+    if (!opts.force && save.dirty) {
+      throw apiError(
+        "WRITE_CONFLICT",
+        `Markdown item ${item.id} has unsaved editor changes; pass force: true to overwrite`,
+      );
     }
   }
   if (sessions.length) {
-    for (const { editor, save } of sessions) {
+    sessions.forEach(assertWritable);
+    for (const [index, session] of sessions.entries()) {
+      // Saving another view yields to the UI. Don't replace newer input.
+      if (index > 0) assertWritable(session);
+      const { editor, save } = session;
       editor.setValue(content);
       await save.request({ force: true, cleanupImages: opts.cleanupImages });
     }
   } else {
     await persistMarkdownContent(item, content, {
-      revision: { content: observedContent ?? (await readContent(item)) },
+      revision: { content: observedContent },
       cleanupImages: opts.cleanupImages,
       syncTitle: true,
       syncFile: true,
@@ -554,6 +559,7 @@ async function update(
   options: UpdateOptions = {},
 ): Promise<WriteResult> {
   const item = requireMarkdownItem(itemID);
+  await documentSyncRegistry.refreshCleanViews(item.id);
   const existing = await currentContent(item);
   if (
     options.expectedRevision !== undefined &&
@@ -580,6 +586,7 @@ async function patchFrontmatter(
   patch: FrontmatterPatch,
 ): Promise<WriteResult & { content: string }> {
   const item = requireMarkdownItem(itemID);
+  await documentSyncRegistry.refreshCleanViews(item.id);
   const existing = await currentContent(item);
   const content = applyFrontmatterPatch(existing, patch);
   const openInTab = !!sessionRegistry.tabs().find((s) => s.itemID === itemID);

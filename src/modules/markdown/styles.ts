@@ -1969,6 +1969,25 @@ ${toolbarWidthAlignmentCSS()}
   display: flex;
   flex-direction: column;
 }
+/* Side-by-side: the editor and a rendered preview share the host. */
+.zotero-markdown-editor-host.is-split {
+  flex-direction: row;
+}
+.zotero-markdown-editor-host.is-split > .zmd-editor-wrap {
+  flex: 1 1 50%;
+  width: auto;
+  min-width: 0;
+}
+.zotero-markdown-split-preview {
+  flex: 1 1 50%;
+  min-width: 0;
+  overflow: auto;
+  border-inline-start: 1px solid var(--zmd-border);
+}
+.zotero-markdown-split-preview:focus-visible {
+  outline: 2px solid var(--zmd-accent);
+  outline-offset: -2px;
+}
 
 .zotero-markdown-root.mode-edit .zotero-markdown-editor-host,
 .zotero-markdown-root.mode-live .zotero-markdown-editor-host,

@@ -1,4 +1,11 @@
-import { createElement, Fragment, memo, type ComponentType } from "react";
+import {
+  createElement,
+  Fragment,
+  memo,
+  useContext,
+  type ComponentType,
+} from "react";
+import { NoteEditorPinsContext } from "../whiteboard/note-preview";
 import { NodeResizer, useStore, type NodeProps } from "@xyflow/react";
 import { CardShell } from "./CardShell";
 import { useWhiteboardLabels, noteTypeLabel } from "../chrome/labels";
@@ -140,6 +147,7 @@ export const canvasNodeTypes = Object.fromEntries(
         (state) => state.transform[2] < COMPACT_CARD_ZOOM,
       );
       const fullRender = useFullCanvasRender();
+      const editingNote = useContext(NoteEditorPinsContext)?.ids.has(props.id);
       const labels = useWhiteboardLabels();
       const model = props.data.model;
       const supportsCompact = [
@@ -151,7 +159,11 @@ export const canvasNodeTypes = Object.fromEntries(
         "attachment",
       ].includes(spec.kind);
       const compact =
-        supportsCompact && zoomedOut && !props.selected && !fullRender;
+        supportsCompact &&
+        zoomedOut &&
+        !props.selected &&
+        !fullRender &&
+        !editingNote;
       const kindLabel =
         model.kind === "note"
           ? noteTypeLabel(labels, getNoteType(model))

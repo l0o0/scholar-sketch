@@ -132,6 +132,49 @@ function createLivePreviewStyles(
     ".zmd-lp-strike": {
       textDecoration: "line-through",
     },
+    ".cm-line.zmd-lp-quote.zmd-lp-callout": {
+      borderLeftColor: "var(--zmd-callout-color)",
+      backgroundColor:
+        "color-mix(in srgb, var(--zmd-callout-color) 8%, transparent)",
+    },
+    ".cm-line.zmd-lp-callout-first": {
+      borderTopRightRadius: "6px",
+      paddingTop: "0.25em",
+    },
+    ".cm-line.zmd-lp-callout-last": {
+      borderBottomRightRadius: "6px",
+      paddingBottom: "0.25em",
+    },
+    ".zmd-lp-callout-marker": {
+      color: "var(--zmd-callout-color)",
+      backgroundColor:
+        "color-mix(in srgb, var(--zmd-callout-color) 14%, transparent)",
+      borderRadius: "4px",
+      padding: "0 3px",
+      fontSize: "0.85em",
+      fontWeight: "600",
+    },
+    ".zmd-lp-callout-title": {
+      color: "var(--zmd-callout-color)",
+      fontWeight: "600",
+    },
+    ".zmd-lp-tag": {
+      color: "var(--zmd-style-link, var(--zmd-accent, #2563eb))",
+      backgroundColor:
+        "color-mix(in srgb, var(--zmd-style-link, var(--zmd-accent, #2563eb)) 12%, transparent)",
+      borderRadius: "999px",
+      padding: "0 0.3em",
+    },
+    ".zmd-lp-block-id": {
+      opacity: "0.45",
+      fontSize: "0.85em",
+    },
+    ".zmd-lp-highlight": {
+      // Matches the preview's <mark> so both modes look alike.
+      backgroundColor:
+        "color-mix(in srgb, var(--zmd-style-accent, #facc15) 30%, transparent)",
+      borderRadius: "2px",
+    },
     ".zmd-lp-html-sup, .zmd-lp-html-sub, .zmd-lp-html-table sup, .zmd-lp-html-table sub":
       {
         fontSize: "0.75em",

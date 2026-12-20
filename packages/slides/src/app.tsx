@@ -1,3 +1,4 @@
+import { templateSlide, type SlideTemplate } from "./slide-templates";
 import React, {
   useEffect,
   useMemo,
@@ -288,6 +289,8 @@ export function SlidesApp({
     adjustButton = useRef<HTMLButtonElement>(null),
     showButton = useRef<HTMLDivElement>(null),
     images = useRef(new Map<string, Promise<string>>());
+  // Diagrams are cached by source for this tab so thumbnails and the stage share one render.
+  const diagrams = useRef(new Map<string, Promise<string>>());
   const activeRef = useRef(active);
   activeRef.current = active;
   const msg = slidesWebMessages(info.locale);
@@ -381,6 +384,17 @@ export function SlidesApp({
         }
         return cached;
       },
+      renderDiagram: (source: string) => {
+        let cached = diagrams.current.get(source);
+        if (!cached) {
+          cached = port.request("diagram", { source }).catch((e) => {
+            diagrams.current.delete(source);
+            throw e;
+          });
+          diagrams.current.set(source, cached);
+        }
+        return cached;
+      },
       openLink: (href: string) =>
         void port.request("openLink", { href }).catch(fail),
     }),
@@ -466,6 +480,17 @@ export function SlidesApp({
     requestAnimationFrame(() =>
       showButton.current?.querySelector("button")?.focus(),
     );
+  }
+  function addTemplate(template: SlideTemplate, id: string) {
+    if (!editable) return;
+    const current = editor.deck,
+      i = current.slides.findIndex((s) => s.id === id);
+    if (i < 0) return;
+    const fresh = templateSlide(template, msg, sid);
+    const slides = [...current.slides];
+    slides.splice(i + 1, 0, fresh);
+    editor.commit({ ...current, slides });
+    select(fresh.id, !grid);
   }
   function pageOp(action: PageAction, id: string, confirmed = false) {
     if (!editable) return;
@@ -1011,6 +1036,8 @@ export function SlidesApp({
             [
               ["pdf", "PDF…", <IconPdf />],
               ["png", msg.exportAllPng, <IconImage />],
+              ["html", msg.exportHtml, <IconExport />],
+              ["pptx", msg.exportPptx, <IconExport />],
               ["package", msg.slidePackage, <IconArchive />],
               ["attachPdf", msg.attachPdf, <IconFile />],
             ] as const
@@ -1179,6 +1206,7 @@ export function SlidesApp({
                     content={(kind) => run(insert(kind))}
                     canvas={(kind) => run(insertCanvas(kind))}
                     addSlide={() => pageOp("new", slide.id)}
+                    addTemplate={(template) => addTemplate(template, slide.id)}
                   />
                 )}
                 {!tightToolbar && (

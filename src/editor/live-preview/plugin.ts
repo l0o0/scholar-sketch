@@ -43,6 +43,10 @@ import {
 import { htmlTableBlocks, HtmlTableWidget } from "./html-table";
 import { renderMath } from "../../modules/markdown/math";
 import {
+  calloutColor,
+  calloutHeader,
+} from "../../modules/markdown/callout-syntax";
+import {
   parseInlineHtmlRanges,
   type InlineHtmlRange,
 } from "../../modules/markdown/inline-html";
@@ -855,6 +859,53 @@ function intersects(
   return ranges.some((range) => from < range.to && to > range.from);
 }
 
+/** Blockquotes longer than this are not scanned for a callout header. */
+const CALLOUT_SCAN_LIMIT = 500;
+
+const isQuoteLine = (state: EditorState, number: number) =>
+  number >= 1 &&
+  number <= state.doc.lines &&
+  !!cachedLineParse(state.doc.line(number).text, false).quote;
+
+/** The callout a quote line belongs to, from the first line of its block. */
+function calloutLine(state: EditorState, number: number) {
+  let start = number;
+  while (start > 1 && number - start < CALLOUT_SCAN_LIMIT) {
+    if (!isQuoteLine(state, start - 1)) break;
+    start--;
+  }
+  if (start > 1 && isQuoteLine(state, start - 1)) return null;
+  const text = state.doc.line(start).text;
+  const quote = cachedLineParse(text, false).quote;
+  const header = quote ? calloutHeader(text.slice(quote.markEnd)) : null;
+  if (!header) return null;
+  return {
+    type: header.type,
+    first: start === number,
+    last: !isQuoteLine(state, number + 1),
+  };
+}
+
+/**
+ * Lines whose callout styling can change with an edit: a quote block's
+ * header decides every line's styling, and its edges decide the corners.
+ */
+function withQuoteBlocks(state: EditorState, lines: Set<number>) {
+  for (const number of [...lines])
+    for (const step of [-1, 1]) {
+      let next = number + step;
+      for (
+        let count = 0;
+        count < CALLOUT_SCAN_LIMIT && isQuoteLine(state, next);
+        count++
+      ) {
+        lines.add(next);
+        next += step;
+      }
+    }
+  return lines;
+}
+
 /** Structural line decorations must come from a StateField, not a ViewPlugin. */
 export function buildBlockDecorations(
   state: EditorState,
@@ -923,7 +974,23 @@ export function buildBlockDecorations(
     } else if (parsed.list) {
       ranges.push(Decoration.line({ class: "zmd-lp-list" }).range(line.from));
     } else if (parsed.quote) {
-      ranges.push(Decoration.line({ class: "zmd-lp-quote" }).range(line.from));
+      const callout = calloutLine(state, lineNumber);
+      ranges.push(
+        callout
+          ? Decoration.line({
+              attributes: {
+                class: [
+                  "zmd-lp-quote zmd-lp-callout",
+                  callout.first ? "zmd-lp-callout-first" : "",
+                  callout.last ? "zmd-lp-callout-last" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" "),
+                style: `--zmd-callout-color:${calloutColor(callout.type)}`,
+              },
+            }).range(line.from)
+          : Decoration.line({ class: "zmd-lp-quote" }).range(line.from),
+      );
     } else if (line.text.trim()) {
       // Only top-level paragraphs get spacing. Soft wraps, list continuations,
       // quoted paragraphs and code retain their existing editing geometry.
@@ -962,7 +1029,10 @@ export const livePreviewBlockDecorations = StateField.define<DecorationSet>({
     if (transaction.docChanged) {
       if (!canUpdateLocally(transaction))
         return buildBlockDecorations(transaction.state);
-      const lines = changedLines(transaction);
+      const lines = withQuoteBlocks(
+        transaction.state,
+        changedLines(transaction),
+      );
       return replaceLineDecorations(
         decorations.map(transaction.changes),
         transaction.state,
@@ -1796,6 +1866,30 @@ export function buildLivePreviewDecorations(
               ? hideRange(base, base + quote.markEnd)
               : syntaxRange(base, base + quote.markEnd),
           );
+          // A callout header stays editable text; it is only styled.
+          const header =
+            line.number > 1 &&
+            cachedLineParse(state.doc.line(line.number - 1).text, false).quote
+              ? null
+              : calloutHeader(line.text.slice(quote.markEnd));
+          if (header) {
+            const markerFrom = base + quote.markEnd;
+            const markerTo = markerFrom + header.markerEnd;
+            const style = `--zmd-callout-color:${calloutColor(header.type)}`;
+            ranges.push(
+              Decoration.mark({
+                class: "zmd-lp-callout-marker",
+                attributes: { style },
+              }).range(markerFrom, markerTo),
+            );
+            if (line.to > markerTo)
+              ranges.push(
+                Decoration.mark({
+                  class: "zmd-lp-callout-title",
+                  attributes: { style },
+                }).range(markerTo, line.to),
+              );
+          }
         }
       }
     }
@@ -1853,6 +1947,16 @@ export function buildLivePreviewDecorations(
       } else if (r.kind === "strike") {
         ranges.push(
           Decoration.mark({ class: "zmd-lp-strike" }).range(from, to),
+        );
+      } else if (r.kind === "tag") {
+        ranges.push(Decoration.mark({ class: "zmd-lp-tag" }).range(from, to));
+      } else if (r.kind === "blockId") {
+        ranges.push(
+          Decoration.mark({ class: "zmd-lp-block-id" }).range(from, to),
+        );
+      } else if (r.kind === "highlight") {
+        ranges.push(
+          Decoration.mark({ class: "zmd-lp-highlight" }).range(from, to),
         );
       } else if (r.kind === "code") {
         ranges.push(Decoration.mark({ class: "zmd-lp-code" }).range(from, to));

@@ -1,8 +1,13 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { Stage } from "./stage";
 import { Thumbnail } from "./navigation";
 import { slidesWebMessages } from "./locale";
+import {
+  slideBuildCss,
+  slideStepCount,
+} from "../../../src/modules/slides/page-render";
+import { moveBuild } from "./build-steps";
 const noStrokes: number[][] = [];
 export type ShowMode = "presenter" | "show";
 function Ink({
@@ -116,6 +121,30 @@ export function Presenter({
     root = useRef<HTMLDivElement>(null),
     i = deck.slides.indexOf(slide);
   const msg = slidesWebMessages(locale);
+  // Build progress belongs to one slide. Any other way of reaching a slide
+  // (Home/End, grid, thumbnails) starts it from its first step.
+  const [build, setBuild] = useState<{ id: string; shown: number }>({
+    id: slide.id,
+    shown: 0,
+  });
+  const total = slideStepCount(slide);
+  const shown = build.id === slide.id ? Math.min(build.shown, total) : 0;
+  const latest = useRef({ shown, i });
+  latest.current = { shown, i };
+  const advance = useCallback(
+    (delta: 1 | -1) => {
+      const now = latest.current;
+      const target = moveBuild(
+        deck.slides,
+        { index: now.i, shown: now.shown },
+        delta,
+      );
+      if (!target) return;
+      setBuild({ id: deck.slides[target.index].id, shown: target.shown });
+      if (target.index !== now.i) next(delta);
+    },
+    [deck.slides, next],
+  );
   const wake = () => {
     setIdle(false);
     clearTimeout(idleTimer.current);
@@ -138,16 +167,16 @@ export function Presenter({
         case "ArrowLeft":
         case "ArrowUp":
         case "PageUp":
-          next(-1);
+          advance(-1);
           break;
         case "ArrowRight":
         case "ArrowDown":
         case "PageDown":
-          next(1);
+          advance(1);
           break;
         case " ":
           if ((e.target as HTMLElement)?.closest("button")) return;
-          next(1);
+          advance(1);
           break;
         case "Home":
           select(0);
@@ -176,7 +205,7 @@ export function Presenter({
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [next, select, exit, overview, deck.slides.length]);
+  }, [advance, select, exit, overview, deck.slides.length]);
   const seconds = Math.floor(
     (elapsed + (start === null ? 0 : Math.max(0, now - start))) / 1000,
   );
@@ -188,6 +217,7 @@ export function Presenter({
       onPointerMove={wake}
       onPointerDown={wake}
     >
+      <style>{slideBuildCss(".ss-present > .ss-stage", shown, total)}</style>
       <Stage deck={deck} slide={slide}>
         <Ink
           key={slide.id}
@@ -240,19 +270,25 @@ export function Presenter({
           </>
         )}
         <button
-          disabled={!i}
+          disabled={!i && !shown}
           aria-label={msg.previous}
-          onClick={() => next(-1)}
+          onClick={() => advance(-1)}
         >
           ‹
         </button>
         <span>
           {i + 1} / {deck.slides.length}
+          {total > 0 && (
+            <small className="ss-build-progress">
+              {" "}
+              · {shown}/{total}
+            </small>
+          )}
         </span>
         <button
-          disabled={i === deck.slides.length - 1}
+          disabled={i === deck.slides.length - 1 && shown >= total}
           aria-label={msg.next}
-          onClick={() => next(1)}
+          onClick={() => advance(1)}
         >
           ›
         </button>

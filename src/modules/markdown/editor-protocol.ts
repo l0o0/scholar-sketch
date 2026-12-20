@@ -61,6 +61,9 @@ export interface ImageAssetMap {
 }
 
 /** Serializable metadata shown by the [[…]] completion popup. */
+/** Mod-O opens the note switcher; Mod-P opens the command palette. */
+export type EditorPaletteKind = "switcher" | "commands";
+
 export type EditorLinkFilter = "all" | "regular" | "notes-attachments" | "open";
 
 export interface EditorLinkLabels {
@@ -155,6 +158,8 @@ export interface EditorInitPayload {
   linkLabels?: EditorLinkLabels;
   slashLabels?: EditorSlashLabels;
   slashSearchLanguage?: ResolvedSlashSearchLanguage;
+  /** Vim key bindings; off unless enabled in settings. */
+  vimMode?: boolean;
   mermaidLabels?: EditorMermaidLabels;
   viewState?: DocumentViewState;
 }
@@ -228,6 +233,13 @@ export interface EditorDocChange {
   insert: string;
 }
 
+/** A single undoable edit. Template text replaces the live body selection. */
+export interface EditorNoteEdit {
+  frontmatter: EditorDocChange | null;
+  /** The body starts at this offset in the original document. */
+  body?: { start: number; text: string };
+}
+
 export type EditorProtocolMessage = {
   source: typeof EDITOR_MESSAGE_SOURCE;
   channel?: string;
@@ -262,7 +274,7 @@ export type ParentToEditorMessage = (
       payload: {
         requestId: number;
         expected: string;
-        value: string;
+        value: string | EditorNoteEdit;
         expiresAt: number;
       };
     }
@@ -342,6 +354,11 @@ export type ParentToEditorMessage = (
       source: typeof EDITOR_MESSAGE_SOURCE;
       type: "setSlashSearchLanguage";
       payload: { language: ResolvedSlashSearchLanguage };
+    }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "setVimMode";
+      payload: { enabled: boolean };
     }
   | {
       source: typeof EDITOR_MESSAGE_SOURCE;
@@ -500,6 +517,11 @@ export type EditorToParentMessage = (
       payload: EditorTextSelection | null;
     }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "save" }
+  | {
+      source: typeof EDITOR_MESSAGE_SOURCE;
+      type: "palette";
+      payload: { kind: EditorPaletteKind };
+    }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "importImage" }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "insertAnnotations" }
   | { source: typeof EDITOR_MESSAGE_SOURCE; type: "insertTable" }
@@ -582,6 +604,7 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
       insertShortcuts?: unknown;
       commandShortcuts?: unknown;
       appearance?: { style?: unknown };
+      vimMode?: unknown;
     } | null;
     return (
       !!payload &&
@@ -596,6 +619,7 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
         isInsertShortcutPayload(payload.insertShortcuts)) &&
       (payload.appearance?.style === undefined ||
         isMarkdownStyle(payload.appearance.style)) &&
+      (payload.vimMode === undefined || typeof payload.vimMode === "boolean") &&
       ((data.type === "init" && payload.topInset === undefined) ||
         (typeof payload.topInset === "number" &&
           Number.isFinite(payload.topInset) &&
@@ -609,15 +633,7 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
       typeof payload === "object" &&
       Number.isInteger(payload.rev) &&
       Array.isArray(payload.changes) &&
-      payload.changes.every(
-        (change) =>
-          change &&
-          Number.isInteger(change.from) &&
-          change.from >= 0 &&
-          Number.isInteger(change.to) &&
-          change.to >= change.from &&
-          typeof change.insert === "string",
-      ) &&
+      payload.changes.every(validDocChange) &&
       (payload.deletedImages === undefined ||
         (Array.isArray(payload.deletedImages) &&
           payload.deletedImages.every((source) => typeof source === "string")))
@@ -629,6 +645,14 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
     data.type === "insertTable"
   )
     return data.payload === undefined;
+  if (data.type === "palette") {
+    const payload = data.payload as { kind?: unknown } | null;
+    return (
+      !!payload &&
+      typeof payload === "object" &&
+      (payload.kind === "switcher" || payload.kind === "commands")
+    );
+  }
   if (data.type === "reserveRangeEdit" || data.type === "releaseRangeEdit") {
     const payload = data.payload as { requestId?: unknown } | null;
     return !!payload && validRequestID(payload.requestId);
@@ -639,14 +663,10 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
       change: EditorDocChange;
       undo: boolean;
     }> | null;
-    const change = payload?.change;
     return (
-      !!change &&
+      !!payload &&
       validRequestID(payload.requestId) &&
-      validRequestID(change.from) &&
-      validRequestID(change.to) &&
-      change.to >= change.from &&
-      typeof change.insert === "string" &&
+      validDocChange(payload.change) &&
       typeof payload.undo === "boolean"
     );
   }
@@ -679,7 +699,8 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
       typeof payload === "object" &&
       validRequestID(payload.requestId) &&
       typeof payload.expected === "string" &&
-      typeof payload.value === "string" &&
+      (typeof payload.value === "string" ||
+        validNoteEdit(payload.value, payload.expected.length)) &&
       typeof payload.expiresAt === "number" &&
       Number.isFinite(payload.expiresAt)
     );
@@ -711,6 +732,15 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
       (payload.backgroundColor === "" ||
         /^#[\da-f]{6}$/i.test(payload.backgroundColor)) &&
       (payload.style === undefined || isMarkdownStyle(payload.style))
+    );
+  }
+  if (data.type === "setVimMode") {
+    const payload = data.payload as Record<string, unknown> | null;
+    return (
+      !!payload &&
+      typeof payload === "object" &&
+      Object.keys(payload).length === 1 &&
+      typeof payload.enabled === "boolean"
     );
   }
   if (data.type === "setSlashSearchLanguage") {
@@ -941,6 +971,36 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
   return true;
 }
 
+function validDocChange(value: unknown): value is EditorDocChange {
+  const change = value as Partial<EditorDocChange> | null;
+  return (
+    !!change &&
+    validRequestID(change.from) &&
+    validRequestID(change.to) &&
+    change.to >= change.from &&
+    typeof change.insert === "string"
+  );
+}
+
+function validNoteEdit(value: unknown, length: number) {
+  const edit = value as Partial<EditorNoteEdit> | null;
+  if (!edit) return false;
+  const { frontmatter, body } = edit;
+  if (
+    frontmatter !== null &&
+    (!validDocChange(frontmatter) || frontmatter.to > length)
+  )
+    return false;
+  if (body === undefined) return frontmatter !== null;
+  return (
+    !!body &&
+    typeof body.text === "string" &&
+    validRequestID(body.start) &&
+    body.start <= length &&
+    (!frontmatter || (frontmatter.from === 0 && frontmatter.to === body.start))
+  );
+}
+
 function validRequestID(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -1036,6 +1096,11 @@ function isEditorLinkCandidate(value: unknown): value is EditorLinkCandidate {
         candidate.heading.length <= 1000)) &&
     (zoteroHrefMatchesCandidate || fileHrefMatchesCandidate)
   );
+}
+
+/** CodeMirror counts one character per line break, including in CRLF files. */
+export function toEditorText(value: string): string {
+  return value.replace(/\r\n?/g, "\n");
 }
 
 /** Apply non-overlapping original-document changes from last to first. */

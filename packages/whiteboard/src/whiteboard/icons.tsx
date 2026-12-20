@@ -286,6 +286,13 @@ export const IconOpacity = () => (
   </Icon>
 );
 
+export const IconPen = () => (
+  <Icon>
+    <path d="M3 21c3-1 4.5-4 7-4s2.5 2.5 5 2.5 4-2 6-4.5" />
+    <path d="m14 4 4 4-7 7H7v-4Z" />
+  </Icon>
+);
+
 export const IconEraser = () => (
   <Icon>
     <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />

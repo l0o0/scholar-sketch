@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { syntaxTree } from "@codemirror/language";
+import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { EditorState } from "@codemirror/state";
 import { markdown } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
@@ -15,6 +17,25 @@ function markdownState(doc: string) {
     extensions: [markdown({ extensions: GFM })],
   });
 }
+
+test("Markdown headings and emphasis reach the syntax highlighter", () => {
+  const state = markdownState("# Title\n\n**bold**");
+  const spans: Array<{ text: string; classes: string[] }> = [];
+  highlightTree(syntaxTree(state), classHighlighter, (from, to, classes) => {
+    spans.push({ text: state.sliceDoc(from, to), classes: classes.split(" ") });
+  });
+  for (const [word, name] of [
+    ["Title", "tok-heading"],
+    ["bold", "tok-strong"],
+  ]) {
+    assert.ok(
+      spans.some(
+        ({ text, classes }) => text.includes(word) && classes.includes(name),
+      ),
+      word,
+    );
+  }
+});
 
 test("extracts ATX and Setext headings in document order", () => {
   const source = [

@@ -73,6 +73,20 @@ export interface WhiteboardLabels {
   slidesAdd?: string;
   slidesFromCanvas?: string;
   askCards?: string;
+  saveAsNote?: string;
+  minimap?: string;
+  pen?: string;
+  noteEdit?: string;
+  noteEditConflict?: string;
+  noteEditReadOnly?: string;
+  noteEditUnavailable?: string;
+  noteEditTooLarge?: string;
+  noteEditFailed?: string;
+  noteEditReload?: string;
+  presentFrames?: string;
+  presentPrevious?: string;
+  presentNext?: string;
+  presentExit?: string;
   pasteAssetsFailed?: string;
   searchCanvas?: string;
   annotationColorFilter?: string;
@@ -136,6 +150,9 @@ export interface WhiteboardLabels {
   fileDimensions: string;
   filePages: string;
   addText: string;
+  /** Kind label and open action of a web link card. */
+  linkCard?: string;
+  linkOpen?: string;
   addRect: string;
   addRoundedRect: string;
   addDiamond: string;
@@ -385,6 +402,38 @@ export type AcademicSourceDescriptor =
   | { kind: "quote"; source: QuoteSource }
   | { kind: "attachment"; source: AttachmentSource };
 
+/** A card shows the start of a note; the host trims longer notes. */
+export const MAX_NOTE_PREVIEW_CHARS = 8000;
+/** Notes longer than this are edited in their own tab, not on a card. */
+export const MAX_NOTE_EDIT_CHARS = 200_000;
+
+/** Read a note's full text, or replace it if it still equals `expected`. */
+export type NoteEditRequest =
+  | { requestId: string; source: AttachmentSource; action: "read" }
+  | {
+      requestId: string;
+      source: AttachmentSource;
+      action: "write";
+      expected: string;
+      markdown: string;
+    };
+export type NoteEditStatus =
+  "ok" | "conflict" | "readOnly" | "unavailable" | "tooLarge" | "failed";
+export interface NoteEditResult {
+  requestId: string;
+  status: NoteEditStatus;
+  /** The note's current text after a read or successful write. */
+  markdown: string | null;
+}
+const NOTE_EDIT_STATUSES: Record<NoteEditStatus, true> = {
+  ok: true,
+  conflict: true,
+  readOnly: true,
+  unavailable: true,
+  tooLarge: true,
+  failed: true,
+};
+
 export type SourceResolutionPriority = "selected" | "visible" | "idle";
 
 export type AcademicAcquisition =
@@ -577,7 +626,15 @@ export type CanvasCardCommand =
     }
   | { command: "finishAgentBatch"; batchId: string; commit: boolean }
   | { command: "paste"; pasteId: string; expiresAt: number }
-  | { command: "ask"; question: string; nodeIds: string[] };
+  | { command: "ask"; question: string; nodeIds: string[] }
+  | {
+      command: "linkNote";
+      nodeId: string;
+      /** The card text that was saved; the card is left alone if it changed. */
+      text: string;
+      source: AttachmentSource;
+      title: string;
+    };
 
 export interface CanvasCardRequest {
   requestId: string;
@@ -619,6 +676,12 @@ export type ParentToWhiteboardMessage = WhiteboardProtocolMessage &
         type: "canvasAssetResult";
         payload: { requestId: string; result: CanvasAssetReadResult };
       }
+    | {
+        /** Current Markdown of a referenced note, or null when unreadable. */
+        type: "notePreviewResult";
+        payload: { requestId: string; markdown: string | null };
+      }
+    | { type: "noteEditResult"; payload: NoteEditResult }
     | {
         type: "canvasPasteAssetsReady";
         payload: { requestId: string; ok: boolean };
@@ -752,6 +815,11 @@ export type WhiteboardToParentBody =
       type: "readCanvasAsset";
       payload: { requestId: string; path: string; mode: CanvasAssetReadMode };
     }
+  | {
+      type: "readNotePreview";
+      payload: { requestId: string; source: AttachmentSource };
+    }
+  | { type: "editNote"; payload: NoteEditRequest }
   | { type: "canvasCardReply"; payload: CanvasCardReply }
   | { type: "canvasCardAction"; payload: CanvasCardAction }
   | { type: "save" }
@@ -857,6 +925,8 @@ const activeWhiteboardToParentTypes = {
   change: true,
   snapshot: true,
   readCanvasAsset: true,
+  readNotePreview: true,
+  editNote: true,
   canvasCardReply: true,
   canvasCardAction: true,
   save: true,
@@ -896,6 +966,8 @@ const activeParentToWhiteboardTypes = {
   loadSnapshot: true,
   requestSnapshot: true,
   canvasAssetResult: true,
+  notePreviewResult: true,
+  noteEditResult: true,
   canvasPasteAssetsReady: true,
   canvasCardCommand: true,
   command: true,
@@ -1120,6 +1192,20 @@ const whiteboardLabelStringKeys: Record<
   slidesAdd: true,
   slidesFromCanvas: true,
   askCards: true,
+  saveAsNote: true,
+  minimap: true,
+  pen: true,
+  noteEdit: true,
+  noteEditConflict: true,
+  noteEditReadOnly: true,
+  noteEditUnavailable: true,
+  noteEditTooLarge: true,
+  noteEditFailed: true,
+  noteEditReload: true,
+  presentFrames: true,
+  presentPrevious: true,
+  presentNext: true,
+  presentExit: true,
   pasteAssetsFailed: true,
   openTab: true,
   sidebarFocus: true,
@@ -1188,6 +1274,8 @@ const whiteboardLabelStringKeys: Record<
   fileDimensions: true,
   filePages: true,
   addText: true,
+  linkCard: true,
+  linkOpen: true,
   addRect: true,
   addRoundedRect: true,
   addDiamond: true,
@@ -1403,6 +1491,8 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
   if (!isPlainRecord(value)) return false;
   const optional = [
     "noteAttachmentLimit",
+    "linkCard",
+    "linkOpen",
     "attachmentSyncPending",
     "attachmentSynced",
     "attachmentSyncNow",
@@ -1410,6 +1500,20 @@ function isWhiteboardLabels(value: unknown): value is WhiteboardLabels {
     "slidesAdd",
     "slidesFromCanvas",
     "askCards",
+    "saveAsNote",
+    "minimap",
+    "pen",
+    "noteEdit",
+    "noteEditConflict",
+    "noteEditReadOnly",
+    "noteEditUnavailable",
+    "noteEditTooLarge",
+    "noteEditFailed",
+    "noteEditReload",
+    "presentFrames",
+    "presentPrevious",
+    "presentNext",
+    "presentExit",
     "pasteAssetsFailed",
     "shortcutPan",
     "shortcutNudgeUp",
@@ -1965,6 +2069,15 @@ function isCanvasCardCommand(value: unknown): boolean {
       isNonEmptyString(value.pasteId) &&
       Number.isSafeInteger(value.expiresAt)
     );
+  if (value.command === "linkNote")
+    return (
+      hasExactKeys(value, ["command", "nodeId", "text", "source", "title"]) &&
+      isNonEmptyString(value.nodeId) &&
+      isNonEmptyString(value.text) &&
+      isAttachmentSource(value.source) &&
+      typeof value.title === "string" &&
+      value.title.length <= 200
+    );
   if (value.command === "ask") {
     return (
       hasExactKeys(value, ["command", "question", "nodeIds"]) &&
@@ -2049,6 +2162,33 @@ function validateWhiteboardToParentMessageForChannel(
             isCanvasGeneration(payload.selectionState.generation) &&
             isCanvasNodeIds(payload.selectionState.selectedNodeIds)))
       );
+    case "editNote":
+      return (
+        isPlainRecord(payload) &&
+        isNonEmptyString(payload.requestId) &&
+        isAttachmentSource(payload.source) &&
+        (payload.action === "read"
+          ? hasExactKeys(payload, ["requestId", "source", "action"])
+          : payload.action === "write" &&
+            hasExactKeys(payload, [
+              "requestId",
+              "source",
+              "action",
+              "expected",
+              "markdown",
+            ]) &&
+            typeof payload.expected === "string" &&
+            typeof payload.markdown === "string" &&
+            payload.expected.length <= MAX_NOTE_EDIT_CHARS &&
+            payload.markdown.length <= MAX_NOTE_EDIT_CHARS)
+      );
+    case "readNotePreview":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "source"]) &&
+        isNonEmptyString(payload.requestId) &&
+        isAttachmentSource(payload.source)
+      );
     case "readCanvasAsset":
       return (
         isPlainRecord(payload) &&
@@ -2076,6 +2216,11 @@ function validateWhiteboardToParentMessageForChannel(
         return false;
       if (payload.action === "create-slides")
         return hasExactKeys(payload, ["action", "generation"]);
+      if (payload.action === "save-as-note")
+        return (
+          hasExactKeys(payload, ["action", "generation", "nodeId"]) &&
+          isNonEmptyString(payload.nodeId)
+        );
       if (payload.action === "ask") {
         return (
           hasExactKeys(payload, ["action", "generation", "nodeIds"]) &&
@@ -2404,6 +2549,26 @@ function validateParentToWhiteboardMessageForChannel(
         isPlainRecord(payload) &&
         hasExactKeys(payload, ["requestId"]) &&
         isNonEmptyString(payload.requestId)
+      );
+    case "noteEditResult":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "status", "markdown"]) &&
+        isNonEmptyString(payload.requestId) &&
+        typeof payload.status === "string" &&
+        Object.hasOwn(NOTE_EDIT_STATUSES, payload.status) &&
+        (payload.markdown === null ||
+          (typeof payload.markdown === "string" &&
+            payload.markdown.length <= MAX_NOTE_EDIT_CHARS))
+      );
+    case "notePreviewResult":
+      return (
+        isPlainRecord(payload) &&
+        hasExactKeys(payload, ["requestId", "markdown"]) &&
+        isNonEmptyString(payload.requestId) &&
+        (payload.markdown === null ||
+          (typeof payload.markdown === "string" &&
+            payload.markdown.length <= MAX_NOTE_PREVIEW_CHARS))
       );
     case "canvasAssetResult":
       return (

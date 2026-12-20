@@ -45,62 +45,19 @@ export async function exportSlidesPng(
   );
   let pending: Promise<unknown> | undefined;
   try {
-    await withRenderDocument(
+    await renderSlidePngs(
       win,
-      snapshot.deck.title,
-      async (doc, signal, context) => {
-        doc.head.append(element(doc, "style", slideExportCss));
-        const canvas = element(win.document, "canvas");
-        canvas.width = SLIDE_WIDTH * 2;
-        canvas.height = SLIDE_HEIGHT * 2;
-        const paint = canvas.getContext("2d", { alpha: false });
-        const windowGlobal = context.currentWindowGlobal;
-        if (!paint || !windowGlobal?.drawSnapshot)
-          throw new Error(getString("error-print-window"));
-        const assertCurrent = () => {
-          signal.throwIfAborted();
-          check();
-        };
-        for (const [index, slide] of snapshot.deck.slides.entries()) {
-          doc.body.replaceChildren();
-          await prepareSlideExportPage(
-            doc,
-            snapshot,
-            slide,
-            index,
-            item.libraryID,
-            styleCss,
-            assertCurrent,
-          );
-          const bitmap = await windowGlobal.drawSnapshot(
-            new win.DOMRect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT),
-            2,
-            "white",
-          );
-          try {
-            assertCurrent();
-            paint.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-          } finally {
-            bitmap.close();
-          }
-          const blob = await new Promise<Blob>((resolve, reject) =>
-            canvas.toBlob(
-              (blob) =>
-                blob
-                  ? resolve(blob)
-                  : reject(new Error(getString("error-print-window"))),
-              "image/png",
-            ),
-          );
-          const bytes = new Uint8Array(await blob.arrayBuffer());
-          assertCurrent();
-          const file = PathUtils.join(
-            staging,
-            String(index + 1).padStart(3, "0") + ".png",
-          );
-          pending = IOUtils.write(file, bytes, { mode: "create", flush: true });
-          await pending;
-        }
+      snapshot,
+      item.libraryID,
+      check,
+      styleCss,
+      async (index, bytes) => {
+        const file = PathUtils.join(
+          staging,
+          String(index + 1).padStart(3, "0") + ".png",
+        );
+        pending = IOUtils.write(file, bytes, { mode: "create", flush: true });
+        await pending;
       },
     );
     if (await IOUtils.exists(destination)) throw exists();
@@ -128,4 +85,71 @@ export async function exportSlidesPng(
       await IOUtils.remove(staging, { recursive: true, ignoreAbsent: true });
     }
   }
+}
+
+/**
+ * Renders every slide at twice its size and hands each PNG to `onSlide` in
+ * order. `check` throws when the export should stop.
+ */
+export async function renderSlidePngs(
+  win: Window,
+  snapshot: SlidesSnapshot,
+  libraryID: number,
+  check: () => void,
+  styleCss: string | undefined,
+  onSlide: (index: number, bytes: Uint8Array) => Promise<void>,
+): Promise<void> {
+  await withRenderDocument(
+    win,
+    snapshot.deck.title,
+    async (doc, signal, context) => {
+      doc.head.append(element(doc, "style", slideExportCss));
+      const canvas = element(win.document, "canvas");
+      canvas.width = SLIDE_WIDTH * 2;
+      canvas.height = SLIDE_HEIGHT * 2;
+      const paint = canvas.getContext("2d", { alpha: false });
+      const windowGlobal = context.currentWindowGlobal;
+      if (!paint || !windowGlobal?.drawSnapshot)
+        throw new Error(getString("error-print-window"));
+      const assertCurrent = () => {
+        signal.throwIfAborted();
+        check();
+      };
+      for (const [index, slide] of snapshot.deck.slides.entries()) {
+        doc.body.replaceChildren();
+        await prepareSlideExportPage(
+          doc,
+          snapshot,
+          slide,
+          index,
+          libraryID,
+          styleCss,
+          assertCurrent,
+        );
+        const bitmap = await windowGlobal.drawSnapshot(
+          new win.DOMRect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT),
+          2,
+          "white",
+        );
+        try {
+          assertCurrent();
+          paint.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        } finally {
+          bitmap.close();
+        }
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob(
+            (blob) =>
+              blob
+                ? resolve(blob)
+                : reject(new Error(getString("error-print-window"))),
+            "image/png",
+          ),
+        );
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        assertCurrent();
+        await onSlide(index, bytes);
+      }
+    },
+  );
 }

@@ -124,6 +124,7 @@ export interface SettingsModalData {
   theme: AppearanceTheme;
   markdownToolbarMode: MarkdownToolbarMode;
   markdownSlashSearchLanguage: SlashSearchLanguage;
+  markdownVimMode: boolean;
   markdownPdfLinkPreviewEnabled: boolean;
   shortcutNewStandaloneMd: string;
   markdownInsertShortcuts: MarkdownInsertShortcuts;
@@ -274,6 +275,7 @@ export function settingsFromPrefs(
     markdownSlashSearchLanguage: normalizeSlashSearchLanguage(
       getPref("markdownSlashSearchLanguage"),
     ),
+    markdownVimMode: getPref("markdownVimMode") === true,
     markdownPdfLinkPreviewEnabled:
       getPref("markdown.linkPreview.pdfEnabled") !== false,
     shortcutNewStandaloneMd: String(getPref("shortcutNewStandaloneMd") || ""),
@@ -308,6 +310,7 @@ export function settingsFromPrefs(
     markdownSlashSearchLanguage: normalizeSlashSearchLanguage(
       prefs.markdownSlashSearchLanguage,
     ),
+    markdownVimMode: prefs.markdownVimMode === true,
     markdownPdfLinkPreviewEnabled: prefs.markdownPdfLinkPreviewEnabled,
     shortcutNewStandaloneMd: String(prefs.shortcutNewStandaloneMd || ""),
     markdownInsertShortcuts: { ...prefs.markdownInsertShortcuts },
@@ -519,6 +522,8 @@ export function createMarkdownModalController(
       markdownSlashSearchLanguage:
         payload.markdownSlashSearchLanguage ??
         normalizeSlashSearchLanguage(getPref("markdownSlashSearchLanguage")),
+      markdownVimMode:
+        payload.markdownVimMode ?? getPref("markdownVimMode") === true,
       markdownPdfLinkPreviewEnabled:
         payload.markdownPdfLinkPreviewEnabled ??
         getPref("markdown.linkPreview.pdfEnabled") !== false,
@@ -630,7 +635,11 @@ export function createMarkdownModalController(
     const renderEditor = () => {
       const heading = renderHeading(getString("settings-page-editor"));
       const checkbox = (
-        name: "enable" | "frontmatter" | "markdownPdfLinkPreviewEnabled",
+        name:
+          | "enable"
+          | "frontmatter"
+          | "markdownPdfLinkPreviewEnabled"
+          | "markdownVimMode",
         labelText: string,
       ) => {
         const label = doc.createElement("label");
@@ -651,6 +660,7 @@ export function createMarkdownModalController(
         "markdownPdfLinkPreviewEnabled",
         getString("settings-markdown-pdf-preview"),
       );
+      checkbox("markdownVimMode", getString("settings-vim-mode"));
       const toolbarRow = doc.createElement("label");
       toolbarRow.className = "zotero-markdown-settings-row";
       toolbarRow.appendChild(
@@ -1821,6 +1831,7 @@ export function applySettings(settings: SettingsModalData, platform?: string) {
   setPref("theme", values.theme);
   setPref("markdownToolbarMode", values.markdownToolbarMode);
   setPref("markdownSlashSearchLanguage", values.markdownSlashSearchLanguage);
+  setPref("markdownVimMode", values.markdownVimMode);
   setPref(
     "markdown.linkPreview.pdfEnabled",
     values.markdownPdfLinkPreviewEnabled,

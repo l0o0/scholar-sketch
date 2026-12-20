@@ -165,6 +165,11 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   markdown.setAttribute("label", getString("toolbar-create-markdown"));
   markdown.setAttribute("class", "menuitem-iconic");
   markdown.setAttribute("image", `${icons}attachment-markdown.svg`);
+  const daily = doc.createXULElement("menuitem") as XUL.MenuItem;
+  daily.id = `${ref}-create-daily`;
+  daily.setAttribute("label", getString("toolbar-daily-note"));
+  daily.setAttribute("class", "menuitem-iconic");
+  daily.setAttribute("image", `${icons}attachment-markdown.svg`);
   const manuscript = doc.createXULElement("menuitem") as XUL.MenuItem;
   manuscript.id = `${ref}-create-manuscript`;
   manuscript.setAttribute("label", getString("toolbar-create-manuscript"));
@@ -177,7 +182,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   whiteboard.setAttribute("image", `${icons}attachment-canvas.svg`);
   const createSeparator = doc.createXULElement("menuseparator");
   createSeparator.id = `${ref}-create-separator`;
-  popup.append(markdown, manuscript, whiteboard, createSeparator);
+  popup.append(markdown, daily, manuscript, whiteboard, createSeparator);
   const transferPopup = submenu("toolbar-transfer");
   const recentPopup = submenu("toolbar-recent");
   const transferSeparator = doc.createXULElement("menuseparator");
@@ -200,7 +205,13 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     } catch (error) {
       ztoolkit.log("Cannot resolve document creation target", error);
     }
-    for (const item of [markdown, manuscript, whiteboard, importMarkdown]) {
+    for (const item of [
+      markdown,
+      daily,
+      manuscript,
+      whiteboard,
+      importMarkdown,
+    ]) {
       if (editable) item.removeAttribute("disabled");
       else item.setAttribute("disabled", "true");
     }
@@ -215,7 +226,9 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     else exportMarkdown.setAttribute("disabled", "true");
   };
 
-  const create = async (kind: "markdown" | "manuscript" | "whiteboard") => {
+  const create = async (
+    kind: "markdown" | "daily" | "manuscript" | "whiteboard",
+  ) => {
     if (disposed || busy || win.closed) return;
     let created = false;
     try {
@@ -228,7 +241,26 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
       busy = true;
       refresh();
       let item: Zotero.Item | null;
-      if (kind === "manuscript") {
+      if (kind === "daily") {
+        const { readLibraryNotes } = await import("./markdown/note-library");
+        const { dailyNote } = await import("./markdown/template-actions");
+        const result = await dailyNote(target.libraryID, new Date(), {
+          notes: (libraryID) => readLibraryNotes(libraryID),
+          find: (note) =>
+            Zotero.Items.getByLibraryAndKey(note.libraryID, note.key),
+          create: (title, initialContent) =>
+            createMarkdownAttachment(null, {
+              open: false,
+              silent: true,
+              title,
+              initialContent,
+              libraryID: target.libraryID,
+              collectionID: target.collectionID,
+              win,
+            }),
+        });
+        item = result?.item ?? null;
+      } else if (kind === "manuscript") {
         const title = getString("markdown-manuscript-untitled");
         item = await createManuscriptAttachment({
           title,
@@ -290,6 +322,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
     }
   };
   const onMarkdown = () => void create("markdown");
+  const onDaily = () => void create("daily");
   const onManuscript = () => void create("manuscript");
   const onWhiteboard = () => void create("whiteboard");
   const transfer = async (kind: "import" | "export") => {
@@ -467,6 +500,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   };
 
   markdown.addEventListener("command", onMarkdown);
+  daily.addEventListener("command", onDaily);
   manuscript.addEventListener("command", onManuscript);
   whiteboard.addEventListener("command", onWhiteboard);
   importMarkdown.addEventListener("command", onImport);
@@ -482,6 +516,7 @@ export function registerCreationToolbar(win: _ZoteroTypes.MainWindow): void {
   cleanups.set(win, () => {
     disposed = true;
     markdown.removeEventListener("command", onMarkdown);
+    daily.removeEventListener("command", onDaily);
     manuscript.removeEventListener("command", onManuscript);
     whiteboard.removeEventListener("command", onWhiteboard);
     importMarkdown.removeEventListener("command", onImport);

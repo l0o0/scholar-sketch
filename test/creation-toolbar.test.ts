@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import { Window } from "happy-dom";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 
-type DocumentKind = "markdown" | "whiteboard" | "manuscript";
+type DocumentKind = "markdown" | "daily" | "whiteboard" | "manuscript";
 type Library = { libraryID: number; editable: boolean; filesEditable: boolean };
 type Item = {
   id: number;
@@ -83,6 +83,7 @@ function setup(t: TestContext) {
     win: NativeWindow;
   }> = [];
   const reports: unknown[][] = [];
+  const dailyLibraries: number[] = [];
   const transfers: Array<{ kind: string; win: NativeWindow; value: unknown }> =
     [];
   const observers = new Map<
@@ -162,6 +163,28 @@ function setup(t: TestContext) {
         parent: Item,
         options: Record<string, unknown>,
       ) => create("markdown", parent, options),
+    },
+    "./markdown/note-library": {
+      readLibraryNotes: async (libraryID: number) => {
+        dailyLibraries.push(libraryID);
+        return [];
+      },
+    },
+    // The lookup itself is covered by markdown-note-templates; here the
+    // toolbar only has to pass the target through and open the result.
+    "./markdown/template-actions": {
+      dailyNote: async (
+        libraryID: number,
+        _date: Date,
+        deps: {
+          notes(id: number): Promise<unknown[]>;
+          create(title: string, content: string): Promise<Item | null>;
+        },
+      ) => {
+        await deps.notes(libraryID);
+        const item = await deps.create("2026-12-19", "# daily\n");
+        return item ? { item, created: true } : null;
+      },
     },
     "./markdown/create-manuscript": {
       createManuscriptAttachment: (options: Record<string, unknown>) =>
@@ -324,6 +347,7 @@ function setup(t: TestContext) {
     opened,
     reports,
     transfers,
+    dailyLibraries,
     observers,
     setCreateResult: (value: typeof createResult) => {
       createResult = value;
@@ -412,6 +436,30 @@ test("each document command creates, selects and opens in its owning window", as
   assert.equal(fixture.opened[1].win, second.win);
   assert.deepEqual(first.selected, [fixture.opened[0].attachment.id]);
   assert.deepEqual(second.selected, [fixture.opened[1].attachment.id]);
+});
+
+test("today's note opens the library's daily note in the selected collection", async (t) => {
+  const fixture = setup(t);
+  const { win, selection, selected } = fixture.makeWindow();
+  selection.libraryID = 2;
+  selection.collectionID = 203;
+  fixture.registerCreationToolbar(win);
+  await command(win, "daily");
+  assert.deepEqual(fixture.dailyLibraries, [2]);
+  assert.equal(fixture.calls.length, 1);
+  const call = fixture.calls[0];
+  assert.equal(call.kind, "markdown");
+  assert.equal(call.parent, null);
+  assert.equal(call.options.title, "2026-12-19");
+  assert.equal(call.options.initialContent, "# daily\n");
+  assert.equal(call.options.libraryID, 2);
+  assert.equal(call.options.collectionID, 203);
+  assert.equal(call.options.open, false);
+  assert.deepEqual(
+    fixture.opened.map(({ kind }) => kind),
+    ["markdown"],
+  );
+  assert.deepEqual(selected, [fixture.opened[0].attachment.id]);
 });
 
 test("a manuscript command creates a new container in the selected collection and opens its Markdown editor", async (t) => {
@@ -549,7 +597,7 @@ test("read-only or file-read-only libraries disable both entries and reject dire
   ]) {
     fixture.libraries.set(2, { libraryID: 2, ...permissions });
     showPopup(win);
-    for (const kind of ["markdown", "whiteboard"] as const) {
+    for (const kind of ["markdown", "daily", "whiteboard"] as const) {
       assert.equal(menuItem(win, kind).getAttribute("disabled"), "true");
       await command(win, kind);
     }

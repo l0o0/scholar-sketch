@@ -167,7 +167,8 @@ async function resolveTarget(
     : "unresolved";
 }
 
-async function markdownContent(
+/** A Markdown note's text: an open editor's draft first, else the saved file. */
+export async function markdownContent(
   item: Zotero.Item,
   win: Window,
 ): Promise<string | null> {

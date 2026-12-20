@@ -1,6 +1,8 @@
 import { isPdfDocumentLink, parseDocumentLink } from "./document-link-shared";
 import { GFM, parser as markdownParser } from "@lezer/markdown";
 import MarkdownIt from "markdown-it";
+import { linesOf, firstBodyLine } from "./note-lines";
+import { noteBlockRange } from "./block-refs";
 
 export interface PortableNote {
   libraryID: number;
@@ -142,13 +144,21 @@ function decodeURIValue(value: string): string | null {
   }
 }
 
+/** `^id` names a block: letters, digits and dashes, as Obsidian writes. */
+const BLOCK_REFERENCE = /^\^[A-Za-z0-9-]{1,64}$/;
+
+/** A heading part is either heading text or a well-formed block reference. */
+function validFragment(heading: string | undefined | null): boolean {
+  return !heading?.startsWith("^") || BLOCK_REFERENCE.test(heading);
+}
+
 function splitTarget(
   value: string,
 ): { target: string; heading?: string } | null {
   const hash = value.indexOf("#");
   const target = hash < 0 ? value : value.slice(0, hash);
   const heading = hash < 0 ? undefined : value.slice(hash + 1);
-  if ((!target && !heading) || heading?.startsWith("^") || target.includes("^"))
+  if ((!target && !heading) || !validFragment(heading) || target.includes("^"))
     return null;
   return { target, ...(heading ? { heading } : {}) };
 }
@@ -183,7 +193,7 @@ export function parseNoteLink(href: string): ParsedNoteLink | null {
     const heading = split.heading
       ? (decodeURIValue(split.heading) ?? split.heading)
       : undefined;
-    if (split.heading && (heading == null || heading.startsWith("^")))
+    if (split.heading && (heading == null || !validFragment(heading)))
       return null;
     return {
       target: unescapeWiki(split.target.trim()),
@@ -204,7 +214,7 @@ export function parseNoteLink(href: string): ParsedNoteLink | null {
   const heading = split.heading ? decodeURIValue(split.heading) : undefined;
   if (
     target === null ||
-    (split.heading && (heading == null || heading.startsWith("^"))) ||
+    (split.heading && (heading == null || !validFragment(heading))) ||
     (target !== "" && unsafeRelative(target))
   ) {
     return null;
@@ -235,48 +245,64 @@ function logicalFilename(value: string): string {
   return path.replace(MARKDOWN_EXT, "");
 }
 
-function noteMatchesTarget(note: PortableNote, target: string): boolean {
-  const wanted = canonicalPath(target);
-  const actual = canonicalPath(note.filename);
-  const logical = logicalFilename(note.filename);
-  const portable = canonicalPath(portableNoteFilename(note));
-  const wantedLogical = logicalFilename(target);
-  const title = canonicalPath(note.title.trim());
-  const titleLogical = logicalFilename(note.title.trim());
-  const fold = (value: string) => value.toLocaleLowerCase();
-  const basename = wanted.split("/").at(-1) || wanted;
-  const stableKey = !wanted.includes("/")
-    ? /--([A-Za-z0-9]{8})(?:\.md)?$/i.exec(basename)?.[1]
-    : undefined;
-  if (stableKey && stableKey === note.key) return true;
-  if (
-    fold(wanted) === fold(portable) ||
-    fold(wanted) === fold(actual) ||
-    fold(wantedLogical) === fold(logical) ||
-    fold(wanted) === fold(title) ||
-    fold(wantedLogical) === fold(titleLogical)
-  )
-    return true;
-  // Obsidian commonly omits the extension and resolves a vault-relative bare
-  // filename. A basename fallback is safe only when the caller later checks
-  // uniqueness.
-  if (!wanted.includes("/")) {
-    return (
-      fold(actual.split("/").at(-1) || "") === fold(wanted) ||
-      fold(logical.split("/").at(-1) || "") === fold(wantedLogical) ||
-      fold(portable.split("/").at(-1) || "") === fold(wanted)
-    );
+// Keep literal paths separate from extension-free aliases. A bare target
+// also matches the basename of an attachment in a subdirectory.
+function noteNames(note: PortableNote): string[] {
+  const path = canonicalPath(note.filename).toLocaleLowerCase();
+  const logical = logicalFilename(note.filename).toLocaleLowerCase();
+  const title = note.title.trim();
+  const names = [
+    `key:${note.key}`,
+    `path:${path}`,
+    `path:${canonicalPath(portableNoteFilename(note)).toLocaleLowerCase()}`,
+    `path:${canonicalPath(title).toLocaleLowerCase()}`,
+    `stem:${logical}`,
+    `stem:${logicalFilename(title).toLocaleLowerCase()}`,
+  ];
+  if (path.includes("/")) names.push(`path:${path.split("/").at(-1)}`);
+  if (logical.includes("/")) names.push(`stem:${logical.split("/").at(-1)}`);
+  return names;
+}
+
+function targetNames(target: string): string[] {
+  const path = canonicalPath(target);
+  const names = [
+    `path:${path.toLocaleLowerCase()}`,
+    `stem:${logicalFilename(target).toLocaleLowerCase()}`,
+  ];
+  const key =
+    !path.includes("/") && /--([A-Za-z0-9]{8})(?:\.md)?$/i.exec(path)?.[1];
+  if (key) names.push(`key:${key}`);
+  return names;
+}
+
+type NoteLinkIndex = ReadonlyMap<string, readonly PortableNote[]>;
+
+/** Index just one library snapshot. Keep all candidates so collisions stay ambiguous. */
+export function indexNoteLinks(notes: readonly PortableNote[]): NoteLinkIndex {
+  const index = new Map<string, PortableNote[]>();
+  for (const note of notes) {
+    for (const name of new Set(noteNames(note))) {
+      const bucket = index.get(name);
+      if (bucket) bucket.push(note);
+      else index.set(name, [note]);
+    }
   }
-  return false;
+  return index;
 }
 
 function unsupportedHref(href: string): boolean {
   const value = typeof href === "string" ? href.trim() : "";
   const hash = value.indexOf("#");
-  let block = /#\^/.test(value);
-  if (!block && hash >= 0) {
+  // Block references are supported; only malformed ones are refused.
+  let block = false;
+  if (hash >= 0) {
+    const fragment = value
+      .slice(hash + 1)
+      .replace(/(?:\|[^\]]*)?\]\]$/, "")
+      .trim();
     try {
-      block = decodeURIComponent(value.slice(hash + 1)).startsWith("^");
+      block = !validFragment(decodeURIComponent(fragment));
     } catch {
       // A malformed escape is handled as an unresolved destination below.
     }
@@ -292,7 +318,7 @@ function unsupportedHref(href: string): boolean {
 export function resolveNoteLink(
   href: string,
   current: PortableNote,
-  notes: readonly PortableNote[],
+  notes: readonly PortableNote[] | NoteLinkIndex,
 ):
   | { status: "resolved"; note: PortableNote; heading?: string }
   | { status: "ambiguous"; notes: PortableNote[] }
@@ -313,23 +339,32 @@ export function resolveNoteLink(
     heading = parsed.heading;
   }
 
-  const sameLibrary = notes.filter((note) => {
+  if (!oldReference && parsed?.target === "")
+    return {
+      status: "resolved",
+      note: current,
+      ...(heading ? { heading } : {}),
+    };
+
+  const names = oldReference
+    ? [`key:${oldReference.key}`]
+    : targetNames(parsed!.target);
+  const candidates =
+    "get" in notes
+      ? [...new Set(names.flatMap((name) => notes.get(name) ?? []))]
+      : notes;
+  const matches = candidates.filter((note) => {
     if (note.libraryID !== current.libraryID) return false;
-    if (oldReference?.scope === "group") {
+    if (oldReference?.scope === "group")
       return (
         note.groupID === oldReference.groupID && note.key === oldReference.key
       );
-    }
-    if (oldReference?.scope === "library") {
+    if (oldReference?.scope === "library")
       return !note.groupID && note.key === oldReference.key;
-    }
-    return true;
+    return (
+      "get" in notes || noteNames(note).some((name) => names.includes(name))
+    );
   });
-  const matches = oldReference
-    ? sameLibrary
-    : parsed!.target === ""
-      ? [current]
-      : sameLibrary.filter((note) => noteMatchesTarget(note, parsed!.target));
   if (matches.length === 1) {
     return {
       status: "resolved",
@@ -341,37 +376,6 @@ export function resolveNoteLink(
   return { status: "unresolved" };
 }
 
-interface Line {
-  start: number;
-  end: number;
-  text: string;
-}
-
-function linesOf(content: string): Line[] {
-  const lines: Line[] = [];
-  let start = 0;
-  for (const match of content.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
-    const full = match[0];
-    if (!full) break;
-    const text = full.replace(/\r?\n$|\r$/, "");
-    lines.push({ start, end: start + text.length, text });
-    start += full.length;
-  }
-  return lines;
-}
-
-function frontmatterLineRange(
-  lines: readonly Line[],
-): { from: number; to: number } | null {
-  if (!lines.length || !/^\uFEFF?---[ \t]*$/.test(lines[0].text)) return null;
-  for (let i = 1; i < lines.length; i++) {
-    if (/^(?:---|\.\.\.)[ \t]*$/.test(lines[i].text)) {
-      return { from: lines[0].start, to: lines[i].end };
-    }
-  }
-  return { from: lines[0].start, to: lines.at(-1)!.end };
-}
-
 interface ParsedMarkdownRanges {
   ignored: NoteIgnoredRange[];
   images: NoteIgnoredRange[];
@@ -379,8 +383,13 @@ interface ParsedMarkdownRanges {
   links: Array<{ from: number; to: number; href: string; label: string }>;
 }
 
-function syntaxRanges(content: string): ParsedMarkdownRanges {
+function syntaxRanges(
+  content: string,
+  lines = linesOf(content),
+): ParsedMarkdownRanges {
   const tree = PARSER.parse(content);
+  const body = firstBodyLine(lines);
+  const bodyStart = lines[body]?.start ?? content.length;
   const ignored: NoteIgnoredRange[] = [];
   const images: NoteIgnoredRange[] = [];
   const headings: Array<{ from: number; to: number; level: number }> = [];
@@ -430,7 +439,7 @@ function syntaxRanges(content: string): ParsedMarkdownRanges {
     }
     const atx = /^ATXHeading([1-6])$/.exec(name);
     const setext = /^SetextHeading([12])$/.exec(name);
-    if (atx || setext) {
+    if ((atx || setext) && cursor.from >= bodyStart) {
       headings.push({
         from: cursor.from,
         to: cursor.to,
@@ -444,8 +453,7 @@ function syntaxRanges(content: string): ParsedMarkdownRanges {
     }
   };
   visit();
-  const frontmatter = frontmatterLineRange(linesOf(content));
-  if (frontmatter) ignored.push(frontmatter);
+  if (body) ignored.push({ from: 0, to: lines[body - 1].end });
   ignored.sort((a, b) => a.from - b.from || a.to - b.to);
   images.sort((a, b) => a.from - b.from || a.to - b.to);
   headings.sort((a, b) => a.from - b.from);
@@ -482,7 +490,7 @@ function findWikiEnd(line: string, from: number): number {
 export function extractNoteLinks(content: string): ExtractedNoteLink[] {
   if (!content) return [];
   const lines = linesOf(content);
-  const parsed = syntaxRanges(content);
+  const parsed = syntaxRanges(content, lines);
   const links: ExtractedNoteLink[] = [];
   lines.forEach((line) => {
     for (let i = 0; i < line.text.length; i++) {
@@ -664,8 +672,6 @@ export function noteHeadings(
 ): { text: string; from: number; level: number }[] {
   const parsed = syntaxRanges(content);
   return parsed.headings.flatMap(({ from, to, level }) => {
-    if (parsed.ignored.some((range) => from < range.to && to > range.from))
-      return [];
     const text = headingText(
       content.slice(from, to),
       level <= 2 && /\n/.test(content.slice(from, to)),
@@ -690,10 +696,28 @@ function headingSlug(value: string): string {
     .replace(/[\s-]+/g, "-");
 }
 
+/**
+ * Where the section that starts with the heading at `from` ends: at the next
+ * heading of the same or a higher level (outside code), or the note's end.
+ */
+export function noteSectionEnd(content: string, from: number): number {
+  const headings = noteHeadings(content);
+  const start = headings.find((heading) => heading.from === from);
+  if (!start) return content.length;
+  const next = headings.find(
+    (heading) => heading.from > from && heading.level <= start.level,
+  );
+  return next ? next.from : content.length;
+}
+
 export function noteHeadingPosition(
   content: string,
   heading: string,
 ): number | null {
+  // `#^id` names a block rather than a heading.
+  const decoded = decodeHeading(heading);
+  if (decoded.startsWith("^"))
+    return noteBlockRange(content, decoded)?.from ?? null;
   const wantedText = headingText(decodeHeading(heading)).toLocaleLowerCase();
   const wantedSlug = headingSlug(heading);
   const headings = noteHeadings(content);

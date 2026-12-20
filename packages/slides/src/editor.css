@@ -647,6 +647,38 @@ body,
 .ss-present .ss-stage {
   height: 100%;
 }
+.ss-present > .ss-stage [data-step] {
+  transition:
+    opacity 0.25s ease,
+    visibility 0.25s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ss-present > .ss-stage [data-step] {
+    transition: none;
+  }
+}
+.ss-build-progress {
+  opacity: 0.7;
+}
+/* While editing, number the elements that appear on a presentation click. */
+:not(.ss-present) > .ss-stage .zmd-slides-page [data-step]:not(svg)::before {
+  content: attr(data-step);
+  position: absolute;
+  inset-block-start: -0.55em;
+  inset-inline-start: -0.95em;
+  z-index: 5;
+  min-width: 1.5em;
+  padding: 0 0.3em;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--paper);
+  font:
+    600 14px/1.5 system-ui,
+    sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
 .ss-show-controls,
 .ss-show-notes {
   position: absolute;

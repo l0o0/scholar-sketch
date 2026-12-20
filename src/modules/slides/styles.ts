@@ -1,3 +1,5 @@
+import { calloutCss } from "../markdown/callout-syntax";
+
 export const SLIDE_WIDTH = 1280;
 export const SLIDE_HEIGHT = 720;
 
@@ -57,6 +59,24 @@ export const slideLayout = `${typeof __SLIDES_MATH_CSS__ === "string" ? __SLIDES
 .zmd-slides-block :is(code,pre) { font-family:ui-monospace,Menlo,Consolas,monospace; background:var(--wash); border-radius:var(--zmd-slide-radius,6px); }
 .zmd-slides-block pre { padding:.6em .85em; border:1px solid var(--line); white-space:pre-wrap; }
 .zmd-slides-block :not(pre) > code { padding:.06em .22em; }
+.zmd-slides-page pre.zmd-slides-code { font-size:.78em; line-height:1.5; white-space:pre; overflow:hidden; }
+.zmd-slides-page pre.zmd-slides-code > code { background:none; display:block; }
+.zmd-slides-code-line { display:block; padding-inline:.4em; margin-inline:-.4em; border-radius:3px; }
+.zmd-slides-code[data-line-focus] .zmd-slides-code-line:not([data-focus]) { opacity:.38; }
+.zmd-slides-code[data-line-focus] .zmd-slides-code-line[data-focus] { background:color-mix(in srgb, var(--accent) 14%, transparent); }
+.zmd-slides-page :is(.hljs-comment,.hljs-quote) { color:var(--muted); font-style:italic; }
+.zmd-slides-page :is(.hljs-keyword,.hljs-selector-tag,.hljs-operator,.hljs-built_in) { color:var(--accent); }
+.zmd-slides-page :is(.hljs-string,.hljs-regexp,.hljs-addition) { color:color-mix(in srgb, #2f8f4e 78%, var(--ink)); }
+.zmd-slides-page :is(.hljs-number,.hljs-literal) { color:color-mix(in srgb, #b45309 78%, var(--ink)); }
+.zmd-slides-page :is(.hljs-title,.hljs-section,.hljs-name,.hljs-tag) { color:var(--heading); font-weight:600; }
+.zmd-slides-page .hljs-deletion { color:#c2410c; }
+.zmd-slides-mermaid { margin:0; min-height:0; display:grid; place-items:center; }
+.zmd-slides-chart { margin:0; min-height:0; display:grid; place-items:center; color:var(--ink); }
+.zmd-slides-chart svg { display:block; width:100%; height:auto; max-height:100%; overflow:visible; }
+.zmd-slides-chart[data-chart-error] pre { border-inline-start:3px solid #dc2626; padding-inline-start:.6em; white-space:pre-wrap; }
+/* Mermaid draws with its light palette; a white card keeps it legible on dark themes. */
+${calloutCss(".zmd-slides-block")}
+.zmd-slides-mermaid img { display:block; max-width:100%; max-height:100%; object-fit:contain; background:#fff; padding:.4em; border-radius:var(--zmd-slide-radius,6px); box-sizing:border-box; }
 .zmd-slides-block table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:.92em; }
 .zmd-slides-block :is(th,td) { padding:.38em .75em; border-bottom:1px solid var(--line); text-align:start; }
 .zmd-slides-block th { background:var(--wash); color:var(--heading); line-height:1.26; }

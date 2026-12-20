@@ -1,4 +1,8 @@
-import { rememberRecentDocument } from "../recent-documents";
+import {
+  recentDocumentKind,
+  recentDocuments,
+  rememberRecentDocument,
+} from "../recent-documents";
 import { MARKDOWN_COMMAND_ACTIONS } from "./markdown-command-shortcuts";
 import { readMarkdownCommandShortcuts } from "./command-shortcut-preferences";
 import { currentMarkdownStyle } from "./style-preferences";
@@ -49,6 +53,7 @@ import {
 } from "./responsive-toolbar";
 import { tableInsertTemplate } from "./insert-template";
 import {
+  EDITOR_MODE_OPTIONS,
   EXPORT_OPTIONS,
   submenuPosition,
   MORE_MENU_SECTIONS,
@@ -126,7 +131,11 @@ import {
 import { ensureDOMGlobals, getDOMDocument } from "../../utils/dom";
 import { getString } from "../../utils/locale";
 import { getPref, setPref } from "../../utils/prefs";
-import type { EditorOutlineItem, EditorTheme } from "./editor-protocol";
+import type {
+  EditorOutlineItem,
+  EditorPaletteKind,
+  EditorTheme,
+} from "./editor-protocol";
 import { mountOutlineSidebar } from "./outline-sidebar";
 import { documentSyncRegistry } from "./document-sync";
 import { registerRangeEditSurface } from "./collab-transaction";
@@ -142,6 +151,8 @@ import {
   createLinkPreviewController,
   type LinkPreviewController,
 } from "./link-preview";
+import { createLinkPreviewContentLoader } from "./link-preview-content";
+import { hydrateNoteEmbeds } from "./note-embeds";
 import { mountReadingSelectionPopup } from "./reading-selection-popup";
 import {
   getReadingTranslationServices,
@@ -157,15 +168,46 @@ import {
   MARKDOWN_INSERT_COMMANDS,
   markdownShortcutLabel,
   markdownRedoShortcutLabel,
+  isMacPlatform,
 } from "./shortcut";
+import { filterPaletteItems, showPalette } from "./palette";
 import { readMarkdownInsertShortcuts } from "./insert-shortcut-preferences";
 
 import { mountMarkdownAgentDraft } from "./agent-draft-view";
 import { mountMarkdownReview } from "./review-sidebar";
 
 const responsiveToolbars = new WeakMap<OpenSession, ResponsiveToolbar>();
+const splitPreviews = new WeakMap<
+  OpenSession,
+  import("./split-preview").SplitPreview
+>();
+function closeSplitPreview(session: OpenSession) {
+  const split = splitPreviews.get(session);
+  if (!split) return;
+  disposePreviewMermaid(split.element);
+  split.dispose();
+  splitPreviews.delete(session);
+}
+
+/** The read-only preview's click handling, shared with the side preview. */
+const previewClicks = new WeakMap<
+  OpenSession,
+  (host: HTMLElement, event: Event) => void
+>();
 const modeMenus = new WeakMap<OpenSession, ModeMenuController>();
 const linkPreviews = new WeakMap<OpenSession, LinkPreviewController>();
+const moreMenuRunners = new WeakMap<
+  OpenSession,
+  {
+    enabled(action: MoreMenuAction): boolean;
+    run(action: MoreMenuAction): void;
+  }
+>();
+// Each tab owns one loader (and its worker) for `![[note]]` embeds in preview.
+const noteEmbedLoaders = new WeakMap<
+  OpenSession,
+  ReturnType<typeof createLinkPreviewContentLoader>
+>();
 const readingSelections = new WeakMap<
   OpenSession,
   { popup: ReturnType<typeof mountReadingSelectionPopup>; dispose(): void }
@@ -1363,6 +1405,20 @@ function mountEditorUI(
   });
   linkPreviews.set(session, linkPreview);
   linkPreview.bindLinks(root);
+  noteEmbedLoaders.set(session, createLinkPreviewContentLoader());
+  // The editor iframe sends Mod-O/Mod-P itself; this covers host focus such
+  // as read-only preview and the toolbar.
+  root.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey) return;
+    const accel = isMacPlatform(win.navigator.platform)
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+    const key = event.key.toLowerCase();
+    if (!accel || event.shiftKey || (key !== "o" && key !== "p")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openSessionPalette(session, key === "o" ? "switcher" : "commands");
+  });
   const sidebar = mountDocumentSidebar(
     root,
     view.backlinksSidebarEl,
@@ -1476,8 +1532,23 @@ function mountEditorUI(
     },
     { mount: root, about: markdownSettingsAbout() },
   );
-  view.previewEl.addEventListener("click", (event) => {
+  // A tag opens the library note search for that tag.
+  const searchTag = (target: Element | null) => {
+    const tag = target
+      ?.closest?.("[data-zmd-tag]")
+      ?.getAttribute("data-zmd-tag");
+    if (!tag) return false;
+    void showNoteSearch(session.win, item, `#${tag}`).catch((error) =>
+      session.win.alert(String(error)),
+    );
+    return true;
+  };
+  const handlePreviewClick = (host: HTMLElement, event: Event) => {
     const target = event.target as Element | null;
+    if (searchTag(target)) {
+      event.preventDefault();
+      return;
+    }
     const anchor = target?.closest?.("a");
     const wiki = target?.closest?.("[data-zmd-wikilink]");
     const href =
@@ -1487,11 +1558,20 @@ function mountEditorUI(
         : null);
     if (!href) return;
     event.preventDefault();
-    if (!scrollPreviewToFragment(view.previewEl, href)) navigateLink(href);
-  });
+    if (!scrollPreviewToFragment(host, href)) navigateLink(href);
+  };
+  previewClicks.set(session, handlePreviewClick);
+  view.previewEl.addEventListener("click", (event) =>
+    handlePreviewClick(view.previewEl, event),
+  );
   view.previewEl.addEventListener("keydown", (event) => {
-    if ((event as KeyboardEvent).key !== "Enter") return;
+    const key = (event as KeyboardEvent).key;
     const target = event.target as Element | null;
+    if ((key === "Enter" || key === " ") && searchTag(target)) {
+      event.preventDefault();
+      return;
+    }
+    if (key !== "Enter") return;
     const wiki = target?.closest?.("[data-zmd-wikilink]");
     const name = wiki?.getAttribute("data-zmd-wikilink");
     if (!name) return;
@@ -1587,11 +1667,13 @@ function mountEditorUI(
     onDocumentReplace: (value) => {
       session.agentDraft?.contentChanged(false);
       review.replaced(value);
+      splitPreviews.get(session)?.schedule();
     },
     onChange: (value, deletedImages, changes, reserved) => {
       session.agentDraft?.contentChanged(!reserved);
       review.edited(value, changes);
       linkPreview.hide();
+      splitPreviews.get(session)?.schedule();
       if (deletedImages?.length) session.deletedImages?.record(deletedImages);
       const appliedTitleSync = !!session.applyingTitleSync;
       session.applyingTitleSync = false;
@@ -1625,6 +1707,7 @@ function mountEditorUI(
         void requestSave(session, { force: true });
       }
     },
+    onPalette: (kind) => openSessionPalette(session, kind),
     onInsertAnnotations: () => openSessionAnnotationInsert(session),
     onInsertTable: () => executeToolbarCommand(session, "table"),
     onPasteImage: ({ bytes, mimeType }) =>
@@ -1993,6 +2076,9 @@ export function mountMoreMenu(session: OpenSession) {
       if (item.action === "insert-citation")
         button.disabled =
           readOnlySessions.has(session) || session.mode === "preview";
+      // A deck is created in the note's library, so it needs write access.
+      if (item.action === "create-slides")
+        button.disabled = readOnlySessions.has(session);
       button.append(
         item.action === "open-window" && session.surface === "window"
           ? getString("more-open-tab")
@@ -2100,7 +2186,17 @@ export function mountMoreMenu(session: OpenSession) {
     const action = target
       ?.closest?.("[data-menu-action]")
       ?.getAttribute("data-menu-action") as MoreMenuAction | null;
-    if (!action) return;
+    if (action) runMenuAction(action);
+  };
+  // The command palette runs the same entries; a disabled entry stays
+  // unavailable there too.
+  moreMenuRunners.set(session, {
+    enabled: (action) =>
+      !menu.querySelector<HTMLButtonElement>(`[data-menu-action="${action}"]`)
+        ?.disabled,
+    run: (action) => runMenuAction(action),
+  });
+  const runMenuAction = (action: MoreMenuAction) => {
     if (action === "save" || action === "redo") {
       executeToolbarCommand(session, action);
       close();
@@ -2123,6 +2219,133 @@ export function mountMoreMenu(session: OpenSession) {
     if (action === "find") {
       session.editor?.command("find");
       close();
+      return;
+    }
+    if (action === "properties") {
+      close();
+      const editor = session.editor;
+      const item = Zotero.Items.get(session.itemID);
+      if (editor && item)
+        void import("./properties-panel").then(({ showPropertiesPanel }) =>
+          showPropertiesPanel(session.win, {
+            getValue: editor.getValue,
+            applyIfUnchanged: editor.applyIfUnchanged,
+            readOnly: !item.isEditable(),
+          }),
+        );
+      return;
+    }
+    if (action === "tags") {
+      close();
+      const item = Zotero.Items.get(session.itemID);
+      if (item)
+        void import("./properties-panel")
+          .then(({ showTagPane }) =>
+            showTagPane(session.win, item, (query) => {
+              void showNoteSearch(session.win, item, query).catch((error) =>
+                session.win.alert(String(error)),
+              );
+            }),
+          )
+          .catch((error) => session.win.alert(String(error)));
+      return;
+    }
+    if (action === "split-preview") {
+      close();
+      if (splitPreviews.has(session)) {
+        closeSplitPreview(session);
+        return;
+      }
+      const host = session.view?.editorHost;
+      const editor = session.editor;
+      if (!host || !editor) return;
+      if (session.mode === "preview") setMode(session, "live");
+      void import("./split-preview").then(({ createSplitPreview }) => {
+        if (
+          splitPreviews.has(session) ||
+          session.closing ||
+          sessionRegistry.get(session.tabID) !== session ||
+          session.editor !== editor
+        )
+          return;
+        const split = createSplitPreview(host, {
+          label: getString("split-preview-label"),
+          read: () => editor.getValue(),
+          click: (pane, event) => previewClicks.get(session)?.(pane, event),
+          render: (source) => renderMarkdownAsync({ source }),
+          showError: (pane, error) => {
+            disposePreviewMermaid(pane);
+            pane.textContent = previewRenderErrorMessage(error);
+          },
+          mount: (pane, rendered, source) => {
+            mountPreviewHtml(pane, rendered, []);
+            const page = pane.firstElementChild;
+            applyPreviewStyle(
+              pane,
+              currentMarkdownStyle(),
+              resolveEditorTheme(session.win),
+            );
+            const item = Zotero.Items.get(session.itemID);
+            if (item)
+              void resolveImageAssets(item, source, () => false)
+                .then((assets) => {
+                  if (pane.isConnected && pane.firstElementChild === page)
+                    hydratePreviewImages(pane, assets);
+                })
+                .catch((error) =>
+                  ztoolkit.log("Side preview images failed", error),
+                );
+          },
+        });
+        splitPreviews.set(session, split);
+        void split.refresh();
+      });
+      return;
+    }
+    if (action === "insert-template") {
+      close();
+      const editor = session.editor;
+      const item = Zotero.Items.get(session.itemID);
+      if (editor && item && item.isEditable())
+        void import("./template-actions")
+          .then(({ showTemplatePicker }) =>
+            showTemplatePicker(session.win, item.libraryID, {
+              editor,
+              title: item.getDisplayTitle(),
+            }),
+          )
+          .catch((error) => session.win.alert(String(error)));
+      return;
+    }
+    if (action === "graph") {
+      close();
+      const item = Zotero.Items.get(session.itemID);
+      if (item)
+        void Promise.all([
+          import("./graph-view"),
+          import("./note-library"),
+          import("./note-links"),
+          import("./document-links"),
+        ])
+          .then(
+            ([
+              { showNoteGraph },
+              { readLibraryNotes },
+              { formatNoteLink },
+              { openDocumentLink },
+            ]) =>
+              showNoteGraph(session.win, item, {
+                notes: () => readLibraryNotes(item.libraryID),
+                open: async (note) =>
+                  (
+                    await openDocumentLink(formatNoteLink(note), {
+                      currentItem: item,
+                      win: session.win,
+                    })
+                  ).status === "opened",
+              }),
+          )
+          .catch((error) => session.win.alert(String(error)));
       return;
     }
     if (action === "search-library") {
@@ -2190,6 +2413,11 @@ export function mountMoreMenu(session: OpenSession) {
             setStatus(session, "info", getString("paper-export-complete"));
         })
         .catch(reportPaperError);
+      return;
+    }
+    if (action === "create-slides") {
+      close();
+      void createSessionSlides(session);
       return;
     }
     if (action === "export-html") {
@@ -2548,11 +2776,24 @@ async function openRenameModal(session: OpenSession) {
 async function renameSessionAttachment(session: OpenSession, filename: string) {
   const item = Zotero.Items.get(session.itemID);
   if (!item) throw new Error(getString("error-attachment-gone"));
+  // Links are resolved against the library as it was before the rename.
+  const { readLibraryNotes } = await import("./note-library");
+  const notesBefore = await readLibraryNotes(item.libraryID).catch(
+    (error: unknown) => {
+      ztoolkit.log("Cannot index notes before rename", error);
+      return null;
+    },
+  );
+  const before = notesBefore?.find((note) => note.key === item.key);
   const result = await renameMarkdownAttachment(item, filename);
   if (result === false) throw new Error(getString("error-rename-missing"));
   if (result === -1) throw new Error(getString("error-rename-exists"));
   if (result === -2) throw new Error(getString("error-rename-failed"));
   invalidateNoteLibrary(item.libraryID);
+  if (notesBefore && before)
+    void updateLinksAfterRename(item, notesBefore, before).catch((error) =>
+      ztoolkit.log("Updating links after rename failed", error),
+    );
   const newPath = (await item.getFilePathAsync()) || session.path;
   for (const openSession of sessionRegistry.all()) {
     if (openSession.itemID === session.itemID) openSession.path = newPath;
@@ -2560,6 +2801,67 @@ async function renameSessionAttachment(session: OpenSession, filename: string) {
   for (const openSession of sessionRegistry.all()) {
     if (openSession.itemID === session.itemID) openSession.updateTitle();
   }
+}
+
+async function updateLinksAfterRename(
+  item: Zotero.Item,
+  notes: import("./note-links").NoteDocument[],
+  before: import("./note-links").NoteDocument,
+) {
+  const [{ rewriteRenamedLinks }, { markdownApi }, { noteMetadata }] =
+    await Promise.all([
+      import("./link-rewrite"),
+      import("./api"),
+      import("./note-library"),
+    ]);
+  // Describe the renamed note exactly as the library index will, so the
+  // new links resolve the same way (the title without its extension).
+  const metadata = noteMetadata(item);
+  if (!metadata) return;
+  const after = { ...before, ...metadata };
+  if (
+    after.title.trim() === before.title.trim() &&
+    after.filename === before.filename
+  )
+    return;
+  const result = await rewriteRenamedLinks(notes, before, after, {
+    itemID: (note) =>
+      Zotero.Items.getIDFromLibraryAndKey(note.libraryID, note.key) ||
+      undefined,
+    read: async (itemID) => (await markdownApi.read(itemID)).content,
+    write: async (itemID, content, expected) => {
+      await markdownApi.update(itemID, {
+        content,
+        expectedRevision: expected,
+        force: true,
+      });
+    },
+  });
+  invalidateNoteLibrary(item.libraryID);
+  if (!result.notes && !result.failed && !result.skipped) return;
+  const progress = new ztoolkit.ProgressWindow(addon.data.config.addonName);
+  if (result.notes)
+    progress.createLine({
+      text: getString("rename-links-updated", {
+        args: { links: result.links, notes: result.notes },
+      }),
+      type: "success",
+    });
+  if (result.failed)
+    progress.createLine({
+      text: getString("rename-links-failed", {
+        args: { count: result.failed },
+      }),
+      type: "fail",
+    });
+  if (result.skipped)
+    progress.createLine({
+      text: getString("rename-links-kept", {
+        args: { count: result.skipped },
+      }),
+      type: "fail",
+    });
+  progress.show();
 }
 
 async function revealSessionFolder(session: OpenSession) {
@@ -2889,6 +3191,134 @@ function updateModeToggle(session: OpenSession) {
   modeMenus.get(session)?.sync(session.mode);
 }
 
+/** Quick switcher (Mod-O) and command palette (Mod-P) for a Markdown tab. */
+function openSessionPalette(session: OpenSession, kind: EditorPaletteKind) {
+  const item = Zotero.Items.get(session.itemID);
+  if (!item || session.closing) return;
+  const win = session.win;
+  if (kind === "commands") {
+    const runner = moreMenuRunners.get(session);
+    const actions = [
+      ...MORE_MENU_SECTIONS.flat().map((entry) => entry.action),
+      ...EXPORT_OPTIONS.map((option) => option.action),
+    ].filter(
+      (action): action is MoreMenuAction =>
+        action !== "export" && !!runner?.enabled(action as MoreMenuAction),
+    );
+    const commands = [
+      ...EDITOR_MODE_OPTIONS.filter(({ mode }) => mode !== session.mode).map(
+        ({ mode }) => ({
+          id: `mode:${mode}`,
+          label: modeLabel(mode),
+          detail: getString("palette-mode"),
+        }),
+      ),
+      {
+        id: "switcher",
+        label: getString("palette-switcher-title"),
+        detail: isMacPlatform(win.navigator.platform) ? "⌘O" : "Ctrl+O",
+      },
+      ...actions.map((action) => {
+        const option = EXPORT_OPTIONS.find((entry) => entry.action === action);
+        return {
+          id: `menu:${action}`,
+          label: option
+            ? `${getString("more-export")}: ${option.action === "export-docx" ? moreMenuLabel(option.action) : option.label}`
+            : moreMenuLabel(action),
+        };
+      }),
+    ];
+    showPalette(win, {
+      title: getString("palette-commands-title"),
+      placeholder: getString("palette-commands-placeholder"),
+      empty: getString("palette-empty"),
+      items: (query) => filterPaletteItems(commands, query),
+      choose: ({ id }) => {
+        if (session.closing) return;
+        if (id === "switcher") openSessionPalette(session, "switcher");
+        else if (id.startsWith("mode:"))
+          setMode(session, id.slice(5) as "live" | "source" | "preview");
+        else runner?.run(id.slice(5) as MoreMenuAction);
+      },
+    });
+    return;
+  }
+  const targets = new Map<string, () => void>();
+  showPalette(win, {
+    title: getString("palette-switcher-title"),
+    placeholder: getString("palette-switcher-placeholder"),
+    empty: getString("palette-empty"),
+    items: async (query) => {
+      targets.clear();
+      if (!query.trim()) {
+        const recent = (await recentDocuments()).filter(
+          (entry) => entry.item.id !== item.id,
+        );
+        return recent.map(({ item: target, kind: targetKind }) => {
+          const id = `recent:${target.id}`;
+          targets.set(id, () => void openRecentFromPalette(target.id));
+          return {
+            id,
+            label: target.getDisplayTitle(),
+            detail: getString(
+              targetKind === "markdown"
+                ? "palette-kind-markdown"
+                : targetKind === "canvas"
+                  ? "palette-kind-canvas"
+                  : "palette-kind-slides",
+            ),
+          };
+        });
+      }
+      const candidates = await searchDocumentLinks(item, query, false, {
+        filter: "notes-attachments",
+        win,
+      });
+      return candidates
+        .filter(
+          (candidate) =>
+            candidate.kind === "markdown" || candidate.kind === "canvas",
+        )
+        .map((candidate, index) => {
+          const id = `link:${index}`;
+          targets.set(id, () =>
+            navigateDocumentLink(item, win, candidate.href),
+          );
+          return {
+            id,
+            label: candidate.heading
+              ? `${candidate.title} › ${candidate.heading}`
+              : candidate.title,
+            detail: candidate.kindLabel,
+          };
+        });
+    },
+    choose: ({ id }) => targets.get(id)?.(),
+  });
+}
+
+// Tabs open in the main window, also from a standalone note window.
+async function openRecentFromPalette(itemID: number) {
+  try {
+    const target = await Zotero.Items.getAsync(itemID);
+    const kind = await recentDocumentKind(target);
+    if (!target || !kind) return;
+    if (kind === "markdown") await openMarkdownTab(target);
+    else if (kind === "canvas") {
+      const { openWhiteboardTab } = await import("../whiteboard/tab");
+      await openWhiteboardTab(target);
+    } else {
+      const { openSlidesView } = await import("../slides/view");
+      await openSlidesView(target.id);
+    }
+  } catch (error) {
+    ztoolkit.log("Cannot open document from switcher", error);
+    new ztoolkit.ProgressWindow(addon.data.config.addonName)
+      .createLine({ text: getString("whiteboard-open-failed"), type: "fail" })
+      .show();
+  }
+}
+
 function setMode(session: OpenSession, mode: "live" | "source" | "preview") {
   if (mode === "preview") {
     void showReadOnlyPreview(session);
@@ -2965,6 +3395,7 @@ async function showReadOnlyPreview(session: OpenSession) {
     );
     bindPreviewOutlineTracking(session);
     void hydrateSessionPreviewImages(session, source);
+    void hydrateSessionNoteEmbeds(session, generation);
     setStatus(session, "saved", getString("status-preview"));
   } catch (e) {
     ztoolkit.log("Preview render error", e);
@@ -3021,6 +3452,28 @@ async function renderedExportHtml(session: OpenSession) {
       style: currentMarkdownStyle(),
     }),
   };
+}
+
+async function createSessionSlides(session: OpenSession) {
+  const current = () =>
+    !session.closing && sessionRegistry.get(session.tabID) === session;
+  try {
+    // Use the visible draft, including edits that are not saved yet.
+    const source =
+      (await session.editor?.requestSnapshot()) ??
+      session.editor?.getValue() ??
+      "";
+    const item = Zotero.Items.get(session.itemID);
+    if (!item || !current()) return;
+    const { createSlidesFromMarkdown } =
+      await import("../slides/create-from-note");
+    await createSlidesFromMarkdown(item, source, session.win, current);
+  } catch (error) {
+    ztoolkit.log("Creating slides from Markdown failed", error);
+    new ztoolkit.ProgressWindow(addon.data.config.addonName)
+      .createLine({ text: getString("slides-action-error"), type: "fail" })
+      .show();
+  }
 }
 
 async function exportSessionHtml(session: OpenSession) {
@@ -3245,6 +3698,39 @@ async function refreshImageAssets(session: OpenSession) {
   } catch (error) {
     Zotero.debug(`[Bamboo][ImageDebug] asset-refresh-error ${String(error)}`);
     ztoolkit.log("Failed to refresh markdown image assets", error);
+  }
+}
+
+async function hydrateSessionNoteEmbeds(
+  session: OpenSession,
+  generation: number,
+) {
+  const loader = noteEmbedLoaders.get(session);
+  const item = Zotero.Items.get(session.itemID);
+  const host = session.view?.previewEl;
+  if (!loader || !item || !host) return;
+  try {
+    await hydrateNoteEmbeds(
+      host,
+      {
+        load: (href, context) => loader.load(href, context),
+        loadWhiteboard: async (name, context) => {
+          const { loadWhiteboardEmbed } = await import("./whiteboard-embed");
+          return loadWhiteboardEmbed(name, context);
+        },
+      },
+      { currentItem: item, win: session.win },
+      () =>
+        !session.closing &&
+        session.mode === "preview" &&
+        isCurrentPreviewGeneration(
+          generation,
+          session.previewRenderGeneration ?? 0,
+        ),
+    );
+  } catch (error) {
+    // Embeds keep their links when loading fails; the preview stays usable.
+    ztoolkit.log("Note embed failed", error);
   }
 }
 
@@ -3607,6 +4093,10 @@ export async function closeMarkdownSession(
     session.unbindPreviewOutline?.();
     linkPreviews.get(session)?.dispose();
     linkPreviews.delete(session);
+    closeSplitPreview(session);
+    previewClicks.delete(session);
+    noteEmbedLoaders.get(session)?.dispose();
+    noteEmbedLoaders.delete(session);
     readingSelections.get(session)?.dispose();
     readingSelections.delete(session);
     markdownReviews.get(session)?.dispose();
