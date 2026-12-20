@@ -122,6 +122,7 @@ function fixture(t: TestContext) {
     `${outputText}\n({ importExternalImagesInSession, cleanupImagesInSession, updateSaveStatus, mountMoreMenu });`,
     {
       imageOperations: new Map(),
+      moreMenuRunners: new WeakMap(),
       sessionRegistry: { get: () => session },
       getString: (key: string, options?: { args?: object }) =>
         options?.args ? `${key}:${JSON.stringify(options.args)}` : key,

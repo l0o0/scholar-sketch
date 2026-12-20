@@ -8,10 +8,18 @@ import {
 } from "./frontmatter";
 import { highlightFencedCode } from "./code-highlight";
 import { parseDocumentLink, isPdfDocumentLink } from "./document-link-shared";
-import { parseNoteLink, noteHeadingPosition } from "./note-links";
+import {
+  parseNoteLink,
+  noteHeadingPosition,
+  noteSectionEnd,
+} from "./note-links";
 import { parseHtmlImage } from "./images/html";
-import { parseWikiImage } from "./images/reference";
+import { isWikiImageTarget, parseWikiImage } from "./images/reference";
 import { configureInlineHtml } from "./inline-html";
+import { highlightSyntax } from "./highlight-syntax";
+import { calloutSyntax } from "./callout-syntax";
+import { tagSyntax } from "./tag-syntax";
+import { blockIdSyntax, noteBlockRange } from "./block-refs";
 import { parseHtmlTable, type HtmlTable } from "./html-table";
 import {
   isSafeAttachmentDataUrl,
@@ -49,6 +57,10 @@ const md = new MarkdownItCtor({
 });
 
 md.use(footnote);
+md.use(highlightSyntax);
+md.use(calloutSyntax);
+md.use(tagSyntax);
+md.use(blockIdSyntax);
 configureMath(md);
 configureInlineHtml(md);
 
@@ -193,6 +205,35 @@ md.inline.ruler.before("link", "zmd_wiki_image", (state, silent) => {
 });
 md.renderer.rules.zmd_wiki_image = (tokens, idx, options, _env, self) =>
   self.renderToken(tokens, idx, options);
+
+// `![[note]]` / `![[note#heading|label]]` embeds another note. The worker
+// renders an inert wiki link inside a placeholder; the host may later replace
+// the placeholder's body with the target's rendered section.
+md.inline.ruler.before("zmd_wiki_image", "zmd_note_embed", (state, silent) => {
+  if (!state.src.startsWith("![[", state.pos)) return false;
+  const end = state.src.indexOf("]]", state.pos + 3);
+  if (end < 0) return false;
+  const raw = state.src.slice(state.pos + 3, end);
+  if (!raw.trim() || raw.includes("\n") || isWikiImageTarget(raw)) return false;
+  const parsed = parseNoteLink(`[[${raw}]]`);
+  if (!parsed) return false;
+  const pipe = raw.indexOf("|");
+  const name = (pipe < 0 ? raw : raw.slice(0, pipe)).trim();
+  const label = parsed.label ?? name;
+  if (!name || !label) return false;
+  if (!silent) {
+    const token = state.push("zmd_note_embed", "span", 0);
+    token.content = label;
+    token.attrSet("data-zmd-embed", name);
+  }
+  state.pos = end + 2;
+  return true;
+});
+md.renderer.rules.zmd_note_embed = (tokens, index) => {
+  const token = tokens[index];
+  const name = escapeHtml(String(token.attrGet("data-zmd-embed") || ""));
+  return `<span class="zmd-note-embed" data-zmd-embed="${name}"><span class="zmd-wikilink zmd-unresolved-link" role="link" tabindex="0" data-zmd-wikilink="${name}">${escapeHtml(token.content)}</span></span>`;
+};
 
 // Wiki links are rendered as inert spans first. The host resolves their title
 // against the current Zotero library when clicked; keeping lookup out of this
@@ -374,15 +415,27 @@ export function markdownPreviewFragment(
   source: string,
   { maxChars, heading }: { maxChars: number; heading?: string },
 ): { source: string; headingFound?: boolean } {
+  if (heading?.startsWith("^")) {
+    // A block reference shows just that block, without its ID marker.
+    const block = noteBlockRange(source, heading);
+    if (!block) return { source: "", headingFound: false };
+    return {
+      source: source.slice(block.from, block.markerFrom).slice(0, maxChars),
+      headingFound: true,
+    };
+  }
   const position = heading ? noteHeadingPosition(source, heading) : 0;
   if (position === null) return { source: "", headingFound: false };
-  const selected = source.slice(position, position + maxChars);
+  // A heading names its section: it ends before the next heading of the
+  // same or a higher level, keeping its subheadings.
+  const end = heading ? noteSectionEnd(source, position) : source.length;
+  const selected = source.slice(position, Math.min(end, position + maxChars));
+  const cut = end - position > maxChars;
   const line = selected.lastIndexOf("\n");
+  const kept = cut && line > 0 ? selected.slice(0, line) : selected;
   return {
-    source:
-      selected.length === maxChars && line > 0
-        ? selected.slice(0, line)
-        : selected,
+    // Say that the section goes on rather than end it silently.
+    source: cut && heading ? `${kept.replace(/\s+$/, "")}\n\n…` : kept,
     ...(heading ? { headingFound: true } : {}),
   };
 }

@@ -330,6 +330,35 @@ describe("DocumentSyncRegistry", () => {
     assert.equal(reads, 2);
   });
 
+  it("keeps new input or a newer local save while refreshing a hidden view", async () => {
+    const registry = new DocumentSyncRegistry();
+    registry.register(source({ sourceID: "tab" }));
+    let composing = false;
+    let value = "initial";
+    registry.register(
+      source({
+        sourceID: "sidebar",
+        isComposing: () => composing,
+        readPersisted: async () => "from tab",
+        getCurrentValue: () => value,
+        applyPersisted: (text) => {
+          value = text;
+        },
+      }),
+    );
+    registry.markSaved("tab");
+    const duringInput = registry.refreshCleanViews(7);
+    composing = true;
+    await duringInput;
+    assert.equal(value, "initial");
+    composing = false;
+    const duringSave = registry.refreshCleanViews(7);
+    value = "newer local save";
+    registry.markSaved("sidebar");
+    await duringSave;
+    assert.equal(value, "newer local save");
+  });
+
   it("does not apply a read after the focused source unregisters", async () => {
     const registry = new DocumentSyncRegistry();
     const read = deferred();

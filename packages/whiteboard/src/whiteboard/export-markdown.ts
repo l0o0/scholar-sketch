@@ -83,7 +83,7 @@ export interface CanvasMarkdownOptions {
   labels?: Partial<CanvasMarkdownLabels>;
 }
 
-function compareReadingOrder(a: CanvasNode, b: CanvasNode): number {
+export function compareReadingOrder(a: CanvasNode, b: CanvasNode): number {
   return (
     a.position.y - b.position.y ||
     a.position.x - b.position.x ||

@@ -81,6 +81,43 @@ test("the real editor keeps host tab keys free and applies its documented format
     return event;
   };
 
+  await t.test(
+    "Mod-O and Mod-P ask the host for the switcher and command palette, also read-only",
+    () => {
+      for (const readOnly of [false, true]) {
+        const view = init("A note", readOnly);
+        assert.equal(keydown(view, "o").defaultPrevented, true);
+        assert.equal(keydown(view, "p").defaultPrevented, true);
+        assert.deepEqual(
+          messages
+            .filter((message) => message.type === "palette")
+            .map((message) => message.payload),
+          [{ kind: "switcher" }, { kind: "commands" }],
+        );
+        assert.equal(view.state.doc.toString(), "A note");
+      }
+      send("init", {
+        doc: "A note",
+        readOnly: false,
+        fontSize: 14,
+        theme: "light",
+        mode: "source",
+        surface: "sidebar",
+      });
+      const sidebar = EditorView.findFromDOM(
+        browser.document.querySelector(".cm-editor") as unknown as HTMLElement,
+      )!;
+      sidebar.focus();
+      messages.length = 0;
+      assert.equal(keydown(sidebar, "o").defaultPrevented, false);
+      assert.equal(keydown(sidebar, "p").defaultPrevented, false);
+      assert.equal(
+        messages.some((message) => message.type === "palette"),
+        false,
+      );
+    },
+  );
+
   await t.test("Ctrl+1…9 are not consumed or turned into headings", () => {
     const view = init("A note");
     for (let digit = 1; digit <= 9; digit++) {

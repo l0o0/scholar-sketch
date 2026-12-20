@@ -56,6 +56,22 @@ whiteboard-add-frame = Frame
 whiteboard-add-pdf = PDF
 whiteboard-add-file = File
 whiteboard-ask-cards = Ask about cards
+whiteboard-save-as-note = Save as Markdown note
+whiteboard-save-as-note-done = Saved as a Markdown note.
+whiteboard-save-as-note-stale = The card changed while it was being saved. The Markdown note was kept; link it again from the library if needed.
+whiteboard-minimap = Minimap
+whiteboard-pen = Pen
+whiteboard-note-edit = Edit note
+whiteboard-note-edit-conflict = This note changed elsewhere. Copy your text if needed, then reload.
+whiteboard-note-edit-read-only = This note is read-only.
+whiteboard-note-edit-unavailable = This note is unavailable.
+whiteboard-note-edit-too-large = This note is too long to edit here. Open it instead.
+whiteboard-note-edit-failed = The note could not be saved.
+whiteboard-note-edit-reload = Reload
+whiteboard-present-frames = Present frames
+whiteboard-present-previous = Previous frame
+whiteboard-present-next = Next frame
+whiteboard-present-exit = Exit presentation
 whiteboard-ask-cards-prompt = What would you like to ask about these cards?
 whiteboard-ask-cards-too-long = Keep the question under 2,000 characters.
 whiteboard-paste-assets-failed = Could not copy the selected file assets. Check that their files are available and try again.
@@ -76,6 +92,8 @@ whiteboard-file-unavailable = File unavailable
 whiteboard-file-dimensions = Dimensions
 whiteboard-file-pages = Pages
 whiteboard-add-text = Text
+whiteboard-link-card = Web link
+whiteboard-link-open = Open link
 whiteboard-add-rect = Rect
 whiteboard-add-rounded-rect = Rounded rectangle
 whiteboard-add-diamond = Diamond
@@ -434,6 +452,7 @@ settings-tablist-label = Settings sections
 settings-enable-editor = Open .md attachments with the Markdown editor
 settings-frontmatter = Write YAML frontmatter when creating notes
 settings-markdown-pdf-preview = Preview PDFs on hover
+settings-vim-mode = Vim key bindings
 settings-font-size = Editor font size
 settings-font-family = Default font
 settings-font-system = System
@@ -552,6 +571,21 @@ error-open-window = Unable to open the standalone Markdown window.
 error-rename-missing = The attachment file does not exist.
 error-rename-exists = The target file already exists.
 error-rename-failed = Failed to rename the attachment.
+rename-links-updated = Updated { $links ->
+    [one] 1 link
+   *[other] { $links } links
+} in { $notes ->
+    [one] 1 note
+   *[other] { $notes } notes
+}.
+rename-links-failed = Could not update links in { $count ->
+    [one] 1 note
+   *[other] { $count } notes
+}; they changed or could not be written.
+rename-links-kept = Kept { $count ->
+    [one] 1 link
+   *[other] { $count } links
+} as written; the new name would not point to this note alone.
 error-print-window = Could not open the print window. Check popup blocking.
 error-image-format = Only PNG, JPEG, GIF, and WebP images are supported.
 error-image-empty = The image is empty.
@@ -790,6 +824,49 @@ whiteboard-search-canvas = Search canvas
 whiteboard-duplicate-selection = Duplicate selection
 whiteboard-layout-all-confirm = No cards are selected. Arrange the entire canvas? This can be undone.
 more-search-library = Search library notes…
+more-properties = Properties…
+more-tags = Tags…
+more-split-preview = Side-by-side preview
+split-preview-label = Rendered preview
+more-insert-template = Insert template…
+template-insert-failed = Could not insert the template. Check that the note is editable and try again.
+template-picker-title = Insert template
+template-picker-placeholder = Search templates
+template-picker-empty = No templates yet. Add “template: true” to a note’s frontmatter to use it as a template.
+template-picker-daily = Daily note template
+toolbar-daily-note = Today’s Note
+more-graph = Graph view…
+graph-title = Graph view
+graph-scope = Show
+graph-scope-local = This note and nearby notes
+graph-scope-library = Whole library
+graph-orphans = Unlinked notes
+graph-close = Close
+graph-loading = Reading notes…
+graph-empty = No linked notes to show.
+graph-trimmed = Showing the { $count } most linked notes.
+graph-count = { $notes } notes, { $links } links
+tag-pane-title = Tags
+tag-pane-placeholder = Filter tags
+tag-pane-empty = No tags in this library yet.
+tag-pane-count = { $count ->
+    [one] 1 note
+   *[other] { $count } notes
+}
+properties-title = Properties
+properties-unsupported = This frontmatter uses YAML the panel cannot edit safely (comments, nested or inline values). Edit it in source mode.
+properties-read-only = This note is read-only.
+properties-key = Property name
+properties-value = Value
+properties-list-value = Values
+properties-list-hint = Separate items with commas
+properties-remove = Remove { $key }
+properties-empty = No properties yet.
+properties-add = Add property
+properties-cancel = Cancel
+properties-save = Save
+properties-invalid-key = Property names must be unique and use only letters, digits, - and _.
+properties-changed = The note changed while this panel was open. Close it and try again.
 note-search-placeholder = Search titles and note content
 note-search-hint = Search saved Markdown notes in the current library.
 note-search-loading = Searching…
@@ -1184,6 +1261,16 @@ whiteboard-export-ungrouped = Ungrouped
 
 more-export-docx = Word document…
 more-insert-citation = Insert citation…
+more-create-slides = Create slides from this note…
+palette-switcher-title = Open note
+palette-switcher-placeholder = Type a note name; add # for a heading
+palette-commands-title = Command palette
+palette-commands-placeholder = Type a command
+palette-empty = No matches
+palette-mode = Mode
+palette-kind-markdown = Markdown
+palette-kind-canvas = Whiteboard
+palette-kind-slides = Slides
 paper-attach-to-item = Save the Word document to “{ $title }”
 paper-export-parent-changed = The parent item changed or no longer accepts attachments. Open the manuscript again and retry.
 paper-pdf-print = Preview and export…
@@ -1388,6 +1475,7 @@ slides-title = Presentation title
 slides-file = JSON slide deck
 slides-add = Add slide deck
 slides-from-canvas = Create slides from outline…
+slides-from-note-incomplete = The note is longer than a deck can hold (200 slides, 63 blocks per slide, 32,768 characters of notes per slide). The rest was left out; split the note or shorten it.
 slides-select-attachment = Select an imported slide deck available to this canvas.
 slides-linked = Import the slide deck into Zotero to read and review it here.
 slides-open-error = Could not open the slide deck. Check that its file has downloaded.
@@ -1403,6 +1491,8 @@ slides-view-missing-image = Slide image unavailable
 slides-view-missing-citation = Zotero reference unavailable
 slides-view-export = Export PDF…
 slides-view-export-cancelled = Slide export cancelled.
+slides-view-export-conflict = The file changed while the slides were being exported. Nothing was written; export again.
+slides-view-export-exists = A file with this name already exists. Choose another name, or choose the existing file to replace it.
 slides-view-export-png = Export slides as PNG images…
 slides-view-png-destination-exists = A PNG folder with this title already exists. Choose another destination.
 slides-view-pdf-extension = Choose a filename ending in .pdf.

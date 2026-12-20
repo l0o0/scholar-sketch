@@ -54,7 +54,9 @@ import {
 } from "./workspace-assets";
 import { exportSlidesPdf } from "./pdf";
 import { exportSlidesPng } from "./png";
+import { exportSlidesHtml } from "./html";
 import { reviewStyle } from "./styles";
+import { renderMermaid } from "../markdown/mermaid";
 import { editorControlThemeCss } from "../../ui/theme";
 
 const historyTheme = editorControlThemeCss(".zmd-slides-history");
@@ -578,6 +580,15 @@ export function mountSlidesWorkspace(
       const value = await assets.read(asset);
       return "data:" + value.mimeType + ";base64," + value.base64;
     },
+    diagram: async ({ source }) => {
+      if (typeof source !== "string") invalid("diagram source");
+      const result = await renderMermaid(source, {
+        document: win.document,
+        theme: "light",
+        signal: controller.signal,
+      });
+      return result.dataUrl;
+    },
     insertImage: async () => {
       assertWritable();
       const value = await selectSlideImage(win);
@@ -777,7 +788,12 @@ export function mountSlidesWorkspace(
         );
       else if (format === "png")
         await exportSlidesPng(win, current, active, style);
-      else if (format === "package") {
+      else if (format === "html")
+        await exportSlidesHtml(win, current, active, style);
+      else if (format === "pptx") {
+        const { exportSlidesPptx } = await import("./pptx");
+        await exportSlidesPptx(win, current, active, style);
+      } else if (format === "package") {
         const directory = await new ztoolkit.FilePicker(
           getString("slides-view-export"),
           "folder",

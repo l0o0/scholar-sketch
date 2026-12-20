@@ -79,6 +79,20 @@ export class DocumentSyncRegistry {
     state.seenRevision = document.revision;
   }
 
+  // An API write compares every open buffer, including hidden views which
+  // haven't received focus since a peer saved. Never flush a draft for it.
+  async refreshCleanViews(itemID: number): Promise<void> {
+    const revision = this.documents.get(itemID)?.revision;
+    if (!revision || this.hasLocalWork(itemID)) return;
+    const pending = [];
+    for (const { source, seenRevision } of this.sources.values()) {
+      if (source.itemID === itemID && seenRevision < revision) {
+        pending.push(this.refreshOnFocus(source.sourceID));
+      }
+    }
+    await Promise.all(pending);
+  }
+
   refreshOnFocus(sourceID: string): Promise<DocumentRefreshResult> {
     const pending = this.refreshing.get(sourceID);
     if (pending) return pending;
@@ -95,7 +109,8 @@ export class DocumentSyncRegistry {
   private async refresh(sourceID: string): Promise<DocumentRefreshResult> {
     const target = this.sources.get(sourceID);
     if (!target) return "unchanged";
-    if (target.source.hasLocalWork()) return "skipped-dirty";
+    if (target.source.hasLocalWork() || target.source.isComposing?.())
+      return "skipped-dirty";
 
     const dirtyPeers = [...this.sources.values()]
       .filter(
@@ -110,7 +125,8 @@ export class DocumentSyncRegistry {
       const newest = dirtyPeers[0];
       await newest.source.flush();
       if (this.sources.get(sourceID) !== target) return "unchanged";
-      if (target.source.hasLocalWork()) return "skipped-dirty";
+      if (target.source.hasLocalWork() || target.source.isComposing?.())
+        return "skipped-dirty";
       if (
         [...this.sources.values()].some(
           (candidate) =>
@@ -131,8 +147,10 @@ export class DocumentSyncRegistry {
     const readRevision = document.revision;
     const persisted = await target.source.readPersisted();
     if (this.sources.get(sourceID) !== target) return "unchanged";
-    if (target.source.hasLocalWork()) return "skipped-dirty";
+    if (target.source.hasLocalWork() || target.source.isComposing?.())
+      return "skipped-dirty";
 
+    if (target.seenRevision > readRevision) return "unchanged";
     target.seenRevision = readRevision;
     if (target.source.getCurrentValue() === persisted) return "unchanged";
 

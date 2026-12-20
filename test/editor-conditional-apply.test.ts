@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
 import { EditorView } from "@codemirror/view";
+import { showPropertiesPanel } from "../src/modules/markdown/properties-panel";
+import { insertTemplate } from "../src/modules/markdown/template-actions";
 import {
   TABLE_CELL_ACTIVATE_EVENT,
   TABLE_CELL_COMMIT_EVENT,
@@ -195,6 +197,16 @@ test("conditional editor updates preserve edits across the asynchronous iframe b
         }),
       );
       assert.equal(await editor.reserveRangeEdit(), null);
+      const beforeTemplate = view.state.doc.toString();
+      assert.equal(
+        await insertTemplate(
+          editor,
+          "---\ntemplate: true\nstatus: todo\n---\nBody",
+          { title: "Note", date: new Date() },
+        ),
+        false,
+      );
+      assert.equal(view.state.doc.toString(), beforeTemplate);
       const draft = {
         from: 0,
         to: 1,
@@ -226,6 +238,121 @@ test("conditional editor updates preserve edits across the asynchronous iframe b
       await tick();
     },
   );
+  await t.test(
+    "property edits in a freshly loaded CRLF note use live editor offsets and guard against races",
+    async () => {
+      const note =
+        "---\ntitle: Old\na: a\nb: b\nc: c\nd: d\ne: ee\nf: ff\ng: foo\n---\n\nThe rest.";
+      const save = () => {
+        const dialog = showPropertiesPanel(browser as unknown as Window, {
+          getValue: editor.getValue,
+          applyIfUnchanged: editor.applyIfUnchanged,
+          readOnly: false,
+        });
+        const input = [...dialog.querySelectorAll("input")].find(
+          (entry) => entry.value === "foo",
+        )!;
+        input.value = "New";
+        input.dispatchEvent(new browser.Event("input") as unknown as Event);
+        [...dialog.querySelectorAll("button")]
+          .find((entry) => entry.textContent?.endsWith("properties-save"))!
+          .click();
+        return dialog;
+      };
+      editor.setValue(note.replaceAll("\n", "\r\n"));
+      await tick();
+      const dialog = save();
+      await tick();
+      assert.equal(dialog.isConnected, false);
+      assert.equal(editor.getValue(), note.replace("foo", "New"));
+      assert.equal(view.state.doc.toString(), editor.getValue());
+      editor.command("undo");
+      await tick();
+      assert.equal(editor.getValue(), note);
+
+      const conflict = save();
+      view.dispatch({ changes: { from: 0, insert: "typed " } });
+      await tick();
+      assert.equal(editor.getValue(), "typed " + note);
+      assert.match(conflict.textContent!, /properties-changed/);
+      conflict.close();
+      editor.setValue(original);
+      await tick();
+    },
+  );
+
+  await t.test(
+    "templates add metadata and replace the live body selection in one undoable edit",
+    async () => {
+      const template =
+        "---\ntemplate: true\nstatus: todo\n---\n\n# Read\n".replaceAll(
+          "\n",
+          "\r\n",
+        );
+      const values = { title: "Note", date: new Date() };
+      for (const [before, from, to, after] of [
+        ["", 0, 0, "---\nstatus: todo\n---\n\n# Read\n"],
+        ["Text", 0, 4, "---\nstatus: todo\n---\n\n# Read\n"],
+        [
+          "---\ntitle: Old\n...\nBody",
+          0,
+          23,
+          "---\ntitle: Old\nstatus: todo\n...\n# Read\n",
+        ],
+        [
+          "\uFEFF---  \ntitle: Old\n---extra: field\n--- \nBody",
+          0,
+          43,
+          "\uFEFF---  \ntitle: Old\n---extra: field\nstatus: todo\n--- \n# Read\n",
+        ],
+        ["---\n---", 0, 7, "---\nstatus: todo\n---\n# Read\n"],
+        ["\uFEFFBody", 0, 5, "\uFEFF---\nstatus: todo\n---\n\n# Read\n"],
+        ["---\nstatus: kept\n---", 0, 0, "---\nstatus: kept\n---\n# Read\n"],
+        [
+          "---\ntitle: Old\n---\n\nBody!",
+          20,
+          24,
+          "---\ntitle: Old\nstatus: todo\n---\n\n# Read\n!",
+        ],
+        [
+          "---\nstatus: kept\n---\nBody",
+          0,
+          0,
+          "---\nstatus: kept\n---\n# Read\nBody",
+        ],
+      ] as const) {
+        editor.setValue(before.replaceAll("\n", "\r\n"));
+        await tick();
+        view.dispatch({ selection: { anchor: from, head: to } });
+        assert.equal(await insertTemplate(editor, template, values), true);
+        assert.equal(editor.getValue(), after);
+        assert.equal(view.state.doc.toString(), after);
+        assert.equal(
+          view.state.selection.main.head,
+          after.indexOf("# Read\n") + "# Read\n".length,
+        );
+        editor.command("undo");
+        await tick();
+        assert.equal(editor.getValue(), before);
+      }
+      const dashed =
+        "---\ntemplate: true\n---\n\n---\nStudy data\n---\n\nThe rest.";
+      editor.setValue("");
+      await tick();
+      assert.equal(await insertTemplate(editor, dashed, values), true);
+      assert.equal(editor.getValue(), "\n---\nStudy data\n---\n\nThe rest.");
+      editor.command("undo");
+      await tick();
+      assert.equal(editor.getValue(), "");
+      const pending = insertTemplate(editor, template, values);
+      view.dispatch({ changes: { from: 0, insert: "typed " } });
+      assert.equal(await pending, false);
+      assert.equal(editor.getValue(), "typed ");
+      editor.setValue(original);
+      await tick();
+    },
+  );
+
   await t.test("a timed-out request cannot apply later", async () => {
     holdRequests = true;
     assert.equal(await editor.applyIfUnchanged(original, replacement), false);
@@ -272,6 +399,14 @@ test("conditional edit messages reject malformed payloads", () => {
     { ...request.payload, requestId: -1 },
     { ...request.payload, expected: null },
     { ...request.payload, value: 1 },
+    {
+      ...request.payload,
+      value: {
+        body: { start: 2, text: "body" },
+        frontmatter: { from: 0, to: 2, insert: "x" },
+      },
+    },
+    { ...request.payload, value: { body: 1, frontmatter: null } },
     { ...request.payload, expiresAt: Infinity },
   ]) {
     assert.equal(isEditorProtocolMessage({ ...request, payload }), false);

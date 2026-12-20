@@ -27,6 +27,7 @@ import type {
   OverlayStyle,
 } from "../../../src/modules/slides/schema";
 import { slidesWebMessages } from "./locale";
+import { retainSlideSteps } from "../../../src/modules/slides/schema";
 import { sid } from "./editor-state";
 import { blockPlacement } from "../../../src/modules/slides/visuals";
 import {
@@ -282,18 +283,28 @@ export function FreeEditLayer(props: FreeEditProps) {
     const selected = selection.current;
     const slide = latest.current.slide;
     if (!selected) return;
-    if (slide.overlays?.some((o) => o.id === selected))
+    if (slide.overlays?.some((o) => o.id === selected)) {
+      const overlays = slide.overlays?.filter((o) => o.id !== selected);
       commit({
         ...slide,
-        overlays: slide.overlays?.filter((o) => o.id !== selected),
+        overlays,
+        steps: retainSlideSteps(slide.steps, {
+          blocks: slide.blocks,
+          overlays,
+        }),
       });
-    else {
+    } else {
       const placements = { ...slide.placements };
       delete placements[selected];
+      const blocks = slide.blocks.filter((b) => b.id !== selected);
       commit({
         ...slide,
-        blocks: slide.blocks.filter((b) => b.id !== selected),
+        blocks,
         ...(slide.placements ? { placements } : {}),
+        steps: retainSlideSteps(slide.steps, {
+          blocks,
+          overlays: slide.overlays,
+        }),
       });
     }
     setSelected(undefined);
@@ -743,6 +754,29 @@ export function FreeEditLayer(props: FreeEditProps) {
               }
             />
           )}
+          <label className="slides-build-step">
+            {msg.buildStep}
+            <select
+              value={slide.steps?.[selected] ?? 0}
+              onChange={(e) => {
+                const steps = { ...slide.steps };
+                const value = Number(e.target.value);
+                if (value) steps[selected] = value;
+                else delete steps[selected];
+                commit({
+                  ...slide,
+                  steps: Object.keys(steps).length ? steps : undefined,
+                });
+              }}
+            >
+              <option value={0}>{msg.buildStepNone}</option>
+              {Array.from({ length: 9 }, (_, i) => (
+                <option key={i + 1} value={i + 1}>
+                  {i + 1}
+                </option>
+              ))}
+            </select>
+          </label>
         </section>
       ) : (
         <>

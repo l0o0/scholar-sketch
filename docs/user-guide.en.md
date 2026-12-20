@@ -116,6 +116,8 @@ Use the mouse wheel or trackpad inside a PDF card to read consecutive pages with
 
 **Settings → Markdown → Preview PDFs on hover** is on by default. Clear the checkbox and choose **Done** to skip loading PDF pages when you hover over links. Annotation links still offer **Show Item** and **Go to Annotation**.
 
+Select **Settings → Markdown → Vim key bindings** and choose **Done** to switch open editors to Vim keys: `Esc` enters normal mode and `i`, `a` or `o` insert mode, with the usual motions, operators, visual mode, `.` repeat, `/` search and `:` commands such as `:s/old/new/g`; a status line at the bottom shows the pending command. Notes still save automatically, so `:w` is not needed. It is off by default.
+
 ### Translate selected text
 
 Select text in Markdown's Live, Source, or reading-preview mode and choose the translation icon beside the selection. This works in tabs and standalone windows. The icon's tooltip is **Translate**; the compact popup expands when loading a result. It requires **Translate for Zotero (Zotero PDF Translate)** and initially uses that plugin's configured service, source language, and target language. Open the vertical three-dot menu to choose a translation service provided by the plugin. Choosing one immediately translates the current selection and remembers the choice in this document window. **Follow plugin default** restores the default behavior without changing the plugin's global settings. Configure any required credentials in the translation plugin. Selecting text alone sends no translation request. Choosing the icon loads the result asynchronously while you continue reading and scrolling. Typing and input-method composition dismiss the popup.
@@ -133,11 +135,50 @@ After `[[`, enter a note name followed by `#` to choose a heading in that note. 
 
 The text after `|` is the displayed label. Markdown note links inserted from the candidate list usually include an attachment identifier to distinguish notes with the same name. For everyday use, simply select a result from the list.
 
+To link to a single paragraph or list item, add a space and a block ID to the end of its last line, as in Obsidian: `…the result holds. ^finding`. For tables, quotes and other blocks, put `^table-1` on its own line after a blank line below the block. Block IDs may contain letters, digits and hyphens. Then `[[Reading notes#^finding]]` jumps to that paragraph, `![[Reading notes#^finding]]` embeds only that paragraph, and hover previews show only that paragraph. Type block IDs yourself; read-only preview, exports and slides hide them, and live preview dims them.
+
+### Embed another note
+
+Put `!` before a note link to show the target note's content in read-only preview. With `#heading`, only that section appears:
+
+```markdown
+![[Reading notes#Methods]]
+```
+
+A section runs to the next heading of the same or a higher level and includes its subheadings; `#` lines inside code blocks are not headings. A section longer than about 12,000 characters ends with "…"; click the title to read the rest in the note.
+
+The embed shows the target note's title at the top; click it to open the note. If the target is open in the same window, the embed shows its current edits; otherwise it reads the saved file. Embedded content omits images, and embeds inside an embed stay as links. If the target cannot be found, the link remains. Links with an image extension, such as `![[figure.png]]`, are still images. Live preview and source mode show the Markdown as written; HTML and PDF exports keep the link.
+
+To embed a whiteboard, add `.canvas` to its name, for example `![[Study map.canvas]]`. Read-only preview shows an overview of the whole board, with frames, the first lines of each card, connections and pen strokes, under a title link that opens the board. The overview is for orientation: it doesn't reproduce card styles or images, and boards with more than 400 cards show the first 400. If the board is open in the same window, its current state is shown. If several boards share the name, or none matches, the link remains.
+
+### Highlights, callouts and tags
+
+As in Obsidian, wrap text in two equals signs to highlight it, for example `==key finding==`. Other formatting such as bold and links works inside a highlight. There must be no space between the equals signs and the text, so `a == b` stays as written. Highlights appear in live preview, read-only preview, HTML/PDF exports and slides.
+
+A callout is a quote whose first line starts with `[!type] Title`:
+
+```markdown
+> [!warning] Small sample
+> Group two has only 12 participants.
+```
+
+Supported types are `note`, `info`, `tip`, `success`, `question`, `warning`, `failure`, `danger`, `bug`, `example`, `quote`, `abstract` and `todo`, plus Obsidian's aliases such as `faq` and `caution`; unknown types look like `note`. Without a title, the type name is used. `[!tip]-` starts folded and `[!tip]+` starts open; click the title to toggle. Read-only preview, HTML/PDF exports and slides show the full callout; live preview keeps the source text editable and tints the whole callout with its type color, including the border, type marker and title; folding applies only in read-only preview.
+
+Type `#tag` after a space or at the start of a line to add a tag, for example `#method` or `#to-do`; use `/` for levels, as in `#method/survey`. Numbers alone (such as `#2026`) are not tags, and `#` in code is ignored. Live preview and read-only preview show tags as colored chips. In read-only preview, click a tag (or focus it and press `Enter`) to open **Search library notes** for that tag. The results include nested tags (`#method/survey`) but not longer tag names (`#methods`).
+
+Tags listed under `tags` in frontmatter count as the note's tags too, and `#tag` searches find those notes. Choose **More → Tags…** to list every tag in the library with the number of notes using it; type to filter, and choose a tag to search for it.
+
+### Edit note properties
+
+Choose **More → Properties…** (or search for "Properties" in the command palette) to view and edit frontmatter as a table: change names and values, add properties or remove them. List properties such as `tags` and `authors` take comma-separated items; plain numbers and `true`/`false` are saved as numbers and booleans. Saving preserves unchanged fields, including blank lines within lists. You can undo the edit in one step. Common fields such as `title` and `tags` are written in a fixed order. If the frontmatter has duplicate keys, comments, nested values, inline `[a, b]` lists or multi-line text, the panel is read-only so nothing is lost; edit it in source mode instead. If the note changes while the panel is open, saving is refused.
+
 ## Choose an editing mode
 
 In note tabs and standalone windows, the toolbar floats at the top center of the editor while the document scrolls beneath it, without reserving a separate row. Narrow windows group the controls into menus. Choose whether the toolbar stays visible, hides automatically, or stays hidden in [settings](#customize-appearance-and-shortcuts).
 
 The toolbar mode button shows the current mode. Click it to choose **Live**, **Source**, or **Read-only preview**. In Reading mode, formatting and undo controls are hidden. Switch back to Live Preview to edit. Wide tables and long equations scroll horizontally within the reading column.
+
+Choose **More → Side-by-side preview** to show the rendered note to the right of the editor. It refreshes about 0.3 seconds after you stop typing and keeps its scroll position; links, tags and in-page anchors work as in read-only preview. Choose the command again to close it. The side preview does not scroll with the editor, and Mermaid diagrams show as code there.
 
 For Markdown attachments stored in Zotero, the status bar at the bottom right shows the document’s collaboration mode. In **Suggestions** mode, agent edits appear in **Review** for you to accept or reject. Click **Suggestions** and confirm to switch to **Auto-draft**. An agent can then update a passage directly when it proposes a single revision that does not conflict with your edits.
 
@@ -265,6 +306,27 @@ On narrow windows, the outline starts collapsed. Sidebars open as overlays when 
 
 Collapse outline sections or drag the edge to resize the outline. Use Up/Down or Home/End to focus headings, Left/Right to collapse or expand a section, and Enter to jump. Escape closes the overlay and returns focus to its toolbar button. You can also use its close button or click the document to dismiss it.
 
+### Note templates and today's note
+
+Any Markdown note becomes a template when its frontmatter has `template: true`. In the editor, choose **More → Insert template…** and pick one: its body is inserted at the cursor, and properties the current note does not have yet (such as `tags` or `status`) are added to its frontmatter. Existing values are never replaced. In an empty note or at the start of a file, the body goes after the frontmatter. One undo restores both the text and the properties. Templates can use these variables:
+
+- `{{title}}`: the current note's title
+- `{{date}}`: today's date, such as `2026-12-19`
+- `{{time}}`: the current time, such as `09:05`
+- `{{date:FORMAT}}`: a custom format with `YYYY`, `YY`, `MMMM` (full month name), `MMM`, `MM`, `M`, `DD`, `D`, `dddd` (full weekday name), `ddd`, `HH`, `mm` and `ss`; text in square brackets is kept as written, as in `{{date:dddd, MMMM D [at] HH:mm}}`
+
+Other `{{…}}` text is left unchanged. The template note itself is never modified.
+
+In the Scholar Sketch menu on the library toolbar, choose **Today's Note** to open the note in the current library titled with today's date (`YYYY-MM-DD`). If there is none, a new one is created in the selected collection. When a note has `template: daily` in its frontmatter, new daily notes start from it; otherwise they contain only a title. Link to a day's note with `[[2026-12-19]]`.
+
+### See how notes link in the graph view
+
+Choose **More → Graph view…** (or search for it in the command palette) to see the network of links between notes. It starts with the current note, highlighted in the accent color, and the notes within two links of it; under **Show**, switch to the whole library and choose whether to include notes without links. Notes with more links have larger dots. Hover or `Tab` to a note to highlight its links; click it or press `Enter` to open it. Drag empty space to pan and scroll to zoom. Each view shows up to 300 notes, giving priority to the current note and the notes with the most links. The graph uses saved note content.
+
+### Links follow a renamed note
+
+When you rename a note with **More → Rename**, links to it in other notes in the library are updated to the new name: `[[Old name]]`, `[[Old name#Heading|alias]]`, `![[Old name]]`, `[[Old name#^block-id]]` and `[text](Old%20name.md#Heading)`. Headings, block IDs, aliases and the `.md` style stay as written, and the note's links to itself are updated too. Links in code, links by Zotero item or stable `Name--KEY` links (which keep working after a rename), and ambiguous links are left alone. Each note is saved as one ordinary write; a note that changed meanwhile or cannot be written is skipped, and the notice says how many were.
+
 ### Explore outgoing links and backlinks
 
 The **References** tab in the right sidebar offers two directions and initially shows **Links to here**:
@@ -289,6 +351,15 @@ Both directions update from **saved notes**. After adding a link, save it first,
 Choose **More → Search library notes…** and enter keywords to search the titles, filenames, and contents of saved Markdown notes in the current library. Click a result to open the note at the matching text.
 
 All entered keywords must match. Up to 100 notes are shown. Content that has not been downloaded, could not be read, or has not yet been saved may be absent from the results. To search only the current document, use `Ctrl/Cmd + F`.
+
+### Open notes and run commands quickly
+
+In a Markdown tab:
+
+- `Ctrl/Cmd + O` opens the quick switcher. With no input, it lists recently opened notes, whiteboards and slide decks. Type a name to fuzzy-match Markdown notes and whiteboards in the current library by title; type `note name#` to pick a heading.
+- `Ctrl/Cmd + P` opens the command palette. Fuzzy-search the commands in the **More** menu, each export format and the editing modes. Commands that are currently unavailable, such as inserting a citation in a read-only note, are not listed.
+
+Use the arrow keys to choose, `Enter` to run and `Esc` to close. These two shortcuts are fixed and work in the editor and in read-only preview.
 
 ## Quote PDF text and return to the passage
 
@@ -378,6 +449,12 @@ Supported types are highlights, underlines, sticky notes, text annotations, imag
 
 Use **Open source** to return to the Zotero item; on an annotation card, it opens the attachment at the annotation. The whiteboard stores source references and display information. Removing a card does not delete the original Zotero item or annotation. If source information changes, use **Refresh source** to update the card.
 
+When you drag a Markdown note from your library onto the board, its card renders the beginning of the note (without frontmatter, up to about 8,000 characters). After you edit the note in another tab, the card reads the latest text, including unsaved drafts, when you return to the whiteboard window. This text is not written to the `.canvas` file.
+
+To change the note right on the board, click **Edit note** below the card: the card becomes a text box with the note's full text, including frontmatter. Press `Ctrl/Cmd + Enter` or click **Save** to write it back, or `Esc` / **Cancel** to discard. If the note is open in a tab, the tab shows the change. If the note was changed elsewhere since you started, the card won't overwrite it: your draft stays in the text box so you can copy it, and **Reload** shows the latest text. The card keeps your draft if you zoom out or if the note temporarily becomes unavailable. Notes in read-only libraries and notes longer than 200,000 characters must be opened to edit.
+
+To keep a note or text card as a library note, right-click it and choose **Save as Markdown note**. The text becomes a new Markdown attachment beside the whiteboard (under the same parent item, or in the whiteboard's first collection), titled after its first heading or line. The card then becomes a preview of that note in the same place, keeping its connections; **Undo** restores the original card but leaves the note in the library. Cards with attached files, references, a Zotero note source or pictures dropped into their text don't offer this, because the note would not hold them (dropped pictures are stored in the whiteboard file, where the new note cannot find them). If the card is edited while the note is being created, the card is left as it is and the note is still created.
+
 ### Write question, viewpoint, and evidence cards
 
 Open the **Note** menu at the top, choose **Note**, **Question**, **Viewpoint**, **Evidence**, or **Summary**, then click the canvas to place a card. One way to organize your reading is:
@@ -399,6 +476,8 @@ Use **File** at the top or right-click empty canvas space to choose local files.
 When you resize an image card, the image scales to fit the available space between its title and file details, keeping its proportions without cropping or stretching.
 
 Locally imported files are embedded in the `.canvas` document, with a limit of 15 MB per file and 30 MB per batch. Referenced Zotero attachments remain source references; the original file is not copied again. Zotero attachments that have not been downloaded are not automatically downloaded just to preview them.
+
+Paste an `http` or `https` address on the canvas to add a web link card in the middle of the view. The card shows the site's domain and the full address; click **Open link** to open it in your browser. Double-click the card to change the displayed title; the address stays the same. Web link cards are saved as JSON Canvas `link` nodes, and link nodes from Obsidian canvases open as these cards.
 
 Under **Shapes and drawing**, you can add rectangles, rounded rectangles, diamonds, ovals, lines, arrows, and text. Double-click the relevant content to edit its text. Select an object to adjust its fill, stroke, and text styling.
 
@@ -443,6 +522,12 @@ The format painter copies compatible appearance properties, without copying text
 | `Ctrl/Cmd + C`, `Ctrl/Cmd + V`                           | Copy and paste the selection, including across whiteboards |
 | `Delete`                                                 | Delete the selection                                       |
 | `Ctrl/Cmd + Z`                                           | Undo                                                       |
+
+On a large board, click **Minimap** among the zoom buttons at the bottom right to show an overview of the whole canvas: drag it to pan and scroll over it to zoom. Click again to hide it; the choice is remembered.
+
+If the board has frames, click **Present frames** among the zoom buttons (or right-click empty canvas) to show the frames one at a time, like slides, ordered top to bottom and then left to right. Arrow keys, Space, Page Up/Down or a click move between frames (click the left third to go back); Home and End jump to the first and last frame; `Esc` ends the presentation and returns to the view you had before. Cards can't be moved or changed while presenting.
+
+To annotate by hand, choose **Pen** from the drawing tools on the toolbar and drag on empty canvas. Each stroke becomes a card you can select, move, resize and delete, and the style panel changes its color, width and dashes; resizing stretches the stroke. The pen stays active so you can keep writing; press `V` or choose another tool to stop. Strokes are saved in the `.canvas` file; other JSON Canvas apps show them as empty rectangles.
 
 Copying a group keeps its member nodes, styles, and internal connections. Copying across whiteboards preserves Zotero source references; it does not copy the original PDFs or automatically transfer images referenced by relative paths in Markdown text. While typing, copy, paste, and similar keys continue to operate on the text being edited.
 

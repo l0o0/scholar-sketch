@@ -155,6 +155,19 @@ async function readSavedCanvas(item: Zotero.Item) {
   return readCanvasFile(path);
 }
 
+/** A whiteboard's current document: an open board's live state, else its file. */
+export async function readCanvasDocument(item: Zotero.Item) {
+  const session = whiteboardRegistry.findByItem(item.id);
+  if (session) {
+    try {
+      return (await liveSnapshot(session)).snapshot;
+    } catch {
+      // A closing or busy board falls back to its saved file.
+    }
+  }
+  return (await readSavedCanvas(item)).document;
+}
+
 function canvasCardContext(node: CanvasNode) {
   if (node.kind === "note") {
     return {

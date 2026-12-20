@@ -1,6 +1,8 @@
 import type { InlineRange } from "./types";
 import { parseNoteLink } from "../../modules/markdown/note-links";
 import { parseMathRanges } from "./math-syntax";
+import { parseTagAt } from "../../modules/markdown/tag-syntax";
+import { BLOCK_ID_MARKER } from "../../modules/markdown/block-refs";
 
 /**
  * L2 inline ranges for a single line (offsets relative to the line string).
@@ -158,6 +160,41 @@ function parseInline(
       }
     }
 
+    // Tag #name (Obsidian). Only styled; the text stays as typed.
+    if (!isEscaped && line[i] === "#") {
+      const tag = parseTagAt(line, i);
+      if (tag) {
+        out.push({ from: i, to: tag.end, kind: "tag" });
+        i = tag.end;
+        continue;
+      }
+    }
+
+    // Highlight ==...== (Obsidian). Content may not touch the delimiters
+    // with whitespace, so `a == b == c` stays literal.
+    if (
+      !isEscaped &&
+      line[i] === "=" &&
+      line[i + 1] === "=" &&
+      line[i - 1] !== "=" &&
+      line[i + 2] !== undefined &&
+      !/[\s=]/.test(line[i + 2])
+    ) {
+      let close = line.indexOf("==", i + 2);
+      while (
+        close !== -1 &&
+        (line[close - 1] === "\\" || /\s/.test(line[close - 1]))
+      )
+        close = line.indexOf("==", close + 1);
+      if (close !== -1) {
+        out.push({ from: i, to: i + 2, kind: "mark" });
+        out.push({ from: i + 2, to: close, kind: "highlight" });
+        out.push({ from: close, to: close + 2, kind: "mark" });
+        i = close + 2;
+        continue;
+      }
+    }
+
     // Emphasis *...* (single asterisk, not part of **)
     if (!isEscaped && line[i] === "*" && line[i + 1] !== "*") {
       let j = i + 1;
@@ -184,6 +221,15 @@ function parseInline(
     }
 
     i++;
+  }
+  // Block ID `^id` at the end of a line (Obsidian): dimmed, kept as typed.
+  const blockId = BLOCK_ID_MARKER.exec(line);
+  if (blockId) {
+    const from = blockId.index + blockId[0].indexOf("^");
+    const to = from + blockId[1].length + 1;
+    // Skip it when another syntax (code, a link) already covers those chars.
+    if (!out.some((range) => range.from < to && range.to > from))
+      out.push({ from, to, kind: "blockId" });
   }
   return out;
 }

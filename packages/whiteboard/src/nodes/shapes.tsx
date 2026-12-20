@@ -5,6 +5,8 @@ import {
   effectiveCanvasNodeUiTextStyle,
   type CanvasNodeUiTextStyle,
 } from "../model/academic";
+import { canvasNodeLinkUrl, linkCardHost } from "../model/link-card";
+import { canvasNodeInk, inkPath, type InkStroke } from "../model/ink";
 import { labelTextStyle, verticalAlignmentStyle } from "../whiteboard/document";
 import { IconText } from "../whiteboard/icons";
 import {
@@ -29,10 +31,53 @@ function strokeDasharray(style: CanvasFlowNode["data"]["model"]["style"]) {
       : undefined;
 }
 
+function LinkCard({
+  model,
+  url,
+  selected,
+}: {
+  model: Extract<CanvasFlowNode["data"]["model"], { kind: "text" }>;
+  url: string;
+  selected: boolean;
+}) {
+  const labels = useWhiteboardLabels();
+  const host = linkCardHost(url);
+  const title = model.data.title.trim();
+  return (
+    <CardShell
+      kind="text"
+      kindLabel={labels.linkCard ?? "Web link"}
+      kindIcon={<IconText />}
+      showKindLabel={false}
+      selected={selected}
+      nodeStyle={model.style}
+    >
+      <div className="zmd-board-link-card">
+        <p className="zmd-board-card-title">
+          {title && title !== url ? title : host}
+        </p>
+        <p className="zmd-board-link-url" title={url}>
+          {url}
+        </p>
+        <button
+          type="button"
+          className="zmd-board-link-open nodrag"
+          data-zmd-link-open={url}
+          aria-label={`${labels.linkOpen ?? "Open link"}: ${host}`}
+        >
+          {labels.linkOpen ?? "Open link"} ↗
+        </button>
+      </div>
+    </CardShell>
+  );
+}
+
 export function TextNode({ data, selected }: NodeProps<CanvasFlowNode>) {
   const labels = useWhiteboardLabels();
   const model = data.model;
   if (model.kind !== "text") return null;
+  const url = canvasNodeLinkUrl(model);
+  if (url) return <LinkCard model={model} url={url} selected={selected} />;
   const style = model.style ?? {};
   return (
     <CardShell
@@ -158,6 +203,50 @@ function DiamondSurface({
   );
 }
 
+function InkShape({
+  stroke,
+  style,
+  selected,
+  width,
+  height,
+}: {
+  stroke: InkStroke;
+  style: CanvasFlowNode["data"]["model"]["style"];
+  selected: boolean;
+  width: number;
+  height: number;
+}) {
+  return (
+    <div className={`zmd-board-ink${selected ? " is-selected" : ""}`}>
+      <NodeHandles />
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        aria-hidden="true"
+      >
+        <path
+          d={inkPath(stroke, width, height)}
+          fill="none"
+          stroke={style?.stroke ?? "var(--zmd-board-text, #1f2937)"}
+          strokeWidth={style?.strokeWidth ?? 3}
+          strokeOpacity={style?.strokeOpacity ?? 1}
+          strokeDasharray={
+            style?.strokeStyle === "dashed"
+              ? "8 6"
+              : style?.strokeStyle === "dotted"
+                ? "1 6"
+                : undefined
+          }
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
+  );
+}
+
 export function RectNode({
   data,
   selected,
@@ -166,6 +255,17 @@ export function RectNode({
 }: NodeProps<CanvasFlowNode>) {
   const model = data.model;
   if (model.kind !== "rect") return null;
+  const ink = canvasNodeInk(model);
+  if (ink)
+    return (
+      <InkShape
+        stroke={ink}
+        style={model.style}
+        selected={selected}
+        width={width ?? model.width}
+        height={height ?? model.height}
+      />
+    );
   const diamond = model.style?.shape === "diamond";
   const textStyle = effectiveCanvasNodeUiTextStyle(model.kind, model.style, {
     width: width ?? model.width,

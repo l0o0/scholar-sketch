@@ -1,5 +1,5 @@
 import type { NodeProps } from "@xyflow/react";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { useCanvasAsset } from "../whiteboard/canvas-assets";
 import { useWhiteboardLabels } from "../chrome/labels";
 import {
@@ -9,6 +9,14 @@ import {
 import { nodeTextStyle } from "../whiteboard/document";
 import { IconFile } from "../whiteboard/icons";
 import { originalImagePreview } from "../whiteboard/file-import";
+import {
+  isMarkdownCard,
+  noteSourceKey,
+  NoteEditorPinsContext,
+  useNotePreview,
+} from "../whiteboard/note-preview";
+import { MarkdownCardBody } from "./markdown";
+import { NoteCardEditor } from "./note-card-editor";
 import { useFullCanvasRender } from "../whiteboard/rendering";
 import { CardShell } from "./CardShell";
 import type { CanvasFlowNode } from "./types";
@@ -183,6 +191,16 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
     fullRender,
   );
   const displayImage = typeof bitmap === "string" ? bitmap : imagePreview;
+  const noteSource =
+    model.kind === "attachment" &&
+    model.data.source &&
+    isMarkdownCard(model.data.contentType, model.data.title)
+      ? model.data.source
+      : undefined;
+  // Compact cards at low zoom do not mount this body, so a mounted card
+  // always reads its note; the edit button needs the text to appear.
+  const noteMarkdown = useNotePreview(noteSource, true);
+  const editingNote = useContext(NoteEditorPinsContext)?.ids.has(model.id);
   if (model.kind !== "attachment") return null;
   const contentType =
     model.data.contentType?.split(";", 1)[0]?.toLowerCase() ||
@@ -247,7 +265,25 @@ export function AttachmentNode({ data, selected }: NodeProps<CanvasFlowNode>) {
           {label("fileUnavailable", labels.attachmentNotDownloaded)}
         </p>
       ) : null}
-      {preview && kind === "text" ? (
+      {noteSource && (typeof noteMarkdown === "string" || editingNote) ? (
+        <NoteCardEditor
+          key={noteSourceKey(noteSource)}
+          cardId={model.id}
+          source={noteSource}
+          preview={
+            typeof noteMarkdown === "string" ? (
+              <MarkdownCardBody
+                className="zmd-board-card-markdown zmd-board-note-preview nowheel"
+                value={noteMarkdown}
+              />
+            ) : null
+          }
+        />
+      ) : null}
+      {preview &&
+      kind === "text" &&
+      typeof noteMarkdown !== "string" &&
+      !editingNote ? (
         <p
           className="zmd-board-attachment-preview"
           style={nodeTextStyle(model.style ?? {})}

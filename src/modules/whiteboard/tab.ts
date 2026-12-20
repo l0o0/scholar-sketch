@@ -23,6 +23,12 @@ import {
 } from "../markdown/preferences";
 import { rememberDocument, forgetOpenDocument } from "../workspace-state";
 import { navigateDocumentLink } from "../markdown/document-links";
+import {
+  editNote,
+  readNotePreview,
+  zoteroNoteEditDependencies,
+  zoteroNotePreviewDependencies,
+} from "./note-preview";
 import { resolveEditorTheme } from "../markdown/editor";
 import { getString } from "../../utils/locale";
 import { ensureDOMGlobals } from "../../utils/dom";
@@ -877,6 +883,20 @@ function mountWhiteboardUI(
       slidesAdd: getString("slides-add"),
       slidesFromCanvas: getString("slides-from-canvas"),
       askCards: getString("whiteboard-ask-cards"),
+      saveAsNote: getString("whiteboard-save-as-note"),
+      minimap: getString("whiteboard-minimap"),
+      pen: getString("whiteboard-pen"),
+      noteEdit: getString("whiteboard-note-edit"),
+      noteEditConflict: getString("whiteboard-note-edit-conflict"),
+      noteEditReadOnly: getString("whiteboard-note-edit-read-only"),
+      noteEditUnavailable: getString("whiteboard-note-edit-unavailable"),
+      noteEditTooLarge: getString("whiteboard-note-edit-too-large"),
+      noteEditFailed: getString("whiteboard-note-edit-failed"),
+      noteEditReload: getString("whiteboard-note-edit-reload"),
+      presentFrames: getString("whiteboard-present-frames"),
+      presentPrevious: getString("whiteboard-present-previous"),
+      presentNext: getString("whiteboard-present-next"),
+      presentExit: getString("whiteboard-present-exit"),
       pasteAssetsFailed: getString("whiteboard-paste-assets-failed"),
       attachFile: getString("whiteboard-attach-file"),
       fileImage: getString("whiteboard-file-image"),
@@ -898,6 +918,8 @@ function mountWhiteboardUI(
       fileDimensions: getString("whiteboard-file-dimensions"),
       filePages: getString("whiteboard-file-pages"),
       addText: getString("whiteboard-add-text"),
+      linkCard: getString("whiteboard-link-card"),
+      linkOpen: getString("whiteboard-link-open"),
       addRect: getString("whiteboard-add-rect"),
       addRoundedRect: getString("whiteboard-add-rounded-rect"),
       addDiamond: getString("whiteboard-add-diamond"),
@@ -1228,6 +1250,21 @@ function mountWhiteboardUI(
     },
     onCardAction(action) {
       void handleCanvasCardAction(session, action, toast);
+    },
+    async onReadNotePreview(source) {
+      if (session.closing) return null;
+      // Lazy: link-preview-content pulls in the Markdown preview worker.
+      const { markdownContent } =
+        await import("../markdown/link-preview-content");
+      return readNotePreview(
+        source,
+        zoteroNotePreviewDependencies((item) => markdownContent(item, win)),
+      );
+    },
+    async onEditNote(request) {
+      if (session.closing) return { status: "unavailable", markdown: null };
+      const { markdownApi } = await import("../markdown/api");
+      return editNote(request, zoteroNoteEditDependencies(markdownApi));
     },
     async onReadCanvasAsset(path, mode) {
       // The first render requests thumbnails before this surface is registered.

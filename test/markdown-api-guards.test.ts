@@ -11,6 +11,7 @@ import {
 import { reviewRevision } from "../src/modules/markdown/review-model.ts";
 import { markdownApi } from "../src/modules/markdown/api.ts";
 import { editorSnapshotChanged } from "../src/modules/markdown/api-guards.ts";
+import { documentSyncRegistry } from "../src/modules/markdown/document-sync.ts";
 import { SaveCoordinator } from "../src/modules/markdown/save-coordinator.ts";
 import { sessionRegistry } from "../src/modules/markdown/session-registry.ts";
 import type { MarkdownEditorHandle } from "../src/modules/markdown/editor.ts";
@@ -18,6 +19,8 @@ import type { MarkdownEditorHandle } from "../src/modules/markdown/editor.ts";
 test("detects editor input that arrives after the API snapshot", () => {
   assert.equal(editorSnapshotChanged("before", "after"), true);
   assert.equal(editorSnapshotChanged("same", "same"), false);
+  assert.equal(editorSnapshotChanged("a\nb", "a\r\nb"), false);
+  assert.equal(editorSnapshotChanged("a\nb", "a\r\n\r\nb"), true);
 });
 
 test("does not skip image cleanup when replacement content is unchanged", () => {
@@ -178,6 +181,7 @@ test("Markdown update checks the caller's revision before writes and no-ops", as
     mode: "live",
     save,
     editor: {
+      isComposing: () => false,
       requestSnapshot: () => snapshot(),
       getValue: () => buffer,
       setValue: (content: string) => {
@@ -257,6 +261,113 @@ test("Markdown update checks the caller's revision before writes and no-ops", as
         await fs.readFile(target, "utf8"),
         "Explicitly updated buffer",
       );
+    },
+  );
+  await t.test(
+    "API updates refresh a hidden clean view after a tab save but preserve its draft",
+    async (test) => {
+      sessionRegistry.unregister("markdown-api-test");
+      const initial = "Before tab save";
+      await fs.writeFile(target, initial);
+      let composing = false;
+      const mount = (sourceID: string, active: boolean) => {
+        let text = initial;
+        const save = new SaveCoordinator({
+          getSnapshot: () => ({ rev: save.currentRev, value: text }),
+          write: async (value) => {
+            await fs.writeFile(target, value);
+            documentSyncRegistry.markSaved(sourceID);
+          },
+        });
+        const editor = {
+          getValue: () => text,
+          isComposing: () => !active && composing,
+          requestSnapshot: async () => text,
+          setValue: (value: string) => {
+            text = value;
+            save.markChanged();
+            documentSyncRegistry.markEdited(sourceID);
+          },
+        } as MarkdownEditorHandle;
+        sessionRegistry.register({
+          tabID: sourceID,
+          surface: "tab",
+          sourceID,
+          itemID: item.id,
+          path: target,
+          win: {} as Window,
+          isActive: () => active,
+          updateTitle: () => {},
+          storageLabel: "linked",
+          mode: "live",
+          save,
+          editor,
+        });
+        const unregister = documentSyncRegistry.register({
+          sourceID,
+          itemID: item.id,
+          hasLocalWork: () =>
+            save.dirty || save.writing || save.rangeEditReserved,
+          flush: () => save.request({ force: true }),
+          isComposing: editor.isComposing,
+          getCurrentValue: editor.getValue,
+          readPersisted: () => fs.readFile(target, "utf8"),
+          applyPersisted: (value) => {
+            text = value;
+            save.adoptPersistedSnapshot();
+          },
+        });
+        test.after(() => {
+          unregister();
+          sessionRegistry.unregister(sourceID);
+        });
+        return { editor, save };
+      };
+      const tab = mount("active-tab", true);
+      const hidden = mount("hidden-tab", false);
+      tab.editor.setValue("Saved title");
+      await tab.save.request();
+      assert.equal(hidden.editor.getValue(), initial);
+      assert.equal(hidden.save.dirty, false);
+      await markdownApi.update(item.id, {
+        content: "API update",
+        expectedRevision: "Saved title",
+      });
+      assert.equal(await fs.readFile(target, "utf8"), "API update");
+      for (const { editor, save } of [tab, hidden]) {
+        assert.equal(editor.getValue(), "API update");
+        assert.equal(save.dirty, false);
+      }
+
+      composing = true;
+      await assert.rejects(
+        markdownApi.update(item.id, {
+          content: "Would interrupt IME",
+          expectedRevision: "API update",
+          force: true,
+        }),
+        { code: "WRITE_CONFLICT" },
+      );
+      assert.equal(hidden.editor.getValue(), "API update");
+      assert.equal(tab.editor.getValue(), "API update");
+      assert.equal(await fs.readFile(target, "utf8"), "API update");
+      composing = false;
+
+      tab.editor.setValue("Next title");
+      await tab.save.request();
+      hidden.editor.setValue("Unpublished draft");
+      await assert.rejects(
+        markdownApi.update(item.id, {
+          content: "Would overwrite the draft",
+          expectedRevision: "Next title",
+          force: true,
+        }),
+        { code: "WRITE_CONFLICT" },
+      );
+      assert.equal(hidden.editor.getValue(), "Unpublished draft");
+      assert.equal(hidden.save.dirty, true);
+      assert.equal(tab.editor.getValue(), "Next title");
+      assert.equal(await fs.readFile(target, "utf8"), "Next title");
     },
   );
   await t.test(

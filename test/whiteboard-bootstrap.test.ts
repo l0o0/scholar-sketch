@@ -64,7 +64,7 @@ test("protocol-v2 academic acquisition is forwarded across both bridge sides", (
   assert.match(bootstrap, /onResolveAcademicSources/);
   assert.match(
     bootstrap,
-    /onResolveAcademicSources=\{\(requestId, generation, priority, sources\)/,
+    /onResolveAcademicSources=\{\(\s*requestId,\s*generation,\s*priority,\s*sources,?\s*\)/,
   );
   assert.match(
     bootstrap,

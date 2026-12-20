@@ -14,9 +14,24 @@ describe("more menu", () => {
     assert.deepEqual(
       MORE_MENU_SECTIONS.map((section) => section.map((item) => item.action)),
       [
-        ["document-info", "history", "rename", "show-in-folder", "open-window"],
-        ["insert-citation", "search-library", "find"],
-        ["export"],
+        [
+          "document-info",
+          "history",
+          "rename",
+          "show-in-folder",
+          "open-window",
+          "split-preview",
+        ],
+        [
+          "insert-citation",
+          "insert-template",
+          "properties",
+          "search-library",
+          "tags",
+          "graph",
+          "find",
+        ],
+        ["export", "create-slides"],
         [
           "import-external-images",
           "repair-images",

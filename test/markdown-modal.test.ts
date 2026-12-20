@@ -466,6 +466,7 @@ test("maps plugin preferences to independent settings drafts", () => {
     theme: "system" as const,
     markdownToolbarMode: "always" as const,
     markdownSlashSearchLanguage: "auto" as const,
+    markdownVimMode: true,
     markdownPdfLinkPreviewEnabled: true,
     shortcutNewStandaloneMd: "accel,shift,M",
     markdownInsertShortcuts: { ...DEFAULT_MARKDOWN_INSERT_SHORTCUTS },
@@ -659,6 +660,50 @@ test("slash search segmented settings support keyboard selection, cancellation a
   stored.set("extensions.zotero.bamboo.markdownSlashSearchLanguage", "unknown");
   controller.open("settings", undefined, "editor");
   assertSelection("auto");
+});
+
+test("the Vim key bindings checkbox is off by default and saves its preference", async (t) => {
+  const { Window } = await import("happy-dom");
+  const { createMarkdownModalController, applySettings } =
+    await import("../src/modules/markdown/modal.ts");
+  const win = new Window();
+  const previousZotero = Object.getOwnPropertyDescriptor(globalThis, "Zotero");
+  const stored = new Map<string, unknown>();
+  Object.defineProperty(globalThis, "Zotero", {
+    configurable: true,
+    value: {
+      Prefs: {
+        get: (key: string) => stored.get(key),
+        set: (key: string, value: unknown) => stored.set(key, value),
+      },
+    },
+  });
+  const controller = createMarkdownModalController(
+    win.document as unknown as Document,
+    { onSettings: applySettings },
+  );
+  t.after(async () => {
+    controller.destroy();
+    await win.happyDOM.close();
+    if (previousZotero)
+      Object.defineProperty(globalThis, "Zotero", previousZotero);
+    else Reflect.deleteProperty(globalThis, "Zotero");
+  });
+  const checkbox = () =>
+    win.document.querySelector<HTMLInputElement>(
+      'input[name="markdownVimMode"]',
+    )!;
+  const key = "extensions.zotero.bamboo.markdownVimMode";
+  controller.open("settings", undefined, "editor");
+  assert.equal(checkbox().checked, false);
+  checkbox().click();
+  win.document
+    .querySelector<HTMLButtonElement>('[data-modal-action="save-settings"]')!
+    .click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(stored.get(key), true);
+  controller.open("settings", undefined, "editor");
+  assert.equal(checkbox().checked, true);
 });
 
 test("toolbar mode preserves legacy visibility until a valid mode is saved", () => {

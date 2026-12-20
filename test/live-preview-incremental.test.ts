@@ -353,3 +353,55 @@ test("editing a Setext delimiter refreshes the preceding paragraph spacing", asy
   view.dispatch({ changes: { from: 6, to: 7, insert: "word" } });
   equivalent();
 });
+
+test("callout blocks are tinted as a whole and follow edits to their header", async (t) => {
+  const doc = [
+    "Intro",
+    "",
+    "> [!warning] Careful",
+    "> body one",
+    "> body two",
+    "",
+    "> plain quote",
+  ].join("\n");
+  const { view, api, equivalent } = await fixture(t, doc);
+  const lineClasses = () => {
+    const result: Record<number, string> = {};
+    view.state
+      .field(api.livePreviewBlockDecorations)
+      .between(0, view.state.doc.length, (from, _to, value) => {
+        const classes = String(
+          value.spec.attributes?.class ?? value.spec.class ?? "",
+        );
+        if (classes.includes("zmd-lp-quote"))
+          result[view.state.doc.lineAt(from).number] = classes;
+      });
+    return result;
+  };
+  assert.deepEqual(lineClasses(), {
+    3: "zmd-lp-quote zmd-lp-callout zmd-lp-callout-first",
+    4: "zmd-lp-quote zmd-lp-callout",
+    5: "zmd-lp-quote zmd-lp-callout zmd-lp-callout-last",
+    7: "zmd-lp-quote",
+  });
+  // Turning the header into a plain quote updates the lines below it.
+  const header = view.state.doc.line(3);
+  view.dispatch({
+    changes: { from: header.from + 2, to: header.from + 12, insert: "" },
+  });
+  equivalent();
+  assert.equal(lineClasses()[5], "zmd-lp-quote");
+  view.dispatch({
+    changes: { from: view.state.doc.line(3).from + 2, insert: "[!tip]" },
+  });
+  equivalent();
+  assert.match(lineClasses()[5], /zmd-lp-callout-last/);
+  // Joining the plain quote onto the callout moves its last line.
+  const gap = view.state.doc.line(6);
+  view.dispatch({ changes: { from: gap.from - 1, to: gap.to } });
+  equivalent();
+  assert.deepEqual(
+    Object.values(lineClasses()).at(-1),
+    "zmd-lp-quote zmd-lp-callout zmd-lp-callout-last",
+  );
+});

@@ -1,3 +1,4 @@
+import { vim } from "@replit/codemirror-vim";
 import {
   reportAgentInput,
   agentNavigation,
@@ -32,6 +33,7 @@ import {
   type SlashCommandPopup,
   type SlashQuery,
 } from "./slash-commands";
+import { frontmatterBounds } from "../modules/markdown/note-lines";
 import { tableInsertTemplate } from "../modules/markdown/insert-template";
 import {
   wrapSelectionTransaction,
@@ -119,6 +121,7 @@ import {
   computeStats,
   isEditorProtocolMessage,
   type EditorDocChange,
+  type EditorNoteEdit,
   type EditorInitPayload,
   type EditorLinkCandidate,
   type EditorLinkFilter,
@@ -208,6 +211,7 @@ const guttersCompartment = new Compartment();
 const modeAttrCompartment = new Compartment();
 const insertShortcutsCompartment = new Compartment();
 const commandShortcutsCompartment = new Compartment();
+const vimCompartment = new Compartment();
 
 const fromParentAnnotation = Annotation.define<boolean>();
 const committedRangeAnnotation = Annotation.define<boolean>();
@@ -1241,6 +1245,7 @@ function postToParent(message: {
     | "textSelection"
     | "suggestionAction"
     | "save"
+    | "palette"
     | "importImage"
     | "insertAnnotations"
     | "insertTable"
@@ -1479,6 +1484,11 @@ const reviewDecorations = StateField.define<DecorationSet>({
 });
 const reviewMark = Decoration.mark({ class: "zmd-review-anchor" });
 
+/** Vim key bindings with a status line for pending commands and `:` input. */
+function vimExtension(enabled: boolean): Extension {
+  return enabled ? vim({ status: true }) : [];
+}
+
 function buildExtensions(
   init: EditorInitPayload,
   disableLivePreview = false,
@@ -1496,6 +1506,8 @@ function buildExtensions(
   runtime.tableInsertion = init.tableInsertion === true;
 
   return [
+    // Vim reads keys before every other keymap, as its docs require.
+    vimCompartment.of(vimExtension(init.vimMode === true)),
     editorLinkHover((payload) => postToParent({ type: "linkHover", payload })),
     editorTextSelection({
       getRevision: () => runtime.docRev,
@@ -1567,6 +1579,31 @@ function buildExtensions(
       commandShortcutExtension(
         init.commandShortcuts ?? defaultMarkdownCommandShortcuts(),
       ),
+    ),
+    // Fixed, like Obsidian. Settings reserve these keys, so no user binding
+    // can collide, and the host owns both pickers. A handled key is
+    // prevented; a declined one reaches Zotero unchanged.
+    keymap.of(
+      (
+        [
+          ["Mod-o", "switcher"],
+          ["Mod-p", "commands"],
+        ] as const
+      ).map(([key, kind]) => ({
+        key,
+        scope: "markdown-command search-panel table-navigation",
+        run: (view: EditorView) => {
+          // The PDF sidebar has no pickers; leave the key to Zotero there.
+          if (
+            runtime.surface === "sidebar" ||
+            runtime.composing ||
+            view.compositionStarted
+          )
+            return false;
+          postToParent({ type: "palette", payload: { kind } });
+          return true;
+        },
+      })),
     ),
     insertShortcutsCompartment.of(
       insertShortcutExtension(
@@ -1825,6 +1862,43 @@ function wrapSelectionInView(
   if (!transaction) return;
   v.dispatch(transaction);
   v.focus();
+}
+
+function applyNoteEdit(
+  view: EditorView,
+  source: string,
+  { frontmatter, body }: EditorNoteEdit,
+) {
+  // Resolve the live selection after the snapshot check. Both edits use
+  // original offsets, metadata first when both start at zero in a blank note.
+  const edits = frontmatter ? [frontmatter] : [];
+  let cursor: number | undefined;
+  if (body) {
+    const selection = view.state.selection.main;
+    const { start, text } = body;
+    const from = Math.max(selection.from, start);
+    cursor = Math.max(selection.to, from);
+    // At the start of a plain note, protect a thematic break from becoming
+    // YAML. After existing metadata, its closing delimiter may lack a newline.
+    const first = source.startsWith("\uFEFF") ? 1 : 0;
+    const needsBreak =
+      from === start &&
+      (start === first
+        ? !frontmatter && frontmatterBounds(text + source.slice(cursor))
+        : source[start - 1] !== "\n");
+    edits.push({ from, to: cursor, insert: needsBreak ? "\n" + text : text });
+  }
+  const changes = view.state.changes(edits);
+  if (changes.empty) return;
+  view.dispatch({
+    changes,
+    selection:
+      cursor === undefined ? undefined : { anchor: changes.mapPos(cursor, 1) },
+    annotations: isolateHistory.of("full"),
+    userEvent: "input.replace",
+    scrollIntoView: !!body,
+  });
+  if (body) view.focus();
 }
 
 function insertTextInView(
@@ -2137,11 +2211,16 @@ function handleParentMessage(data: ParentToEditorMessage) {
         !runtime.composing &&
         !view.compositionStarted &&
         !view.state.readOnly &&
+        (!runtime.activeTableCell ||
+          typeof value === "string" ||
+          !value.body) &&
         Date.now() < expiresAt &&
         view.state.doc.toString() === expected
       ) {
         try {
-          if (value !== expected) {
+          if (typeof value !== "string") {
+            applyNoteEdit(view, expected, value);
+          } else if (value !== expected) {
             // Deliberately use the normal change channel so saving and undo
             // see the edit only after the iframe has accepted the comparison.
             view.dispatch({
@@ -2362,6 +2441,12 @@ function handleParentMessage(data: ParentToEditorMessage) {
       });
       break;
     }
+    case "setVimMode": {
+      runtime.view?.dispatch({
+        effects: vimCompartment.reconfigure(vimExtension(data.payload.enabled)),
+      });
+      break;
+    }
     case "setSlashSearchLanguage": {
       runtime.slashSearchLanguage = data.payload.language;
       if (runtime.view && runtime.slashCompletion)
@@ -2548,6 +2633,7 @@ const PARENT_TO_EDITOR_TYPES = new Set([
   "setFontSize",
   "setAppearance",
   "setSlashSearchLanguage",
+  "setVimMode",
   "setInsertShortcuts",
   "setCommandShortcuts",
   "setReadOnly",

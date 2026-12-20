@@ -191,6 +191,9 @@ function executableScheduling() {
                 node.name.text === "responsiveToolbars" ||
                 node.name.text === "modeMenus" ||
                 node.name.text === "linkPreviews" ||
+                node.name.text === "splitPreviews" ||
+                node.name.text === "previewClicks" ||
+                node.name.text === "noteEmbedLoaders" ||
                 node.name.text === "readingSelections" ||
                 node.name.text === "markdownReviews" ||
                 node.name.text === "toolbarVisibilities" ||

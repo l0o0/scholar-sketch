@@ -1,9 +1,14 @@
+import { renderChartFence } from "./chart";
 import { katex } from "@mdit/plugin-katex";
 import MarkdownIt from "markdown-it";
 import { element } from "../research-package/ui-content";
 import { mountRenderedMarkdown } from "../markdown/preview-dom";
 import { parseDocumentLink } from "../markdown/document-link-shared";
 import { citationOccurrences } from "../markdown/paper/citation-occurrences";
+import { highlightFencedCode } from "../markdown/code-highlight";
+import { highlightSyntax } from "../markdown/highlight-syntax";
+import { calloutSyntax } from "../markdown/callout-syntax";
+import { blockIdSyntax } from "../markdown/block-refs";
 import type { ManuscriptCitation } from "../markdown/paper/citations";
 import type {
   Slide,
@@ -20,6 +25,9 @@ const markdown = new MarkdownIt({
   linkify: false,
   typographer: false,
 });
+markdown.use(highlightSyntax);
+markdown.use(calloutSyntax);
+markdown.use(blockIdSyntax);
 markdown.use(katex, {
   output: "htmlAndMathml",
   trust: false,
@@ -33,6 +41,70 @@ markdown.renderer.rules.image = (tokens, index) =>
   markdown.utils.escapeHtml(
     String(tokens[index].content || tokens[index].attrGet("alt") || ""),
   );
+
+/** Parse a fence info string such as `python {2,4-6}` into its language and focus lines. */
+export function parseSlideFenceInfo(info: string): {
+  language: string;
+  focus: Set<number>;
+} {
+  const match = /^\s*([^\s{]*)\s*(?:\{([\d,\s-]*)\})?/.exec(info);
+  const focus = new Set<number>();
+  for (const part of (match?.[2] ?? "").split(",")) {
+    const range = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(part);
+    if (!range) continue;
+    const from = Number(range[1]);
+    // Bound user ranges so a typo such as {1-99999} cannot allocate a huge set.
+    const to = Math.min(Number(range[2] ?? range[1]), from + 500);
+    for (let line = from; line <= to; line++) if (line > 0) focus.add(line);
+  }
+  return { language: (match?.[1] ?? "").toLowerCase(), focus };
+}
+
+/**
+ * Split highlighted HTML into lines. highlight.js spans may cross line breaks
+ * (block comments, template strings), so close and reopen them at each break.
+ */
+export function splitHighlightedLines(html: string): string[] {
+  const lines: string[] = [];
+  const open: string[] = [];
+  let current = "";
+  const tag = /<\/?span[^>]*>|\n/g;
+  let last = 0;
+  for (let match = tag.exec(html); match; match = tag.exec(html)) {
+    current += html.slice(last, match.index);
+    last = tag.lastIndex;
+    if (match[0] === "\n") {
+      lines.push(current + "</span>".repeat(open.length));
+      current = open.join("");
+    } else if (match[0].startsWith("</")) {
+      open.pop();
+      current += match[0];
+    } else {
+      open.push(match[0]);
+      current += match[0];
+    }
+  }
+  lines.push(current + html.slice(last));
+  return lines;
+}
+
+markdown.renderer.rules.fence = (tokens, index) => {
+  const token = tokens[index];
+  const { language, focus } = parseSlideFenceInfo(token.info);
+  const escape = markdown.utils.escapeHtml;
+  if (language === "mermaid")
+    return `<figure class="zmd-slides-mermaid" data-slides-mermaid=""><pre><code>${escape(token.content)}</code></pre></figure>\n`;
+  if (language === "chart") return renderChartFence(token.content);
+  const source = token.content.replace(/\n$/, "");
+  const highlighted = highlightFencedCode(source, language) ?? escape(source);
+  const lines = splitHighlightedLines(highlighted)
+    .map(
+      (line, i) =>
+        `<span class="zmd-slides-code-line"${focus.has(i + 1) ? " data-focus" : ""}>${line || "&#8203;"}</span>`,
+    )
+    .join("");
+  return `<pre class="zmd-slides-code"${focus.size ? " data-line-focus" : ""}${language ? ` data-language="${escape(language)}"` : ""}><code class="hljs">${lines}</code></pre>\n`;
+};
 
 // Build citation tokens before the normal link rule. Code spans and fenced
 // blocks are consumed by Markdown-it and never become live citations.
@@ -118,6 +190,38 @@ interface WebSlideOptions extends SlideTextOptions {
   missingImage: string;
   onImageError?(asset: string, error: unknown): void;
   commentBlock?(block: SlideBlock): HTMLElement;
+  /** Resolve a Mermaid source to an image URL. Without it, the source stays visible as code. */
+  renderDiagram?(source: string): Promise<string>;
+  /** Shown above the retained source when a diagram cannot be drawn. */
+  diagramError?: string;
+}
+
+async function upgradeDiagrams(page: HTMLElement, options: WebSlideOptions) {
+  const render = options.renderDiagram;
+  if (!render) return;
+  const doc = page.ownerDocument;
+  await Promise.all(
+    [...page.querySelectorAll<HTMLElement>("[data-slides-mermaid]")].map(
+      async (figure) => {
+        const source = figure.querySelector("code")?.textContent ?? "";
+        try {
+          const img = element(doc, "img");
+          img.src = await render(source);
+          img.alt = "Mermaid";
+          figure.replaceChildren(img);
+          figure.dataset.slidesMermaid = "rendered";
+        } catch {
+          // Keep the escaped source so a malformed diagram stays editable and visible.
+          figure.dataset.slidesMermaid = "failed";
+          if (options.diagramError) {
+            const note = element(doc, "p", options.diagramError);
+            note.className = "zmd-slides-missing";
+            figure.prepend(note);
+          }
+        }
+      },
+    ),
+  );
 }
 
 export function renderWebSlideText(
@@ -367,6 +471,8 @@ export async function renderWebSlide(
       row.dataset.blockId = block.id;
       row.dataset.blockType = block.type;
       row.tabIndex = -1;
+      const step = slide.steps?.[block.id];
+      if (step) row.dataset.step = String(step);
       if (block.type === "image") {
         const figure = element(doc, "figure");
         figure.className = "zmd-slides-figure";
@@ -528,11 +634,35 @@ export async function renderWebSlide(
   if (slide.overlays)
     page.append(
       ...(await Promise.all(
-        slide.overlays.map((o) => overlayElement(doc, o, options, citations)),
+        slide.overlays.map(async (o) => {
+          const node = await overlayElement(doc, o, options, citations);
+          const step = slide.steps?.[o.id];
+          if (step) node.setAttribute("data-step", String(step));
+          return node;
+        }),
       )),
     );
+  await upgradeDiagrams(page, options);
   if (options.styleCss !== undefined) applySlideStyle(page, options.styleCss);
   return page;
+}
+
+/** Number of presentation clicks needed before the page shows every element. */
+export function slideStepCount(slide: Slide): number {
+  return Math.max(0, ...Object.values(slide.steps ?? {}));
+}
+
+/**
+ * Hide elements whose build step has not been reached yet. Pure CSS keyed on
+ * the rendered `data-step` attribute, so it applies whenever the page paints.
+ */
+export function slideBuildCss(scope: string, shown: number, total: number) {
+  const hidden = [];
+  for (let step = shown + 1; step <= total; step++)
+    hidden.push(`${scope} [data-step="${step}"]`);
+  return hidden.length
+    ? `${hidden.join(",")} { opacity:0; visibility:hidden; }`
+    : "";
 }
 
 /** Renumber a mounted page without replacing its text, images or equations. */

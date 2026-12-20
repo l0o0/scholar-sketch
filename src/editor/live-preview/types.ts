@@ -34,7 +34,16 @@ export interface ListPrefixParse extends PrefixParse {
   ordered: boolean;
 }
 
-export type InlineKind = "mark" | "strong" | "em" | "strike" | "code" | "link";
+export type InlineKind =
+  | "mark"
+  | "strong"
+  | "em"
+  | "strike"
+  | "highlight"
+  | "tag"
+  | "blockId"
+  | "code"
+  | "link";
 
 export interface InlineRange {
   from: number;

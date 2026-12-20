@@ -73,14 +73,32 @@ test("resolves renamed stable links and rejects unsafe destinations", () => {
     note,
     heading: "Results",
   });
-  assert.equal(
-    resolveNoteLink("[[Note#^block]]", note, [renamed]).status,
-    "unsupported",
-  );
-  assert.equal(
-    resolveNoteLink("[[Note#%5Eblock]]", note, [renamed]).status,
-    "unsupported",
-  );
+  // Block references resolve like headings; malformed IDs are refused.
+  for (const href of [
+    "[[Renamed#^block]]",
+    "[[Renamed#%5Eblock|see]]",
+    "Renamed.md#%5Eblock",
+  ])
+    assert.deepEqual(
+      resolveNoteLink(href, note, [renamed]),
+      {
+        status: "resolved",
+        note: renamed,
+        heading: "^block",
+      },
+      href,
+    );
+  assert.deepEqual(resolveNoteLink("[[#^local-1]]", note, [renamed]), {
+    status: "resolved",
+    note,
+    heading: "^local-1",
+  });
+  for (const href of ["[[Renamed#^bad id]]", "[[Renamed#^]]", "x.md#%5E%20y"])
+    assert.equal(
+      resolveNoteLink(href, note, [renamed]).status,
+      "unsupported",
+      href,
+    );
   assert.equal(
     resolveNoteLink("https://example.com", note, [renamed]).status,
     "unsupported",

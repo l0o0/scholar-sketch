@@ -2,6 +2,8 @@ import type {
   EditorAgentDraft,
   EditorAgentRange,
   EditorDocChange,
+  EditorNoteEdit,
+  EditorPaletteKind,
   EditorReviewRange,
 } from "./editor-protocol";
 import { readMarkdownCommandShortcuts } from "./command-shortcut-preferences";
@@ -31,6 +33,7 @@ import {
   EDITOR_MESSAGE_SOURCE,
   EDITOR_PROTOCOL_VERSION,
   applyDocChanges,
+  toEditorText,
   computeStats,
   type EditorLinkCandidate,
   type EditorLinkFilter,
@@ -80,7 +83,10 @@ export interface MarkdownEditorHandle {
   requestSnapshot: () => Promise<string>;
   setValue: (value: string) => void;
   /** Apply an asynchronous result only if the live editable buffer still matches. */
-  applyIfUnchanged: (expected: string, value: string) => Promise<boolean>;
+  applyIfUnchanged: (
+    expected: string,
+    value: string | EditorNoteEdit,
+  ) => Promise<boolean>;
   reserveRangeEdit: () => Promise<EditorRangeReservation | null>;
   replaceRange: (from: number, to: number, insert: string) => void;
   focus: () => void;
@@ -164,6 +170,7 @@ type PendingCommand = Extract<
       | "setFontSize"
       | "setAppearance"
       | "setSlashSearchLanguage"
+      | "setVimMode"
       | "setInsertShortcuts"
       | "setCommandShortcuts"
       | "setReadOnly"
@@ -227,6 +234,7 @@ export function createMarkdownEditor(
     ) => void;
     onOutlineActive?: (activeID: string | null) => void;
     onSave?: () => void;
+    onPalette?: (kind: EditorPaletteKind) => void;
     onInsertAnnotations?: () => void;
     onInsertTable?: () => void;
     onPasteImage?: (payload: {
@@ -269,6 +277,7 @@ export function createMarkdownEditor(
     onOutline,
     onOutlineActive,
     onSave,
+    onPalette,
     onInsertAnnotations,
     onInsertTable,
     onPasteImage,
@@ -487,6 +496,7 @@ export function createMarkdownEditor(
         message.type === "setFontSize" ||
         message.type === "setAppearance" ||
         message.type === "setSlashSearchLanguage" ||
+        message.type === "setVimMode" ||
         message.type === "setInsertShortcuts" ||
         message.type === "setCommandShortcuts" ||
         message.type === "setReadOnly" ||
@@ -636,6 +646,7 @@ export function createMarkdownEditor(
               getPref("markdownSlashSearchLanguage"),
               Zotero.locale || "en-US",
             ),
+            vimMode: getPref("markdownVimMode") === true,
             theme: currentTheme,
             mode: currentMode,
             surface,
@@ -703,7 +714,7 @@ export function createMarkdownEditor(
       }
       case "change": {
         const { rev, changes } = data.payload;
-        const current = lastValue.replace(/\r\n?/g, "\n");
+        const current = toEditorText(lastValue);
         if (
           rev <= lastRevision ||
           changes.some(
@@ -862,7 +873,7 @@ export function createMarkdownEditor(
           // CodeMirror positions count LF-normalized text, including CRLF files.
           // Parent replacements can keep the same iframe revision, so compare
           // against the current buffer before exposing an in-flight selection.
-          const current = lastValue.replace(/\r\n?/g, "\n");
+          const current = toEditorText(lastValue);
           if (
             data.payload.to > current.length ||
             current.slice(data.payload.from, data.payload.to) !==
@@ -887,6 +898,10 @@ export function createMarkdownEditor(
       }
       case "save": {
         onSave?.();
+        break;
+      }
+      case "palette": {
+        onPalette?.(data.payload.kind);
         break;
       }
       case "pasteImage": {
@@ -993,6 +1008,11 @@ export function createMarkdownEditor(
       source: EDITOR_MESSAGE_SOURCE,
       type: "setAppearance",
       payload: resolveAppearance(),
+    });
+    sendOrQueue({
+      source: EDITOR_MESSAGE_SOURCE,
+      type: "setVimMode",
+      payload: { enabled: getPref("markdownVimMode") === true },
     });
     sendOrQueue({
       source: EDITOR_MESSAGE_SOURCE,
@@ -1143,7 +1163,7 @@ export function createMarkdownEditor(
         release,
       };
     },
-    applyIfUnchanged: (expected: string, value: string) => {
+    applyIfUnchanged: (expected, value) => {
       if (
         destroyed ||
         !iframeReady ||
@@ -1151,7 +1171,7 @@ export function createMarkdownEditor(
         currentReadOnly ||
         rangeEdit ||
         composing ||
-        lastValue !== expected
+        toEditorText(lastValue) !== expected
       ) {
         return Promise.resolve(false);
       }

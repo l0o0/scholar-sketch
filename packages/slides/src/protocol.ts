@@ -62,6 +62,7 @@ export interface SlidesOperations {
     { revision: string; visualReviewSlideIds?: string[] }
   >;
   image: Operation<{ asset: string }, string>;
+  diagram: Operation<{ source: string }, string>;
   insertImage: Operation<
     Record<string, never>,
     { asset: string; url: string } | null
@@ -93,7 +94,7 @@ export interface SlidesOperations {
   history: Operation<Record<string, never>>;
   reload: Operation<{ agentCommit?: SlideCommit }>;
   export: Operation<{
-    format: "pdf" | "attachPdf" | "png" | "package";
+    format: "pdf" | "attachPdf" | "png" | "html" | "pptx" | "package";
     styleCss: string;
   }>;
 }
