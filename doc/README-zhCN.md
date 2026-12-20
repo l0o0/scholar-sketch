@@ -14,6 +14,11 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
+<p align="center">
+  <a href="https://openai.com/zh-Hans-CN/form/codex-for-oss/"><img src="../docs/icons/codex-for-open-source.svg" width="240" alt="OpenAI · Codex for Open Source" /></a><br />
+  感谢 <strong>OpenAI</strong> 对 Scholar Sketch 开源项目的支持。
+</p>
+
 Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献、PDF 注释和想法在同一工作空间中连接起来。
 
 [English](../README.md) | [简体中文](README-zhCN.md) · [下载安装](https://github.com/l0o0/scholar-sketch/releases/latest)
