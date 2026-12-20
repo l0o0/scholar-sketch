@@ -12,6 +12,11 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
+<p align="center">
+  <a href="https://openai.com/form/codex-for-oss/"><img src="./docs/icons/codex-for-open-source.svg" width="240" alt="OpenAI · Codex for Open Source" /></a><br />
+  Thank you, <strong>OpenAI</strong>, for supporting Scholar Sketch.
+</p>
+
 Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connecting papers, PDF annotations, and ideas in one workspace.
 
 [English](README.md) | [简体中文](doc/README-zhCN.md) · [Download](https://github.com/l0o0/scholar-sketch/releases/latest)
