@@ -69,6 +69,28 @@ test("tick steps are round and cover the data", () => {
   assert.deepEqual(niceTicks(5, 5), [5, 5.2, 5.4, 5.6, 5.8, 6]);
 });
 
+test("readable bars show exact measurements, omitting gaps and crowded labels", (t) => {
+  const win = new Window();
+  t.after(() => win.close());
+  const labels = (source: string) => {
+    const svg = new win.DOMParser().parseFromString(
+      chartSvg(parse(source)),
+      "image/svg+xml",
+    );
+    return [...svg.querySelectorAll("text")].map((e) => e.textContent);
+  };
+  const values = labels(
+    "type: bar\nunit: °C\nShade: 1.25, -, -1.75\nSun: 1.85, 2.45, 3.65",
+  );
+  for (const value of ["1.25", "-1.75", "1.85", "2.45", "3.65"])
+    assert.ok(values.includes(value + "°C"), value);
+  const crowded = labels(
+    "type: bar\nunit: °C\nSample: " +
+      Array.from({ length: 30 }, (_, i) => i + 0.125).join(", "),
+  );
+  assert.ok(!crowded.includes("0.125°C"));
+});
+
 test("bars, lines and pies draw one mark per value and escape every label", (t) => {
   const win = new Window();
   t.after(() => void win.happyDOM.close());

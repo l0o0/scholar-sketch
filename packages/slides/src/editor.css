@@ -307,10 +307,14 @@ body,
   place-items: center;
   overflow: hidden;
 }
+.ss-stage-area > .ss-stage {
+  overflow: clip;
+  overflow-clip-margin: 20px;
+}
 .ss-paper-space {
   position: relative;
   box-shadow:
-    0 8px 32px #15201b20,
+    0 4px 14px #15201b1a,
     0 0 0 1px #3341331a;
 }
 .ss-paper {

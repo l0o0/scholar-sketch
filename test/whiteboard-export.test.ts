@@ -678,7 +678,7 @@ test("SVG export keeps the reading-card default text layout", () => {
 
   assert.match(
     svg,
-    /<text x="34" y="73\.6"[^>]*font-size="12"[^>]*font-weight="normal"[^>]*text-anchor="start"/,
+    /<text x="34" y="74\.4"[^>]*font-size="13"[^>]*font-weight="normal"[^>]*text-anchor="start"/,
   );
 });
 
@@ -703,7 +703,7 @@ test("SVG export replaces forbidden XML characters in text and attributes", () =
   assert.equal(svg.includes("\u0001"), false);
   assert.equal(svg.includes("\ud800"), false);
   assert.match(svg, /font-family="Safe�Font"/);
-  assert.match(svg, /font-size="12"/);
+  assert.match(svg, /font-size="13"/);
   assert.match(svg, />before�middle�after<\/tspan>/);
 });
 
@@ -777,7 +777,7 @@ test("SVG export wraps explicit lines and long tokens into positioned tspans", (
   assert.ok(spans.length >= 4, "width wrapping must add visual lines");
   assert.equal(spans[0]?.[1], "63.6");
   assert.ok(
-    Math.abs(Number(spans[1]?.[1]) - Number(spans[0]?.[1]) - 17.4) < 0.001,
+    Math.abs(Number(spans[1]?.[1]) - Number(spans[0]?.[1]) - 18) < 0.001,
   );
   assert.match(svg, /SUPERCAL/);
   assert.match(svg, /&amp; &lt;safe&gt;/);

@@ -6315,7 +6315,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                     value={editing.value}
                     style={{
                       ...labelTextStyle(editingTextStyle),
-                      lineHeight: editingNode.type === "note" ? 1.45 : 1.25,
+                      lineHeight: editingNode.type === "note" ? 1.5 : 1.25,
                     }}
                     onChange={(event) => {
                       updateEditingDraft(editing.nodeId, event.target.value);

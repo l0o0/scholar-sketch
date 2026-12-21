@@ -26,6 +26,10 @@ Under **Insert**, preview nine slide templates in the current theme. Choose a la
 
 **Metric comparison** starts with a headline, caption and one-row Markdown table. The headline `{{mean}}` shows the arithmetic mean of the two to four measurements in that third block. Use a decimal point and the same unit throughout. The result rounds to the precision of the most precise input, with at least two decimal places before trimming trailing zeros. Missing values, mixed units or extra data rows show an em dash. Appending a source or another table leaves the calculation alone. Editing the headline replaces the calculation with your text. Undo the edit or enter `{{mean}}` to restore it.
 
+Short pages use the same layout in the editor, presentation and export. A short numbered list of two to four points can sit beside the heading. Short comparisons, quotations and excerpts have more room between the main text and supporting details. Longer pages, custom column widths and free placement keep their regular layout. In Zotero you can still click each excerpt’s source. Static output keeps its label and spacing.
+
+Bar charts show values when the bars are wide enough to fit all labels. Missing measurements stay blank. For a crowded chart, use the bar’s tooltip in the interactive view.
+
 ## Browser workbench
 
 Run `pnpm --dir packages/slides run dev` and open the local URL printed by Vite. The standalone workbench opens an editable _Attention Is All You Need_ sample using the same slide editor and renderer as the Zotero tab. Changes and imported images are stored by this browser at that origin, subject to its site storage quota. Reopen the same URL to resume. A concurrent save in another tab displays a revision conflict and allows the current draft to be downloaded before reloading.

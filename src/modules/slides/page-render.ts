@@ -248,7 +248,10 @@ export function renderWebSlideText(
     'a[href^="zotero:"]',
   )) {
     if (!options.openCitation) {
-      link.replaceWith(...link.childNodes);
+      const label = element(doc, "span");
+      label.className = "zmd-slides-citation";
+      label.append(...link.childNodes);
+      link.replaceWith(label);
       continue;
     }
     link.classList.add("zmd-slides-citation");
@@ -464,6 +467,96 @@ async function overlayElement(
     node.append(label);
   }
   return node;
+}
+
+// Layout cannot rely on a mounted DOM. Thumbnails, static exports and the
+// interactive stage all use the same visible text, including source labels.
+function shortComposition(
+  page: HTMLElement,
+  slide: Slide,
+  rows: HTMLElement[],
+) {
+  if (slide.positioning === "free" || slide.overlays?.length || rows.length > 3)
+    return;
+  // The enlarged treatments assume the type and margin envelope of the
+  // built-in themes. Give custom large-print styles the full text area.
+  const token = (key: string) =>
+    parseFloat(page.style.getPropertyValue("--zmd-slide-" + key));
+  if (
+    token("size") > 26 ||
+    token("line-height") > 1.5 ||
+    token("padding-y") > 52 ||
+    token("padding-x") > 80
+  )
+    return;
+  const [first, second, third] = rows.map((row) => row.firstElementChild!);
+  if (
+    !first ||
+    !second ||
+    rows.some((row) =>
+      row.firstElementChild!.querySelector(
+        "pre, table, figure, br, .katex, .zmd-callout, img, svg",
+      ),
+    )
+  )
+    return;
+  // Reserve room for CJK, where a character typically occupies a full em.
+  const fits = (el: Element, limit: number) => {
+    const text = el.textContent?.trim() ?? "";
+    return (
+      text.length <= limit * 2 &&
+      text.replace(/[^\u0020-\u00ff]/gu, "xx").length <= limit * 2
+    );
+  };
+  if (
+    slide.layout === "quote" &&
+    !third &&
+    first.matches("div") &&
+    first.querySelector(":scope > blockquote:only-child > p:only-child") &&
+    second.querySelector(":scope > p:only-child") &&
+    fits(first, 70) &&
+    fits(second, 40)
+  )
+    return "quote";
+  if (!first.matches("h2") || !fits(first, 32)) return;
+  if (
+    slide.layout === "two-column" &&
+    slide.columnRatio === undefined &&
+    third &&
+    [second, third].every(
+      (col) =>
+        col.childElementCount === 2 &&
+        col.querySelector(":scope > p:first-child > strong:only-child") &&
+        col.lastElementChild?.matches("ul") &&
+        col.lastElementChild.childElementCount <= 4 &&
+        !col.querySelector("li ul,li ol") &&
+        fits(col, 48),
+    )
+  )
+    return "comparison";
+  if (slide.layout !== "content" || third || !second.matches("div")) return;
+  const list = second.querySelector(":scope > ol:only-child");
+  if (
+    list &&
+    fits(first, 12) &&
+    !list.hasAttribute("start") &&
+    list.children.length >= 2 &&
+    list.children.length <= 4 &&
+    [...list.children].every(
+      (item) => !item.querySelector("ol,ul,p") && fits(item, 14),
+    )
+  )
+    return "agenda";
+  if (second.querySelector(":scope > p:only-child") && fits(second, 80))
+    return "lead";
+  if (
+    second.querySelector(":scope > blockquote:first-child > p:only-child") &&
+    (second.childElementCount === 1 ||
+      (second.childElementCount === 2 &&
+        second.lastElementChild?.matches("p"))) &&
+    fits(second, 92)
+  )
+    return "excerpt";
 }
 
 /** Render one logical page for a browser, the Zotero reader, or its print document. */
@@ -697,6 +790,8 @@ export async function renderWebSlide(
     );
   await upgradeDiagrams(page, options);
   if (options.styleCss !== undefined) applySlideStyle(page, options.styleCss);
+  const composition = shortComposition(page, slide, rows);
+  if (composition) page.dataset.composition = composition;
   return page;
 }
 

@@ -93,6 +93,15 @@ test("both conversion paths retain precise Zotero sources on stage without leaki
     const output = await render(false);
     assert.match(output.textContent ?? "", /第 2 页/);
     assert.doesNotMatch(output.outerHTML, /zotero:|position=/);
+    // Static pages retain the same citation typography and inline spacing.
+    assert.deepEqual(
+      [...output.querySelectorAll(".zmd-slides-citation")].map(
+        (e) => e.textContent,
+      ),
+      [...page.querySelectorAll(".zmd-slides-citation")].map(
+        (e) => e.textContent,
+      ),
+    );
     if (slide === note)
       assert.equal(
         output.querySelector("a")?.getAttribute("href"),

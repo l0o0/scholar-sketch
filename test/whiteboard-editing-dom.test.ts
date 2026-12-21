@@ -623,7 +623,13 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       api.loadSnapshot({
         ...api.getSnapshot(),
         nodes: [
-          { ...selectionNote, id: "markdown-note", content: markdownContent },
+          {
+            ...selectionNote,
+            id: "markdown-note",
+            content: markdownContent,
+            badge: "Street observations",
+            style: { fontSize: 17, textColor: "#fee8bb", fill: "#334455" },
+          },
         ],
       }),
     );
@@ -784,7 +790,7 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
         ...presence,
         ghosts: [
           {
-            id: "next",
+            id: "markdown-note",
             x: 0,
             y: 0,
             width: 200,
@@ -816,6 +822,17 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     const ghost = container.querySelector(".zmd-agent-ghost")!;
     assert.ok(ghost.textContent?.includes("Draft <em>only</em>"));
     assert.equal(ghost.querySelector("em"), null);
+    assert.ok(ghost.textContent?.includes("Street observations"));
+    assert.equal(
+      ghost.querySelector<HTMLElement>(".zmd-board-card-content")?.style
+        .fontSize,
+      "17px",
+    );
+    assert.equal(
+      ghost.querySelector(".react-flow__handle,button,a"),
+      null,
+      "an agent preview does not create another set of interactive controls",
+    );
     assert.deepEqual(api.getSnapshot(), base);
     await act(async () => api.setAgentPresence(presence));
     const follow = () =>

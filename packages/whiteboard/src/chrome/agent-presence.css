@@ -98,7 +98,7 @@
   position: absolute;
   pointer-events: none;
   box-sizing: border-box;
-  border: 2px solid var(--zmd-board-accent);
+  border: 1px solid var(--zmd-board-accent);
   border-radius: 9px;
   background: var(--zmd-board-accent-soft);
   color: var(--zmd-board-accent);
@@ -107,48 +107,33 @@
 .zmd-agent-ghost {
   border-style: dashed;
 }
-.zmd-agent-draft {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  padding: 10px 13px;
-  overflow: hidden;
-  border-radius: inherit;
-  color: var(--zmd-board-text);
-  background: color-mix(
-    in srgb,
-    var(--zmd-board-accent) 6%,
-    var(--zmd-board-surface)
-  );
-  font:
-    400 13px/1.5 system-ui,
-    sans-serif;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
+.zmd-agent-ghost.has-draft {
+  border: none;
+  /* Mask the saved text underneath transparent or hatched drafts. */
+  background: var(--zmd-board-surface);
   user-select: none;
 }
-.zmd-agent-draft-kind {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 16px 6px 0;
-  color: var(--zmd-board-accent);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
+.zmd-agent-ghost .zmd-board-card {
+  border-color: transparent;
+  outline: 1px dashed var(--zmd-board-accent);
+  outline-offset: -1px;
 }
-.zmd-agent-draft-kind svg {
-  width: 14px;
-  height: 14px;
+.zmd-agent-draft-marker {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--zmd-node-ink, var(--zmd-board-accent));
+}
+.zmd-agent-ghost .zmd-board-card-body {
+  overflow: hidden;
 }
 .zmd-agent-ghost > span,
 .zmd-agent-landing > span {
   position: absolute;
-  top: 4px;
-  right: 5px;
-  background: var(--zmd-board-surface);
-  border-radius: 50%;
-  padding: 0 3px;
+  top: 10px;
+  right: 10px;
+  font:
+    600 13px/18px system-ui,
+    sans-serif;
 }
 .zmd-agent-landing {
   color: var(--zmd-agent-confirm);
@@ -158,6 +143,9 @@
 }
 .zmd-agent-landing > span {
   font-weight: 700;
+  background: var(--zmd-board-surface);
+  border-radius: 50%;
+  padding: 0 3px;
 }
 @keyframes zmd-agent-confirm {
   0%,

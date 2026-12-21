@@ -185,6 +185,10 @@ use a neutral Note, amber Question with rounded dashed edges, green Viewpoint
 with a stronger outline, blue Evidence with square corners, and lavender Summary.
 Each has a distinct icon, written label, and equivalent low-luminance dark palette.
 
+The default note body uses 13px type with 1.5 line spacing. Agent previews
+use the same card surface, header and type as the saved note, with a dashed
+outline to mark the draft. Explicit text and card styles take precedence.
+
 The properties panel always shows the selected card's type. Changing type keeps
 its title, body, source, dimensions, and explicit style overrides. Untouched default colors and corners follow the new type. Custom templates live in a
 collapsed section and remain one-time reusable starting points; they are not

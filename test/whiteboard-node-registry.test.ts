@@ -688,7 +688,7 @@ test("Academic text controls reflect the reading-card defaults", () => {
     createAcademicNode("frame", { x: 0, y: 0 }, "frame-default-text"),
   );
 
-  assert.match(noteControls, /<option value="12" selected="">12<\/option>/);
+  assert.match(noteControls, /<option value="13" selected="">13<\/option>/);
   assert.match(frameControls, /<option value="13" selected="">13<\/option>/);
 });
 

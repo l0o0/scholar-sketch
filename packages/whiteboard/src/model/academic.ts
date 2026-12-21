@@ -364,39 +364,39 @@ export function canvasThemePalette(theme: WhiteboardTheme): CanvasThemePalette {
 // Low-chroma paper colors distinguish roles without competing with the text.
 const NOTE_TYPE_SURFACES = {
   question: {
-    fill: "oklch(96% 0.045 88)",
-    stroke: "oklch(68% 0.10 85)",
+    fill: "oklch(98% 0.03 88)",
+    stroke: "oklch(73% 0.095 78)",
     radius: 16,
     strokeWidth: 1,
     strokeStyle: "dashed",
   },
   claim: {
-    fill: "oklch(95% 0.032 148)",
-    stroke: "oklch(61% 0.08 150)",
+    fill: "oklch(97.5% 0.018 156)",
+    stroke: "oklch(76% 0.065 156)",
     radius: 8,
     strokeWidth: 2,
     strokeStyle: "solid",
   },
   evidence: {
-    fill: "oklch(96% 0.028 240)",
-    stroke: "oklch(66% 0.075 240)",
+    fill: "oklch(97.5% 0.016 245)",
+    stroke: "oklch(74% 0.075 245)",
     radius: 4,
     strokeWidth: 1,
     strokeStyle: "solid",
   },
   summary: {
-    fill: "oklch(95% 0.028 300)",
-    stroke: "oklch(66% 0.075 300)",
+    fill: "oklch(97.5% 0.016 300)",
+    stroke: "oklch(75% 0.07 300)",
     radius: 12,
     strokeWidth: 1,
     strokeStyle: "solid",
   },
 } satisfies Record<Exclude<NoteType, "note">, CanvasNodeSurfaceDefaults>;
 const DARK_NOTE_TYPE_COLORS = {
-  question: { fill: "oklch(27% 0.028 88)", stroke: "oklch(65% 0.08 85)" },
-  claim: { fill: "oklch(27% 0.024 148)", stroke: "oklch(63% 0.065 150)" },
-  evidence: { fill: "oklch(27% 0.028 240)", stroke: "oklch(65% 0.07 240)" },
-  summary: { fill: "oklch(27% 0.028 300)", stroke: "oklch(66% 0.07 300)" },
+  question: { fill: "oklch(26% 0.023 88)", stroke: "oklch(58% 0.08 78)" },
+  claim: { fill: "oklch(26% 0.022 156)", stroke: "oklch(52% 0.058 156)" },
+  evidence: { fill: "oklch(26% 0.027 245)", stroke: "oklch(57% 0.075 245)" },
+  summary: { fill: "oklch(26% 0.026 300)", stroke: "oklch(58% 0.07 300)" },
 };
 
 export function canvasNodeSurfaceDefaults(
@@ -487,7 +487,7 @@ export function canvasNodeTextDefaults(
   if (kind === "quote" || kind === "note") {
     return {
       ...common,
-      fontSize: 12,
+      fontSize: kind === "note" ? 13 : 12,
       fontWeight: "normal",
       textAlign: "left",
       verticalAlign: "top",

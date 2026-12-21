@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
   canvasNodeSurfaceDefaults,
+  canvasNodeTextDefaults,
   canvasNodeUiSurfaceDefaults,
   type NoteType,
   type CanvasNodeKind,
@@ -117,6 +118,7 @@ export function CardShell(props: {
   showKindLabel?: boolean;
   badge?: string;
   noteType?: NoteType;
+  preview?: boolean;
   selected?: boolean;
   nodeStyle?: Partial<CanvasNodeStyle>;
   children: ReactNode;
@@ -171,16 +173,23 @@ export function CardShell(props: {
               }
             : {}),
           ...nodeSurfaceStyle(props.kind, surfaceStyle),
+          ...(props.kind === "note"
+            ? {
+                "--zmd-note-body-size":
+                  canvasNodeTextDefaults("note").fontSize + "px",
+              }
+            : {}),
           ...(nodeStyle.textColor
             ? {
                 color: nodeStyle.textColor,
+                "--zmd-note-title-ink": nodeStyle.textColor,
                 "--zmd-card-emphasis": nodeStyle.textColor,
               }
             : {}),
         } as CSSProperties
       }
     >
-      <NodeHandles />
+      {!props.preview && <NodeHandles />}
       <header
         className="zmd-board-card-header"
         title={props.kindLabel}

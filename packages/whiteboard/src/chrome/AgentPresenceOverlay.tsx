@@ -4,10 +4,15 @@ import {
   IconPause,
   IconPlay,
   IconQuestion,
-  NoteTypeIcon,
 } from "../whiteboard/icons";
 import { noteTypeLabel, useWhiteboardLabels } from "./labels";
-import { getNoteType } from "../model/academic";
+import {
+  canvasNodeSurfaceDefaults,
+  getNoteTitle,
+  getNoteType,
+} from "../model/academic";
+import { CardShell } from "../nodes/CardShell";
+import { nodeTextStyle } from "../whiteboard/document";
 import type { CanvasFlowNode } from "../nodes/types";
 import { isEditableTarget } from "../whiteboard/keyboard";
 import {
@@ -276,31 +281,57 @@ export function AgentPresenceOverlay({
     viewportWidth,
   ]);
   function regions(boxes: Boxes | undefined, ghost: boolean) {
-    return boxes?.map((box) => (
-      <div
-        key={box.id}
-        aria-hidden="true"
-        data-agent-node={box.id}
-        className={ghost ? "zmd-agent-ghost" : "zmd-agent-landing"}
-        style={{
-          left: box.x,
-          top: box.y,
-          width: box.width,
-          height: box.height,
-        }}
-      >
-        {ghost && box.draft && (
-          <div className="zmd-agent-draft">
-            <div className="zmd-agent-draft-kind">
-              <NoteTypeIcon type={box.draft.type} />
-              {noteTypeLabel(labels, box.draft.type)}
-            </div>
-            <div dir="auto">{box.draft.text}</div>
-          </div>
-        )}
-        <span>{ghost ? "✦" : "✓"}</span>
-      </div>
-    ));
+    return boxes?.map((box) => {
+      const draft = ghost && box.draft;
+      const model = flow.getNode(box.id)?.data.model;
+      const note = model?.kind === "note" ? model : undefined;
+      const type = draft ? draft.type : note && getNoteType(note);
+      return (
+        <div
+          key={box.id}
+          aria-hidden="true"
+          data-agent-node={box.id}
+          className={
+            draft
+              ? "zmd-agent-ghost has-draft"
+              : ghost
+                ? "zmd-agent-ghost"
+                : "zmd-agent-landing"
+          }
+          style={{
+            borderRadius:
+              type &&
+              (note?.style?.radius ??
+                canvasNodeSurfaceDefaults("note", type).radius),
+            left: box.x,
+            top: box.y,
+            width: box.width,
+            height: box.height,
+          }}
+        >
+          {draft && (
+            <CardShell
+              preview
+              kind="note"
+              noteType={draft.type}
+              kindLabel={noteTypeLabel(labels, draft.type)}
+              badge={note && getNoteTitle(note)}
+              nodeStyle={note?.style}
+              actions={<span className="zmd-agent-draft-marker">✦</span>}
+            >
+              <div
+                dir="auto"
+                className="zmd-board-card-content"
+                style={nodeTextStyle(note?.style ?? {})}
+              >
+                {draft.text}
+              </div>
+            </CardShell>
+          )}
+          {!draft && <span>{ghost ? "✦" : "✓"}</span>}
+        </div>
+      );
+    });
   }
   return (
     <>

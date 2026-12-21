@@ -2652,7 +2652,36 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 .zmd-board-card[data-note-type] {
   --zmd-note-type-fill: var(--zmd-note-fill-light);
   --zmd-note-type-stroke: var(--zmd-note-stroke-light);
-  --zmd-card-emphasis: var(--zmd-node-ink, var(--zmd-board-text, #111827));
+  --zmd-card-emphasis: var(
+    --zmd-node-ink-muted,
+    color-mix(
+      in srgb,
+      var(--zmd-note-type-stroke, var(--zmd-board-muted)) 48%,
+      var(--zmd-board-text)
+    )
+  );
+}
+.zmd-board-card.is-note .zmd-board-card-header > svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.9;
+}
+.zmd-board-card.is-note .zmd-board-card-kind {
+  max-width: 55%;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.015em;
+  text-transform: none;
+}
+.zmd-board-card.is-note .zmd-board-note-badge {
+  color: var(--zmd-note-title-ink, var(--zmd-node-ink, var(--zmd-board-text)));
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.zmd-board-card.is-note .zmd-board-card-content {
+  font-size: var(--zmd-note-body-size);
+  line-height: 1.5;
 }
 .zmd-board-host[data-theme="dark"] .zmd-board-card[data-note-type] {
   --zmd-note-type-fill: var(--zmd-note-fill-dark);
