@@ -93,6 +93,27 @@
 .zmd-board-agent progress::-webkit-progress-value {
   background: var(--zmd-board-accent);
 }
+.zmd-agent-links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+  color: color-mix(
+    in srgb,
+    var(--zmd-board-accent) 70%,
+    var(--zmd-board-surface)
+  );
+  /* Keep the paths behind existing cards, just like committed edges. */
+  z-index: 0;
+}
+.zmd-agent-links > path {
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-dasharray: 5 4;
+  stroke-linecap: round;
+  fill: none;
+}
 .zmd-agent-ghost,
 .zmd-agent-landing {
   position: absolute;
@@ -208,6 +229,11 @@
   --zmd-agent-confirm: #80d2a6;
 }
 .zmd-board-host[data-exporting]
-  :is(.zmd-agent-ghost, .zmd-agent-landing, .zmd-board-agent) {
+  :is(
+    .zmd-agent-links,
+    .zmd-agent-ghost,
+    .zmd-agent-landing,
+    .zmd-board-agent
+  ) {
   display: none;
 }

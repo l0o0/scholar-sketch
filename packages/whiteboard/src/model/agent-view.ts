@@ -70,8 +70,25 @@ export function isCanvasAgentPresence(
         box &&
         typeof box === "object" &&
         Object.keys(box).every((key) =>
-          ["id", "x", "y", "width", "height", "draft"].includes(key),
+          [
+            "id",
+            "x",
+            "y",
+            "width",
+            "height",
+            "draft",
+            "endpointOnly",
+            "outgoing",
+          ].includes(key),
         ) &&
+        (box.endpointOnly === undefined || box.endpointOnly === true) &&
+        (box.outgoing === undefined ||
+          (Array.isArray(box.outgoing) &&
+            box.outgoing.length <= 64 &&
+            box.outgoing.every(
+              (id: unknown) =>
+                typeof id === "string" && id.length > 0 && id !== box.id,
+            ))) &&
         (box.draft === undefined ||
           (box.draft &&
             typeof box.draft === "object" &&

@@ -1,10 +1,14 @@
+import MarkdownIt from "markdown-it";
 import {
   attachmentSourceHref,
   getNoteTitle,
   literatureSourceHref,
   noteReferenceHref,
+  noteSourceHref,
   quoteSourceHref,
+  type AcademicNode,
   type CanvasNode,
+  type FrameNode,
   type NoteAttachment,
 } from "../model/academic";
 import type { CanvasDocument } from "../model/document";
@@ -95,6 +99,150 @@ export function compareReadingOrder(a: CanvasNode, b: CanvasNode): number {
   );
 }
 
+export function canvasGroups(doc: CanvasDocument) {
+  const groups: { frame?: FrameNode; nodes: CanvasNode[] }[] = [];
+  const members = new Map<string, CanvasNode[]>();
+  for (const frame of doc.nodes
+    .filter((node) => node.kind === "frame")
+    .sort(compareReadingOrder)) {
+    const nodes: CanvasNode[] = [];
+    groups.push({ frame, nodes });
+    members.set(frame.id, nodes);
+  }
+  const ungrouped: CanvasNode[] = [];
+  for (const node of doc.nodes) {
+    if (node.kind === "frame") continue;
+    const group = node.frameId ? members.get(node.frameId) : undefined;
+    (group ?? ungrouped).push(node);
+  }
+  if (ungrouped.length) groups.push({ nodes: ungrouped });
+  for (const group of groups) group.nodes.sort(compareReadingOrder);
+  return groups;
+}
+
+const markdown = new MarkdownIt({ html: false });
+
+// If a following paragraph belongs to an unfinished fence, explicitly close
+// it so the generated Zotero link can't appear as literal code on export.
+function closeFence(value: string) {
+  if (!/~~~|```/.test(value)) return value;
+  const end = markdown.parse(value + "\n\nSource", {}).at(-1);
+  return end?.type === "fence" ? value + "\n" + end.markup : value;
+}
+
+function sourceLink(label: string, href: string) {
+  return `[${escapeMarkdownImageAlt(label)}](${href})`;
+}
+
+function appendDetails(
+  lines: string[],
+  node: AcademicNode,
+  source: string,
+  mode: "markdown" | "outline" | "card",
+) {
+  const appendCitation = (href: string, details: string) => {
+    const link = sourceLink(source, href);
+    if (mode === "card") {
+      lines.push([link, inlineText(details)].filter(Boolean).join(" · "), "");
+      return;
+    }
+    if (details) lines.push(details, "");
+    lines.push(link, "");
+  };
+  if (node.kind === "literature") {
+    const citation = [node.snapshot.creators, node.snapshot.year]
+      .filter(Boolean)
+      .join(" · ");
+    appendCitation(literatureSourceHref(node.source), citation);
+  } else if (node.kind === "quote") {
+    const { text, comment, image, pageLabel, citation, annotationType, tags } =
+      node.snapshot;
+    if (image && mode === "markdown")
+      lines.push(`![${annotationType || "Annotation"}](${image})`, "");
+    const excerpt =
+      text ||
+      comment ||
+      (mode === "card" ? "" : "Open the source to view this annotation");
+    if (excerpt)
+      lines.push(...excerpt.split(/\r?\n/).map((line) => `> ${line}`), "");
+    if (text && comment)
+      lines.push(mode === "markdown" ? comment : closeFence(comment), "");
+    const metadata = (
+      mode === "card"
+        ? [citation, pageLabel, tags?.map((tag) => `#${tag}`).join(" ")]
+        : [
+            annotationType ? `Type: ${annotationType}` : undefined,
+            pageLabel ? `Page: ${pageLabel}` : undefined,
+            citation,
+            tags?.length ? `Tags: ${tags.join(", ")}` : undefined,
+          ]
+    ).filter(Boolean);
+    appendCitation(quoteSourceHref(node.source), metadata.join(" · "));
+  } else if (node.kind === "note") {
+    if (node.source && mode !== "markdown")
+      lines.push(sourceLink(source, noteSourceHref(node.source)), "");
+    if (node.references?.length)
+      lines.push(
+        ...node.references.map(
+          (ref) => `- ${sourceLink(ref.title, noteReferenceHref(ref))}`,
+        ),
+        "",
+      );
+    if (node.attachments?.length)
+      lines.push(
+        ...node.attachments.map((attachment) => {
+          const href =
+            mode === "markdown"
+              ? noteAttachmentExportHref(attachment)
+              : attachment.source
+                ? attachmentSourceHref(attachment.source)
+                : undefined;
+          return href
+            ? `- ${sourceLink(attachment.title, href)}`
+            : `- ${escapeMarkdownImageAlt(attachment.title)} (${attachment.contentType})`;
+        }),
+        "",
+      );
+  }
+}
+
+/** A slide block retains the card's Markdown and portable links, without document headings. */
+export function canvasCardMarkdown(
+  node: CanvasNode,
+  labels: Partial<CanvasMarkdownLabels> = {},
+): string {
+  const source = labels.source ?? "Source";
+  if (node.kind === "frame") return node.title;
+  if (node.kind === "pdf" || node.kind === "attachment")
+    return node.data.source
+      ? sourceLink(
+          node.data.title || source,
+          attachmentSourceHref(node.data.source),
+        )
+      : node.data.title;
+  if (
+    node.kind !== "note" &&
+    node.kind !== "quote" &&
+    node.kind !== "literature"
+  )
+    return node.data.title;
+
+  const lines: string[] = [];
+  if (node.kind === "note") {
+    const title = getNoteTitle(node);
+    if (title) lines.push(`**${inlineText(title)}**`, "");
+    if (node.content) {
+      const more =
+        node.source || node.references?.length || node.attachments?.length;
+      lines.push(more ? closeFence(node.content) : node.content, "");
+    }
+  } else if (node.kind === "literature") {
+    lines.push(closeFence(inlineText(node.snapshot.title)), "");
+  }
+  appendDetails(lines, node, source, "card");
+  return lines.join("\n").trimEnd();
+}
+
 export function buildCanvasMarkdown(
   doc: CanvasDocument,
   options: CanvasMarkdownOptions = {},
@@ -160,75 +308,17 @@ export function buildCanvasMarkdown(
           "",
         );
       }
-      if (node.kind === "literature") {
-        const citation = [node.snapshot.creators, node.snapshot.year]
-          .filter(Boolean)
-          .join(" · ");
-        if (citation) lines.push(citation, "");
+      if (node.kind === "note" && noteBody)
         lines.push(
-          `[${escapeMarkdownImageAlt(labels.source)}](${literatureSourceHref(node.source)})`,
+          options.outlineOnly ? closeFence(node.content) : node.content,
           "",
         );
-      } else if (node.kind === "quote") {
-        if (node.snapshot.image && !options.outlineOnly)
-          lines.push(
-            `![${node.snapshot.annotationType || "Annotation"}](${node.snapshot.image})`,
-            "",
-          );
-        lines.push(
-          ...(
-            node.snapshot.text ||
-            node.snapshot.comment ||
-            "Open the source to view this annotation"
-          )
-            .split(/\r?\n/)
-            .map((line) => `> ${line}`),
-          "",
-        );
-        if (node.snapshot.text && node.snapshot.comment)
-          lines.push(node.snapshot.comment, "");
-        const metadata = [
-          node.snapshot.annotationType
-            ? `Type: ${node.snapshot.annotationType}`
-            : undefined,
-          node.snapshot.pageLabel
-            ? `Page: ${node.snapshot.pageLabel}`
-            : undefined,
-          node.snapshot.citation,
-          node.snapshot.tags?.length
-            ? `Tags: ${node.snapshot.tags.join(", ")}`
-            : undefined,
-        ].filter(Boolean);
-        if (metadata.length) lines.push(metadata.join(" · "), "");
-        lines.push(
-          `[${escapeMarkdownImageAlt(labels.source)}](${quoteSourceHref(node.source)})`,
-          "",
-        );
-      } else if (node.kind === "note" && noteBody) {
-        lines.push(node.content, "");
-      }
-      if (node.kind === "note" && node.references?.length) {
-        lines.push(
-          ...node.references.map(
-            (reference) =>
-              `- [${escapeMarkdownImageAlt(reference.title)}](${noteReferenceHref(reference)})`,
-          ),
-          "",
-        );
-      }
-      if (node.kind === "note" && node.attachments?.length) {
-        lines.push(
-          ...node.attachments.map((attachment) => {
-            const href = options.outlineOnly
-              ? undefined
-              : noteAttachmentExportHref(attachment);
-            return href
-              ? `- [${escapeMarkdownImageAlt(attachment.title)}](${href})`
-              : `- ${escapeMarkdownImageAlt(attachment.title)} (${attachment.contentType})`;
-          }),
-          "",
-        );
-      }
+      appendDetails(
+        lines,
+        node,
+        labels.source,
+        options.outlineOnly ? "outline" : "markdown",
+      );
       return;
     }
 
@@ -236,10 +326,15 @@ export function buildCanvasMarkdown(
       `${level ? "#".repeat(level) : "-"} ${basicKindLabel(node.kind)}: ${text} [${node.id}]`,
     );
     if (level) lines.push("");
-    if (
-      !options.outlineOnly &&
-      (node.kind === "attachment" || node.kind === "pdf")
-    ) {
+    if (node.kind === "attachment" || node.kind === "pdf") {
+      if (options.outlineOnly) {
+        if (node.data.source)
+          lines.push(
+            sourceLink(labels.source, attachmentSourceHref(node.data.source)),
+            "",
+          );
+        return;
+      }
       const preview = originalImagePreview(
         node.data.image,
         node.data.fileData,
@@ -263,31 +358,16 @@ export function buildCanvasMarkdown(
   };
 
   if (options.organization === "group") {
-    const frames = doc.nodes
-      .filter((node) => node.kind === "frame")
-      .sort(compareReadingOrder);
-    const members = new Map(
-      frames.map((frame) => [frame.id, [] as CanvasNode[]]),
-    );
-    const ungrouped: CanvasNode[] = [];
-    for (const node of doc.nodes) {
-      if (node.kind === "frame") continue;
-      const group = node.frameId ? members.get(node.frameId) : undefined;
-      (group ?? ungrouped).push(node);
-    }
-    for (const frame of frames) {
-      lines.push(
-        `## ${inlineText(frame.title) || ACADEMIC_KIND_LABELS.frame}`,
-        "",
-      );
-      for (const node of members.get(frame.id)!.sort(compareReadingOrder))
-        appendNode(node, 3);
-    }
-    if (frames.length && ungrouped.length) {
-      lines.push(`## ${inlineText(labels.ungrouped)}`, "");
-    }
-    for (const node of ungrouped.sort(compareReadingOrder)) {
-      appendNode(node, frames.length ? 3 : 2);
+    const groups = canvasGroups(doc);
+    const grouped = groups[0]?.frame !== undefined;
+    for (const { frame, nodes } of groups) {
+      if (frame)
+        lines.push(
+          `## ${inlineText(frame.title) || ACADEMIC_KIND_LABELS.frame}`,
+          "",
+        );
+      else if (grouped) lines.push(`## ${inlineText(labels.ungrouped)}`, "");
+      for (const node of nodes) appendNode(node, grouped ? 3 : 2);
     }
   } else {
     for (const kind of ACADEMIC_KIND_ORDER) {

@@ -188,11 +188,12 @@ async function savedResource(
             })),
           edges: canvas.edges
             .slice(canvasOffset, canvasOffset + 64)
-            .map(({ id, fromNode, toNode, label }) => ({
+            .map(({ id, fromNode, toNode, label, bamboo }) => ({
               id,
               source: fromNode,
               target: toNode,
               label: label?.slice(0, 240),
+              relation: bamboo?.relation,
             })),
           nextCanvasOffset:
             canvasOffset + 64 <

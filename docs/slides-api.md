@@ -2,7 +2,9 @@
 
 In the Scholar Sketch toolbar menu, choose **New slide deck…** to create a presentation or **Import and Export → Import slide deck…** to open a slide package. Scholar Sketch creates a stored attachment under a presentation item. Selecting an existing presentation lets you add the deck to that item. Double-click the attachment in the library to open its workspace in a Zotero tab.
 
-In a whiteboard's insert menu, **Create slides from outline** uses the current canvas, including edits still open in its editor. Frame headings become slides in reading order. A canvas outline carries text, captions and portable source links. **Add slide deck** adds a link to the selected slide attachment. A shared board can reference slides from the same group. Removing the card leaves the presentation in Zotero.
+Right-click a blank part of a whiteboard and choose **Create slides from outline**. The deck uses the current editor snapshot. Frame headings start sections in reading order. Cards keep independent editable blocks, image captions and portable sources. Short cards can share a page. **Add slide deck** links an existing presentation to a board in the same library. Removing the card leaves the presentation in Zotero.
+
+On boards without frames, separate connected groups stay separate. A short question connected to two observations that both point to one claim or summary can fit on a single comparison slide. Each observation retains its link labels and relation. Longer or incomplete chains use separate pages and a compact list of explicit relationships. No relation is inferred from proximity.
 
 In a Markdown note, choose **More → Create slides from this note…** to turn the current text, including unsaved edits, into a new deck. If the note has `---` rules, each part becomes a slide named by its first heading. Otherwise a leading `#` heading becomes the cover, later `#` headings become section slides and `##` headings start content slides. Deeper headings stay on their slide. A paragraph that is only a PNG, JPEG or WebP image from the note's `assets/` folder becomes a figure with its alt text as the caption; other images stay as Markdown text. On each slide, a line containing only `Note:` starts the speaker notes. A following Setext underline (`===` or `---`) in the same paragraph stays in the notes. In a deck divided by horizontal rules, leave a blank line before each rule. In a deck divided by headings, the next H1 or H2 starts a new slide. A `Note:` line inside a code block stays code. Long text is split into blocks at character boundaries. If the note is still larger than a deck holds (200 slides, 63 blocks per slide, 32,768 characters of notes per slide), the rest is left out and a warning says so. The note is not changed.
 
@@ -29,6 +31,12 @@ Under **Insert**, preview nine slide templates in the current theme. Choose a la
 Short pages use the same layout in the editor, presentation and export. A short numbered list of two to four points can sit beside the heading. Short comparisons, quotations and excerpts have more room between the main text and supporting details. Longer pages, custom column widths and free placement keep their regular layout. In Zotero you can still click each excerpt’s source. Static output keeps its label and spacing.
 
 Bar charts show values when the bars are wide enough to fit all labels. Missing measurements stay blank. For a crowded chart, use the bar’s tooltip in the interactive view.
+
+## Automatic layout
+
+When creating slides from Markdown, two short lists with separate bold labels under a level-two heading become editable columns. A short measured heading such as `2.4 °C` with a one-line explanation becomes a fact slide. An unqualified year stays ordinary text.
+
+For a complete page sent through MCP, `layout: "auto"` selects a layout from the supplied blocks during preview and submission. A heading followed by two short labelled lists in separate text blocks creates columns. A figure alongside text, a short quotation with attribution, and a key measurement each have their own layouts. Read back the saved page to see the choice. The editable file contains a standard layout. Ordinary block edits preserve the layout. Keep the existing notes and unchanged blocks when submitting a whole page.
 
 ## Browser workbench
 

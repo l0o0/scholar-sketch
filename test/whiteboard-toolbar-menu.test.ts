@@ -85,7 +85,7 @@ function fixture(t: TestContext) {
     "./whiteboard/tab": { openWhiteboardTab: open("canvas") },
     "./slides/view": slidesView,
     "./view": slidesView,
-    "../whiteboard/api": {},
+    "./from-canvas": {},
     "./outline": {},
     "./service": {},
     "../../package.json": { config: { prefsPrefix: "extensions.test" } },
@@ -137,6 +137,7 @@ function fixture(t: TestContext) {
     mocks[`./${kind}/detect`] = load(`../src/modules/${kind}/detect.ts`);
   }
   mocks["./detect"] = mocks["./whiteboard/detect"];
+  mocks["../whiteboard/detect"] = mocks["./whiteboard/detect"];
   mocks["./recent-documents"] = load("../src/modules/recent-documents.ts");
   const toolbar = load("../src/modules/creation-toolbar.ts") as {
     registerCreationToolbar(win: NativeWindow): void;

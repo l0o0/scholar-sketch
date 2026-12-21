@@ -278,6 +278,10 @@ export function attachmentSourceHref(source: AttachmentSource): string {
   return sourceItemHref(source.library, source.attachmentKey, "select");
 }
 
+export function noteSourceHref(source: NoteSource): string {
+  return sourceItemHref(source.library, source.noteKey, "select");
+}
+
 export function quoteSourceHref(source: QuoteSource): string {
   // Zotero's open-pdf route also opens EPUB/HTML annotations by their native key.
   // A displayed page label is not a PDF page index, so do not infer a page here.

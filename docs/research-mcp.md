@@ -31,6 +31,12 @@ Agent 可以在正式提交前，连续发送一段 Markdown 或一页幻灯片�
 
 允许使用客户端挂钩时，可让 Codex 或 Claude Code 在工具执行、等待许可和轮次结束时自动上报状态。示例在独立进程中发送请求，使用当前连接显式授权的文档。[客户端 Hook 配置与示例](../examples/mcp/README.md)
 
+## 从研究问题到演示稿
+
+白板上已有问题卡时，可以在同一批次添加证据、观点和连线。新笔记省略 `x` 和 `y` 即可自动排列。只有材料明确支持或反驳某个观点时才填写 `relation` 的 `supports` 或 `contradicts`。普通关联可用 `related`。在白板空白处右键选择「从白板提纲创建幻灯片…」，即可把连线完整的简短双证据对照转为一页可编辑的幻灯片。
+
+Agent 通过 `slides_create`、`slides_preview` 和 `slides_update` 提交完整页面时，可以把 `layout` 设为 `"auto"`。系统按内容选择一次版式，保存后可手动调整。只改文字时优先使用单块补丁。整页替换要带回仍需保留的讲者备注、内容块和原有 ID。
+
 ## 工作目录与文件
 
 在连接中选择允许读取的工作目录。将工具支持的 `assets[].path` 指向目录中的绝对路径，或用 `base64` 提交字节。宿主为目标创建副本，工作目录中的原文件保留。请使用可见的输出目录（如 `~/Documents/Research/out`），隐藏目录不接受导入。使用 `research_capabilities` 返回值中的 `mcp.workspaceFileImport` 确认路径导入是否可用。macOS 和 Linux 提供本机路径读取，Windows 及无共享目录的远程客户端使用 base64。

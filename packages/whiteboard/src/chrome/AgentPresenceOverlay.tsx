@@ -13,10 +13,12 @@ import {
 } from "../model/academic";
 import { CardShell } from "../nodes/CardShell";
 import { nodeTextStyle } from "../whiteboard/document";
+import { connectionEndpoint } from "../whiteboard/export";
 import type { CanvasFlowNode } from "../nodes/types";
 import { isEditableTarget } from "../whiteboard/keyboard";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -24,6 +26,8 @@ import {
 } from "react";
 import {
   ViewportPortal,
+  getBezierPath,
+  Position,
   getViewportForBounds,
   useReactFlow,
   useStoreApi,
@@ -36,6 +40,61 @@ import type { CanvasAgentPreview } from "../model/agent-operations";
 import "./agent-presence.css";
 
 type Boxes = CanvasAgentPreview["nodes"];
+
+function DraftLinks({ boxes }: { boxes: Boxes }) {
+  const arrow = useId();
+  if (!boxes.some((box) => box.outgoing?.length)) return null;
+  const byId = new Map(boxes.map((box) => [box.id, box]));
+  const paths = [];
+  for (const source of boxes) {
+    if (!source.outgoing) continue;
+    const from = connectionEndpoint(
+      { ...source, position: source },
+      undefined,
+      Position.Right,
+    );
+    for (const id of source.outgoing) {
+      const target = byId.get(id);
+      if (!target) continue;
+      const to = connectionEndpoint(
+        { ...target, position: target },
+        undefined,
+        Position.Left,
+      );
+      // The default React Flow handles extend 4px outside the card.
+      const [path] = getBezierPath({
+        sourceX: from.x + 4,
+        sourceY: from.y,
+        sourcePosition: from.position,
+        targetX: to.x - 4,
+        targetY: to.y,
+        targetPosition: to.position,
+      });
+      paths.push(path);
+    }
+  }
+  return (
+    <svg className="zmd-agent-links" aria-hidden="true" width="1" height="1">
+      <defs>
+        <marker
+          id={arrow}
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto"
+        >
+          <path d="M0 0L10 5L0 10Z" fill="currentColor" />
+        </marker>
+      </defs>
+      {paths.map((d, i) => (
+        <path key={i} d={d} markerEnd={`url(#${arrow})`} />
+      ))}
+    </svg>
+  );
+}
+
 export interface AgentCamera {
   active: boolean;
   settled?: Viewport;
@@ -282,6 +341,7 @@ export function AgentPresenceOverlay({
   ]);
   function regions(boxes: Boxes | undefined, ghost: boolean) {
     return boxes?.map((box) => {
+      if (box.endpointOnly) return null;
       const draft = ghost && box.draft;
       const model = flow.getNode(box.id)?.data.model;
       const note = model?.kind === "note" ? model : undefined;
@@ -336,7 +396,12 @@ export function AgentPresenceOverlay({
   return (
     <>
       <ViewportPortal>
-        {!guarded && !manuallyPaused && regions(ghosts, true)}
+        {!guarded && !manuallyPaused && ghosts?.length ? (
+          <>
+            <DraftLinks boxes={ghosts} />
+            {regions(ghosts, true)}
+          </>
+        ) : null}
         {!guarded &&
           !manuallyPaused &&
           !ghosts?.length &&

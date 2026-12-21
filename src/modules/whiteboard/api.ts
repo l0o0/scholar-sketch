@@ -21,7 +21,6 @@ import { readCanvasFile } from "./file-io";
 import { persistCanvasAttachment } from "./persist";
 import { liveCanvasSession, whiteboardRegistry } from "./session-registry";
 import { createZoteroSourceGateway } from "./source-gateway";
-import { getString } from "../../utils/locale";
 
 export type CanvasApiErrorCode =
   | "INVALID_ARGUMENT"
@@ -275,26 +274,12 @@ export const canvasApi = {
           : (await readSavedCanvas(item)).document;
         const { buildCanvasMarkdown } =
           await import("../../../packages/whiteboard/src/whiteboard/export-markdown");
-        let markdown = buildCanvasMarkdown(document, {
+        const { outlineDocument, outlineLabels } = await import("./outline");
+        const markdown = buildCanvasMarkdown(outlineDocument(document), {
           organization: "group",
           outlineOnly: true,
-          labels: {
-            source: getString("whiteboard-open-source"),
-            ungrouped: getString("whiteboard-export-ungrouped"),
-            quote: getString("whiteboard-kind-quote"),
-            note: getString("whiteboard-kind-note"),
-            evidence: getString("whiteboard-add-evidence"),
-          },
+          labels: outlineLabels(),
         });
-        const { parseMarkdownImages } =
-          await import("../markdown/images/model");
-        // Note bodies can themselves contain images. An outline only carries their captions.
-        for (const image of parseMarkdownImages(markdown).reverse()) {
-          markdown =
-            markdown.slice(0, image.from) +
-            image.alt +
-            markdown.slice(image.to);
-        }
         return {
           itemID,
           libraryID: item.libraryID,

@@ -13,6 +13,8 @@ import { act, createElement } from "react";
 import { createServer } from "../packages/whiteboard/node_modules/vite/dist/node/index.js";
 import type { WhiteboardRuntime } from "../packages/whiteboard/src/whiteboard/app.tsx";
 import { serializeSelection } from "../packages/whiteboard/src/whiteboard/selection.ts";
+import { applyCanvasOperations } from "../packages/whiteboard/src/model/agent-operations.ts";
+import { isCanvasAgentPresence } from "../packages/whiteboard/src/model/agent-view.ts";
 import { buildCanvasMarkdown } from "../packages/whiteboard/src/whiteboard/export.ts";
 
 async function whiteboardDom(t: TestContext) {
@@ -834,7 +836,36 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       "an agent preview does not create another set of interactive controls",
     );
     assert.deepEqual(api.getSnapshot(), base);
+    const linked = {
+      ...presence,
+      ghosts: applyCanvasOperations(base, batch.operations).preview.nodes,
+    };
+    assert.ok(isCanvasAgentPresence(linked));
+    assert.equal(
+      isCanvasAgentPresence({
+        ...presence,
+        ghosts: [{ ...linked.ghosts[0], outgoing: [{ target: "agent-note" }] }],
+      }),
+      false,
+      "the iframe only accepts IDs for preview links",
+    );
+    await act(async () => api.setAgentPresence(linked));
+    const draftLine = () => container.querySelector(".zmd-agent-links > path");
+    assert.ok(draftLine()?.getAttribute("marker-end"));
+    assert.equal(
+      container.querySelector(
+        '.zmd-agent-ghost[data-agent-node="markdown-note"]',
+      ),
+      null,
+      "a source card unchanged by the batch has no draft overlay",
+    );
+    await act(async () => preview.click());
+    assert.equal(draftLine(), null);
+    await act(async () => preview.click());
+    assert.ok(draftLine());
+    assert.deepEqual(api.getSnapshot(), base);
     await act(async () => api.setAgentPresence(presence));
+    assert.equal(draftLine(), null);
     const follow = () =>
       container.querySelector<HTMLButtonElement>(
         ".zmd-board-agent button[aria-pressed]",
@@ -866,6 +897,12 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     );
     assert.ok(
       container.querySelector('.react-flow__edge[data-id="agent-edge"]'),
+    );
+    assert.equal(
+      container.querySelector(
+        '.zmd-agent-landing[data-agent-node="markdown-note"]',
+      ),
+      null,
     );
     assert.equal(
       api.applyCardCommand(generation, batch).status,

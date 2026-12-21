@@ -2,6 +2,7 @@ import { parser } from "@lezer/markdown";
 import { parseMarkdownImages } from "../markdown/images/model";
 import { isZoteroDocumentLink } from "../markdown/document-link-shared";
 import { SLIDE_SOURCE_LINK } from "./block-text";
+import { comparisonColumns, suggestSlideLayout } from "./auto-layout";
 import { SLIDES_LIMITS, type Slide, type SlideBlock } from "./schema";
 
 /** Resolve an image source written in the note to a deck asset path, or null if unavailable. */
@@ -272,19 +273,29 @@ export function convertMarkdownToSlides(
           },
         ]
       : [];
-    const images = body.filter((block) => block.type === "image").length;
-    const prose = body.length - images;
+    const first = body[0];
+    if (section.level === 2 && body.length === 1 && first.type === "text") {
+      const pair = comparisonColumns(first.text);
+      if (pair)
+        body.splice(
+          0,
+          1,
+          { ...first, text: pair[0] },
+          { id: id + "-text-2", type: "text", text: pair[1] },
+        );
+    }
+    const blocks = [...heading, ...body];
     const layout: Slide["layout"] = section.cover
       ? "title"
-      : section.level === 1 && !images
+      : section.level === 1 && !body.some((block) => block.type === "image")
         ? "section"
-        : images === 1 && prose > 0
-          ? "image-right"
+        : body.length
+          ? suggestSlideLayout(blocks)
           : "content";
     slides.push({
       id,
       layout,
-      blocks: [...heading, ...body],
+      blocks,
       ...(notes ? { notes: notes.slice(0, textLimit(notes)) } : {}),
     });
   }

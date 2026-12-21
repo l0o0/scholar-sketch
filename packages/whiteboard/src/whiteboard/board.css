@@ -2683,6 +2683,13 @@ html[data-theme="dark"] .zmd-board-pdf-page,
   font-size: var(--zmd-note-body-size);
   line-height: 1.5;
 }
+.zmd-board-card.is-note:not([data-note-type="note"])
+  :is(
+    .zmd-board-card-content:not(.zmd-board-card-markdown),
+    .zmd-board-card-markdown > p:only-child
+  ) {
+  text-wrap: balance;
+}
 .zmd-board-host[data-theme="dark"] .zmd-board-card[data-note-type] {
   --zmd-note-type-fill: var(--zmd-note-fill-dark);
   --zmd-note-type-stroke: var(--zmd-note-stroke-dark);

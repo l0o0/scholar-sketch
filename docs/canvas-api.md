@@ -109,16 +109,18 @@ Use `api.canvas.outline(itemID)` to read the live grouped Markdown outline (or t
 
 A client with write access to a Canvas can read its current revision with `research_read`, then submit `canvas_preview` and `canvas_edit` with that revision, its `source`, and an ordered batch of 1–64 operations. In one batch you can create a frame, place notes in it, and connect them using the IDs you assigned.
 
-| Operation          | Fields                                                                                                                                               |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `addFrame`         | `id`, `title`, absolute `x` and `y`; optional `width` and `height`                                                                                   |
-| `addNote`          | `id`, `content`, absolute `x` and `y`; optional `width`, `height`, `frameId`, and `noteType` (`note`, `question`, `claim`, `evidence`, or `summary`) |
-| `updateNote`       | Existing note `id`, replacement `content`, optional `noteType`                                                                                       |
-| `moveNodes`        | `nodeIds` and a translation `dx`, `dy`. A frame moves its members once, including members explicitly selected.                                       |
-| `addConnection`    | New edge `id`, source node ID `source`, target node ID `target`, optional `label`                                                                    |
-| `removeConnection` | Edge `id`                                                                                                                                            |
+| Operation          | Fields                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `addFrame`         | `id`, `title`, absolute `x` and `y`; optional `width` and `height`                                                                                                       |
+| `addNote`          | `id`, `content`, optional `width`, `height`, `noteType` (`note`, `question`, `claim`, `evidence`, or `summary`), paired `x` and `y`, optional `frameId` with coordinates |
+| `updateNote`       | Existing note `id`, replacement `content`, optional `noteType`                                                                                                           |
+| `moveNodes`        | `nodeIds` and a translation `dx`, `dy`. A frame moves its members once, including members explicitly selected.                                                           |
+| `addConnection`    | New edge `id`, source node ID `source`, target node ID `target`, optional `label` and academic `relation` (`related`, `supports`, or `contradicts`)                      |
+| `removeConnection` | Edge `id`                                                                                                                                                                |
 
-For an existing board, call `research_read` with `canvasOffset: 0` to discover node and edge IDs. Continue with the returned offset and revision for subsequent pages.
+Omit both coordinates to arrange new notes in columns from questions through evidence and notes to claims and summaries. The group starts to the right of linked cards and moves down to avoid occupied space. With no linked cards, it follows the existing board. Manual positions and existing cards stay put. To place a note inside a frame or move it in the same batch, supply both absolute coordinates.
+
+For an existing board, call `research_read` with `canvasOffset: 0` to discover node and edge IDs, labels and any academic relations. Continue with the returned offset and revision for subsequent pages. The preview draws proposed connections as dashed arrows. Committing the same batch at the same revision preserves the proposed positions.
 
 Both tools accept an optional `stepTitle` and `progress` (0–100) for the activity indicator. Each operation uses the `op` discriminator. A preview also takes a strictly increasing `sequence`. It draws temporary outlines on the open board. New and edited notes show a short plain-text preview inside the outline. The preview expires after two minutes and can be withdrawn with `operations: null`. For the sequence and status lifecycle, see [local MCP access](research-mcp.md).
 

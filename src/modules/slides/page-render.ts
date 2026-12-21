@@ -469,6 +469,28 @@ async function overlayElement(
   return node;
 }
 
+// Emphasize measurements in place. A separate copied value would go stale
+// as soon as a researcher edits the sentence. Leave links and markup alone.
+function emphasizeMeasurements(paragraph: Element) {
+  const measure =
+    /[+−-]?\d{1,7}(?:[.,]\d+)?[ \u00a0]?(?:[%‰]|°[CF]|(?:[cmkµμ]?m|[mkµμ]?g|mL|k?Pa|ms|Hz)(?![a-zA-Z]))/gu;
+  for (const node of [...paragraph.childNodes]) {
+    if (node.nodeType !== 3) continue;
+    const text = node.textContent!;
+    let offset = 0;
+    for (const match of text.matchAll(measure)) {
+      const start = match.index;
+      if (start && /[\dA-Za-z.,]/.test(text[start - 1])) continue;
+      node.before(
+        text.slice(offset, start),
+        element(paragraph.ownerDocument, "strong", match[0]),
+      );
+      offset = start + match[0].length;
+    }
+    if (offset) node.textContent = text.slice(offset);
+  }
+}
+
 // Layout cannot rely on a mounted DOM. Thumbnails, static exports and the
 // interactive stage all use the same visible text, including source labels.
 function shortComposition(
@@ -476,7 +498,7 @@ function shortComposition(
   slide: Slide,
   rows: HTMLElement[],
 ) {
-  if (slide.positioning === "free" || slide.overlays?.length || rows.length > 3)
+  if (slide.positioning === "free" || slide.overlays?.length || rows.length > 4)
     return;
   // The enlarged treatments assume the type and margin envelope of the
   // built-in themes. Give custom large-print styles the full text area.
@@ -489,7 +511,9 @@ function shortComposition(
     token("padding-x") > 80
   )
     return;
-  const [first, second, third] = rows.map((row) => row.firstElementChild!);
+  const [first, second, third, last] = rows.map(
+    (row) => row.firstElementChild!,
+  );
   if (
     !first ||
     !second ||
@@ -508,6 +532,35 @@ function shortComposition(
       text.replace(/[^\u0020-\u00ff]/gu, "xx").length <= limit * 2
     );
   };
+  if (last) {
+    if (
+      slide.layout === "two-column" &&
+      slide.columnRatio === undefined &&
+      first.matches("h2") &&
+      last.matches("h2") &&
+      fits(first, 28) &&
+      fits(last, 46) &&
+      [second, third].every(
+        (col) =>
+          col.matches("div") &&
+          col.childElementCount === 3 &&
+          col.firstElementChild
+            ?.querySelector(":scope > strong:only-child")
+            ?.textContent?.startsWith("↓") &&
+          col.children[1].matches("p") &&
+          col.lastElementChild
+            ?.querySelector(":scope > em:only-child")
+            ?.textContent?.startsWith("↓") &&
+          fits(col.children[1], 40) &&
+          fits(col.firstElementChild, 16) &&
+          fits(col.lastElementChild, 16),
+      )
+    ) {
+      for (const col of [second, third]) emphasizeMeasurements(col.children[1]);
+      return "evidence";
+    }
+    return;
+  }
   if (
     slide.layout === "quote" &&
     !third &&

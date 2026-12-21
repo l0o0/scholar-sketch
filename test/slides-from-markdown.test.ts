@@ -60,6 +60,37 @@ test("headings structure a note into cover, section and content slides", () => {
   );
 });
 
+test("short labelled lists and a measured heading become editable comparison and fact pages without moving notes or sources", () => {
+  const source = "[p. 2](zotero://open-pdf/library/items/ATTACH01?page=2)";
+  const north = "**North**\n\n- 2.4 °C " + source;
+  const south = "**South**\n\n- 1.1 °C";
+  const slides = valid(
+    "Field notes",
+    [
+      "## Sites",
+      north,
+      south,
+      "Note:\nCheck pavement type.",
+      "## 2.4 °C",
+      "North, afternoon only.",
+      "## Protocol",
+      "~~~md\n" + north + "\n\n" + south + "\n~~~",
+      "## 2026",
+      "Publication year",
+    ].join("\n\n"),
+  );
+  assert.deepEqual(
+    slides.map((s) => s.layout),
+    ["title", "two-column", "fact", "content", "content"],
+  );
+  assert.deepEqual(
+    slides[1].blocks.slice(1).map((b) => b.type === "text" && b.text),
+    [north, south],
+  );
+  assert.equal(slides[1].notes, "Check pavement type.");
+  assert.equal(slides[3].blocks.length, 2);
+});
+
 test("horizontal rules take precedence as explicit slide breaks", () => {
   const slides = valid(
     "Deck",

@@ -1493,11 +1493,16 @@ test("agent batches are atomic, protect opaque and managed assets, and preserve 
       { op: "moveNodes", nodeIds: ["opaque"], dx: 1, dy: 1 },
     ]),
   );
-  assert.equal(
-    applyCanvasOperations(result.document, [
-      { op: "removeConnection", id: "edge" },
-    ]).document.connections.length,
-    0,
+  const removed = applyCanvasOperations(result.document, [
+    { op: "removeConnection", id: "edge" },
+  ]);
+  assert.equal(removed.document.connections.length, 0);
+  assert.deepEqual(
+    removed.preview.nodes
+      .filter((n) => !n.endpointOnly && !n.outgoing)
+      .map((n) => n.id),
+    ["evidence", "claim"],
+    "removing a saved connection still highlights its endpoints",
   );
   assert.throws(() =>
     applyCanvasOperations(document, [
@@ -1518,6 +1523,62 @@ test("agent batches are atomic, protect opaque and managed assets, and preserve 
     isCanvasOperations([{ ...operations[1], noteType: "foreign" }]),
     false,
   );
+});
+
+test("automatic cards leave room for later explicit placements and separate large groups of evidence", async () => {
+  const { applyCanvasOperations, isCanvasOperations } =
+    await import("../packages/whiteboard/src/model/agent-operations");
+  const initial = canvasFileToDocument({
+    nodes: [
+      {
+        type: "text",
+        id: "ask",
+        x: 0,
+        y: 100,
+        width: 250,
+        height: 100,
+        text: "Why?",
+      },
+    ],
+    edges: [],
+  }).document;
+  const operations = [
+    ...Array.from({ length: 12 }, (_, i) => ({
+      op: "addNote",
+      id: "note" + i,
+      content: i === 0 ? "Observed ".repeat(80) : "Sample",
+      noteType: "evidence",
+    })),
+    { op: "addConnection", id: "edge", source: "ask", target: "note0" },
+    {
+      op: "addFrame",
+      id: "manual",
+      title: "Reserved",
+      x: 300,
+      y: -100,
+      width: 500,
+      height: 620,
+    },
+  ];
+  assert.ok(isCanvasOperations(operations));
+  const { document: placed } = applyCanvasOperations(initial, operations);
+  const [ask, long, short] = placed.nodes;
+  assert.deepEqual(ask, initial.nodes[0]);
+  assert.deepEqual(placed.nodes.at(-1)?.position, { x: 300, y: -100 });
+  assert.ok(long.height > short.height);
+  const cards = placed.nodes.slice(1, -1);
+  assert.ok(new Set(cards.map((n) => n.position.x)).size > 1);
+  for (const [i, a] of placed.nodes.entries()) {
+    for (const b of placed.nodes.slice(i + 1)) {
+      assert.ok(
+        a.position.x + a.width < b.position.x ||
+          b.position.x + b.width < a.position.x ||
+          a.position.y + a.height < b.position.y ||
+          b.position.y + b.height < a.position.y,
+        a.id + " overlaps " + b.id,
+      );
+    }
+  }
 });
 
 test("the iframe only admits agent transactions with bound batch IDs and valid operations", () => {
@@ -1541,6 +1602,12 @@ test("the iframe only admits agent transactions with bound batch IDs and valid o
     operations: [{ op: "addNote", id: "note", x: 0, y: 0, content: "A" }],
   };
   assert.ok(check(valid));
+  const auto = { op: "addNote", id: "n", content: "A" };
+  assert.ok(check({ ...valid, operations: [auto] }));
+  assert.equal(
+    check({ ...valid, operations: [{ ...auto, frameId: "g" }] }),
+    false,
+  );
   assert.equal(check({ ...valid, batchId: "" }), false);
   assert.equal(check({ ...valid, operations: [] }), false);
   assert.ok(

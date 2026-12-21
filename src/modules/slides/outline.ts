@@ -7,9 +7,10 @@ export function deckFromOutline(title: string, markdown: string): SlideDeck {
   const tree = parser.parse(markdown);
   let heading = title;
   let start = 0;
+  let inSection = false;
   function append(end: number) {
     const body = markdown.slice(start, end).trim();
-    if (!body && !slides.length && heading === title) return;
+    if (!body && !inSection) return;
     const id = `slide-${slides.length + 1}`;
     slides.push({
       id,
@@ -27,6 +28,7 @@ export function deckFromOutline(title: string, markdown: string): SlideDeck {
       start = node.to;
     } else if (node.name === "ATXHeading2") {
       append(node.from);
+      inSection = true;
       heading = markdown
         .slice(node.from, node.to)
         .replace(/^##\s+/, "")
