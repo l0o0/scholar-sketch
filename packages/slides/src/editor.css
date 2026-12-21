@@ -1033,6 +1033,26 @@ body,
   font-weight: 700;
   color: var(--selected);
 }
+.ss-agent-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.ss-agent-pointer {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  margin: -2px 0 0 -2px;
+}
+.ss-agent-pointer svg {
+  display: block;
+  width: 28px;
+  height: 28px;
+}
+.ss-agent-pointer.is-left {
+  transform: translateX(-100%) scaleX(-1);
+  margin-left: 2px;
+}
 .ss-agent-activity[data-state="working"] .ss-agent-symbol {
   margin: 0;
 }

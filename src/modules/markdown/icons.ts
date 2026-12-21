@@ -181,5 +181,6 @@ export function iconOnlyButtonHtml(icon: string): string {
 export const iconCanvas = () => iconAsset("canvas");
 
 export const iconPalette = () => iconAsset("palette");
+export const iconPointer = () => iconAsset("pointer");
 export const iconReset = () => iconAsset("reset");
 export const iconTranslate = () => iconAsset("translate");

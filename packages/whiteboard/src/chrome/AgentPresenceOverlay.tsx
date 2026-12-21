@@ -12,6 +12,7 @@ import {
   getNoteType,
 } from "../model/academic";
 import { CardShell } from "../nodes/CardShell";
+import { AgentPointerIcon } from "./AgentPointer";
 import { nodeTextStyle } from "../whiteboard/document";
 import { connectionEndpoint } from "../whiteboard/export";
 import type { CanvasFlowNode } from "../nodes/types";
@@ -40,6 +41,38 @@ import type { CanvasAgentPreview } from "../model/agent-operations";
 import "./agent-presence.css";
 
 type Boxes = CanvasAgentPreview["nodes"];
+
+function BoardPointer({
+  pointer,
+  box,
+  target,
+}: {
+  pointer: CanvasAgentPresence["pointer"];
+  box?: Boxes[number];
+  target?: string;
+}) {
+  const zoom = useStore((state) => state.transform[2]);
+  const node = useStore((state) =>
+    target ? state.nodeLookup.get(target) : undefined,
+  );
+  const position = box ?? node?.internals.positionAbsolute;
+  const width = box?.width ?? node?.measured.width ?? node?.width;
+  if (!position || !width || node?.hidden) return null;
+  // The tip follows the card corner in board units. Keep the icon in screen pixels.
+  return (
+    <div
+      className="zmd-board-agent-pointer"
+      aria-hidden="true"
+      style={{
+        left: position.x + width,
+        top: position.y,
+        transform: `scale(${1 / zoom}) translate(-6px, 2px)`,
+      }}
+    >
+      <AgentPointerIcon pointer={pointer} />
+    </div>
+  );
+}
 
 function DraftLinks({ boxes }: { boxes: Boxes }) {
   const arrow = useId();
@@ -231,6 +264,19 @@ export function AgentPresenceOverlay({
   const destination =
     presence?.state === "done" && landing.length ? landing : ghosts;
   const ids = presence?.target;
+  const pointer =
+    presence?.state === "working" && presence.pointer !== "none"
+      ? presence.pointer
+      : undefined;
+  // One pointer per batch. Prefer a changed note over a moved frame or a link endpoint.
+  let activeBox: Boxes[number] | undefined;
+  if (pointer && ghosts) {
+    for (const box of ghosts) {
+      if (!box.endpointOnly && (box.draft || !activeBox?.draft))
+        activeBox = box;
+    }
+  }
+  const pointerTarget = !ghosts?.length ? ids?.at(-1) : undefined;
   // Unchanged status text/progress must not restart an in-flight camera movement.
   const signature = JSON.stringify(
     destination?.length
@@ -377,7 +423,11 @@ export function AgentPresenceOverlay({
               kindLabel={noteTypeLabel(labels, draft.type)}
               badge={note && getNoteTitle(note)}
               nodeStyle={note?.style}
-              actions={<span className="zmd-agent-draft-marker">✦</span>}
+              actions={
+                box !== activeBox && (
+                  <span className="zmd-agent-draft-marker">✦</span>
+                )
+              }
             >
               <div
                 dir="auto"
@@ -388,7 +438,7 @@ export function AgentPresenceOverlay({
               </div>
             </CardShell>
           )}
-          {!draft && <span>{ghost ? "✦" : "✓"}</span>}
+          {!draft && box !== activeBox && <span>{ghost ? "✦" : "✓"}</span>}
         </div>
       );
     });
@@ -396,6 +446,16 @@ export function AgentPresenceOverlay({
   return (
     <>
       <ViewportPortal>
+        {pointer &&
+          !guarded &&
+          !manuallyPaused &&
+          (activeBox || pointerTarget) && (
+            <BoardPointer
+              pointer={pointer}
+              box={activeBox}
+              target={pointerTarget}
+            />
+          )}
         {!guarded && !manuallyPaused && ghosts?.length ? (
           <>
             <DraftLinks boxes={ghosts} />
@@ -418,13 +478,20 @@ export function AgentPresenceOverlay({
             className="zmd-board-agent nodrag nopan nowheel"
             data-state={presence.state}
           >
-            <span aria-hidden="true" className="zmd-board-agent-icon">
-              {
-                { working: "", done: "✓", blocked: "!", error: "!" }[
-                  presence.state
-                ]
-              }
-            </span>
+            {pointer ? (
+              <AgentPointerIcon
+                pointer={pointer}
+                className="zmd-board-agent-avatar"
+              />
+            ) : (
+              <span aria-hidden="true" className="zmd-board-agent-icon">
+                {
+                  { working: "", done: "✓", blocked: "!", error: "!" }[
+                    presence.state
+                  ]
+                }
+              </span>
+            )}
             <span role="status" title={presence.label}>
               {presence.label}
             </span>

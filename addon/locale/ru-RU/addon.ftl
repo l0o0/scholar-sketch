@@ -1515,3 +1515,16 @@ slides-workspace-one-excerpt = Выберите одну аннотацию PDF 
 slides-workspace-images = Изображения презентации
 slides-workspace-draft-backup-failed = Не удалось сохранить и резервную копию. Экспортируйте черновик перед закрытием вкладки.
 slides-workspace-draft-recovery = Не удалось сохранить презентацию. Черновик доступен в истории файлов.
+
+settings-page-agents = Курсоры ИИ
+agent-pointer-description = Выберите или введите имя агента из строки состояния и укажите курсор.
+agent-pointer-name = Имя агента
+agent-pointer-reset = Сбросить
+agent-pointer-cat = Рыжий кот
+agent-pointer-rabbit = Кролик
+agent-pointer-fox = Лиса
+agent-pointer-panda = Панда
+agent-pointer-owl = Сова
+agent-pointer-robot = Робот
+agent-pointer-classic = Стрелка
+agent-pointer-none = Скрыть

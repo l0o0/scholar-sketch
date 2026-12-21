@@ -1,3 +1,7 @@
+import {
+  isAgentPointer,
+  type AgentPointer,
+} from "../../../../src/agent-pointer";
 import { NOTE_TYPES } from "./academic";
 import {
   CANVAS_DRAFT_LIMIT,
@@ -8,6 +12,7 @@ export interface CanvasAgentPresence {
   sessionId: string;
   sequence: number;
   state: "working" | "blocked" | "done" | "error";
+  pointer?: AgentPointer;
   label: string;
   followLabel: string;
   pauseLabel: string;
@@ -40,6 +45,7 @@ export function isCanvasAgentPresence(
     !Object.keys(p).every((k) =>
       [
         ...labels,
+        "pointer",
         "dirty",
         "questionLabel",
         "sequence",
@@ -54,6 +60,7 @@ export function isCanvasAgentPresence(
   return (
     labels.every((k) => typeof p[k] === "string") &&
     typeof p.dirty === "boolean" &&
+    (p.pointer === undefined || isAgentPointer(p.pointer)) &&
     (p.questionLabel === undefined || typeof p.questionLabel === "string") &&
     Number.isSafeInteger(p.sequence) &&
     ["working", "blocked", "done", "error"].some((s) => s === p.state) &&

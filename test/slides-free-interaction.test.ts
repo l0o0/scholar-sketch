@@ -361,6 +361,7 @@ test("live agent slides highlight streamed blocks, follow on request and leave t
   });
   const preview = {
     agent: "Copilot",
+    pointer: "cat" as const,
     sessionId: "session",
     expectedRevision: "r1",
     page: page("p2", "Draft heading"),
@@ -377,6 +378,10 @@ test("live agent slides highlight streamed blocks, follow on request and leave t
   );
   const activity = ui.container.querySelector(".ss-agent-activity")!;
   assert.match(activity.textContent!, /Copilot is editing slide 2/);
+  assert.ok(activity.querySelector('[data-agent-pointer="cat"]'));
+  const stagePointer = () =>
+    ui.container.querySelector(".ss-stage [data-agent-pointer]");
+  assert.equal(stagePointer(), null, "the targeted slide is not yet visible");
   await act(async () =>
     [...activity.querySelectorAll("button")]
       .find((b) => b.textContent === "Follow agent")!
@@ -386,17 +391,60 @@ test("live agent slides highlight streamed blocks, follow on request and leave t
     ui.stage("[data-agent-highlight]").textContent!,
     /Draft heading/,
   );
+  assert.ok(stagePointer());
+  assert.equal(
+    stagePointer()?.closest(".ss-agent-pointer")?.hasAttribute("hidden"),
+    false,
+  );
+  assert.equal(
+    ui.container.querySelector(".zmd-slides-page [data-agent-pointer]"),
+    null,
+    "the pointer stays out of the slide and its thumbnails",
+  );
   await ui.emit({
     type: "agentPreview",
-    preview: { ...preview, page: page("p", "Reworded title") },
+    preview: { ...preview, pointer: "fox", page: page("p", "Reworded title") },
   });
+  assert.equal(stagePointer()?.getAttribute("data-agent-pointer"), "fox");
   assert.equal(ui.stage(".zmd-slides-page").dataset.slideId, "p");
   assert.match(
     ui.stage("[data-agent-highlight]").textContent!,
     /Reworded title/,
   );
   assert.ok(!ui.requests.includes("draft") && !ui.requests.includes("save"));
+  const whole = {
+    ...preview,
+    page: page("p", "Whole page"),
+    blockId: undefined,
+  };
+  await ui.emit({ type: "agentPreview", preview: whole });
+  assert.ok(stagePointer()?.closest(".ss-stage[data-agent-page]"));
+  assert.equal(ui.stage("[data-agent-highlight]"), null);
+  const rendered = ui.stage(".zmd-slides-page");
+  const working = {
+    agent: preview.agent,
+    sessionId: preview.sessionId,
+    state: "working" as const,
+    sequence: 3,
+    updatedAt: 1,
+    target: { slideId: "p" },
+  };
+  await ui.emit({
+    type: "agentStatus",
+    status: { ...working, pointer: "none" },
+  });
+  assert.equal(ui.container.querySelector("[data-agent-pointer]"), null);
+  assert.match(ui.stage(".zmd-slides-page").textContent!, /Whole page/);
+  await ui.emit({
+    type: "agentStatus",
+    status: { ...working, pointer: "owl" },
+  });
+  assert.equal(stagePointer()?.getAttribute("data-agent-pointer"), "owl");
+  assert.equal(ui.stage(".zmd-slides-page"), rendered);
   await ui.emit({ type: "agentPreview", preview: null });
+  assert.equal(stagePointer(), null);
+  assert.ok(ui.container.querySelector(".ss-agent-activity"));
+  await ui.emit({ type: "agentStatus", status: null });
   assert.equal(ui.container.querySelector(".ss-agent-activity"), null);
   assert.match(ui.stage('[data-block-id="h"]').textContent!, /Heading/);
   assert.ok(!ui.stage("[data-agent-highlight]"));
@@ -409,6 +457,7 @@ test("live agent slides highlight streamed blocks, follow on request and leave t
   });
   assert.equal(field.value, "Human input");
   assert.ok(!ui.stage("[data-agent-highlight]"));
+  assert.equal(stagePointer(), null);
   await ui.emit({ type: "agentCommit", revision: "r2", base: "r1" });
   assert.ok(!ui.requests.includes("reload"));
 });
@@ -418,6 +467,7 @@ test("a titled step can be visited once without following or leaving the precedi
   const target = { slideId: "p2", blockId: "h" };
   const status = {
     agent: "Pi",
+    pointer: "robot" as const,
     expectedRevision: "r1",
     sessionId: "draft",
     title: "Comparing measurements",
@@ -443,6 +493,11 @@ test("a titled step can be visited once without following or leaving the precedi
   assert.ok(targetButton(), "a named step still identifies its page");
   await act(async () => targetButton()!.click());
   assert.equal(ui.stage("[data-agent-highlight]").textContent, "Measurements");
+  assert.ok(
+    ui.container.querySelector(
+      '.ss-agent-pointer [data-agent-pointer="robot"]',
+    ),
+  );
   assert.equal(
     ui.container.querySelector('.ss-agent-activity [aria-pressed="true"]'),
     null,
@@ -459,6 +514,7 @@ test("a titled step can be visited once without following or leaving the precedi
     agentCommit: { base: "r1", revision: "r2", target },
   });
   assert.ok(ui.stage("[data-agent-updated]"));
+  assert.equal(ui.container.querySelector("[data-agent-pointer]"), null);
   const next = {
     ...status,
     expectedRevision: "r2",
@@ -654,6 +710,7 @@ test("a paused slide draft can be resumed without following, and errors arriving
   const ui = await mountWorkspace(t);
   const preview = {
     agent: "Solver",
+    pointer: "panda" as const,
     sessionId: "s",
     expectedRevision: "r1",
     page: {
@@ -671,9 +728,16 @@ test("a paused slide draft can be resumed without following, and errors arriving
     ].find((b) => b.textContent === text)!;
   await act(async () => button("Pause preview").click());
   assert.equal(ui.stage('[data-block-id="h"]').textContent, "Heading");
+  assert.equal(
+    ui.container.querySelector(".ss-stage [data-agent-pointer]"),
+    null,
+  );
   assert.ok(button("Resume preview"));
   await act(async () => button("Resume preview").click());
   assert.equal(ui.stage('[data-block-id="h"]').textContent, "Projected");
+  assert.ok(
+    ui.container.querySelector('.ss-stage [data-agent-pointer="panda"]'),
+  );
   assert.equal(button("Follow agent").getAttribute("aria-pressed"), "false");
   await act(async () => button("Pause preview").click());
   await ui.click(ui.stage('[data-block-id="h"] h2'));

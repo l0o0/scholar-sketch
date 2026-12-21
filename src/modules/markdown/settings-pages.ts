@@ -2,11 +2,24 @@ import { getString } from "../../utils/locale";
 import type { FluentMessageId } from "../../../typings/i10n";
 
 export type SettingsPageID =
-  "general" | "editor" | "whiteboard" | "slides" | "shortcuts" | "about";
+  | "general"
+  | "editor"
+  | "whiteboard"
+  | "slides"
+  | "agents"
+  | "shortcuts"
+  | "about";
 
 export interface SettingsPage {
   id: SettingsPageID;
-  icon: "settings" | "type" | "keyboard" | "info" | "canvas" | "palette";
+  icon:
+    | "settings"
+    | "type"
+    | "keyboard"
+    | "info"
+    | "canvas"
+    | "palette"
+    | "pointer";
 }
 
 export const SETTINGS_PAGES: readonly SettingsPage[] = [
@@ -14,6 +27,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "editor", icon: "type" },
   { id: "whiteboard", icon: "canvas" },
   { id: "slides", icon: "palette" },
+  { id: "agents", icon: "pointer" },
   { id: "shortcuts", icon: "keyboard" },
   { id: "about", icon: "info" },
 ];

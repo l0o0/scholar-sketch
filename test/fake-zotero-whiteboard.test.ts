@@ -468,12 +468,14 @@ test(
   "a late whiteboard viewer replays ghosts only against clean saved content and releases its subscriptions",
   { timeout: 3000 },
   async (t) => {
-    const { publishAgentEdit, clearAgentEdits } =
+    const { publishAgentEdit, clearAgentEdits, publishAgentStatus } =
       await import("../src/modules/agent-edit-activity.ts");
     const { canvasFileHash } =
       await import("../src/modules/whiteboard/file-io.ts");
     const { bindCanvasAgentPresence } =
       await import("../src/modules/whiteboard/agent-presence.ts");
+    const { writeAgentPointers } =
+      await import("../src/modules/agent-pointer-settings.ts");
     const fake = createFixture(),
       restore = fake.install();
     t.after(() => {
@@ -485,6 +487,7 @@ test(
       fileRevision = { content: "saved board" },
       saveCoordinator = { dirty: false };
     const revision = await canvasFileHash(fileRevision.content);
+    writeAgentPointers({ Writer: "cat", Reader: "fox" });
     const ghost = { id: "new", x: 12, y: 8, width: 100, height: 70 };
     publishAgentEdit(
       itemID,
@@ -523,6 +526,9 @@ test(
     );
     t.after(() => binding.dispose());
     await ready;
+    assert.equal(views.at(-1)?.pointer, "cat");
+    writeAgentPointers({ Writer: "owl", Reader: "fox" });
+    assert.equal(views.at(-1)?.pointer, "owl");
     assert.deepEqual(views.at(-1)?.ghosts, [ghost]);
     saveCoordinator.dirty = true;
     binding.changed();
@@ -532,14 +538,34 @@ test(
     fileRevision.content = "researcher edit";
     binding.changed();
     assert.deepEqual(views.at(-1)?.target, []);
+    clearAgentEdits(owner);
+    publishAgentStatus(
+      itemID,
+      {
+        sessionId: "observe",
+        sequence: 1,
+        agent: "Reader",
+        state: "working",
+        expectedRevision: revision,
+        target: { nodeIds: ["existing"] },
+      },
+      owner,
+    );
+    assert.equal(views.at(-1)?.pointer, "fox");
+    assert.deepEqual(
+      views.at(-1)?.target,
+      [],
+      "a working status cannot point at a different saved revision",
+    );
     binding.dispose();
     const count = views.length;
+    writeAgentPointers({ Writer: "none" });
     clearAgentEdits(owner);
     await canvasFileHash(fileRevision.content);
     assert.equal(
       views.length,
       count,
-      "neither late hash completion nor revocation should update a released view",
+      "preference changes, late hashes and revocation leave released views alone",
     );
   },
 );

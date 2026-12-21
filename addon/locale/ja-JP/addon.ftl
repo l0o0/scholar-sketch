@@ -1597,3 +1597,16 @@ slides-workspace-one-excerpt = この抜粋カードに使う PDF の注釈を 1
 slides-workspace-images = スライドの画像
 slides-workspace-draft-backup-failed = 復旧用コピーも保存できませんでした。このタブを閉じる前に下書きをエクスポートしてください。
 slides-workspace-draft-recovery = スライドを保存できませんでした。下書きは「ローカル履歴」から開けます。
+
+settings-page-agents = エージェント
+agent-pointer-description = ステータスバーのエージェント名を選択または入力し、カーソルを選んでください。
+agent-pointer-name = エージェント名
+agent-pointer-reset = 初期値に戻す
+agent-pointer-cat = 茶トラ
+agent-pointer-rabbit = ウサギ
+agent-pointer-fox = キツネ
+agent-pointer-panda = パンダ
+agent-pointer-owl = フクロウ
+agent-pointer-robot = ロボット
+agent-pointer-classic = 矢印
+agent-pointer-none = 非表示

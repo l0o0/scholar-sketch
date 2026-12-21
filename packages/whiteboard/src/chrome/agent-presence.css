@@ -20,6 +20,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.zmd-board-agent-avatar {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.zmd-board-agent-pointer {
+  position: absolute;
+  transform-origin: top left;
+  z-index: 11;
+  pointer-events: none;
+  user-select: none;
+  line-height: 0;
+}
 .zmd-board-agent-icon,
 .zmd-board-agent button {
   color: var(--zmd-board-accent);
@@ -230,6 +243,7 @@
 }
 .zmd-board-host[data-exporting]
   :is(
+    .zmd-board-agent-pointer,
     .zmd-agent-links,
     .zmd-agent-ghost,
     .zmd-agent-landing,

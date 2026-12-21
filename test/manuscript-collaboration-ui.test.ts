@@ -5,6 +5,8 @@ import { Window } from "happy-dom";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { history, undoDepth } from "@codemirror/commands";
+import { createFakeZotero } from "../packages/fake-zotero/dist/index.js";
+import { writeAgentPointers } from "../src/modules/agent-pointer-settings.ts";
 import {
   publishAgentEdit,
   publishAgentStatus,
@@ -334,6 +336,8 @@ test("review controls show the missing-citation warning, separate candidates, an
 });
 
 test("a late-opening Markdown window replays the current draft in CodeMirror and the reading view without editing the document", async (t) => {
+  t.after(createFakeZotero().install());
+  writeAgentPointers({ Editor: "cat" });
   const source = "Before\n\nOriginal text\n\nAfter";
   const itemID = 9226;
   const owner = "live-markdown-test";
@@ -424,6 +428,26 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
   );
   const card = article.querySelector(".zmd-agent-draft")!;
   assert.equal(card.previousElementSibling?.textContent, "Original text");
+  const pointers = () =>
+    [view.dom, article, capsule].map((area) =>
+      area
+        .querySelector("svg[data-agent-pointer]")
+        ?.getAttribute("data-agent-pointer"),
+    );
+  assert.deepEqual(pointers(), ["cat", "cat", "cat"]);
+  const focus = doc.activeElement;
+  const ranges = passive.length;
+  for (const pointer of ["none", "owl"] as const) {
+    const changed = painted();
+    writeAgentPointers({ Editor: pointer });
+    await changed;
+    assert.deepEqual(
+      pointers(),
+      Array(3).fill(pointer === "none" ? undefined : pointer),
+    );
+    assert.equal(doc.activeElement, focus);
+    assert.equal(passive.length, ranges);
+  }
   const next = painted();
   publishAgentEdit(
     itemID,
@@ -453,6 +477,7 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
   selection.removeAllRanges();
   withdrawAgentEdit(itemID, { ...event, sequence: 3 }, owner);
   assert.equal(badge.hidden, true);
+  assert.deepEqual(pointers(), [undefined, undefined, undefined]);
   assert.equal(article.querySelector(".zmd-agent-draft"), null);
   assert.equal(view.dom.querySelector(".zmd-agent-range"), null);
 

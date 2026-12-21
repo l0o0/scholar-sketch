@@ -5,6 +5,10 @@ import {
   type AgentActivityStatus,
   type AgentEditPreview,
 } from "../agent-edit-activity";
+import {
+  agentPointerFor,
+  subscribeAgentPointers,
+} from "../agent-pointer-settings";
 import { getString } from "../../utils/locale";
 import type { MarkdownEditorHandle } from "./editor";
 import type { EditorAgentDraft } from "./editor-protocol";
@@ -270,7 +274,7 @@ export function mountMarkdownAgentDraft(
       button.textContent = draft.label;
     paintReading();
   }
-  function accept(draft: Draft | null) {
+  function accept(draft: Draft | null, locate = true) {
     const request = ++version;
     if (!draft || paused || protectedInput()) {
       cached = undefined;
@@ -308,8 +312,9 @@ export function mountMarkdownAgentDraft(
           quote: draft.quote,
           text: draft.text,
           label,
+          pointer: agentPointerFor(draft.agent),
         });
-        if (following) locateRange(draft, false);
+        if (following && locate) locateRange(draft, false);
       })
       .catch((error) => {
         if (request !== version) return;
@@ -332,6 +337,11 @@ export function mountMarkdownAgentDraft(
   const stop = subscribeAgentEdit(itemID, (entry) => {
     latest = entry?.kind === "markdown" ? entry : null;
     accept(latest);
+    render();
+  });
+  const stopPointers = subscribeAgentPointers(() => {
+    if (visible && latest && visible.pointer !== agentPointerFor(latest.agent))
+      accept(latest, false);
     render();
   });
   const stopCommit = subscribeAgentEditCommit(
@@ -397,6 +407,7 @@ export function mountMarkdownAgentDraft(
       clearCommit();
       stop();
       stopStatus();
+      stopPointers();
       stopCommit();
       capsule.dispose();
       root.removeEventListener("focusin", onHostFocus, true);

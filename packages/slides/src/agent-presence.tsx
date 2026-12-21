@@ -1,16 +1,18 @@
 import {
+  AgentPointerIcon,
   IconFollow,
   IconPause,
   IconPlay,
   IconQuestion,
 } from "../../whiteboard/src/chrome";
-import type { AgentActivityStatus } from "../../../src/modules/agent-edit-activity";
+import type { SlideAgentStatus } from "./protocol";
 import type { SlidesMessages } from "./locale";
 
 export type SlidePresence = Pick<
-  AgentActivityStatus,
+  SlideAgentStatus,
   | "state"
   | "agent"
+  | "pointer"
   | "sessionId"
   | "kind"
   | "title"
@@ -74,13 +76,13 @@ export function SlideAgentPresence({
         .join(" · ");
   return (
     <div className="ss-agent-activity" data-state={state}>
-      <span aria-hidden="true" className="ss-agent-symbol">
-        {state === "done"
-          ? "✓"
-          : state === "error" || state === "blocked"
-            ? "!"
-            : ""}
-      </span>
+      {state === "working" && status.pointer && status.pointer !== "none" ? (
+        <AgentPointerIcon pointer={status.pointer} className="ss-agent-icon" />
+      ) : (
+        <span aria-hidden="true" className="ss-agent-symbol">
+          {state === "done" ? "✓" : state === "working" ? "" : "!"}
+        </span>
+      )}
       {pageNumber > 0 &&
         !editingPage &&
         (state === "working" || state === "done") &&

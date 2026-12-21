@@ -428,3 +428,27 @@ test("conditional edit messages reject malformed payloads", () => {
     false,
   );
 });
+
+test("the editor only accepts built-in pointer IDs on an agent draft", () => {
+  function accepts(pointer?: string) {
+    return isEditorProtocolMessage({
+      source: EDITOR_MESSAGE_SOURCE,
+      type: "setAgentDraft",
+      payload: {
+        rev: 1,
+        draft: {
+          from: 0,
+          to: 0,
+          quote: "",
+          text: "Draft",
+          label: "Pi",
+          pointer,
+        },
+      },
+    });
+  }
+  assert.equal(accepts("cat"), true);
+  assert.equal(accepts("none"), true);
+  assert.equal(accepts(), true);
+  assert.equal(accepts("https://example.com/cursor.svg"), false);
+});

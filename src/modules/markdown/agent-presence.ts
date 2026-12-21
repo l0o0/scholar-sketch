@@ -1,5 +1,7 @@
 import type { AgentActivityStatus } from "../agent-edit-activity";
+import { agentPointerFor } from "../agent-pointer-settings";
 import { getString } from "../../utils/locale";
+import { updateAgentPointer } from "./agent-draft-display";
 
 export function formatAgentStatus(status: AgentActivityStatus) {
   const phase = getString(
@@ -68,16 +70,19 @@ export function mountAgentPresence(
     protectedInput: boolean,
   ) {
     bar.hidden = !status;
-    if (!status) return;
+    if (!status) {
+      icon.replaceChildren();
+      return;
+    }
     const { state } = status;
     bar.dataset.state = state;
     const terminal = state === "error" || state === "done";
     const summary = formatAgentStatus(status);
     if (text.textContent !== summary) text.textContent = summary;
     text.title = summary;
-    icon.textContent = { working: "", blocked: "!", done: "✓", error: "!" }[
-      state
-    ];
+    if (state === "working")
+      updateAgentPointer(icon, agentPointerFor(status.agent));
+    else icon.textContent = state === "done" ? "✓" : "!";
     progress.hidden = status.progress === undefined;
     if (status.progress !== undefined) progress.value = status.progress;
     follow.hidden = state !== "working";

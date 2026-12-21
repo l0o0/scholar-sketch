@@ -22,7 +22,9 @@ import type {
   SlideDeck,
 } from "../../../src/modules/slides/schema";
 import type { ManuscriptCitation } from "../../../src/modules/markdown/paper/citations";
+import { AgentPointerIcon } from "../../whiteboard/src/chrome";
 import { slidesWebMessages } from "./locale";
+import type { AgentPointer } from "../../../src/agent-pointer";
 
 export type PageOptions = {
   supportsLibraryLinks?: boolean;
@@ -246,6 +248,7 @@ export function Stage({
   slide,
   interactive,
   agentHighlight,
+  agentPointer,
   agentUpdated,
   onField,
   onReview,
@@ -256,6 +259,7 @@ export function Stage({
   slide: Slide;
   interactive?: boolean;
   agentHighlight?: { blockId?: string };
+  agentPointer?: AgentPointer;
   agentUpdated?: string[];
   onField?: (field: EditField) => void;
   onReview?: (pin: { x: number; y: number }, blockId?: string) => void;
@@ -263,7 +267,9 @@ export function Stage({
   onOverflow?: (value: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null),
-    paper = useRef<HTMLDivElement>(null);
+    paper = useRef<HTMLDivElement>(null),
+    pointer = useRef<HTMLSpanElement>(null),
+    painted = useRef<Slide | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const node = ref.current!;
@@ -274,6 +280,30 @@ export function Stage({
     return () => observer.disconnect();
   }, []);
   const scale = Math.min(size.w / 1280, size.h / 720);
+  // Stay outside the rendered/exportable page. Point into the block from
+  // its outer edge so the icon won't sit between two columns of text.
+  function placePointer(page: HTMLElement) {
+    const node = pointer.current;
+    if (!node || painted.current !== slide) return;
+    const target = agentHighlight?.blockId
+      ? page.querySelector("[data-agent-highlight]")
+      : page;
+    const base = page.getBoundingClientRect();
+    const box = target?.getBoundingClientRect();
+    node.hidden =
+      !box ||
+      !base.width ||
+      !base.height ||
+      box.top >= base.bottom ||
+      box.left >= base.right;
+    if (!box || node.hidden) return;
+    const left = box.left - base.left < base.right - box.right;
+    const x = ((left ? box.left : box.right) - base.left) / base.width;
+    const y = (box.top - base.top) / base.height;
+    node.style.left = `clamp(16px, ${x * 100}%, calc(100% - 16px))`;
+    node.style.top = `clamp(0px, ${y * 100}%, calc(100% - 18px))`;
+    node.classList.toggle("is-left", left);
+  }
   function markAgentBlocks(page: HTMLElement) {
     for (const [attr, ids] of [
       [
@@ -291,19 +321,29 @@ export function Stage({
     }
   }
   useLayoutEffect(() => {
-    if (paper.current) markAgentBlocks(paper.current);
-  }, [agentHighlight, agentUpdated]);
+    const page = paper.current?.querySelector<HTMLElement>(".zmd-slides-page");
+    if (page && painted.current === slide) {
+      markAgentBlocks(page);
+      placePointer(page);
+    } else {
+      painted.current = null;
+      if (pointer.current) pointer.current.hidden = true;
+    }
+  }, [agentHighlight, agentPointer, agentUpdated, slide, scale]);
   const measure = (page: HTMLElement) => {
     const alive = () => page.isConnected && paper.current?.contains(page);
     if (!alive()) return;
+    painted.current = slide;
     markAgentBlocks(page);
-    onOverflow?.(slideOverflows(page));
-    const late = () => {
-      if (alive()) onOverflow?.(slideOverflows(page));
+    const refresh = () => {
+      if (!alive()) return;
+      placePointer(page);
+      onOverflow?.(slideOverflows(page));
     };
+    refresh();
     for (const img of page.querySelectorAll("img"))
-      if (!img.complete) img.addEventListener("load", late, { once: true });
-    void document.fonts?.ready.then(late);
+      if (!img.complete) img.addEventListener("load", refresh, { once: true });
+    void document.fonts?.ready.then(refresh);
   };
   return (
     <div
@@ -378,6 +418,11 @@ export function Stage({
           <Page deck={deck} slide={slide} onReady={measure} />
           {children}
         </div>
+        {agentHighlight && agentPointer && agentPointer !== "none" && (
+          <span ref={pointer} className="ss-agent-pointer" aria-hidden="true">
+            <AgentPointerIcon pointer={agentPointer} />
+          </span>
+        )}
       </div>
     </div>
   );

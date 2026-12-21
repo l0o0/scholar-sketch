@@ -309,6 +309,7 @@ export function SlidesApp({
       ? {
           state: "working",
           agent: activity.agent,
+          pointer: activity.pointer,
           sessionId: activity.sessionId,
           target: { slideId: activity.page.id, blockId: activity.blockId },
         }
@@ -1514,7 +1515,10 @@ export function SlidesApp({
                     <Stage
                       deck={liveDeck}
                       slide={livePage?.page ?? slide}
-                      agentHighlight={livePage ?? undefined}
+                      agentHighlight={
+                        grid ? undefined : (livePage ?? undefined)
+                      }
+                      agentPointer={status?.pointer ?? livePage?.pointer}
                       agentUpdated={agentUpdated?.get(slide.id)}
                       interactive={editable && !review && !livePage}
                       onOverflow={setOverflow}

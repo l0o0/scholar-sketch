@@ -14,6 +14,7 @@ test("defines the settings pages in a stable order", () => {
       ["editor", "type"],
       ["whiteboard", "canvas"],
       ["slides", "palette"],
+      ["agents", "pointer"],
       ["shortcuts", "keyboard"],
       ["about", "info"],
     ],

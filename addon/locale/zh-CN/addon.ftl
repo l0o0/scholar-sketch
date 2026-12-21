@@ -1599,3 +1599,16 @@ slides-workspace-one-excerpt = 每张摘录卡请选择一条 PDF 批注。
 slides-workspace-images = 演示稿图片
 slides-workspace-draft-backup-failed = 草稿备份也未成功。请先导出草稿，再关闭标签页。
 slides-workspace-draft-recovery = 演示稿保存失败。可在文件历史中找回草稿。
+
+settings-page-agents = Agent 光标
+agent-pointer-description = 选择或输入状态栏中的 Agent 名称，再选择光标。
+agent-pointer-name = Agent 名称
+agent-pointer-reset = 恢复默认
+agent-pointer-cat = 小橘猫
+agent-pointer-rabbit = 白兔
+agent-pointer-fox = 小狐狸
+agent-pointer-panda = 熊猫
+agent-pointer-owl = 猫头鹰
+agent-pointer-robot = 机器人
+agent-pointer-classic = 经典箭头
+agent-pointer-none = 隐藏

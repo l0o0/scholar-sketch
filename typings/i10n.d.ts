@@ -3,6 +3,17 @@
 /* eslint-disable */
 // @ts-nocheck
 export type FluentMessageId =
+  | 'agent-pointer-cat'
+  | 'agent-pointer-classic'
+  | 'agent-pointer-description'
+  | 'agent-pointer-fox'
+  | 'agent-pointer-name'
+  | 'agent-pointer-none'
+  | 'agent-pointer-owl'
+  | 'agent-pointer-panda'
+  | 'agent-pointer-rabbit'
+  | 'agent-pointer-reset'
+  | 'agent-pointer-robot'
   | 'annotation-export-create'
   | 'annotation-export-empty'
   | 'annotation-export-failed'
@@ -675,6 +686,7 @@ export type FluentMessageId =
   | 'settings-markdown-toolbar-description'
   | 'settings-markdown-toolbar-hidden'
   | 'settings-page-about'
+  | 'settings-page-agents'
   | 'settings-page-editor'
   | 'settings-page-general'
   | 'settings-page-shortcuts'

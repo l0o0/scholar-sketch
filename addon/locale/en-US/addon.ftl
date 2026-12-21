@@ -1614,3 +1614,16 @@ slides-workspace-one-excerpt = Select one PDF annotation for this excerpt card.
 slides-workspace-images = Presentation images
 slides-workspace-draft-backup-failed = The recovery copy also failed. Export your draft before closing this tab.
 slides-workspace-draft-recovery = Saving the presentation failed. Your draft is available in file history.
+
+settings-page-agents = Agent cursors
+agent-pointer-description = Choose or enter the agent name shown in the status bar, then pick a cursor.
+agent-pointer-name = Agent name
+agent-pointer-reset = Reset
+agent-pointer-cat = Ginger cat
+agent-pointer-rabbit = Rabbit
+agent-pointer-fox = Fox
+agent-pointer-panda = Panda
+agent-pointer-owl = Owl
+agent-pointer-robot = Robot
+agent-pointer-classic = Classic
+agent-pointer-none = Hidden
