@@ -164,6 +164,27 @@ test("an empty note still produces a valid single cover slide", () => {
 const shown = (slide: { blocks: { type: string; text?: string }[] }) =>
   slide.blocks.map((block) => block.text ?? "").join("\n");
 
+test("frontmatter stays out of slides without consuming a later slide break", () => {
+  const body = "## First\nKeep me\n\n---\n\n## Second\nResult";
+  assert.deepEqual(valid("Talk", "---\n---\n" + body), valid("Talk", body));
+  assert.deepEqual(
+    valid("Talk", "---\ninternal: private\n...\n\n## Public\nBody"),
+    valid("Talk", "## Public\nBody"),
+  );
+});
+
+test("a standalone note marker after a list or quote ends the public content", () => {
+  for (const line of ["- Finding", "> Finding", "- Note:", "> Note:"]) {
+    const [, slide, next] = valid(
+      "Talk",
+      "## Results\n" + line + "\nNote:\n\nPrivate\n\n## Next\nPublic",
+    );
+    assert.equal(shown(slide), "Results\n" + line);
+    assert.equal(slide.notes, "Private");
+    assert.equal(shown(next), "Next\nPublic");
+  }
+});
+
 test("a heading in the speaker notes never titles the public slide", () => {
   const slides = valid(
     "Talk",
@@ -216,16 +237,17 @@ test("a speaker marker merged into a Setext heading stays private with or withou
   }
 });
 
-test("a Note: line inside fenced code stays code on the slide", () => {
-  const [, slide] = valid(
-    "Talk",
-    ["## Config", "", "```", "Note:", "public value", "```", "", "After"].join(
-      "\n",
-    ),
-  );
-  assert.match(shown(slide), /Note:\npublic value/);
-  assert.match(shown(slide), /After/);
-  assert.equal(slide.notes, undefined);
+test("note markers in code blocks stay public, including inside a list", () => {
+  for (const code of [
+    "```\nNote:\npublic value\n```",
+    "- ```\n  Note:\n  public value\n  ```",
+    "    Note:\n    public value",
+  ]) {
+    const [, slide] = valid("Talk", "## Config\n\n" + code + "\n\nAfter");
+    assert.match(shown(slide), /Note:\n *public value/);
+    assert.match(shown(slide), /After/);
+    assert.equal(slide.notes, undefined);
+  }
 });
 
 test("body and speaker note limits keep Unicode characters intact", () => {

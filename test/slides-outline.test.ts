@@ -110,6 +110,52 @@ test("both conversion paths retain precise Zotero sources on stage without leaki
   }
 });
 
+test("image descriptions retain source labels without exporting Zotero destinations", async (t) => {
+  const win = new Window();
+  t.after(() => win.close());
+  const href = "zotero://open-pdf/groups/12/items/ATTACH01?annotation=ANNOT001";
+  const [, slide] = deckSlidesFromMarkdown(
+    "Talk",
+    '## Results\n![Figure](assets/a.png "[Source](' + href + ')")',
+    (path) => path,
+  );
+  slide.overlays = [
+    {
+      id: "detail",
+      type: "image",
+      asset: "assets/a.png",
+      x: 10,
+      y: 10,
+      width: 32,
+      height: 32,
+      caption: "$x^2$ [Detail](" + href + ")",
+    },
+  ];
+  const deck = parseSlideDeck({
+    schemaVersion: 1,
+    title: "Talk",
+    slides: [slide],
+  });
+  const render = (openCitation?: (href: string) => void) =>
+    renderWebSlide(win.document as unknown as Document, deck, deck.slides[0], {
+      openCitation,
+      imageUrl: () => "",
+      missingImage: "",
+      missingCitation: "",
+    });
+  const output = await render();
+  assert.doesNotMatch(output.outerHTML, /zotero:|ATTACH01|ANNOT001/);
+  assert.equal(output.querySelector("figcaption")?.textContent, "Source");
+  assert.deepEqual(
+    [...output.querySelectorAll("img")].map((img) => img.alt),
+    ["Source", "x^2 Detail"],
+  );
+  const opened: string[] = [];
+  const stage = await render((url) => opened.push(url));
+  stage.querySelector<HTMLAnchorElement>("figcaption a")!.click();
+  assert.deepEqual(opened, [href]);
+});
+
 test("a grouped canvas creates ordered slides with portable sources and no embedded snapshot", () => {
   const group = {
     id: "group",

@@ -486,42 +486,23 @@ test("the workspace keeps review drafts across external and historical revisions
   assert.equal(latest.select.options.length, 3);
 });
 
-test("PNG export captures each logical page at 2× and publishes the numbered set only on success", async (t) => {
-  const fs = await import("node:fs/promises"),
-    path = await import("node:path");
-  const { setupSlides, sampleDeck } =
-    await import("./helpers/slides-fixture.ts");
-  const { exportSlidesPng } = await import("../src/modules/slides/png.ts");
-  const host = await setupSlides(t);
+function exportWindow(
+  t: test.TestContext,
+  destination: string,
+  browsingContext: object,
+) {
   const win = new Window(),
     content = new Window();
   t.after(async () => {
     await win.close();
     await content.close();
   });
-  const snapshot = await slidesService.create({
-    deck: {
-      ...sampleDeck,
-      title: "Test pages",
-      slides: [sampleDeck.slides[0], { ...sampleDeck.slides[0], id: "second" }],
+  Object.assign(ztoolkit, {
+    FilePicker: class {
+      async open() {
+        return destination;
+      }
     },
-  });
-  const parent = path.join(host.root, "exports");
-  await fs.mkdir(parent);
-  const toolkit = Object.getOwnPropertyDescriptor(globalThis, "ztoolkit");
-  Object.defineProperty(globalThis, "ztoolkit", {
-    configurable: true,
-    value: {
-      FilePicker: class {
-        async open() {
-          return parent;
-        }
-      },
-    },
-  });
-  t.after(() => {
-    if (toolkit) Object.defineProperty(globalThis, "ztoolkit", toolkit);
-    else Reflect.deleteProperty(globalThis, "ztoolkit");
   });
   Object.defineProperty(content.document.documentElement, "clientWidth", {
     value: 1280,
@@ -533,9 +514,99 @@ test("PNG export captures each logical page at 2× and publishes the numbered se
   Object.defineProperty(content.document, "fonts", {
     value: { ready: Promise.resolve() },
   });
+  Object.defineProperty(win.document, "createXULElement", {
+    value: () => {
+      const frame = win.document.createElement("div");
+      Object.defineProperties(frame, {
+        contentDocument: { value: content.document },
+        browsingContext: { value: browsingContext },
+      });
+      queueMicrotask(() => frame.dispatchEvent(new win.Event("load")));
+      return frame;
+    },
+  });
+  return { win, content };
+}
+
+test("PDF export reports a conflict to the workspace and preserves the replacement file", async (t) => {
+  const fs = await import("node:fs/promises"),
+    path = await import("node:path");
+  const host = await setupSlides(t);
+  const snapshot = await slidesService.create({ deck: sampleDeck });
+  const target = path.join(host.root, "talk.pdf");
+  await fs.writeFile(target, "mine");
+  const before = new Set(await fs.readdir(host.root));
+  Object.assign(Zotero, { getTempDirectory: () => ({ path: host.root }) });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "Components");
+  Object.defineProperty(globalThis, "Components", {
+    configurable: true,
+    value: {
+      classes: {
+        "@mozilla.org/gfx/printsettings-service;1": {
+          getService: () => ({ createNewPrintSettings: () => ({}) }),
+        },
+      },
+      interfaces: { nsIPrintSettings: {} },
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "Components", previous);
+    else Reflect.deleteProperty(globalThis, "Components");
+  });
+  const { win } = exportWindow(t, target, {
+    async print({ toFileName }: { toFileName: string }) {
+      await fs.writeFile(toFileName, "%PDF-test");
+      await fs.writeFile(target, "next");
+    },
+  });
+  const tab = await openTestWorkspace(
+    t,
+    win,
+    host.item(snapshot.itemID),
+    snapshot,
+  );
+  t.after(() => tab.view.dispose());
+  await assert.rejects(
+    tab.request("export", { format: "pdf", styleCss: tab.style() }),
+    { message: getString("slides-view-export-conflict") },
+  );
+  assert.equal(await fs.readFile(target, "utf8"), "next");
+  assert.deepEqual(new Set(await fs.readdir(host.root)), before);
+});
+
+test("PNG export captures each logical page at 2× and publishes the numbered set only on success", async (t) => {
+  const fs = await import("node:fs/promises"),
+    path = await import("node:path");
+  const { exportSlidesPng } = await import("../src/modules/slides/png.ts");
+  const host = await setupSlides(t);
+  const snapshot = await slidesService.create({
+    deck: {
+      ...sampleDeck,
+      title: "Test pages",
+      slides: [sampleDeck.slides[0], { ...sampleDeck.slides[0], id: "second" }],
+    },
+  });
+  const parent = path.join(host.root, "exports");
+  await fs.mkdir(parent);
   let current = true,
     stopOnSecond = false;
   let overflow = false;
+  let sampled = "";
+  const { win, content } = exportWindow(t, parent, {
+    currentWindowGlobal: {
+      drawSnapshot: async (rect: DOMRect, scale: number) => {
+        assert.deepEqual(
+          [rect.x, rect.y, rect.width, rect.height, scale],
+          [0, 0, 1280, 720, 2],
+        );
+        const pages = content.document.querySelectorAll(".zmd-slides-page");
+        assert.equal(pages.length, 1);
+        const page = pages[0].getAttribute("data-slide-id")!;
+        if (stopOnSecond && page === "second") current = false;
+        return { page, close() {} };
+      },
+    },
+  });
   const measurements = (height: boolean) =>
     function (this: HTMLElement) {
       return this.classList.contains("zmd-slides-blocks")
@@ -556,35 +627,6 @@ test("PNG export captures each logical page at 2× and publishes the numbered se
           : 0;
       },
       configurable: true,
-    },
-  });
-  let sampled = "";
-  Object.defineProperty(win.document, "createXULElement", {
-    value: () => {
-      const frame = win.document.createElement("div");
-      Object.defineProperties(frame, {
-        contentDocument: { value: content.document },
-        browsingContext: {
-          value: {
-            currentWindowGlobal: {
-              drawSnapshot: async (rect: DOMRect, scale: number) => {
-                assert.deepEqual(
-                  [rect.x, rect.y, rect.width, rect.height, scale],
-                  [0, 0, 1280, 720, 2],
-                );
-                const pages =
-                  content.document.querySelectorAll(".zmd-slides-page");
-                assert.equal(pages.length, 1);
-                const page = pages[0].getAttribute("data-slide-id")!;
-                if (stopOnSecond && page === "second") current = false;
-                return { page, close() {} };
-              },
-            },
-          },
-        },
-      });
-      queueMicrotask(() => frame.dispatchEvent(new win.Event("load")));
-      return frame;
     },
   });
   t.mock.method(win.HTMLCanvasElement.prototype, "getContext", function (
