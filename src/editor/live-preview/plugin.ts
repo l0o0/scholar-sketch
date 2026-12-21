@@ -868,7 +868,7 @@ const isQuoteLine = (state: EditorState, number: number) =>
   !!cachedLineParse(state.doc.line(number).text, false).quote;
 
 /** The callout a quote line belongs to, from the first line of its block. */
-function calloutLine(state: EditorState, number: number) {
+function quoteCalloutType(state: EditorState, number: number) {
   let start = number;
   while (start > 1 && number - start < CALLOUT_SCAN_LIMIT) {
     if (!isQuoteLine(state, start - 1)) break;
@@ -878,12 +878,7 @@ function calloutLine(state: EditorState, number: number) {
   const text = state.doc.line(start).text;
   const quote = cachedLineParse(text, false).quote;
   const header = quote ? calloutHeader(text.slice(quote.markEnd)) : null;
-  if (!header) return null;
-  return {
-    type: header.type,
-    first: start === number,
-    last: !isQuoteLine(state, number + 1),
-  };
+  return header?.type ?? null;
 }
 
 /**
@@ -972,24 +967,33 @@ export function buildBlockDecorations(
         ),
       );
     } else if (parsed.list) {
-      ranges.push(Decoration.line({ class: "zmd-lp-list" }).range(line.from));
+      const hanging =
+        !parsed.list.indent && !structure.markers.tasks.has(lineNumber);
+      ranges.push(
+        Decoration.line({
+          class: hanging ? "zmd-lp-list zmd-lp-list-item" : "zmd-lp-list",
+        }).range(line.from),
+      );
     } else if (parsed.quote) {
-      const callout = calloutLine(state, lineNumber);
+      const callout = quoteCalloutType(state, lineNumber);
+      const block = callout ? "zmd-lp-callout" : "zmd-lp-quote";
+      const classes = [
+        "zmd-lp-quote",
+        callout && block,
+        !isQuoteLine(state, lineNumber - 1) && `${block}-first`,
+        !isQuoteLine(state, lineNumber + 1) && `${block}-last`,
+      ]
+        .filter(Boolean)
+        .join(" ");
       ranges.push(
         callout
           ? Decoration.line({
               attributes: {
-                class: [
-                  "zmd-lp-quote zmd-lp-callout",
-                  callout.first ? "zmd-lp-callout-first" : "",
-                  callout.last ? "zmd-lp-callout-last" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" "),
-                style: `--zmd-callout-color:${calloutColor(callout.type)}`,
+                class: classes,
+                style: `--zmd-callout-color:${calloutColor(callout)}`,
               },
             }).range(line.from)
-          : Decoration.line({ class: "zmd-lp-quote" }).range(line.from),
+          : Decoration.line({ class: classes }).range(line.from),
       );
     } else if (line.text.trim()) {
       // Only top-level paragraphs get spacing. Soft wraps, list continuations,

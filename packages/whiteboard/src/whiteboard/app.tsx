@@ -4593,6 +4593,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                 : existing;
             }),
           );
+          // A remove/add pair may reuse an ID with different endpoints.
           const changedEdges = new Set(
             reserved.operations.flatMap((op) =>
               op.op === "addConnection" ? [op.id] : [],
@@ -4601,7 +4602,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           setEdges(
             flow.edges.map((edge) =>
               changedEdges.has(edge.id)
-                ? { ...edge, className: "zmd-agent-edge" }
+                ? edge
                 : (oldEdges.get(edge.id) ?? edge),
             ),
           );
@@ -5172,13 +5173,12 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
           2,
       }
     : null;
+  const editingNoteType =
+    editingNode?.data.model.kind === "note"
+      ? getNoteType(editingNode.data.model)
+      : undefined;
   const editingSurfaceDefaults = editingNode
-    ? canvasNodeSurfaceDefaults(
-        editingNode.data.model.kind,
-        editingNode.data.model.kind === "note"
-          ? getNoteType(editingNode.data.model)
-          : undefined,
-      )
+    ? canvasNodeSurfaceDefaults(editingNode.data.model.kind, editingNoteType)
     : undefined;
   const editingScreen = editingNode
     ? flowRef.current?.flowToScreenPosition(editingNode.position)
@@ -6222,6 +6222,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
               <div
                 className={`zmd-board-editor is-in-shape nodrag nopan nowheel${editingStroke ? " is-stroke-label" : ""}`}
                 data-kind={editingNode.type}
+                data-note-type={editingNoteType}
                 data-shape={editingNode.data.model.style?.shape}
                 style={{
                   borderWidth:
@@ -6299,11 +6300,8 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                         : labels.editText
                     }
                     placeholder={
-                      editingNode.data.model.kind === "note"
-                        ? noteTypePrompt(
-                            labels,
-                            getNoteType(editingNode.data.model),
-                          )
+                      editingNoteType
+                        ? noteTypePrompt(labels, editingNoteType)
                         : undefined
                     }
                     className="zmd-board-in-shape-edit"

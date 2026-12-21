@@ -13,8 +13,10 @@ import type {
 } from "../modules/markdown/editor-protocol";
 import {
   createAgentDraftCard,
+  disposeAgentDraftCard,
   updateAgentDraftCard,
 } from "../modules/markdown/agent-draft-display";
+import { agentDraftDiff } from "../modules/markdown/agent-draft-diff";
 
 // Live-preview cells own a native editable surface outside CodeMirror’s content DOM.
 export const agentWidgetBusy = Facet.define<() => boolean>();
@@ -39,15 +41,24 @@ export const agentDraftDecorations = StateField.define<DecorationSet>({
 });
 
 class DraftWidget extends WidgetType {
+  readonly changes;
   constructor(readonly draft: EditorAgentDraft) {
     super();
+    this.changes = agentDraftDiff(draft.quote, draft.text);
   }
   toDOM(view: EditorView) {
-    return createAgentDraftCard(view.dom.ownerDocument, this.draft);
+    return createAgentDraftCard(
+      view.dom.ownerDocument,
+      this.draft,
+      this.changes,
+    );
   }
   updateDOM(node: HTMLElement) {
-    updateAgentDraftCard(node, this.draft);
+    updateAgentDraftCard(node, this.draft, this.changes);
     return true;
+  }
+  destroy(node: HTMLElement) {
+    disposeAgentDraftCard(node);
   }
 }
 
@@ -60,8 +71,9 @@ export function showAgentDraft(doc: Text, draft: EditorAgentDraft | null) {
     return setDraft.of(Decoration.none);
   }
   const line = doc.lineAt(draft.to > draft.from ? draft.to - 1 : draft.from);
+  const widget = new DraftWidget(draft);
   const row = Decoration.widget({
-    widget: new DraftWidget(draft),
+    widget,
     side: 1,
     block: true,
   }).range(line.to);
@@ -73,6 +85,12 @@ export function showAgentDraft(doc: Text, draft: EditorAgentDraft | null) {
             Decoration.mark({ class: "zmd-agent-range" }).range(
               draft.from,
               draft.to,
+            ),
+            ...widget.changes.removed.map(({ from, to }) =>
+              Decoration.mark({ class: "zmd-agent-removed" }).range(
+                draft.from + from,
+                draft.from + to,
+              ),
             ),
             row,
           ],

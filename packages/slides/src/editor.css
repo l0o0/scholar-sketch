@@ -367,15 +367,26 @@ body,
 .ss-inline-input {
   position: absolute;
   z-index: 120;
+}
+.ss-paper textarea:is(.ss-inline-input, .slides-free-editor) {
   resize: none;
-  outline: 2px solid var(--selected) !important;
-  outline-offset: 0 !important;
+  outline: 2px solid var(--selected);
+  outline-offset: 1px;
+  border-radius: 3px;
   border: 0;
   box-sizing: border-box;
   padding: 0;
   margin: 0;
-  overflow-wrap: break-word;
-  box-shadow: var(--zmd-menu-shadow);
+  overflow-wrap: anywhere;
+  caret-color: currentColor;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--selected) 10%, transparent);
+}
+.ss-paper textarea:is(.ss-inline-input, .slides-free-editor)::selection {
+  color: inherit;
+  background-color: color-mix(in srgb, var(--selected) 25%, transparent);
+}
+.slides-free-editor {
+  min-height: 1lh;
 }
 .ss-notes {
   display: flex;
@@ -1043,6 +1054,7 @@ body,
   pointer-events: none;
   user-select: none;
   margin: -2px 0 0 -2px;
+  transition-property: none;
 }
 .ss-agent-pointer svg {
   display: block;
@@ -1050,8 +1062,11 @@ body,
   height: 28px;
 }
 .ss-agent-pointer.is-left {
-  transform: translateX(-100%) scaleX(-1);
-  margin-left: 2px;
+  transform: scaleX(-1);
+  margin-left: -26px;
+}
+.ss-paper-space:has(.ss-page-mount[data-render-failed]) .ss-agent-pointer {
+  display: none;
 }
 .ss-agent-activity[data-state="working"] .ss-agent-symbol {
   margin: 0;
@@ -1135,20 +1150,27 @@ body,
 }
 .ss-stage [data-agent-highlight],
 .ss-stage[data-agent-page] .ss-paper-space {
-  outline: 2px solid var(--selected);
-  outline-offset: 2px;
+  outline: 2px solid color-mix(in srgb, var(--selected) 78%, transparent);
+  outline-offset: 3px;
 }
 .ss-stage [data-agent-highlight] {
-  background-color: var(--selected-wash);
+  background-color: color-mix(in srgb, var(--selected-wash) 60%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ss-stage [data-agent-highlight],
+  .ss-agent-pointer[data-glide] {
+    transition-property: left, top, margin-left;
+    transition-duration: 190ms;
+    transition-timing-function: cubic-bezier(0.25, 0.8, 0.35, 1);
+  }
+  .ss-stage [data-agent-highlight="enter"],
   .ss-stage[data-agent-page] .ss-paper-space {
-    animation: ss-agent-change 320ms ease-out;
+    animation: ss-agent-change 280ms ease-out;
   }
   @keyframes ss-agent-change {
     from {
-      box-shadow: 0 0 0 5px var(--selected-wash);
+      outline-color: var(--selected);
+      outline-offset: 6px;
+      box-shadow: 0 0 0 8px var(--selected-wash);
     }
     to {
       box-shadow: 0 0 0 0 transparent;

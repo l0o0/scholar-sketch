@@ -14,9 +14,11 @@ import type { MarkdownEditorHandle } from "./editor";
 import type { EditorAgentDraft } from "./editor-protocol";
 import {
   createAgentDraftCard,
+  disposeAgentDraftCard,
   updateAgentDraftCard,
 } from "./agent-draft-display";
 import { mountAgentPresence } from "./agent-presence";
+import { agentDraftDiff } from "./agent-draft-diff";
 import { stripFrontmatter } from "./frontmatter";
 import { reviewRevision } from "./review-model";
 
@@ -230,10 +232,63 @@ export function mountMarkdownAgentDraft(
       readingCommit.followed = true;
     }
   }
+  // The registry is shared by every tab in this window. Own only our ranges
+  // and leave the rendered DOM, links and the reader's selection untouched.
+  const readingMarks: Range[] = [];
+  const removedKey = "zmd-agent-removed";
+  function clearReadingMarks() {
+    if (!readingMarks.length) return;
+    const registry = doc.defaultView!.CSS.highlights;
+    const marks = registry.get(removedKey);
+    for (const range of readingMarks) marks?.delete(range);
+    readingMarks.length = 0;
+    if (marks?.size === 0) registry.delete(removedKey);
+  }
+  function markRemoved(
+    block: HTMLElement,
+    source: string,
+    draft: EditorAgentDraft,
+    removed: { from: number; to: number }[],
+  ) {
+    const win = doc.defaultView!;
+    const registry = win.CSS?.highlights;
+    const { quote } = draft;
+    if (!registry || !removed.length || !quote) return;
+    // A formatted or ambiguous fragment keeps the block-level highlight.
+    const node = block.firstChild;
+    if (!node || node !== block.lastChild || node.nodeType !== 3) return;
+    const text = node.nodeValue!;
+    const start = text.indexOf(quote);
+    // A hidden list marker can equal a digit or hyphen in the visible body.
+    // Only project when this exact run matches the complete source line(s).
+    const base = draft.from - start;
+    if (
+      start < 0 ||
+      text.lastIndexOf(quote) !== start ||
+      (base !== 0 && source[base - 1] !== "\n") ||
+      !source.startsWith(text, base) ||
+      (base + text.length !== source.length &&
+        source[base + text.length] !== "\n")
+    )
+      return;
+    const marks = registry.get(removedKey) ?? new win.Highlight();
+    for (const { from, to } of removed) {
+      const range = doc.createRange();
+      range.setStart(node, start + from);
+      range.setEnd(node, start + to);
+      marks.add(range);
+      readingMarks.push(range);
+    }
+    registry.set(removedKey, marks);
+  }
   function clearReading() {
+    clearReadingMarks();
     marked?.classList.remove("zmd-agent-range");
     marked = undefined;
-    card?.remove();
+    if (card) {
+      disposeAgentDraftCard(card);
+      card.remove();
+    }
     card = undefined;
   }
   function paintReading() {
@@ -253,8 +308,11 @@ export function mountMarkdownAgentDraft(
       block?.classList.add("zmd-agent-range");
       marked = block;
     }
-    if (!card) card = createAgentDraftCard(doc, visible);
-    else updateAgentDraftCard(card, visible);
+    const changes = agentDraftDiff(visible.quote, visible.text);
+    clearReadingMarks();
+    if (block) markRemoved(block, reading, visible, changes.removed);
+    if (!card) card = createAgentDraftCard(doc, visible, changes);
+    else updateAgentDraftCard(card, visible, changes);
     let anchor = block ?? next;
     while (anchor?.parentElement && anchor.parentElement !== article)
       anchor = anchor.parentElement;

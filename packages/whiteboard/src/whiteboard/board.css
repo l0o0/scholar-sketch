@@ -2337,7 +2337,7 @@
   box-shadow: none !important;
   background: transparent;
   color: var(--zmd-node-ink, var(--zmd-board-text, #111827));
-  caret-color: var(--zmd-node-ink, var(--zmd-board-text, #111827));
+  caret-color: currentColor;
   text-align: center;
   resize: none;
   overflow-y: auto;
@@ -2683,6 +2683,8 @@ html[data-theme="dark"] .zmd-board-pdf-page,
   font-size: var(--zmd-note-body-size);
   line-height: 1.5;
 }
+.zmd-board-editor[data-note-type]:not([data-note-type="note"])
+  .zmd-board-in-shape-edit,
 .zmd-board-card.is-note:not([data-note-type="note"])
   :is(
     .zmd-board-card-content:not(.zmd-board-card-markdown),

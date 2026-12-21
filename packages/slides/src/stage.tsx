@@ -24,6 +24,7 @@ import type {
 import type { ManuscriptCitation } from "../../../src/modules/markdown/paper/citations";
 import { AgentPointerIcon } from "../../whiteboard/src/chrome";
 import { slidesWebMessages } from "./locale";
+import type { SlideAgentPreview } from "./protocol";
 import type { AgentPointer } from "../../../src/agent-pointer";
 
 export type PageOptions = {
@@ -258,7 +259,7 @@ export function Stage({
   deck: SlideDeck;
   slide: Slide;
   interactive?: boolean;
-  agentHighlight?: { blockId?: string };
+  agentHighlight?: Pick<SlideAgentPreview, "agent" | "sessionId" | "blockId">;
   agentPointer?: AgentPointer;
   agentUpdated?: string[];
   onField?: (field: EditField) => void;
@@ -280,6 +281,15 @@ export function Stage({
     return () => observer.disconnect();
   }, []);
   const scale = Math.min(size.w / 1280, size.h / 720);
+  const scope =
+    agentHighlight &&
+    JSON.stringify([slide.id, agentHighlight.agent, agentHighlight.sessionId]);
+  const lastTarget = useRef<{ scope: string; block: string } | undefined>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    pointer.current?.removeAttribute("data-glide");
+  }, [scale]);
   // Stay outside the rendered/exportable page. Point into the block from
   // its outer edge so the icon won't sit between two columns of text.
   function placePointer(page: HTMLElement) {
@@ -296,7 +306,10 @@ export function Stage({
       !base.height ||
       box.top >= base.bottom ||
       box.left >= base.right;
-    if (!box || node.hidden) return;
+    if (!box || node.hidden) {
+      node.removeAttribute("data-glide");
+      return;
+    }
     const left = box.left - base.left < base.right - box.right;
     const x = ((left ? box.left : box.right) - base.left) / base.width;
     const y = (box.top - base.top) / base.height;
@@ -305,31 +318,48 @@ export function Stage({
     node.classList.toggle("is-left", left);
   }
   function markAgentBlocks(page: HTMLElement) {
-    for (const [attr, ids] of [
-      [
-        "data-agent-highlight",
-        agentHighlight?.blockId ? [agentHighlight.blockId] : [],
-      ],
-      ["data-agent-updated", agentUpdated ?? []],
-    ] as const) {
-      for (const row of page.querySelectorAll(`[${attr}]`))
-        row.removeAttribute(attr);
-      for (const id of ids)
-        page
-          .querySelector(`[data-block-id="${CSS.escape(id)}"]`)
-          ?.setAttribute(attr, "");
+    const row = (id: string) =>
+      page.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"]`);
+    const block = agentHighlight?.blockId;
+    const target = block ? row(block) : undefined;
+    const previous = lastTarget.current;
+    const changed = previous?.scope !== scope || previous?.block !== block;
+    // Streaming replaces the page DOM. Pulse once per target, not once per chunk.
+    for (const el of page.querySelectorAll("[data-agent-highlight]"))
+      if (el !== target) el.removeAttribute("data-agent-highlight");
+    if (target && (changed || !target.hasAttribute("data-agent-highlight")))
+      target.dataset.agentHighlight = changed ? "enter" : "";
+    if (changed && pointer.current) {
+      pointer.current.toggleAttribute(
+        "data-glide",
+        Boolean(
+          target &&
+          previous &&
+          previous.scope === scope &&
+          !pointer.current.hidden,
+        ),
+      );
     }
+    lastTarget.current =
+      scope && block && target ? { scope, block } : undefined;
+    for (const el of page.querySelectorAll("[data-agent-updated]"))
+      el.removeAttribute("data-agent-updated");
+    for (const id of agentUpdated ?? [])
+      row(id)?.setAttribute("data-agent-updated", "");
   }
   useLayoutEffect(() => {
+    if (!scope) lastTarget.current = undefined;
     const page = paper.current?.querySelector<HTMLElement>(".zmd-slides-page");
     if (page && painted.current === slide) {
       markAgentBlocks(page);
       placePointer(page);
     } else {
       painted.current = null;
-      if (pointer.current) pointer.current.hidden = true;
+      // Keep the cursor with the still-visible page until its replacement is ready.
+      if (pointer.current && !pointer.current.style.left)
+        pointer.current.hidden = true;
     }
-  }, [agentHighlight, agentPointer, agentUpdated, slide, scale]);
+  }, [agentHighlight, agentPointer, agentUpdated, slide, scale, scope]);
   const measure = (page: HTMLElement) => {
     const alive = () => page.isConnected && paper.current?.contains(page);
     if (!alive()) return;
@@ -419,7 +449,17 @@ export function Stage({
           {children}
         </div>
         {agentHighlight && agentPointer && agentPointer !== "none" && (
-          <span ref={pointer} className="ss-agent-pointer" aria-hidden="true">
+          <span
+            key={scope}
+            ref={pointer}
+            className="ss-agent-pointer"
+            aria-hidden="true"
+            onTransitionEnd={({ currentTarget }) => {
+              // A new target can change one axis while the other is finishing.
+              if (!currentTarget.getAnimations().length)
+                currentTarget.removeAttribute("data-glide");
+            }}
+          >
             <AgentPointerIcon pointer={agentPointer} />
           </span>
         )}
@@ -455,9 +495,13 @@ function followField(node: HTMLTextAreaElement, field: EditField) {
       fontSize: style.fontSize,
       fontFamily: style.fontFamily,
       fontWeight: style.fontWeight,
+      fontStyle: style.fontStyle,
+      textDecoration: style.textDecoration,
       lineHeight: style.lineHeight,
       letterSpacing: style.letterSpacing,
       textAlign: style.textAlign,
+      textWrapStyle: style.textWrapStyle,
+      overflowWrap: style.overflowWrap,
       padding: style.padding,
       ...slideTextColors(anchor),
     });

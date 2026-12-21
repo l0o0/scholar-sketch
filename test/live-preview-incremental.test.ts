@@ -3,7 +3,12 @@ import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
 import { EditorState, StateEffect } from "@codemirror/state";
 import { ensureSyntaxTree, forceParsing } from "@codemirror/language";
-import { EditorView, type DecorationSet } from "@codemirror/view";
+import {
+  drawSelection,
+  EditorView,
+  type DecorationSet,
+} from "@codemirror/view";
+import { editorThemeExtension } from "../src/editor/theme.ts";
 import { markdown } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { history, undo, redo } from "@codemirror/commands";
@@ -354,6 +359,39 @@ test("editing a Setext delimiter refreshes the preceding paragraph spacing", asy
   equivalent();
 });
 
+test("Live keeps list text aligned on activation and selections visible over filled blocks", async (t) => {
+  const doc = "- **A long item**\n- [ ] Task\n\n> Quote";
+  const { view, win } = await fixture(t, doc);
+  view.dispatch({
+    effects: StateEffect.appendConfig.of([
+      editorThemeExtension("light", 16, "live"),
+      drawSelection(),
+    ]),
+  });
+  const style = (selector: string) => {
+    const element = win.document.querySelector(selector);
+    assert.ok(element, selector);
+    return win.getComputedStyle(element);
+  };
+  const gutter = style(".zmd-lp-list-marker").minWidth;
+  assert.ok(gutter);
+  assert.equal(style(".zmd-lp-list").textIndent, `-${gutter}`);
+  view.dispatch({ selection: { anchor: 5 } });
+  assert.equal(style(".zmd-lp-list > .zmd-lp-syntax").minWidth, gutter);
+  assert.notEqual(
+    style(".zmd-lp-list + .zmd-lp-list").textIndent,
+    `-${gutter}`,
+  );
+
+  view.dispatch({
+    selection: { anchor: doc.indexOf("Quote"), head: doc.length },
+  });
+  const layer = style(".cm-selectionLayer");
+  assert.ok(Number(layer.zIndex) > 0);
+  assert.equal(layer.pointerEvents, "none");
+  assert.equal(view.state.doc.toString(), doc);
+});
+
 test("callout blocks are tinted as a whole and follow edits to their header", async (t) => {
   const doc = [
     "Intro",
@@ -382,7 +420,7 @@ test("callout blocks are tinted as a whole and follow edits to their header", as
     3: "zmd-lp-quote zmd-lp-callout zmd-lp-callout-first",
     4: "zmd-lp-quote zmd-lp-callout",
     5: "zmd-lp-quote zmd-lp-callout zmd-lp-callout-last",
-    7: "zmd-lp-quote",
+    7: "zmd-lp-quote zmd-lp-quote-first zmd-lp-quote-last",
   });
   // Turning the header into a plain quote updates the lines below it.
   const header = view.state.doc.line(3);
@@ -390,7 +428,12 @@ test("callout blocks are tinted as a whole and follow edits to their header", as
     changes: { from: header.from + 2, to: header.from + 12, insert: "" },
   });
   equivalent();
-  assert.equal(lineClasses()[5], "zmd-lp-quote");
+  assert.deepEqual(lineClasses(), {
+    3: "zmd-lp-quote zmd-lp-quote-first",
+    4: "zmd-lp-quote",
+    5: "zmd-lp-quote zmd-lp-quote-last",
+    7: "zmd-lp-quote zmd-lp-quote-first zmd-lp-quote-last",
+  });
   view.dispatch({
     changes: { from: view.state.doc.line(3).from + 2, insert: "[!tip]" },
   });

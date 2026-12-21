@@ -335,10 +335,46 @@ test("review controls show the missing-citation warning, separate candidates, an
   ]);
 });
 
+test("live Markdown drafts highlight edits and follow the latest change inside a sentence", (t) => {
+  const quote = "树荫让街道变凉。 The blue umbrella 👩‍🔬 stays here.";
+  const view = makeEditor(t, quote, [history(), agentDraftDecorations]);
+  const show = (text: string, original = quote) =>
+    view.dispatch({
+      effects: showAgentDraft(view.state.doc, {
+        from: 0,
+        to: original.length,
+        quote: original,
+        text,
+        label: "Editor",
+        pointer: "cat",
+      }),
+    });
+  const fragments = (selector: string) =>
+    Array.from(view.dom.querySelectorAll(selector), (el) => el.textContent);
+  const first = "树荫让街道变凉。 The red umbrella 👩‍💻 stays here.";
+  show(first);
+  assert.deepEqual(fragments(".zmd-agent-removed"), ["blue", "👩‍🔬"]);
+  assert.deepEqual(fragments(".zmd-agent-draft-text ins"), ["red", "👩‍💻"]);
+  const second = first.replace("街道", "街区");
+  show(second);
+  assert.deepEqual(fragments(".zmd-agent-draft-text"), [second]);
+  assert.deepEqual(fragments(".zmd-agent-draft-text ins"), ["区", "red", "👩‍💻"]);
+  const caret = view.dom.querySelector(".zmd-agent-draft-caret")!;
+  assert.equal(caret.previousSibling?.textContent, "区");
+  assert.ok(caret.querySelector('[data-agent-pointer="cat"]'));
+  show("");
+  assert.deepEqual(fragments(".zmd-agent-draft del"), [quote]);
+  show("Added", "");
+  show("Added text", "");
+  assert.deepEqual(fragments(".zmd-agent-draft-change"), [" text"]);
+  assert.equal(view.state.doc.toString(), quote);
+  assert.equal(undoDepth(view.state), 0);
+});
+
 test("a late-opening Markdown window replays the current draft in CodeMirror and the reading view without editing the document", async (t) => {
   t.after(createFakeZotero().install());
   writeAgentPointers({ Editor: "cat" });
-  const source = "Before\n\nOriginal text\n\nAfter";
+  const source = "2. 在第2页\n\nOriginal text\n\nAfter";
   const itemID = 9226;
   const owner = "live-markdown-test";
   const event = {
@@ -356,6 +392,19 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
   t.after(() => clearAgentEdits(owner));
   const view = makeEditor(t, source, [history(), agentDraftDecorations]);
   const doc = view.dom.ownerDocument;
+  const highlights = new Map<string, Set<Range>>();
+  Object.defineProperty(doc.defaultView!, "CSS", {
+    value: Object.assign(doc.defaultView!.CSS, { highlights }),
+    configurable: true,
+  });
+  Object.defineProperty(doc.defaultView!, "Highlight", {
+    value: Set,
+    configurable: true,
+  });
+  const markedText = () =>
+    [...highlights.values()].flatMap((set) =>
+      Array.from(set, (range) => range.toString()),
+    );
   const preview = doc.createElement("div");
   const article = doc.createElement("article");
   article.className = "zotero-markdown-preview-inner";
@@ -422,6 +471,7 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
     "Candidate",
   );
   surface.showPreview(source);
+  assert.deepEqual(markedText(), ["Original"]);
   assert.equal(
     article.querySelector(".zmd-agent-range")?.textContent,
     "Original text",
@@ -476,14 +526,25 @@ test("a late-opening Markdown window replays the current draft in CodeMirror and
   assert.equal(follow.disabled, false);
   selection.removeAllRanges();
   withdrawAgentEdit(itemID, { ...event, sequence: 3 }, owner);
+  assert.deepEqual(markedText(), []);
   assert.equal(badge.hidden, true);
   assert.deepEqual(pointers(), [undefined, undefined, undefined]);
   assert.equal(article.querySelector(".zmd-agent-draft"), null);
   assert.equal(view.dom.querySelector(".zmd-agent-range"), null);
 
   const third = painted();
-  publishAgentEdit(itemID, { ...event, sequence: 4 }, owner);
+  // A list marker is invisible in the reading DOM. Don't strike out the page number.
+  publishAgentEdit(
+    itemID,
+    { ...event, sequence: 4, from: 0, to: 1, quote: "2", text: "3" },
+    owner,
+  );
   await third;
+  assert.equal(
+    article.querySelector(".zmd-agent-draft-text")?.textContent,
+    "3",
+  );
+  assert.deepEqual(markedText(), []);
   view.dispatch({ changes: { from: source.length, insert: "!" } });
   assert.equal(view.dom.querySelector(".zmd-agent-draft"), null);
   surface.contentChanged();

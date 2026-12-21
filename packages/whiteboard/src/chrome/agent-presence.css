@@ -160,6 +160,10 @@
 .zmd-agent-ghost .zmd-board-card-body {
   overflow: hidden;
 }
+.zmd-agent-ghost .zmd-board-card-markdown {
+  white-space: pre-wrap;
+  overflow: hidden;
+}
 .zmd-agent-ghost > span,
 .zmd-agent-landing > span {
   position: absolute;
@@ -190,20 +194,26 @@
     opacity: 0;
   }
 }
-.react-flow__edge.zmd-agent-edge {
-  animation: zmd-agent-arrive 250ms ease-out;
-}
-@keyframes zmd-agent-arrive {
-  from {
-    opacity: 0.12;
+@media (prefers-reduced-motion: no-preference) {
+  .zmd-board-agent-pointer {
+    /* The viewport supplies live pan/zoom. Animate only board coordinates. */
+    transition:
+      left 200ms cubic-bezier(0.2, 0.75, 0.25, 1),
+      top 200ms cubic-bezier(0.2, 0.75, 0.25, 1);
   }
-  to {
-    opacity: 1;
+  .zmd-agent-ghost.is-agent-target {
+    animation: zmd-agent-target 680ms ease-out;
+  }
+}
+@keyframes zmd-agent-target {
+  26% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, currentColor 50%, transparent),
+      0 0 0 6px color-mix(in srgb, currentColor 12%, transparent);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .zmd-agent-landing,
-  .react-flow__edge.zmd-agent-edge {
+  .zmd-agent-landing {
     animation: none;
   }
 }

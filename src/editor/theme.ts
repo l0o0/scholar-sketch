@@ -31,11 +31,14 @@ const FONT_PROSE =
   'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
 const editorInsets = proseSideInsets("vw");
+const listIndent = "1.55em";
 
 function createLiveEditorGeometry(leftInset: string) {
   return {
     contentPadding: `${PROSE_TOP_INSET} 0 8px`,
     linePadding: `0 ${editorInsets.right} 0 ${leftInset}`,
+    draftInsets: `${leftInset} ${editorInsets.right}`,
+    listStart: `calc(${leftInset} + ${listIndent})`,
     tableMargin: `0 ${editorInsets.right} 0 ${leftInset}`,
     tablePadding: "0",
     tableEdgeSize: editorInsets.right,
@@ -49,6 +52,9 @@ function createLivePreviewStyles(
   liveGeometry: ReturnType<typeof createLiveEditorGeometry>,
 ) {
   return {
+    ".zmd-agent-draft": {
+      marginInline: liveGeometry.draftInsets,
+    },
     ".zmd-lp-mermaid": {
       margin: liveGeometry.tableMargin,
     },
@@ -110,18 +116,40 @@ function createLivePreviewStyles(
       paddingTop: "0.5em",
       paddingBottom: "0.2em",
     },
-    // Lists keep the shared line inset (34px left): the marker's own min-width
-    // provides the item indent, so bullets align with paragraph text.
-    ".zmd-lp-list-marker": {
+    // Reserve the same gutter for the raw prefix and the rendered marker.
+    // Wrapped lines then start under the item text, even while editing.
+    ".cm-line.zmd-lp-list-item": {
+      paddingInlineStart: liveGeometry.listStart,
+      textIndent: `-${listIndent}`,
+    },
+    ".cm-line.zmd-lp-list-item + .cm-line.zmd-lp-list-item": {
+      paddingTop: "0.25em",
+    },
+    ".zmd-lp-list-item > .zmd-lp-syntax:first-child, .zmd-lp-list-marker": {
       display: "inline-block",
-      minWidth: "1.5em",
+      minWidth: listIndent,
+      textIndent: "0",
       whiteSpace: "pre",
+    },
+    ".zmd-lp-list-marker": {
       userSelect: "none",
+      opacity: "0.68",
     },
     ".cm-line.zmd-lp-quote": {
       borderLeft: "3px solid",
       margin: liveGeometry.tableMargin,
       padding: "0 1em",
+    },
+    ".cm-line.zmd-lp-quote:not(.zmd-lp-callout)": {
+      borderLeftWidth: "2px",
+    },
+    ".cm-line.zmd-lp-quote-first": {
+      borderTopRightRadius: "5px",
+      paddingTop: "0.5em",
+    },
+    ".cm-line.zmd-lp-quote-last": {
+      borderBottomRightRadius: "5px",
+      paddingBottom: "0.5em",
     },
     ".zmd-lp-strong": {
       fontWeight: "700",
@@ -698,9 +726,37 @@ function baseEditorThemeExtension(
   const livePreviewStyles = createLivePreviewStyles(liveGeometry);
   const contentPadding = isLive ? liveGeometry.contentPadding : "14px 8px";
   const contentPaddingTop = `calc(${contentPadding.split(" ")[0]} + var(--zmd-editor-top-inset, 0px))`;
+  const tokens = THEME_TOKENS[theme];
+  const selectionStyles = {
+    // CodeMirror puts drawSelection behind text with an inline z-index.
+    // Live quotes and code have opaque fills that would hide the selection.
+    "&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection":
+      {
+        backgroundColor: `var(--zmd-editor-selection, ${tokens.selection})`,
+      },
+    ".cm-activeLine": {
+      backgroundColor: isLive
+        ? "var(--zmd-line-focus, transparent)"
+        : tokens.activeLine,
+    },
+    ...(isLive
+      ? {
+          ".cm-selectionLayer": {
+            zIndex: "1 !important",
+            pointerEvents: "none",
+          },
+          "&.cm-focused": {
+            "--zmd-line-focus": tokens.activeLine,
+          },
+          ".cm-activeLine:is(.zmd-lp-h1, .zmd-lp-h2, .zmd-lp-h3, .zmd-lp-h4, .zmd-lp-h5, .zmd-lp-h6)":
+            {
+              backgroundClip: "content-box",
+            },
+        }
+      : {}),
+  };
 
   if (theme === "dark") {
-    const tokens = THEME_TOKENS.dark;
     return EditorView.theme(
       {
         "&": {
@@ -748,15 +804,7 @@ function baseEditorThemeExtension(
         ".cm-cursor, .cm-dropCursor": {
           borderLeftColor: tokens.accent,
         },
-        "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-          {
-            backgroundColor: tokens.selection,
-          },
-        ".cm-activeLine": {
-          backgroundColor: isLive
-            ? "rgba(255, 255, 255, 0.025)"
-            : tokens.activeLine,
-        },
+        ...selectionStyles,
         ".cm-gutters": {
           backgroundColor: tokens.surface2,
           color: tokens.textFaint,
@@ -803,7 +851,6 @@ function baseEditorThemeExtension(
     );
   }
 
-  const tokens = THEME_TOKENS.light;
   return EditorView.theme({
     "&": {
       height: "100%",
@@ -850,13 +897,7 @@ function baseEditorThemeExtension(
     ".cm-cursor, .cm-dropCursor": {
       borderLeftColor: tokens.accent,
     },
-    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-      {
-        backgroundColor: tokens.selection,
-      },
-    ".cm-activeLine": {
-      backgroundColor: isLive ? "rgba(37, 99, 235, 0.025)" : tokens.activeLine,
-    },
+    ...selectionStyles,
     ".cm-gutters": {
       backgroundColor: tokens.surface2,
       color: tokens.textFaint,
@@ -948,7 +989,9 @@ function markdownStyleTheme(
       fontSize: `${style.fontSize}px`,
       backgroundColor: colors.background,
       color: colors.text,
+      "--zmd-editor-selection": `${colors.accent}${theme === "dark" ? "4d" : "33"}`,
     },
+    "&.cm-focused": { "--zmd-line-focus": `${colors.accent}0a` },
     ".cm-scroller": {
       fontFamily,
       lineHeight: String(style.lineHeight),
@@ -977,7 +1020,6 @@ function markdownStyleTheme(
       ? {
           ...headings,
           ".cm-line.zmd-lp-prose-break": {
-            fontSize: "min(1em, var(--zmd-prose-gap))",
             lineHeight: "var(--zmd-prose-gap)",
           },
           ".zmd-lp-prose-break + .cm-line": {
@@ -989,7 +1031,7 @@ function markdownStyleTheme(
           ".cm-line.zmd-lp-paragraph-start": {
             paddingTop: `max(0px, calc(${style.paragraphSpacing}em - var(--zmd-gap-before, 0px)))`,
           },
-          ".cm-content > .cm-line:first-child": {
+          ".cm-content > .cm-line:first-child:not(.zmd-lp-quote)": {
             paddingTop: "0",
           },
           ".cm-line.zmd-lp-quote": {

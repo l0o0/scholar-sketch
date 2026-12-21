@@ -260,6 +260,27 @@ test("inline editing follows a wrapped title and a reflowed table cell without r
     assert.notEqual(win.getComputedStyle(stage(selector)).visibility, "hidden");
   }
 });
+test("editing preserves theme typography on headings and free text", async (t) => {
+  const ui = await mountWorkspace(t, (initial) => {
+    initial.styleCss = "h2 { font-style: italic; text-decoration: underline; }";
+  });
+  const heading = ui.stage("h2");
+  await ui.click(heading);
+  const field = ui.stage(".ss-inline-input");
+  assert.equal(field.style.fontStyle, "italic");
+  assert.match(field.style.textDecoration, /underline/);
+  await ui.key("Escape");
+  const label = ui.stage('[data-overlay-id="label"]');
+  // happy-dom doesn't resolve the theme's unitless line height into pixels.
+  label.style.fontSize = "32px";
+  label.style.lineHeight = "51.2px";
+  await ui.click(label);
+  const editor = ui.stage(".slides-free-editor");
+  assert.equal(editor.style.fontSize, "32px");
+  assert.equal(editor.style.lineHeight, "51.2px");
+  await ui.key("Escape");
+  assert.deepEqual(ui.draft, ui.initial.deck);
+});
 test("undo and redo return to the relevant slide across page creation", async (t) => {
   const { container, stage, draft, key } = await mountWorkspace(t);
   const go = (name: string) =>

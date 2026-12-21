@@ -268,14 +268,35 @@ export function AgentPresenceOverlay({
     presence?.state === "working" && presence.pointer !== "none"
       ? presence.pointer
       : undefined;
-  // One pointer per batch. Prefer a changed note over a moved frame or a link endpoint.
+  // One active card per batch, even when the user hides the pointer.
   let activeBox: Boxes[number] | undefined;
-  if (pointer && ghosts) {
+  if (presence?.state === "working" && ghosts) {
     for (const box of ghosts) {
-      if (!box.endpointOnly && (box.draft || !activeBox?.draft))
-        activeBox = box;
+      if (box.endpointOnly) continue;
+      if (!box.draft) {
+        if (activeBox?.draft) continue;
+        // Removing a connection keeps both endpoints in view but edits neither.
+        const current = flow.getNode(box.id)?.position;
+        if (current?.x === box.x && current.y === box.y) continue;
+      }
+      activeBox = box;
     }
   }
+  const activeRegion = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Reopening the preview or finishing a manual edit must not replay a move.
+    const region = activeRegion.current;
+    if (!region) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!reduced || reduced.matches) return;
+    const clear = () => region.classList.remove("is-agent-target");
+    region.classList.add("is-agent-target");
+    reduced.addEventListener("change", clear, { once: true });
+    return () => {
+      reduced.removeEventListener("change", clear);
+      clear();
+    };
+  }, [activeBox?.id, presence?.sessionId]);
   const pointerTarget = !ghosts?.length ? ids?.at(-1) : undefined;
   // Unchanged status text/progress must not restart an in-flight camera movement.
   const signature = JSON.stringify(
@@ -395,6 +416,7 @@ export function AgentPresenceOverlay({
       return (
         <div
           key={box.id}
+          ref={ghost && box === activeBox ? activeRegion : undefined}
           aria-hidden="true"
           data-agent-node={box.id}
           className={
@@ -424,21 +446,27 @@ export function AgentPresenceOverlay({
               badge={note && getNoteTitle(note)}
               nodeStyle={note?.style}
               actions={
-                box !== activeBox && (
+                (!pointer || box !== activeBox) && (
                   <span className="zmd-agent-draft-marker">✦</span>
                 )
               }
             >
               <div
                 dir="auto"
-                className="zmd-board-card-content"
+                className="zmd-board-card-content zmd-board-card-markdown"
                 style={nodeTextStyle(note?.style ?? {})}
               >
-                {draft.text}
+                {draft.text
+                  .split(/\r?\n(?:[ \t]*\r?\n)+/)
+                  .map((text, index) => (
+                    <p key={index}>{text}</p>
+                  ))}
               </div>
             </CardShell>
           )}
-          {!draft && box !== activeBox && <span>{ghost ? "✦" : "✓"}</span>}
+          {!draft && (!pointer || box !== activeBox) && (
+            <span>{ghost ? "✦" : "✓"}</span>
+          )}
         </div>
       );
     });
@@ -451,6 +479,7 @@ export function AgentPresenceOverlay({
           !manuallyPaused &&
           (activeBox || pointerTarget) && (
             <BoardPointer
+              key={presence?.sessionId}
               pointer={pointer}
               box={activeBox}
               target={pointerTarget}

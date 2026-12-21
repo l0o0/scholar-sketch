@@ -800,7 +800,10 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
             y: 0,
             width: 200,
             height: 100,
-            draft: { type: "claim", text: "Draft <em>only</em>" },
+            draft: {
+              type: "claim",
+              text: "Draft <em>only</em>\n\nSecond paragraph.",
+            },
           },
         ],
       }),
@@ -814,6 +817,12 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     )!;
     const pointers = () =>
       container.querySelectorAll(".react-flow__viewport [data-agent-pointer]");
+    const highlighted = () =>
+      Array.from(
+        container.querySelectorAll(".zmd-agent-ghost.is-agent-target"),
+        (node) => node.getAttribute("data-agent-node"),
+      );
+    assert.deepEqual(highlighted(), [], "respect reduced motion");
     assert.equal(pointers().length, 1);
     assert.equal(pointers()[0].getAttribute("data-agent-pointer"), "cat");
     assert.ok(
@@ -834,6 +843,10 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     assert.equal(pointers().length, 1);
     assert.equal(tracking.getAttribute("aria-pressed"), "false");
     const ghost = container.querySelector(".zmd-agent-ghost")!;
+    assert.equal(
+      ghost.querySelectorAll(".zmd-board-card-content > p").length,
+      2,
+    );
     assert.ok(ghost.textContent?.includes("Draft <em>only</em>"));
     assert.equal(ghost.querySelector("em"), null);
     assert.ok(ghost.textContent?.includes("Street observations"));
@@ -865,7 +878,9 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       false,
       "the iframe only accepts IDs for preview links",
     );
+    window.happyDOM.settings.device.prefersReducedMotion = "no-preference";
     await act(async () => api.setAgentPresence(linked));
+    assert.deepEqual(highlighted(), ["agent-note"]);
     assert.equal(pointers().length, 1, "the whole batch has a single pointer");
     const draftLine = () => container.querySelector(".zmd-agent-links > path");
     assert.ok(draftLine()?.getAttribute("marker-end"));
@@ -880,6 +895,8 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     assert.equal(draftLine(), null);
     await act(async () => preview.click());
     assert.ok(draftLine());
+    assert.deepEqual(highlighted(), [], "resuming does not replay an old edit");
+    window.happyDOM.settings.device.prefersReducedMotion = "reduce";
     assert.deepEqual(api.getSnapshot(), base);
     await act(async () => api.setAgentPresence(presence));
     assert.equal(draftLine(), null);
@@ -965,6 +982,17 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       0,
       "a new link does not point at an unchanged card",
     );
+    const removed = applyCanvasOperations(api.getSnapshot(), [
+      { op: "removeConnection", id: "agent-edge" },
+    ]).preview;
+    await act(async () =>
+      api.setAgentPresence({
+        ...presence,
+        ghosts: removed.nodes,
+        target: removed.affectedNodeIds,
+      }),
+    );
+    assert.equal(pointers().length, 0, "removing a link edits neither card");
     await act(async () => api.setAgentPresence(presence));
     assert.equal(
       follow()?.getAttribute("aria-pressed"),
