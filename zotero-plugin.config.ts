@@ -1,13 +1,20 @@
 import { defineConfig } from "zotero-plugin-scaffold";
 import pkg from "./package.json";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 
 import { slidesMathCss } from "./scripts/slides-math-css.mjs";
 
 const scriptBuildTime = new Date().toISOString();
+const skillDirectory = "skills/scholar-sketch";
 
 export default defineConfig({
-  source: ["src", "addon", "packages/whiteboard/src", "packages/slides/src"],
+  source: [
+    "src",
+    "addon",
+    "packages/whiteboard/src",
+    "packages/slides/src",
+    skillDirectory,
+  ],
   dist: ".scaffold/build",
   name: pkg.config.addonName,
   id: pkg.config.addonID,
@@ -21,6 +28,13 @@ export default defineConfig({
 
   build: {
     assets: ["addon/**/*.*"],
+    hooks: {
+      async "build:copyAssets"({ dist }) {
+        const target = `${dist}/addon/content/mcp/scholar-sketch`;
+        await mkdir(target, { recursive: true });
+        await copyFile(`${skillDirectory}/SKILL.md`, `${target}/SKILL.md`);
+      },
+    },
     define: {
       ...pkg.config,
       author: pkg.author,

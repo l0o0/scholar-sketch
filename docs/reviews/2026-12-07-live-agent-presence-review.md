@@ -129,7 +129,7 @@
   - [browser-workspace.ts](../../packages/slides/src/browser-workspace.ts#L100-L151)（仅独立开发壳）残留 3 条英文报错字符串；日语中 Slides 用 `エージェントをフォロー` 而 Markdown 用 `エージェントを追跡`，且 [locale.ts](../../packages/slides/src/locale.ts#L665) `keyFigure: "主要な図"` 偏意译为图示而非“关键指标”。
 - **总线事件顺序与文档微差**：
   - [agent-edit-activity.ts](../../src/modules/agent-edit-activity.ts#L441-L469) 中 `deliver(views, null)` 晚于 `deliver(commits, ...)`（与 PRD §3.2 #3 顺序相反）；`hideOldTerminal` 先广播一次瞬时 `null` 易引起 UI 闪烁。
-  - [tools.ts](../../src/modules/mcp/tools.ts#L144-L150) 的画布 `target` Schema 未加 `minProperties: 1`；[SKILL.md](../../addon/content/mcp/scholar-sketch/SKILL.md#L39) 建议直接复用 `research_question` 锚点，但 `research_status.target` 不接受 `pin` 锚点；`SKILL.md` 与 [canvas-api.md](../canvas-api.md) 未提及 `canvas_preview`/`canvas_edit` 支持的 `stepTitle`/`progress`。
+  - [tools.ts](../../src/modules/mcp/tools.ts#L144-L150) 的画布 `target` Schema 未加 `minProperties: 1`；[SKILL.md](https://github.com/l0o0/scholar-sketch/blob/3512811cf6980ff896d1ca85160d9c7471f4b520/addon/content/mcp/scholar-sketch/SKILL.md#L39) 建议直接复用 `research_question` 锚点，但 `research_status.target` 不接受 `pin` 锚点；`SKILL.md` 与 [canvas-api.md](../canvas-api.md) 未提及 `canvas_preview`/`canvas_edit` 支持的 `stepTitle`/`progress`。
 
 ---
 

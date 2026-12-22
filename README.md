@@ -29,7 +29,7 @@ Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connec
 - **Research whiteboards**: organize papers, annotations, notes, and attachments with groups, connections, batch styling, and auto layout.
 - **Manuscript review and collaboration** supports comments on passages, private drafts, candidate edits, and the Suggestions and Auto-draft modes. [Markdown review](docs/markdown-api.md#document-review)
 - **Slide decks** can start from a whiteboard outline. Edit slides directly in a Zotero tab, arrange figures and annotations, present with speaker notes, and export PDF, PNG or the editable slide package. [Slide decks](docs/slides-api.md)
-- **Local MCP** connects compatible clients directly to Zotero over HTTP for reading, review, editing, and workspace file import. Includes a Scholar Sketch Agent Skill. [Local MCP setup](docs/research-mcp.md)
+- **Local MCP** connects compatible clients directly to Zotero over HTTP. The bundled [Scholar Sketch Skill](skills/scholar-sketch/SKILL.md) guides agents through Markdown reviews, evidence boards, and slide editing with live previews. [Connect a client and update the Skill](docs/research-mcp.md)
 - **Zotero integration**: drag papers onto a board, browse PDF annotations, or turn text annotations into Markdown notes.
 - **Portable files**: native `.md` and JSON Canvas `.canvas` files; export notes with images for Obsidian and other tools, or boards as PNG, SVG, and Markdown.
 - **Saving and recovery**: autosave, local history, and file conflict checks, with tabs and standalone windows.

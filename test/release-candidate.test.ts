@@ -22,10 +22,11 @@ const commit = "a".repeat(40);
 const addonId = "bamboo@@linxzh.com";
 const compatibility = { strict_min_version: "9.0", strict_max_version: "11.*" };
 const slidesHtml = "content/slides/index.html";
+const skillPath = "content/mcp/scholar-sketch/SKILL.md";
 const compiledSlides =
   '<style>body{margin:0}</style><script>const css="@font-face{font-family:KaTeX_Main;src:url(data:font/woff2;base64,d09GMgAB)}";</script>';
 const requiredAssets = [
-  "content/mcp/scholar-sketch/SKILL.md",
+  skillPath,
   "content/mcp/workspace-file-worker.js",
   slidesHtml,
   "content/slides-style-sample.svg",
@@ -52,6 +53,7 @@ async function fixture(
   version = "0.2.15",
   packagedAssets = requiredAssets,
   slides = compiledSlides,
+  skill?: string,
 ) {
   const root = await mkdtemp(join(tmpdir(), "sketch-candidate-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -78,11 +80,19 @@ async function fixture(
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("manifest.json", sys.argv[2])
     z.writestr("bootstrap.js", "// candidate fixture")
-    for name in sys.argv[4:]:
-        z.writestr(name, sys.argv[3] if name == "content/slides/index.html" else "fixture")`,
+    assets = {sys.argv[3]: sys.argv[4], sys.argv[5]: sys.argv[6]}
+    for name in sys.argv[7:]:
+        z.writestr(name, assets.get(name, "fixture"))`,
     join(build, xpi),
     JSON.stringify(manifest),
+    slidesHtml,
     slides,
+    skillPath,
+    skill ??
+      (await readFile(
+        new URL("../skills/scholar-sketch/SKILL.md", import.meta.url),
+        "utf8",
+      )),
     ...packagedAssets,
   ]);
   const bytes = await readFile(join(build, xpi));
@@ -131,6 +141,19 @@ test("candidate verification requires the MCP and slide workspace assets", async
       { message: `XPI is missing ${asset}` },
     );
   }
+});
+
+test("candidate creation rejects an outdated copy of the repository Skill", async (t) => {
+  await assert.rejects(
+    fixture(
+      t,
+      "0.2.34",
+      requiredAssets,
+      compiledSlides,
+      "---\nname: scholar-sketch\ndescription: Old instructions\n---\n",
+    ),
+    /packaged Scholar Sketch Skill differs/i,
+  );
 });
 
 test("candidate verification rejects an uncompiled slide template and missing embedded fonts", async (t) => {

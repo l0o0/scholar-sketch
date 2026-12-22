@@ -31,7 +31,7 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 - **研究白板**：组织文献、注释、笔记和附件，通过分组与连线梳理想法，支持批量样式和自动布局。
 - **稿件审阅与协作**支持选段批注、本机草稿和改写候选方案，可在「建议模式」和「自动起草」之间切换。[Markdown 审阅](../docs/markdown-api.md#document-review)
 - **演示文稿**可从白板大纲创建。在 Zotero 标签页内直接编辑文字、图表和公式，拖动图形标注，使用演讲备注放映，并导出 PDF、逐页 PNG 或可编辑的演示文稿包。[幻灯片说明](../docs/slides-api.md)
-- **本机 MCP** 可向本机客户端授权指定研究文件的读取、审阅或编辑。[连接设置](../docs/research-mcp.md)
+- **本机 MCP** 可授权客户端读取、审阅或编辑指定研究文件。随插件提供的 [Scholar Sketch Skill](../skills/scholar-sketch/SKILL.md) 指导 Agent 修订 Markdown、整理白板证据和编辑幻灯片，并实时展示草稿。[连接与更新说明](../docs/research-mcp.md)
 - **Zotero 联动**：将文献拖入白板，浏览 PDF 注释，或从文字批注生成 Markdown 笔记。
 - **便携文件**：使用 `.md` 与 JSON Canvas `.canvas` 格式；笔记可连同图片导出到 Obsidian 等工具，白板可导出 PNG、SVG 或 Markdown。
 - **保存与恢复**：自动保存、本地历史与文件冲突检查，支持标签页和独立窗口。

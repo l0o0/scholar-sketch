@@ -4,16 +4,27 @@
 
 复制该连接的 HTTP 配置到客户端的**用户级配置**。设置页提供通用 JSON 和 Codex TOML 两种格式，后者可粘贴到 `~/.codex/config.toml`。客户端需要支持 MCP `2026-07-28` Streamable HTTP。URL 使用 Zotero 当前实际监听的端口，通常为 `http://127.0.0.1:23119/scholar-sketch/mcp`。Zotero 须开启本机 HTTP 服务。每个配置名包含授权 ID，可在同一客户端使用多份授权。
 
-HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准，本轮在 macOS 上使用 Zotero 10.0.9。更改 Zotero 的监听端口并重启本机 HTTP 服务后，在插件设置页重新复制客户端配置。设置页还可以复制随插件提供的 Agent Skill，内含批注修订、演示稿和白板提问的用法。[Agent Skill](../addon/content/mcp/scholar-sketch/SKILL.md)
+HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准。更改 Zotero 的监听端口并重启本机 HTTP 服务后，在插件设置页重新复制客户端配置。
 
 **客户端兼容性。** 已实测官方 Go SDK 1.9.0 和 Python SDK 2.3.0。Codex CLI 0.142.2 能解析设置页生成的 TOML，但其 MCP 库最高支持 `2025-11-25`。使用 Codex 时需选择支持 `2026-07-28` 的客户端版本。[Codex 0.142.2 依赖](https://github.com/openai/codex/blob/rust-v0.142.2/codex-rs/Cargo.lock#L10824) · [该依赖支持的协议版本](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v1.7.0/crates/rmcp/src/model.rs#L146)
+
+## 安装与更新 Agent Skill
+
+插件内置 HTTP MCP 服务和一份 [`scholar-sketch` Skill](../skills/scholar-sketch/SKILL.md)。MCP 负责授权和读写，Skill 告诉 Agent 如何审阅稿件、整理白板证据、编辑幻灯片和展示草稿。两者分别配置，单独复制 Skill 不会获得文库访问权限。
+
+- **从插件安装**。进入 Zotero 设置 → Scholar Sketch → 本机 MCP 连接，点击「复制 Agent Skill」。在客户端的技能目录下新建 `scholar-sketch/SKILL.md`，将剪贴板内容保存为 UTF-8 纯文本。重新加载客户端的技能列表。
+- **从仓库安装**。将 [`skills/scholar-sketch/`](../skills/scholar-sketch/) 整个目录复制到客户端的技能目录。要与已安装的插件版本一致，可从对应版本的 Git 标签取文件。使用开发版时，从同一提交取文件。
+- **更新**。升级插件会更新设置页可复制的内容。已复制到客户端的文件由用户管理，保留本地定制后，更新原位置的文件并重新加载。不要同时保留多个同名副本。只更新 Skill 无需重建 MCP 授权。
+
+可以先请 Agent 列出当前连接获准访问的文件，再让它预览一处修改并撤回，检查编辑器里的草稿是否消失、正文是否保持不变。只读授权只能验证读取。
 
 ## 批注与写入
 
 1. 用 `resources/list` 选择授权目标，`tools/list` 查看本连接可用的操作。用 `research_read` 显式读取整份文稿或演示稿，`resources/read` 读取审阅或容器摘要。
 2. 在任务开始、恢复和提交反馈相关修改前，按目标调用 `feedback_list`。休眠期间新增意见将留到下次拉取。沿用上次完整读取的 `sinceRevision`，跟随 `nextCursor` 读完所有页。翻页期间目标变化时，从原基线重新拉取。
 3. 具备审阅权限的连接用 `feedback_ack` 确认收到已提交的人类意见，再保存新的 `feedbackRevision`。每条回执由 `threadId`、`messageId` 和 `publicationId` 标识。是否认领、修改、回复由各 Agent 决定。只读连接可以直接保存读完的版本。研究者可在已激活的审阅连接都确认收到后关闭线程。服务关闭或尚未激活的授权不会阻塞关闭。
-4. 写入时提供最近读取的修订和来源。若写入回包丢失，先读回目标确认结果。使用 `research_finish_batch` 为已修改的附件申请原生同步，遵从 Zotero 的自动同步设置。
+4. 写入时用正文或演示稿的 `revision` 作为 `expectedRevision`。Markdown 返回 `kind: "suggestion"` 时，建议已送达，正文仍待审阅。若写入回包丢失，先读回目标确认结果，正文未变也不能据此重复提交建议。
+5. 完成后可用 `research_finish_batch` 为已修改的 Markdown 和幻灯片附件申请原生同步，遵从 Zotero 的自动同步设置。白板由 `canvas_edit` 处理保存和同步登记。
 
 ## 看 Agent 编辑
 

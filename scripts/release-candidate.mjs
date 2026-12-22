@@ -11,8 +11,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
+const packagedSkill = "content/mcp/scholar-sketch/SKILL.md";
 const versionPattern =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
@@ -118,7 +119,7 @@ export async function verifyCandidate(directory, expected = {}) {
     maxBuffer: 4 * 1024 * 1024,
   }).split(/\r?\n/);
   for (const asset of [
-    "content/mcp/scholar-sketch/SKILL.md",
+    packagedSkill,
     "content/mcp/workspace-file-worker.js",
     "content/slides/index.html",
     "content/slides-style-sample.svg",
@@ -240,7 +241,22 @@ export async function createCandidate({
     join(directory, "candidate.json"),
     `${JSON.stringify(candidate, null, 2)}\n`,
   );
-  return verifyCandidate(directory);
+  const verified = await verifyCandidate(directory);
+  // Promotion can run from a later checkout. Compare against the source only
+  // when building the candidate from its own commit.
+  const skill = await readFile(
+    new URL("../skills/scholar-sketch/SKILL.md", import.meta.url),
+  );
+  const bundled = execFileSync("unzip", [
+    "-p",
+    join(directory, candidate.xpi),
+    packagedSkill,
+  ]);
+  assert.ok(
+    bundled.equals(skill),
+    "Packaged Scholar Sketch Skill differs from skills/scholar-sketch/SKILL.md",
+  );
+  return verified;
 }
 
 if (
