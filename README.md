@@ -43,6 +43,23 @@ The interface follows Zotero’s language and supports English, Simplified Chine
 1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest).
 2. In Zotero, open **Tools → Plugins → gear → Install Plugin From File…** and select the downloaded file.
 
+### Ask your AI agent to install the Skill
+
+Copy this prompt into an agent that supports Skills and can write local files.
+
+```text
+Please install the scholar-sketch Skill from the main branch of
+https://github.com/l0o0/scholar-sketch
+Find the SKILL.md with "name: scholar-sketch". Check skills/scholar-sketch/ first.
+Install only its folder in this client's user-level Skills directory.
+Keep MCP settings unchanged. If the Skill is already installed, skip it if
+identical and ask me before replacing a different version.
+Check whether the client recognizes the Skill. Tell me where you installed it
+and whether I need to reload.
+```
+
+To let the agent access your Zotero library, [set up an MCP connection](docs/research-mcp.md) and choose which items to share.
+
 ## Screenshots
 
 **Connect papers, annotations, and ideas on a research whiteboard.**

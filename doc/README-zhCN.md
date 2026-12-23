@@ -45,6 +45,21 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 1. 从 [Releases](https://github.com/l0o0/scholar-sketch/releases/latest) 下载 `scholarsketch-v{version}.xpi`。
 2. 在 Zotero 中打开 **工具 → 插件 → 齿轮 → 从文件安装插件…**，选择下载的文件。
 
+### 让 AI 助手安装 Skill
+
+将下面这段话复制给支持 Skills 且能写入本地文件的 AI 助手。
+
+```text
+请从以下仓库的 main 分支帮我安装 scholar-sketch Skill。
+https://github.com/l0o0/scholar-sketch
+查找包含 “name: scholar-sketch” 的 SKILL.md，优先查看 skills/scholar-sketch/。
+只将它所在的文件夹安装到当前客户端的用户级 Skills 目录，保持 MCP 配置不变。
+若已有同名 Skill，内容相同就跳过，有差异请先问我再覆盖。
+请检查客户端能否识别这个 Skill，告诉我安装路径和是否需要重新加载。
+```
+
+如需让 AI 助手访问 Zotero 文库，请另行[配置 MCP 连接](../docs/research-mcp.md)，选择允许访问的条目。
+
 ## 界面预览
 
 **研究白板：连接文献、注释与想法。**
