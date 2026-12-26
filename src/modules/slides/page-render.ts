@@ -313,6 +313,32 @@ export function renderWebSlideText(
   }
 }
 
+// Exported HTML includes alt attributes as well as the visible caption.
+// Both must use the rendered label, never the Markdown source with its URL.
+function imageCaption(
+  doc: Document,
+  text: string | undefined,
+  citations: RenderEnv["citations"],
+  options: SlideTextOptions,
+) {
+  if (!text) return { caption: null, alt: "" };
+  const caption = element(doc, "figcaption");
+  renderWebSlideText(caption, text, citations, options, true);
+  // KaTeX renders both MathML and HTML. Read the formula once as TeX,
+  // leaving the visible caption and its click handlers intact.
+  let label = caption;
+  if (caption.querySelector(".katex")) {
+    label = caption.cloneNode(true) as HTMLElement;
+    for (const math of label.querySelectorAll(".katex")) {
+      const tex = math.querySelector(
+        'annotation[encoding="application/x-tex"]',
+      );
+      if (tex) math.replaceWith(tex.textContent ?? "");
+    }
+  }
+  return { caption, alt: label.textContent ?? "" };
+}
+
 function textFormat(node: HTMLElement, style: TextFormat) {
   if (style.fontFamily !== undefined) node.style.fontFamily = style.fontFamily;
   if (style.fontSize !== undefined) node.style.fontSize = style.fontSize + "px";
@@ -431,7 +457,7 @@ async function overlayElement(
     }
   } else if (overlay.type === "image") {
     const img = element(doc, "img");
-    img.alt = overlay.caption ?? "";
+    img.alt = imageCaption(doc, overlay.caption, citations, options).alt;
     const missing = () =>
       node.replaceChildren(element(doc, "span", options.missingImage));
     try {
@@ -645,9 +671,15 @@ export async function renderWebSlide(
       if (block.type === "image") {
         const figure = element(doc, "figure");
         figure.className = "zmd-slides-figure";
+        const { caption, alt } = imageCaption(
+          doc,
+          block.caption,
+          citations,
+          options,
+        );
         try {
           const node = element(doc, "img");
-          node.alt = block.caption ?? "";
+          node.alt = alt;
           let url = assets.get(block.asset);
           if (!url) {
             url = Promise.resolve(options.imageUrl(block.asset));
@@ -670,11 +702,7 @@ export async function renderWebSlide(
           message.className = "zmd-slides-missing";
           figure.append(message);
         }
-        if (block.caption) {
-          const caption = element(doc, "figcaption");
-          renderWebSlideText(caption, block.caption, citations, options, true);
-          figure.append(caption);
-        }
+        if (caption) figure.append(caption);
         row.append(figure);
       } else {
         const body = element(doc, block.type === "heading" ? "h2" : "div");
