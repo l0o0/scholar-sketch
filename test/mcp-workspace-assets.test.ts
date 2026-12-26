@@ -9,7 +9,8 @@ import { collabService } from "../src/modules/markdown/collab-service.ts";
 import { reviewRevision } from "../src/modules/markdown/review-model.ts";
 import { slidesService } from "../src/modules/slides/service.ts";
 import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
-import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
+import { targetURI } from "../src/modules/research-package/target.ts";
+import type { McpGrant } from "../src/modules/mcp/contract.ts";
 import { withWorkspaceAssets } from "../src/modules/mcp/workspace-assets.ts";
 import { MAX_ASSET_BYTES } from "../src/modules/research-package/schema.ts";
 import {

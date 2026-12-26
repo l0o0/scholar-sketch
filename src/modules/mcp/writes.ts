@@ -26,7 +26,8 @@ import {
 } from "../markdown/collab-model";
 import { parseSlideDeck, parseSlideFeedbackIds } from "../slides/schema";
 import { slidesService } from "../slides/service";
-import { targetURI, type McpTarget, type McpGrant } from "./contract";
+import { targetURI, type ArtifactTarget } from "../research-package/target";
+import type { McpGrant } from "./contract";
 import type { McpToolName } from "./tools";
 import { withWorkspaceAssets } from "./workspace-assets";
 
@@ -35,7 +36,7 @@ import { publishPreview, parseSlidePatch } from "./previews";
 export async function writeResearchTool(
   name: McpToolName,
   item: Zotero.Item,
-  target: McpTarget,
+  target: ArtifactTarget,
   input: Record<string, unknown>,
   assertTarget: () => void,
   grant: McpGrant,
@@ -106,7 +107,7 @@ export async function writeResearchTool(
 async function writeWithAssets(
   name: McpToolName,
   item: Zotero.Item,
-  target: McpTarget,
+  target: ArtifactTarget,
   input: Record<string, unknown>,
   assertTarget: () => void,
   source: ReturnType<typeof parseCollabSource>,

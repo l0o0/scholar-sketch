@@ -109,6 +109,7 @@ function host(
     "registerItemContextMenu",
     "registerWhiteboardMenus",
     "registerSlidesMenus",
+    "registerAgentTasks",
     "injectMarkdownStyles",
     "injectWhiteboardStyles",
     "registerNoteLibraryObserver",

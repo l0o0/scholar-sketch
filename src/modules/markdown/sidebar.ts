@@ -992,6 +992,11 @@ class SidebarController {
     // The compact reader editor must not trigger a library-wide backlink scan.
     if (!this.reader)
       this.unbindBacklinks = mountNoteBacklinks(this.root, item, this.win, {
+        referenceNavigation: {
+          bind: linkPreview.bindReference,
+          content: () => editor.getValue(),
+          reveal: (position) => editor.revealPosition(position),
+        },
         onNavigateNote,
       });
     this.bindDocumentSync(sourceID, item, path, editor, save);

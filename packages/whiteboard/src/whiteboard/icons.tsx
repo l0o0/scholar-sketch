@@ -342,6 +342,12 @@ export const IconTrash = () => (
   </Icon>
 );
 
+export const IconLeaveGroup = () => (
+  <Icon>
+    <path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5" />
+  </Icon>
+);
+
 export const IconOpen = () => (
   <Icon>
     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />

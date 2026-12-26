@@ -57,6 +57,13 @@ export function nodeKindLabel(
   }
 }
 
+export function groupMembersLabel(labels: WhiteboardLabels, count: number) {
+  return (labels.groupMembers ?? "{count} cards").replace(
+    "{count}",
+    String(count),
+  );
+}
+
 export function noteTypeLabel(
   labels: WhiteboardLabels,
   type: NoteType,

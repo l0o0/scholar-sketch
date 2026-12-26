@@ -566,46 +566,92 @@ button.zmd-sidebar-close { display: none; }
 .zmd-backlinks-count { color: var(--zmd-text-muted); font-weight: 400; margin-inline-start: 6px; font-variant-numeric: tabular-nums; }
 .zmd-backlinks-refresh { float: inline-end; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; padding: 4px; margin-block: -3px; background: transparent; color: var(--zmd-text-muted); cursor: pointer; }
 .zmd-backlinks-refresh > img { display: block; -moz-context-properties: fill; fill: currentColor; }
-.zmd-reference-controls { display: flex; gap: 4px; padding-block: 12px 8px; }
-.zmd-reference-header { display: flex; align-items: center; gap: 4px; padding-block: 8px; }
-.zmd-reference-header .zmd-reference-controls { flex: 1 1 auto; min-width: 0; padding-block: 0; }
-.zmd-reference-header .zmd-backlinks-count { white-space: nowrap; }
+.zmd-reference-header { display: flex; align-items: center; gap: 7px; padding-block: 10px; }
+.zmd-reference-header .zmd-backlinks-count { white-space: nowrap; font-size: 11px; margin-inline-start: 4px; }
 .zmd-reference-header .zmd-backlinks-refresh { flex: none; margin: 0; }
-.zmd-reference-controls button { flex: 1 1 0; min-inline-size: 0; border: 1px solid transparent; border-radius: 7px; padding: 6px 4px; font: inherit; font-size: 12px; color: var(--zmd-text-muted); background: transparent; cursor: pointer; }
-.zmd-reference-controls button[aria-selected="true"] { color: var(--zmd-text); background: var(--zmd-surface); border-color: var(--zmd-border); font-weight: 600; }
-.zmd-reference-filters { display: flex; gap: 3px; flex-wrap: wrap; padding-block: 2px 10px; }
+.zmd-reference-controls {
+  display: flex; flex: 1 1 auto; min-inline-size: 0; padding: 2px;
+  background: color-mix(in srgb, var(--zmd-text) 5%, transparent);
+  border-radius: 8px;
+}
+.zmd-backlinks > .zmd-reference-controls { margin-block: 10px; }
+/* Zotero's 25px macOS button cap clips wrapped labels and offsets single-line text. */
+.zmd-reference-controls > button, .zmd-reference-filters > button, button.zmd-reference-open, button.zmd-reference-occurrence {
+  appearance: none; box-sizing: border-box; min-inline-size: 0; height: auto; max-height: none; margin: 0;
+}
+.zmd-reference-controls > button, .zmd-reference-filters > button {
+  display: flex; align-items: center; justify-content: center;
+  padding: 4px 6px; border: 0; border-radius: 6px; font: inherit;
+  font-size: 12px; line-height: 1.5; text-align: center; overflow-wrap: anywhere;
+  color: var(--zmd-text-muted); background: transparent; cursor: pointer;
+}
+.zmd-reference-controls > button { flex: 1 1 0; }
+.zmd-reference-controls button[aria-selected="true"] {
+  color: var(--zmd-text); background: var(--zmd-surface); font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 9%);
+}
+.zmd-reference-filters { display: flex; flex-wrap: wrap; gap: 3px; padding-block-end: 10px; }
 .zmd-reference-filters[hidden] { display: none; }
-.zmd-reference-filters button { border: 0; border-radius: 5px; padding: 4px 6px; font: inherit; font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; color: var(--zmd-text-muted); background: transparent; cursor: pointer; }
-.zmd-reference-filters button[aria-pressed="true"] { color: var(--zmd-accent); background: color-mix(in srgb, var(--zmd-accent) 10%, transparent); }
+.zmd-reference-filters > button { gap: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.zmd-reference-filters button[aria-pressed="true"] { color: var(--zmd-accent); background: var(--zmd-accent-soft); font-weight: 600; }
 .zmd-backlinks-status { color: var(--zmd-text-muted); margin-block: 10px; line-height: 1.6; }
 .zmd-backlinks-status:empty { display: none; }
-.zmd-reference-group { border-radius: 7px; content-visibility: auto; contain-intrinsic-size: auto 90px; }
-.zmd-reference-group + .zmd-reference-group { border-top: 1px solid var(--zmd-border); }
-.zmd-reference-open { box-sizing: border-box; display: block; inline-size: 100%; text-align: start; border: 0; border-radius: 6px; padding: 10px 7px; color: var(--zmd-text); background: transparent; font: inherit; cursor: pointer; list-style: none; }
-/* Zotero caps native macOS buttons at 25px; reference rows need content height. */
-button.zmd-reference-open, button.zmd-reference-occurrence { appearance: none; box-sizing: border-box; height: auto; max-height: none; margin: 0; }
+.zmd-reference-group {
+  border: 1px solid var(--zmd-border); border-radius: 9px; background: var(--zmd-surface);
+  content-visibility: auto; contain-intrinsic-size: auto 76px;
+}
+.zmd-reference-group + .zmd-reference-group { margin-block-start: 8px; }
+.zmd-reference-group:is(:hover, :focus-within) { border-color: var(--zmd-border-strong); }
+.zmd-reference-open {
+  box-sizing: border-box; display: block; inline-size: 100%; text-align: start;
+  border: 0; border-radius: 8px; padding: 10px; color: var(--zmd-text);
+  background: transparent; font: inherit; cursor: pointer; list-style: none;
+}
 .zmd-reference-heading { display: flex; align-items: flex-start; gap: 7px; min-inline-size: 0; }
-.zmd-reference-heading > svg, .zmd-reference-heading > img { flex: 0 0 16px; margin-block-start: 2px; }
-.zmd-reference-title { min-inline-size: 0; font-size: 12px; font-weight: 550; line-height: 1.55; }
-.zmd-reference-title, .zmd-reference-excerpt, .zmd-reference-occurrence > span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.zmd-reference-meta { display: block; margin-block-start: 3px; margin-inline-start: 23px; font-size: 11px; line-height: 1.5; color: var(--zmd-text-muted); overflow-wrap: anywhere; }
-.zmd-reference-excerpt { margin-block-start: 6px; font-size: 12px; line-height: 1.6; color: var(--zmd-text-muted); }
-.zmd-reference-excerpt:empty { display: none; }
-details.zmd-reference-group > summary { position: relative; padding-inline-end: 22px; }
-details.zmd-reference-group > summary::after { content: ""; position: absolute; inset-inline-end: 8px; top: 15px; inline-size: 5px; block-size: 5px; border-inline-end: 1.5px solid var(--zmd-text-muted); border-block-end: 1.5px solid var(--zmd-text-muted); transform: rotate(-45deg); }
+.zmd-reference-heading > svg, .zmd-reference-heading > img { flex: 0 0 16px; margin-block-start: 1px; }
+.zmd-reference-title { min-inline-size: 0; font-size: 12px; font-weight: 600; line-height: 1.5; }
+.zmd-reference-title, .zmd-reference-excerpt, .zmd-reference-occurrence > span:last-child {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+.zmd-reference-meta {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 7px;
+  margin-block-start: 4px; margin-inline-start: 23px;
+  font-size: 11px; line-height: 1.55; color: var(--zmd-text-muted); overflow-wrap: anywhere;
+}
+.zmd-reference-location {
+  padding: 0 5px; border-radius: 4px; font-weight: 500; font-variant-numeric: tabular-nums;
+  color: var(--zmd-accent); background: color-mix(in srgb, var(--zmd-accent) 8%, transparent);
+}
+.zmd-reference-excerpt { margin-block-start: 6px; margin-inline-start: 23px; font-size: 12px; line-height: 1.55; color: var(--zmd-text-muted); }
+details.zmd-reference-group > summary { position: relative; }
+details.zmd-reference-group .zmd-reference-heading { padding-inline-end: 15px; }
+details.zmd-reference-group > summary::after {
+  content: ""; position: absolute; inset-inline-end: 12px; top: 16px;
+  inline-size: 5px; block-size: 5px; border-inline-end: 1.5px solid var(--zmd-text-muted);
+  border-block-end: 1.5px solid var(--zmd-text-muted); transform: rotate(-45deg);
+}
 details.zmd-reference-group[open] > summary::after { transform: rotate(45deg); }
-details.zmd-reference-group[open] > summary .zmd-reference-excerpt { display: none; }
-.zmd-reference-occurrences { margin: 0 7px 8px 15px; border-inline-start: 1px solid var(--zmd-border); padding-inline-start: 5px; }
-.zmd-reference-occurrence { display: flex; align-items: flex-start; gap: 7px; inline-size: 100%; border: 0; border-radius: 5px; padding: 7px 5px; background: transparent; color: var(--zmd-text-muted); font: inherit; font-size: 12px; line-height: 1.6; text-align: start; cursor: pointer; }
+.zmd-reference-occurrences { margin: 0 6px 6px; padding-block-start: 4px; border-block-start: 1px solid var(--zmd-border); }
+.zmd-reference-occurrence {
+  display: flex; align-items: flex-start; gap: 7px; inline-size: 100%; border: 0;
+  border-radius: 5px; padding: 6px 4px; background: transparent; color: var(--zmd-text);
+  font: inherit; font-size: 12px; line-height: 1.5; text-align: start; cursor: pointer;
+}
 .zmd-reference-occurrence > span:last-child { flex: 1 1 0; min-inline-size: 0; }
-.zmd-reference-ordinal { flex: 0 0 12px; font-size: 10px; font-variant-numeric: tabular-nums; opacity: .75; }
+.zmd-reference-ordinal {
+  min-inline-size: 16px; margin-block-start: 1px; text-align: center;
+  color: var(--zmd-text-muted); background: var(--zmd-surface-2); border-radius: 4px;
+  font-size: 10px; line-height: 16px; font-variant-numeric: tabular-nums;
+}
 .zmd-backlinks-failures { border-top: 1px solid var(--zmd-border); padding-top: 10px; color: var(--zmd-text-muted); }
 .zmd-backlinks-failures > summary { cursor: pointer; font-size: 12px; line-height: 1.6; }
 .zmd-backlinks-download-all, .zmd-backlinks-download { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--zmd-border, #d8dee8); border-radius: 6px; padding: 3px 7px; background: transparent; color: var(--zmd-text-muted); font: inherit; font-size: 12px; line-height: 1.5; cursor: pointer; }
 .zmd-backlinks-download-all { margin-block-start: 8px; }
 .zmd-backlinks-download { flex: 0 0 auto; }
 .zmd-backlinks-download-all[hidden] { display: none; }
-.zmd-backlinks button:hover:not(:disabled), .zmd-reference-group > summary:hover { background: var(--zmd-surface); color: var(--zmd-text); }
+.zmd-backlinks button:where(:hover:not(:disabled)) { background: var(--zmd-surface); color: var(--zmd-text); }
+.zmd-reference-group > .zmd-reference-open:hover .zmd-reference-title { color: var(--zmd-accent); }
+.zmd-backlinks button.zmd-reference-occurrence:hover { background: var(--zmd-surface-2); color: var(--zmd-accent); }
 .zmd-backlinks button:focus-visible, .zmd-backlinks summary:focus-visible { outline: 2px solid var(--zmd-accent); outline-offset: -1px; }
 .zmd-backlinks button:disabled { opacity: .55; cursor: default; }
 .zmd-backlinks-failure-detail { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-block-start: 4px; }

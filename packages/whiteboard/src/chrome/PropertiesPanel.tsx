@@ -12,17 +12,18 @@ import type { CanvasFlowNode } from "../nodes";
 import {
   IconCopy,
   IconOpen,
+  IconGroup,
+  IconLeaveGroup,
   IconTrash,
   IconMore,
   IconFile,
   IconRefresh,
 } from "../whiteboard/icons";
-import { flowNodeText } from "../whiteboard/document";
+import { NodeKindIcon, nodeSummary } from "./NodeSummary";
 import type { SourceResolutionState } from "../whiteboard/sourceState";
-import { nodeKindLabel } from "./labels";
+import { groupMembersLabel, nodeKindLabel } from "./labels";
 import { NoteTemplateControls } from "./NoteTemplateControls";
 
-type PropertiesLabel = "selectionDetails" | "removeFromGroup";
 type PanelRect = { x: number; y: number; width: number; height: number };
 type PanelPlacement = {
   left: number;
@@ -196,20 +197,7 @@ export function placePropertiesPanel(
     );
 }
 
-function propertiesLabel(
-  labels: WhiteboardLabels,
-  key: PropertiesLabel,
-  fallback: string,
-): string {
-  return (
-    (labels as WhiteboardLabels & Partial<Record<PropertiesLabel, string>>)[
-      key
-    ] ?? fallback
-  );
-}
-
 type FileDetails = {
-  title: string;
   contentType?: string;
   size?: number;
   fileData?: string;
@@ -239,7 +227,6 @@ function fileDetailsForNode(node: CanvasFlowNode): FileDetails | null {
   if (model.kind !== "attachment" && model.kind !== "pdf") return null;
   const data = model.data as Record<string, unknown>;
   return {
-    title: typeof data.title === "string" ? data.title : "File",
     ...(typeof data.contentType === "string"
       ? { contentType: data.contentType }
       : {}),
@@ -286,6 +273,7 @@ type PropertiesPanelProps = {
   onCopy: (nodeId: string) => void;
   onJoinGroup?: (nodeId: string) => void;
   groupTitle?: string;
+  frameMembers?: number;
   onDelete: (nodeId: string) => void;
   noteTemplates?: NoteTemplate[];
   onBadgeChange?: (nodeId: string, badge: string) => void;
@@ -516,6 +504,13 @@ function PropertiesPanelView(
   const kindLabel = nodeKindLabel(labels, model.kind);
   const data = "data" in model ? model.data : undefined;
   const fileDetails = fileDetailsForNode(node);
+  const fileSize = formatFileSize(fileDetails?.size);
+  const showFileDetails =
+    fileDetails &&
+    (fileDetails.contentType ||
+      fileSize ||
+      (fileDetails.imageWidth && fileDetails.imageHeight) ||
+      fileDetails.pageCount);
   const hasEmbeddedFile = Boolean(
     fileDetails?.fileData || fileDetails?.fileAsset,
   );
@@ -526,12 +521,34 @@ function PropertiesPanelView(
       ("itemID" in data && data.itemID) ||
       ("attachmentID" in data && data.attachmentID))
   );
-  const subtitle =
-    model.kind === "note" && model.sourceSnapshot?.title
-      ? model.sourceSnapshot.title
-      : data && "subtitle" in data && typeof data.subtitle === "string"
-        ? data.subtitle
+  const { title: name, summary } = nodeSummary(model);
+  const title = name.trim() || kindLabel;
+  const canvasSize = [node.width ?? model.width, node.height ?? model.height]
+    .map(Math.round)
+    .join(" × ");
+  const dimensions =
+    model.kind === "frame"
+      ? [
+          props.frameMembers === undefined
+            ? undefined
+            : groupMembersLabel(labels, props.frameMembers),
+          canvasSize,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : ["rect", "ellipse", "line", "arrow", "text"].includes(model.kind)
+        ? canvasSize
         : undefined;
+  const subtitle =
+    model.kind === "note" || model.kind === "literature"
+      ? summary
+      : model.kind === "item" ||
+          model.kind === "pdf" ||
+          model.kind === "attachment"
+        ? model.data.subtitle
+        : undefined;
+  const sourceTitle =
+    model.kind === "note" ? model.sourceSnapshot?.title : undefined;
   const sourceStatus =
     props.sourceState?.status === "unavailable"
       ? labels.sourceMissing
@@ -568,11 +585,12 @@ function PropertiesPanelView(
       ) : (
         <>
           <header className="zmd-board-properties-head">
-            <div>
-              <span className="zmd-board-card-kind">{kindLabel}</span>
-              <h2>
-                {propertiesLabel(labels, "selectionDetails", labels.selection)}
-              </h2>
+            <span className="zmd-board-properties-icon" title={kindLabel}>
+              <NodeKindIcon node={model} />
+            </span>
+            <div className="zmd-board-properties-heading">
+              <h2 title={title}>{title}</h2>
+              {dimensions ? <p>{dimensions}</p> : null}
             </div>
             {props.onClose ? (
               <button
@@ -586,59 +604,26 @@ function PropertiesPanelView(
               </button>
             ) : null}
           </header>
-          <div
-            className="zmd-board-properties-actions"
-            aria-label={labels.selection}
-          >
-            {hasSource ? (
-              <button type="button" onClick={() => props.onOpen(node)}>
-                <IconOpen />
-                <span>
-                  {hasEmbeddedFile
-                    ? fileLabel(labels, "fileOpen", "Open file")
-                    : labels.openSource}
-                </span>
-              </button>
-            ) : canOpen ? (
-              <button type="button" onClick={() => props.onOpen(node)}>
-                <IconOpen />
-                <span>
-                  {hasEmbeddedFile
-                    ? fileLabel(labels, "fileOpen", "Open file")
-                    : labels.openItem}
-                </span>
-              </button>
-            ) : null}
-            {model.kind !== "frame" && props.onJoinGroup ? (
-              <button
-                type="button"
-                onClick={() => props.onJoinGroup?.(node.id)}
-              >
-                <IconOpen />
-                <span>{labels.joinGroup ?? "Join group"}</span>
-              </button>
-            ) : null}
-            {frameId !== undefined && props.onRemoveFromGroup ? (
-              <button
-                type="button"
-                onClick={() => props.onRemoveFromGroup?.(node.id)}
-              >
-                <IconOpen />
-                <span>
-                  {propertiesLabel(labels, "removeFromGroup", labels.delete)}
-                </span>
-              </button>
-            ) : null}
-          </div>
           <div className="zmd-board-properties-details-body">
             <div className="zmd-board-properties-details-meta">
-              <strong>{flowNodeText(node) || kindLabel}</strong>
+              {subtitle && subtitle !== title ? (
+                <p className="zmd-board-properties-excerpt" title={subtitle}>
+                  {subtitle}
+                </p>
+              ) : null}
+              {sourceTitle && sourceTitle !== title ? (
+                <p className="zmd-board-properties-context" title={sourceTitle}>
+                  {sourceTitle}
+                </p>
+              ) : null}
               {props.groupTitle ? (
-                <p>
+                <p
+                  className="zmd-board-properties-context"
+                  title={props.groupTitle}
+                >
                   {labels.groupLabel ?? "Group"}: {props.groupTitle}
                 </p>
               ) : null}
-              {subtitle ? <p>{subtitle}</p> : null}
               {hasSource ? (
                 <p
                   className="zmd-board-source-status"
@@ -648,25 +633,72 @@ function PropertiesPanelView(
                 </p>
               ) : null}
             </div>
-            {fileDetails ? (
+            <div
+              className="zmd-board-properties-actions"
+              aria-label={labels.selection}
+            >
+              {hasSource || canOpen ? (
+                <button type="button" onClick={() => props.onOpen(node)}>
+                  <IconOpen />
+                  <span>
+                    {hasEmbeddedFile
+                      ? fileLabel(labels, "fileOpen", "Open file")
+                      : hasSource
+                        ? labels.openSource
+                        : labels.openItem}
+                  </span>
+                </button>
+              ) : null}
+              {(model.kind === "note" && model.source) ||
+              model.kind === "literature" ? (
+                <button
+                  type="button"
+                  onClick={() => props.onRefreshSource(node)}
+                >
+                  <IconRefresh />
+                  <span>
+                    {model.kind === "note"
+                      ? labels.refreshNote
+                      : labels.refreshSource}
+                  </span>
+                </button>
+              ) : null}
+              {model.kind !== "frame" && props.onJoinGroup ? (
+                <button
+                  type="button"
+                  onClick={() => props.onJoinGroup?.(node.id)}
+                >
+                  <IconGroup />
+                  <span>{labels.joinGroup ?? "Join group"}</span>
+                </button>
+              ) : null}
+              {frameId !== undefined && props.onRemoveFromGroup ? (
+                <button
+                  type="button"
+                  onClick={() => props.onRemoveFromGroup?.(node.id)}
+                >
+                  <IconLeaveGroup />
+                  <span>{labels.removeFromGroup}</span>
+                </button>
+              ) : null}
+            </div>
+            {showFileDetails ? (
               <section
                 className="zmd-board-file-details"
                 aria-label={fileLabel(labels, "fileDetails", "File details")}
               >
                 <h3>{fileLabel(labels, "fileDetails", "File details")}</h3>
                 <dl>
-                  <dt>Name</dt>
-                  <dd>{fileDetails.title}</dd>
                   {fileDetails.contentType ? (
                     <>
                       <dt>MIME</dt>
                       <dd>{fileDetails.contentType}</dd>
                     </>
                   ) : null}
-                  {formatFileSize(fileDetails.size) ? (
+                  {fileSize ? (
                     <>
-                      <dt>Size</dt>
-                      <dd>{formatFileSize(fileDetails.size)}</dd>
+                      <dt>{labels.size}</dt>
+                      <dd>{fileSize}</dd>
                     </>
                   ) : null}
                   {fileDetails.imageWidth && fileDetails.imageHeight ? (
@@ -710,35 +742,21 @@ function PropertiesPanelView(
                 onDelete={(templateId) => props.onDeleteTemplate?.(templateId)}
               />
             ) : null}
-            <div className="zmd-board-properties-advanced-actions">
-              {model.kind === "note" && model.source ? (
-                <button
-                  type="button"
-                  onClick={() => props.onRefreshSource(node)}
-                >
-                  <IconOpen />
-                  <span>{labels.refreshNote}</span>
-                </button>
-              ) : null}
-              {model.kind === "literature" ? (
-                <button
-                  type="button"
-                  onClick={() => props.onRefreshSource(node)}
-                >
-                  <IconOpen />
-                  <span>{labels.refreshSource}</span>
-                </button>
-              ) : null}
-              <button type="button" onClick={() => props.onCopy(node.id)}>
-                <IconCopy />
-                <span>{labels.copy}</span>
-              </button>
-              <button type="button" onClick={() => props.onDelete(node.id)}>
-                <IconTrash />
-                <span>{labels.delete}</span>
-              </button>
-            </div>
           </div>
+          <footer className="zmd-board-properties-advanced-actions">
+            <button type="button" onClick={() => props.onCopy(node.id)}>
+              <IconCopy />
+              <span>{labels.copy}</span>
+            </button>
+            <button
+              className="is-destructive"
+              type="button"
+              onClick={() => props.onDelete(node.id)}
+            >
+              <IconTrash />
+              <span>{labels.delete}</span>
+            </button>
+          </footer>
         </>
       )}
     </aside>
@@ -785,7 +803,11 @@ function PropertiesPanelContent(
         window.innerHeight || hostBottom,
         hostBottom,
       );
-      const panelRect = panel.getBoundingClientRect();
+      // Measure the entire content, including the part scrolled under the fixed
+      // footer. Measuring only the constrained panel can alternate between two
+      // heights as it makes room for the selection toolbar.
+      const body = panel.querySelector(".zmd-board-properties-details-body");
+      const overflow = body ? body.scrollHeight - body.clientHeight : 0;
       const toolbarRect = toolbar?.getBoundingClientRect();
       const next = placePropertiesPanel(
         {
@@ -795,10 +817,15 @@ function PropertiesPanelContent(
           height: anchorHeight,
         },
         {
-          width: props.node.data.model.kind === "quote" ? 360 : 320,
+          width:
+            props.node.data.model.kind === "quote"
+              ? 360
+              : props.node.data.model.kind === "frame"
+                ? 248
+                : 320,
           height: panel.scrollHeight
-            ? panel.scrollHeight + 2
-            : panelRect.height || 40,
+            ? panel.scrollHeight + 2 + overflow
+            : panel.getBoundingClientRect().height || 40,
         },
         {
           x: viewportLeft - hostLeft,

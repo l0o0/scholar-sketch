@@ -1,7 +1,8 @@
 import { clearAgentEdits } from "../agent-edit-activity";
 import { MAX_ASSETS } from "../research-package/schema";
-import { grantCoversItem, type McpTarget } from "./contract";
-import { dispatchMcp } from "./dispatch";
+import { grantCoversItem } from "./target-access";
+import type { ArtifactTarget } from "../research-package/target";
+import { dispatchMcp, mcpCatalog } from "./dispatch";
 import { registerMcpHttpEndpoint, MCP_HTTP_PATH } from "./http-endpoint";
 import {
   McpHttpAccessError,
@@ -47,7 +48,7 @@ let httpEndpoint: ReturnType<typeof registerMcpHttpEndpoint> | undefined;
 let management: Promise<unknown> = Promise.resolve();
 const pending = new Map<
   Promise<unknown>,
-  { grantID: string; importsWorkspaceFile: boolean }
+  { grantID: string; importsWorkspaceFile: boolean; cancel?: () => void }
 >();
 const revoking = new Set<string>();
 
@@ -85,8 +86,15 @@ export function startLocalMcp(): Promise<void> {
   });
 }
 
+function cancelLocalTasks(grantID?: string) {
+  for (const admission of pending.values())
+    if (grantID === undefined || admission.grantID === grantID)
+      admission.cancel?.();
+}
+
 export function stopLocalMcp(): Promise<void> {
   ready = false;
+  cancelLocalTasks();
   return serializeManagement(async () => {
     try {
       httpEndpoint?.unregister();
@@ -105,6 +113,70 @@ export function listLocalMcpGrants() {
     assertManagementReady();
     return (await loadRegistry()).grants.map(publicGrant);
   });
+}
+
+/** The task picker only sees documents from this account, never client secrets. */
+export async function localTaskCatalogs() {
+  const account = currentMcpAccount();
+  const grants = await serializeManagement(async () => {
+    assertManagementReady();
+    return (await loadRegistry()).grants.filter((g) => g.accountID === account);
+  });
+  const results = await Promise.all(
+    grants.map(async (grant) => ({
+      id: grant.id,
+      name: grant.name,
+      writable: grant.scopes.includes("write"),
+      resources: (await mcpCatalog(publicGrant(grant))).resources,
+    })),
+  );
+  if (
+    !ready ||
+    account !== currentMcpAccount() ||
+    grants.some((g) => !registry?.grants.includes(g))
+  )
+    throw new Error("Grant changed");
+  return results;
+}
+
+/** Private host entry. Like HTTP requests, tasks pin the exact grant through
+ * commit and must drain before revocation. They never activate an HTTP client. */
+export async function withLocalTaskGrant<T>(
+  id: string,
+  controller: AbortController,
+  run: (
+    grant: ReturnType<typeof publicGrant>,
+    assertActive: () => void,
+  ) => Promise<T>,
+) {
+  const grant = await serializeManagement(async () => {
+    assertManagementReady();
+    return managedGrant(await loadRegistry(), id);
+  });
+  function assertActive() {
+    controller.signal.throwIfAborted();
+    if (
+      !ready ||
+      revoking.has(id) ||
+      !registry?.grants.includes(grant) ||
+      currentMcpAccount() !== grant.accountID
+    )
+      throw new Error("SCOPE_DENIED");
+  }
+  assertActive();
+  const task = Promise.resolve().then(() =>
+    run(publicGrant(grant), assertActive),
+  );
+  pending.set(task, {
+    grantID: id,
+    importsWorkspaceFile: false,
+    cancel: () => controller.abort(),
+  });
+  try {
+    return await task;
+  } finally {
+    pending.delete(task);
+  }
 }
 
 export function grantLocalMcp(input: McpGrantInput) {
@@ -231,6 +303,7 @@ export function rotateLocalMcpCredential(id: string) {
       await removeMcpHttpToken(grant);
       throw error;
     }
+    cancelLocalTasks(id);
     clearAgentEdits(id);
     await cleanupCredentialFiles(old);
     return publicGrant(grant);
@@ -260,6 +333,7 @@ export function revokeLocalMcp(id: string) {
     const grants = state.grants.filter((grant) => grant.id !== id);
     if (grants.length === state.grants.length) return { receiptsRemoved: true };
     revoking.add(id);
+    cancelLocalTasks(id);
     try {
       // Finish requests admitted before the revoke. Requests still hashing a
       // credential must pass the admission check again and cannot start.
@@ -289,7 +363,7 @@ export function revokeLocalMcp(id: string) {
   });
 }
 
-export function getFeedbackConsumerIds(target: McpTarget): string[] {
+export function getFeedbackConsumerIds(target: ArtifactTarget): string[] {
   if (!getLocalMcpHttpUrl() || !registry?.grants.length) return [];
   const { library, key } = target.ref;
   const libraryID =

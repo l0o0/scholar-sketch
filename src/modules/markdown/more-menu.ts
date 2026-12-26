@@ -21,6 +21,7 @@ export type MoreMenuAction =
   | "export-html"
   | "export-docx"
   | "insert-citation"
+  | "agent-task"
   | "create-slides"
   | "export-obsidian"
   | "export-markdown"
@@ -65,7 +66,11 @@ export const MORE_MENU_SECTIONS: readonly (readonly MoreMenuItem[])[] = [
     { action: "graph" },
     { action: "find", shortcut: findShortcutLabel() },
   ],
-  [{ action: "export", submenu: true }, { action: "create-slides" }],
+  [
+    { action: "agent-task" },
+    { action: "export", submenu: true },
+    { action: "create-slides" },
+  ],
   [
     { action: "import-external-images" },
     { action: "repair-images" },
@@ -77,6 +82,7 @@ export const MORE_MENU_SECTIONS: readonly (readonly MoreMenuItem[])[] = [
 
 /** Fluent key for a kebab-menu action label. */
 export function moreMenuLabelKey(action: MoreMenuAction): FluentMessageId {
+  if (action === "agent-task") return "agent-task-open";
   if (action === "save") return "tab-save";
   if (action === "redo") return "tab-redo";
   return `more-${action}` as FluentMessageId;

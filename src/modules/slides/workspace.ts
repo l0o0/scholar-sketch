@@ -1004,6 +1004,11 @@ export function mountSlidesWorkspace(
   return {
     goTo,
     focus: () => frame.focus(),
+    documentState: () => ({
+      revision: snapshot.revision,
+      slideId,
+      dirty: !!draft || writes > 0,
+    }),
     needsSave: () => ready || review.needsSave(),
     flush,
     async dispose() {

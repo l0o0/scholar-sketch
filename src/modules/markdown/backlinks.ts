@@ -1,4 +1,5 @@
 import { getString } from "../../utils/locale";
+import { parsePdfDocumentLink } from "./document-link-shared";
 import {
   chooseDocumentLinkCandidate,
   openDocumentLink,
@@ -12,16 +13,44 @@ import {
   type NoteAttachmentDownloadResult,
   type NoteReadFailure,
 } from "./note-library";
-import type { PortableNote } from "./note-links";
+import {
+  extractNoteLinks,
+  noteLinkExcerpt,
+  type PortableNote,
+} from "./note-links";
+import type { LinkPreviewController } from "./link-preview";
 import { createSidebarMotion } from "./sidebar-motion";
 import { registerSidebarLayout, bindSidebarDismiss } from "./sidebar-layout";
 import { mountSidebarResize } from "./sidebar-resize";
 import {
   getOutgoingNoteReferences,
   type NoteReference,
+  type NoteReferenceOccurrence,
 } from "./note-references";
 
 let referencePanelID = 0;
+
+/** Keep the indexed excerpt intact for matching unsaved edits in bindPreview. */
+function referenceDetail({ href, excerpt }: NoteReferenceOccurrence) {
+  const pdf = parsePdfDocumentLink(href);
+  const label = excerpt.replace(/\s*↗$/, "").trim();
+  // Explicit printed page labels may differ from the PDF's physical page.
+  if (pdf && /^(?:第\s*[\dIVXLCDM]+\s*页|[pс]\.\s*[\dIVXLCDM]+)$/iu.test(label))
+    return { page: label };
+  if (!label || /^(?:\d+|\[\d+\])$/.test(label)) {
+    // Older annotation links use the printed page label as their link text.
+    // A numeric alias on an ordinary citation does not establish a page.
+    const page = pdf?.annotationKey && /^\d+$/.test(label) ? label : pdf?.page;
+    return page
+      ? {
+          page: getString("markdown-annotation-citation-page", {
+            args: { page: String(page) },
+          }),
+        }
+      : {};
+  }
+  return { excerpt };
+}
 
 /** Keep sidebar visibility independent from the currently displayed note. */
 export function mountBacklinksSidebar(
@@ -129,6 +158,14 @@ export function mountNoteBacklinks(
   options: {
     fullHeight?: boolean;
     tabbed?: boolean;
+    referenceNavigation?: {
+      bind: LinkPreviewController["bindReference"];
+      content(): string;
+      reveal(
+        position: number,
+        reference: { href: string; index: number; count: number },
+      ): void;
+    };
     onNavigateNote?: (
       note: PortableNote,
       heading?: string,
@@ -323,7 +360,8 @@ export function mountNoteBacklinks(
   if (options.tabbed) {
     header.className = "zmd-reference-header";
     header.tabIndex = -1;
-    header.append(controls, count, refresh);
+    directionButtons.get("incoming")!.append(count);
+    header.append(controls, refresh);
     panel.append(header);
   } else {
     panel.setAttribute("open", "");
@@ -534,6 +572,8 @@ export function mountNoteBacklinks(
       button.tabIndex = direction === value ? 0 : -1;
     }
     filters.hidden = direction !== "outgoing";
+    // Outgoing totals are already shown by the active filter.
+    count.hidden = !!options.tabbed && !filters.hidden;
     list.setAttribute("aria-labelledby", directionButtons.get(direction)!.id);
   }
 
@@ -546,6 +586,52 @@ export function mountNoteBacklinks(
     renderFailures([]);
     downloadStatus.hidden = true;
     void render();
+  }
+
+  function bindPreview(
+    anchor: HTMLElement,
+    entry: NoteReference,
+    index: number,
+    from: Direction,
+  ) {
+    const occurrence = entry.occurrences[index];
+    anchor.dataset.zmdPreviewHref = occurrence.href;
+    const navigation = options.referenceNavigation;
+    if (from !== "outgoing" || !navigation) return;
+    navigation.bind(anchor, () => {
+      if (disposed || !panel.contains(anchor)) return;
+      // The sidebar lists saved references. Resolve against the current draft
+      // only on click so unsaved insertions cannot send us to a stale offset.
+      const content = navigation.content();
+      const links = extractNoteLinks(content);
+      const matches = links.filter((link) => link.href === occurrence.href);
+      const siblings = entry.occurrences.filter(
+        (other) => other.href === occurrence.href,
+      );
+      const ordinal = siblings.indexOf(occurrence);
+      let match =
+        matches.length === siblings.length ? matches[ordinal] : undefined;
+      if (
+        !match ||
+        (siblings.length > 1 && match.from !== occurrence.position)
+      ) {
+        const contextual = matches.filter(
+          (link) =>
+            noteLinkExcerpt(content, link, links) === occurrence.excerpt,
+        );
+        if (contextual.length === 1) match = contextual[0];
+      }
+      if (!match) {
+        status.textContent = referenceLabels.unavailable;
+        return;
+      }
+      status.textContent = "";
+      navigation.reveal(match.from, {
+        href: match.href,
+        index: matches.indexOf(match),
+        count: matches.length,
+      });
+    });
   }
 
   function navigate(
@@ -650,7 +736,9 @@ export function mountNoteBacklinks(
         value === "all"
           ? entries.length
           : entries.filter((entry) => entry.category === value).length;
-      button.textContent = `${referenceLabels[value]} ${total}`;
+      const totalLabel = doc.createElement("span");
+      totalLabel.textContent = String(total);
+      button.replaceChildren(referenceLabels[value] + " ", totalLabel);
       button.setAttribute("aria-pressed", String(filter === value));
     }
     status.textContent = visible.length
@@ -672,7 +760,7 @@ export function mountNoteBacklinks(
         );
       const header = doc.createElement(multiple ? "summary" : "button");
       header.className = "zmd-reference-open";
-      header.dataset.zmdPreviewHref = entry.occurrences[0]?.href ?? "";
+      bindPreview(header, entry, 0, from);
       if (!multiple) {
         const button = header as HTMLButtonElement;
         button.type = "button";
@@ -709,16 +797,29 @@ export function mountNoteBacklinks(
             ? referenceLabels.unavailable
             : entry.candidate?.kindLabel || "Markdown",
         entry.candidate?.author,
-        multiple
-          ? `${entry.occurrences.length} ${referenceLabels.occurrences}`
-          : "",
+        entry.candidate?.year,
       ]
         .filter(Boolean)
         .join(" · ");
-      const excerpt = doc.createElement("span");
-      excerpt.className = "zmd-reference-excerpt";
-      excerpt.textContent = entry.occurrences[0]?.excerpt || "";
-      header.append(titleRow, meta, excerpt);
+      const detail = multiple
+        ? undefined
+        : referenceDetail(entry.occurrences[0]);
+      const locator = multiple
+        ? `${entry.occurrences.length} ${referenceLabels.occurrences}`
+        : detail?.page;
+      if (locator) {
+        const location = doc.createElement("span");
+        location.className = "zmd-reference-location";
+        location.textContent = locator;
+        meta.append(location);
+      }
+      header.append(titleRow, meta);
+      if (detail?.excerpt && detail.excerpt !== title.textContent) {
+        const excerpt = doc.createElement("span");
+        excerpt.className = "zmd-reference-excerpt";
+        excerpt.textContent = detail.excerpt;
+        header.append(excerpt);
+      }
       row.append(header);
       if (multiple) {
         const occurrences = doc.createElement("div");
@@ -728,13 +829,17 @@ export function mountNoteBacklinks(
           button.type = "button";
           button.className = "zmd-reference-occurrence";
           button.dataset.position = String(occurrence.position);
-          button.dataset.zmdPreviewHref = occurrence.href;
+          bindPreview(button, entry, index, from);
           const ordinal = doc.createElement("span");
           ordinal.className = "zmd-reference-ordinal";
           ordinal.textContent = String(index + 1);
           const text = doc.createElement("span");
+          const detail = referenceDetail(occurrence);
           text.textContent =
-            occurrence.excerpt || entry.title || referenceLabels.pending;
+            detail.page ||
+            detail.excerpt ||
+            entry.title ||
+            referenceLabels.pending;
           button.append(ordinal, text);
           button.onclick = () => navigate(occurrence, from);
           occurrences.append(button);

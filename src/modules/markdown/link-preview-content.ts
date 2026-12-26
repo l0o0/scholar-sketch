@@ -248,12 +248,16 @@ export function createLinkPreviewContentLoader(
         if (!item || disposed) return { status: "unavailable", href };
         if (target.location && !item.isPDFAttachment())
           return { status: "unresolved", href };
+        const display = candidate.pdfParent ?? candidate;
+        const metadata = [display.author, display.year]
+          .filter(Boolean)
+          .join(" · ");
         const base = {
           status: "resolved" as const,
           href,
           sourceItemID: item.id,
-          title: candidate.title,
-          ...(candidate.author ? { subtitle: candidate.author } : {}),
+          title: display.title,
+          ...(metadata ? { subtitle: metadata } : {}),
         };
         if (isMarkdownAttachment(item as Zotero.Item)) {
           const source = await markdownContent(item, context.win);

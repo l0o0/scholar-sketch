@@ -459,6 +459,127 @@ test("outgoing title-only references offer the existing chooser for duplicate no
   );
 });
 
+test("outgoing locators resolve individual mentions against unsaved text and refuse a removed reference", async (t) => {
+  const { files, item } = fixtures(t, 0);
+  const link = "[p. 3](zotero://open-pdf/library/items/PDFNOTE1?page=3)";
+  const saved = "One " + link + "\n\nTwo " + link;
+  files.set("MDNOTE02", saved);
+  let draft = "Unsaved 🐱\n\n" + saved;
+  const browser = new Window();
+  const located: number[] = [];
+  const actions = new WeakMap<Element, () => void>();
+  const doc = browser.document;
+  const dispose = mountNoteBacklinks(doc.body as any, item(3), browser as any, {
+    tabbed: true,
+    referenceNavigation: {
+      bind: (element, fn) => actions.set(element, fn),
+      content: () => draft,
+      reveal: (position) => located.push(position),
+    },
+  });
+  t.after(() => {
+    dispose();
+    browser.close();
+  });
+  doc.querySelector<HTMLButtonElement>('[data-direction="outgoing"]')!.click();
+  await until(
+    () => doc.querySelectorAll(".zmd-reference-occurrence").length === 2,
+  );
+  const [first, second] = doc.querySelectorAll<HTMLElement>(
+    ".zmd-reference-occurrence",
+  );
+  actions.get(first)!();
+  actions.get(second)!();
+  assert.deepEqual(located, [draft.indexOf(link), draft.lastIndexOf(link)]);
+  draft = "One " + link;
+  actions.get(second)!();
+  assert.equal(located.length, 2);
+  assert.ok(doc.querySelector(".zmd-backlinks-status")!.textContent);
+});
+
+test("the sidebar distinguishes PDF pages from link numbers and shows each location only inside its group", async (t) => {
+  const { fake, files, item } = fixtures(t, 0, [
+    {
+      id: 4,
+      key: "PDFNOTE1",
+      itemType: "attachment",
+      attachmentContentType: "application/pdf",
+      fields: { title: "Paper" },
+    },
+    {
+      id: 5,
+      key: "PDFNOTE2",
+      itemType: "attachment",
+      attachmentContentType: "application/pdf",
+      fields: { title: "Book" },
+    },
+  ]);
+  Object.assign(fake.Zotero, {
+    ScholarSketch: {
+      data: {
+        locale: {
+          current: {
+            formatMessagesSync: ([{ id, args }]: {
+              id: string;
+              args?: { page: string };
+            }[]) => [
+              {
+                value: id.endsWith("markdown-annotation-citation-page")
+                  ? "Page " + args?.page
+                  : id,
+              },
+            ],
+          },
+        },
+      },
+    },
+  });
+  const pdf = "zotero://open-pdf/library/items/";
+  files.set(
+    "MDNOTE02",
+    [
+      "[1](" + pdf + "PDFNOTE1?page=1)",
+      "[2](zotero://select/library/items/PARENT01)",
+      "[第 345 页 ↗](" + pdf + "PDFNOTE2?page=356&annotation=ANNOTE01)",
+      "Compare the figures on [page 352](" + pdf + "PDFNOTE2?page=363)",
+    ].join("\n\n"),
+  );
+  const browser = new Window();
+  const doc = browser.document;
+  const dispose = mountNoteBacklinks(doc.body as any, item(3), browser as any, {
+    tabbed: true,
+    labels: {
+      title: "Links",
+      refresh: "Reload",
+      loading: "Loading",
+      empty: "Empty",
+      incomplete: "Incomplete",
+      failed: "Failed",
+      referenceOccurrences: "mentions",
+    },
+  });
+  t.after(() => {
+    dispose();
+    browser.close();
+  });
+  doc.querySelector<HTMLButtonElement>('[data-direction="outgoing"]')!.click();
+  await until(() => doc.querySelectorAll(".zmd-reference-group").length === 3);
+  const [paper, parent, book] = doc.querySelectorAll(".zmd-reference-group");
+  assert.match(
+    paper.querySelector(".zmd-reference-meta")!.textContent,
+    /Page 1/,
+  );
+  assert.doesNotMatch(parent.textContent, /2/);
+  const summary = book.querySelector("summary")!;
+  assert.match(summary.textContent, /2 mentions/);
+  assert.doesNotMatch(summary.textContent, /345|356/);
+  summary.click();
+  const [first, second] = book.querySelectorAll(".zmd-reference-occurrence");
+  assert.match(first.textContent, /第 345 页/);
+  assert.doesNotMatch(first.textContent, /356|↗/);
+  assert.match(second.textContent, /Compare the figures on page 352/);
+});
+
 test("outgoing references filter native types without rereading files and preserve PDF destinations", async (t) => {
   const { fake, files, item } = fixtures(t, 0, [
     {

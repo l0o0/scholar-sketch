@@ -248,6 +248,26 @@ test("returns host-only PDF input and preserves group, page and annotation", asy
   assert.equal((await loader.load(href(pdf), context)).status, "unavailable");
 });
 
+test("a PDF hover shows its paper but retains its attachment and page", async (t) => {
+  const paper = item(4, "item", { title: "Parent study", date: "2024-05-01" });
+  const pdf = item(5, "pdf", { title: "scan.pdf" });
+  pdf.parentItemID = paper.id;
+  install(t, [paper, pdf]);
+  const loader = createLinkPreviewContentLoader();
+  t.after(() => loader.dispose());
+  const link = "zotero://open-pdf/library/items/" + pdf.key + "?page=3";
+  const preview = resolved(await loader.load(link, context));
+  assert.equal(preview.title, "Parent study");
+  assert.equal(preview.subtitle, "Ada Lovelace · 2024");
+  assert.equal(preview.href, link);
+  assert.equal(preview.kind, "pdf");
+  if (preview.kind === "pdf") {
+    assert.equal(preview.attachmentID, pdf.id);
+    assert.equal(preview.sourceItemID, pdf.id);
+    assert.equal(preview.location?.pageIndex, 2);
+  }
+});
+
 test("resolves PDF annotation pages from the verified native annotation, including annotation-only links", async (t) => {
   const pdf = item(15, "pdf", { title: "Annotated PDF" }, 7);
   const annotation = item(31, "annotation", {}, 7);

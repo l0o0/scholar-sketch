@@ -16,6 +16,7 @@ export interface LinkPreviewController {
   hide(): void;
   invalidate(): void;
   bindLinks(root: HTMLElement): () => void;
+  bindReference(anchor: HTMLElement, locate: () => void): void;
   dispose(): void;
 }
 
@@ -42,6 +43,7 @@ export function createLinkPreviewController(options: {
     open: string;
     showItem?: string;
     goToAnnotation?: string;
+    locateReference?: string;
   };
 }): LinkPreviewController {
   const { root, currentItem, win, onOpen, onShowItem } = options;
@@ -77,8 +79,9 @@ export function createLinkPreviewController(options: {
 .zmd-link-preview a { color:LinkText; }
 .zmd-link-preview button { color:inherit; font:inherit; cursor:pointer; }
 .zmd-link-preview button:focus-visible { outline:2px solid Highlight; outline-offset:2px; }
-.zmd-link-preview-actions { display:flex;flex:none;gap:6px;padding:8px 10px 0; }
-.zmd-link-preview-actions button { appearance:none;display:inline-flex;flex:1;align-items:center;justify-content:center;min-height:28px;max-height:none;height:auto;margin:0;padding:3px 8px;border:1px solid color-mix(in srgb,CanvasText 18%,Canvas);border-radius:6px;background:transparent; }
+.zmd-link-preview > .zmd-link-preview-open { flex:none;align-self:flex-end;margin:0 14px 10px;padding:2px 8px;border:1px solid color-mix(in srgb,CanvasText 20%,Canvas);border-radius:5px;background:transparent; }
+.zmd-link-preview-actions { display:flex;flex:none;flex-wrap:wrap;gap:6px;padding:8px 10px 0; }
+.zmd-link-preview-actions button { appearance:none;display:inline-flex;flex:1 1 auto;align-items:center;justify-content:center;min-height:28px;min-width:0;max-height:none;height:auto;margin:0;padding:3px 8px;border:1px solid color-mix(in srgb,CanvasText 18%,Canvas);border-radius:6px;background:transparent; }
 .zmd-link-preview-actions button:hover { background:color-mix(in srgb,CanvasText 7%,Canvas); }
 .zmd-link-preview[data-actions-only] .zmd-link-preview-actions { padding-bottom:8px; }
 `;
@@ -96,12 +99,8 @@ export function createLinkPreviewController(options: {
   const open = element<HTMLButtonElement>("button", "zmd-link-preview-open");
   open.type = "button";
   open.textContent = labels.open;
-  open.style.cssText =
-    "flex:none;align-self:flex-end;margin:0 14px 10px;padding:2px 8px;border:1px solid color-mix(in srgb,CanvasText 20%,Canvas);border-radius:5px;background:transparent";
-  const annotationActions = element<HTMLElement>(
-    "div",
-    "zmd-link-preview-actions",
-  );
+
+  const actions = element<HTMLElement>("div", "zmd-link-preview-actions");
   const showItem = element<HTMLButtonElement>(
     "button",
     "zmd-link-preview-show-item",
@@ -117,7 +116,15 @@ export function createLinkPreviewController(options: {
   goToAnnotation.textContent =
     options.labels?.goToAnnotation ??
     getString("link-preview-go-to-annotation");
-  annotationActions.append(showItem, goToAnnotation);
+  const locateReference = element<HTMLButtonElement>(
+    "button",
+    "zmd-link-preview-locate-reference",
+  );
+  locateReference.type = "button";
+  // The same href can occur many times. Only host-bound outgoing rows can
+  // supply a return location, never link markup or an iframe hover message.
+  const locators = new WeakMap<Element, () => void>();
+  let referenceAnchor: Element | undefined;
   panel.append(style, header, body, open);
   (doc.body ?? doc.documentElement).append(panel);
 
@@ -153,6 +160,7 @@ export function createLinkPreviewController(options: {
     generation++;
     pending = null;
     active = null;
+    referenceAnchor = undefined;
     openingHref = "";
     previewItemID = undefined;
     overPanel = false;
@@ -161,7 +169,8 @@ export function createLinkPreviewController(options: {
     panel.style.display = "none";
     panel.removeAttribute("aria-busy");
     body.replaceChildren();
-    annotationActions.remove();
+    actions.remove();
+    actions.replaceChildren();
     panel.append(open);
   }
   function leave() {
@@ -307,12 +316,15 @@ export function createLinkPreviewController(options: {
       void pump();
     }
   }
-  function show(target: LinkHoverTarget | null) {
+  function show(target: LinkHoverTarget | null, anchor?: Element) {
     if (!target) return leave();
-    if (!isPreviewLink(target.href)) return hide();
+    const reference = anchor && locators.has(anchor) ? anchor : undefined;
+    const previewable = isPreviewLink(target.href);
+    if (!previewable && !reference) return hide();
     if (!activeSurface()) return hide();
     clearCloseTimer();
-    if (active?.href === target.href) {
+    if (active?.href === target.href && !!referenceAnchor === !!reference) {
+      referenceAnchor = reference;
       active = target;
       position(target);
       return;
@@ -320,13 +332,23 @@ export function createLinkPreviewController(options: {
     hide();
     const pdfLink = parsePdfDocumentLink(target.href);
     const hasAnnotationActions = !!(onShowItem && pdfLink?.annotationKey);
-    const actionsOnly = pdfLink !== null && !pdfPreviewEnabled();
-    if (actionsOnly && !hasAnnotationActions) return;
+    const actionsOnly =
+      !previewable || (pdfLink !== null && !pdfPreviewEnabled());
+    if (actionsOnly && !hasAnnotationActions && !reference) return;
     active = target;
+    referenceAnchor = reference;
     openingHref = target.href;
-    if (hasAnnotationActions) {
+    if (hasAnnotationActions || reference) {
       open.remove();
-      panel.insertBefore(annotationActions, header);
+      if (reference) {
+        locateReference.textContent =
+          options.labels?.locateReference ??
+          getString("link-preview-locate-reference");
+        actions.append(locateReference);
+      }
+      if (hasAnnotationActions) actions.append(showItem, goToAnnotation);
+      else actions.append(open);
+      panel.insertBefore(actions, header);
     }
     panel.toggleAttribute("data-actions-only", actionsOnly);
     panel.style.width = actionsOnly ? "max-content" : "380px";
@@ -336,7 +358,11 @@ export function createLinkPreviewController(options: {
     subtitle.textContent = "";
     panel.setAttribute(
       "aria-label",
-      actionsOnly ? goToAnnotation.textContent : labels.loading,
+      actionsOnly
+        ? reference
+          ? locateReference.textContent
+          : goToAnnotation.textContent
+        : labels.loading,
     );
     if (!actionsOnly) panel.setAttribute("aria-busy", "true");
     panel.style.display = "flex";
@@ -424,6 +450,14 @@ export function createLinkPreviewController(options: {
       onOpen(href, sourceItemID);
     }
   });
+  locateReference.addEventListener("click", () => {
+    if (!activeSurface() || !referenceAnchor) return;
+    const locate = root.contains(referenceAnchor)
+      ? locators.get(referenceAnchor)
+      : undefined;
+    hide();
+    locate?.();
+  });
   open.addEventListener("click", () => {
     if (!activeSurface() || !active || !openingHref) return;
     const href = openingHref;
@@ -431,8 +465,7 @@ export function createLinkPreviewController(options: {
     onOpen(href);
   });
   const currentAnnotationHref = () => {
-    if (!activeSurface() || annotationActions.parentElement !== panel)
-      return null;
+    if (!activeSurface() || actions.parentElement !== panel) return null;
     const href = active?.href;
     return href && parsePdfDocumentLink(href)?.annotationKey ? href : null;
   };
@@ -472,11 +505,11 @@ export function createLinkPreviewController(options: {
       cancel();
       hovered = node;
       const href = domHref(node);
-      if (!href || !isPreviewLink(href)) return;
+      if (!href || (!isPreviewLink(href) && !locators.has(node))) return;
       timer = win.setTimeout(() => {
         timer = undefined;
         if (node.isConnected && hovered === node)
-          show({ href, rect: node.getBoundingClientRect() });
+          show({ href, rect: node.getBoundingClientRect() }, node);
       }, 300);
     };
     const exit = (event: Event) => {
@@ -518,7 +551,17 @@ export function createLinkPreviewController(options: {
     win.removeEventListener("focus", onWindowFocus);
     panel.remove();
   }
-  return { show, leave, hide, invalidate, bindLinks, dispose };
+  return {
+    show,
+    leave,
+    hide,
+    invalidate,
+    bindLinks,
+    bindReference(anchor, locate) {
+      locators.set(anchor, locate);
+    },
+    dispose,
+  };
 }
 
 function domHref(node: Element): string | null {

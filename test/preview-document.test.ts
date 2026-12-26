@@ -8,6 +8,7 @@ import {
   buildStandaloneDocument,
   documentTitle,
   previewOutlineAnchors,
+  scrollPreviewToReference,
   renderMarkdown,
 } from "../src/modules/markdown/preview.ts";
 import {
@@ -17,6 +18,33 @@ import {
 } from "../src/modules/markdown/preview-render-core.ts";
 import { parseInlineHtmlRanges } from "../src/modules/markdown/inline-html.ts";
 import { parseHtmlTable } from "../src/modules/markdown/html-table.ts";
+
+test("reading view locates the correct repeated PDF reference and ignores nested embeds", async (t) => {
+  const win = new Window();
+  t.after(() => win.happyDOM.close());
+  const host = win.document.createElement("div");
+  const href = "zotero://open-pdf/library/items/ABCDEFGH?page=5";
+  host.innerHTML = renderMarkdown(
+    "[First](" + href + ")\n\n[Second](" + href + ")",
+  );
+  const second = host.querySelectorAll("a")[1];
+  const nested = win.document.createElement("div");
+  nested.className = "zmd-note-embed";
+  nested.innerHTML = renderMarkdown("[Nested](" + href + ")");
+  host.prepend(nested);
+  const scroll = t.mock.method(second, "scrollIntoView", () => {});
+  const root = host as unknown as HTMLElement;
+  assert.equal(
+    scrollPreviewToReference(root, { href, index: 1, count: 2 }),
+    true,
+  );
+  assert.equal(scroll.mock.callCount(), 1);
+  assert.equal(
+    scrollPreviewToReference(root, { href, index: 1, count: 3 }),
+    false,
+  );
+  assert.equal(scroll.mock.callCount(), 1);
+});
 
 test("the worker-safe render core preserves preview behavior", () => {
   const source = "---\ntitle: Worker title\n---\n\n```ts\nconst n = 1;\n```";

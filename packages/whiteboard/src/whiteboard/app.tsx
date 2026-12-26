@@ -1019,6 +1019,12 @@ function dataUrlBlob(value: string | undefined): Blob | undefined {
   }
 }
 
+function frameMemberCount(nodes: readonly CanvasFlowNode[], frameId: string) {
+  return nodes.filter(
+    ({ data: { model } }) => "frameId" in model && model.frameId === frameId,
+  ).length;
+}
+
 function nodeSize(node: CanvasFlowNode) {
   return {
     width:
@@ -5705,6 +5711,11 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
         <PropertiesPanel
           labels={labels}
           node={propertyNode}
+          frameMembers={
+            propertyNode?.data.model.kind === "frame"
+              ? frameMemberCount(nodes, propertyNode.id)
+              : undefined
+          }
           position={propertyPosition}
           sourceState={
             selectedNodes.length === 1
@@ -6744,11 +6755,7 @@ export function WhiteboardApp(props: WhiteboardAppProps): ReactElement {
                   (node.data.model.kind === "frame" && node.data.model.title) ||
                   labels.unnamedGroup ||
                   labels.kindFrame,
-                members: nodes.filter(
-                  (member) =>
-                    "frameId" in member.data.model &&
-                    member.data.model.frameId === node.id,
-                ).length,
+                members: frameMemberCount(nodes, node.id),
                 current: groupPicker.ids.every((id) => {
                   const member = nodes.find((node) => node.id === id)?.data
                     .model;

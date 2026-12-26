@@ -1,4 +1,8 @@
 import {
+  registerAgentTasks,
+  disposeAgentTasks,
+} from "./modules/agent-runner/host";
+import {
   registerItemPane,
   unregisterItemPane,
   disposeItemPaneForWindow,
@@ -206,6 +210,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   registerItemContextMenu(win);
   registerWhiteboardMenus(win);
   registerSlidesMenus(win);
+  registerAgentTasks(win);
   injectMarkdownStyles(win);
   injectWhiteboardStyles(win);
 
@@ -231,6 +236,7 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
   if (Zotero.getMainWindows().length <= 1) retainWorkspaceOnShutdown();
   await runShutdownSteps(
     [
+      ["agentTasks", () => disposeAgentTasks(_win)],
       ["workspaceSerializer", () => unregisterWorkspaceSerializer(_win)],
       ["documentPrints", () => cancelDocumentPrints(_win)],
       ["creationToolbar", () => unregisterCreationToolbar(_win)],
@@ -255,7 +261,13 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
   // Keep each cleanup independent without forcing unsaved editors closed.
   const reportError = (step: string, error: unknown) =>
     ztoolkit.log(`Shutdown cleanup failed (${step})`, error);
-  await runShutdownSteps([["localMcp", stopLocalMcp]], reportError);
+  await runShutdownSteps(
+    [
+      ["agentTasks", () => disposeAgentTasks()],
+      ["localMcp", stopLocalMcp],
+    ],
+    reportError,
+  );
   // Startup reports migration failures. Finish its file operations before unload.
   await storageStartup?.catch(() => undefined);
   const noteIndexSteps = [

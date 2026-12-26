@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { WhiteboardLabels } from "../model/protocol";
+import { groupMembersLabel } from "./labels";
 
 export function GroupPicker(props: {
   labels: WhiteboardLabels;
@@ -87,10 +88,7 @@ export function GroupPicker(props: {
             >
               <span style={{ flex: 1 }}>{frame.title}</span>
               <small>
-                {(props.labels.groupMembers ?? "{count} cards").replace(
-                  "{count}",
-                  String(frame.members),
-                )}
+                {groupMembersLabel(props.labels, frame.members)}
                 {frame.current ? " ✓" : ""}
               </small>
             </button>

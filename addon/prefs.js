@@ -7,6 +7,9 @@ pref("markdownBackgroundColor", "");
 pref("markdownStyles", "");
 pref("slideStyles", "");
 pref("agentPointers", "{}");
+pref("piExecutable", "");
+pref("ompExecutable", "");
+pref("agentTaskExecutor", "Pi");
 pref("slidesRailDock", "bottom");
 pref("markdownToolbarVisible", true);
 // Empty until a mode is saved, preserving the legacy visibility preference.

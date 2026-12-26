@@ -2,7 +2,10 @@ import {
   describeDocumentLinkTargets,
   type DocumentLinkCandidate,
 } from "./document-links";
-import { isPdfDocumentLink, parseDocumentLink } from "./document-link-shared";
+import {
+  parsePdfDocumentLink,
+  parseDocumentLink,
+} from "./document-link-shared";
 import { readSavedNote, type NoteReadFailure } from "./note-library";
 import {
   extractNoteLinks,
@@ -35,18 +38,21 @@ interface ReferenceTarget {
   status: "pending" | "unavailable";
 }
 
+function referenceCategory(
+  candidate?: DocumentLinkCandidate,
+): NoteReference["category"] {
+  if (!candidate) return "unresolved";
+  if (candidate.kind === "regular") return "literature";
+  if (candidate.kind === "markdown" || candidate.kind === "note") return "note";
+  return "attachment";
+}
+
 function referenceTarget(
   link: ExtractedNoteLink,
   currentItem: Zotero.Item,
 ): ReferenceTarget | null {
-  // This rewrite is only for identity lookup, after the full PDF URI has been
-  // validated. Navigation retains the original page/annotation destination.
-  const nativeHref = isPdfDocumentLink(link.href)
-    ? link.href
-        .split("?", 1)[0]
-        .replace("zotero://open-pdf/", "zotero://select/")
-    : link.href;
-  const native = parseDocumentLink(nativeHref);
+  const native =
+    parsePdfDocumentLink(link.href)?.reference ?? parseDocumentLink(link.href);
   if (native) {
     const libraryID =
       native.scope === "library"
@@ -90,42 +96,48 @@ export async function getOutgoingNoteReferences(item: Zotero.Item): Promise<{
   if (!note) return { entries: [] };
   if (note.readFailure) return { entries: [], failure: note.readFailure };
   const links = note.links ?? extractNoteLinks(note.content);
-  const groups = new Map<string, NoteReference>();
-  const targets: { libraryID: number; key: string }[] = [];
+  const references: { link: ExtractedNoteLink; target: ReferenceTarget }[] = [];
+  const targets = new Map<string, { libraryID: number; key: string }>();
   for (const link of links) {
     const target = referenceTarget(link, item);
     if (!target || target.id === `${item.libraryID}/${item.key}`) continue;
-    let reference = groups.get(target.id);
+    references.push({ link, target });
+    if (target.libraryID && target.key)
+      targets.set(target.id, { libraryID: target.libraryID, key: target.key });
+  }
+  const sources = new Map<string, DocumentLinkCandidate>();
+  for (const candidate of await describeDocumentLinkTargets([
+    ...targets.values(),
+  ])) {
+    sources.set(
+      `${candidate.libraryID}/${candidate.key}`,
+      candidate.pdfParent ?? candidate,
+    );
+  }
+  // Group in source order so links to a paper and its PDFs stay interleaved.
+  const groups = new Map<string, NoteReference>();
+  for (const { link, target } of references) {
+    const candidate = sources.get(target.id);
+    const id = candidate
+      ? `${candidate.libraryID}/${candidate.key}`
+      : target.id;
+    let reference = groups.get(id);
     if (!reference) {
       reference = {
-        id: target.id,
-        title: noteLinkLabel(link),
-        category: "unresolved",
-        status: target.status,
+        id,
+        title: candidate?.title ?? noteLinkLabel(link),
+        category: referenceCategory(candidate),
+        status: candidate ? "resolved" : target.status,
+        candidate,
         occurrences: [],
       };
-      groups.set(target.id, reference);
-      if (target.libraryID && target.key)
-        targets.push({ libraryID: target.libraryID, key: target.key });
+      groups.set(id, reference);
     }
     reference.occurrences.push({
       href: link.href,
       position: link.from,
       excerpt: noteLinkExcerpt(note.content, link, links),
     });
-  }
-  for (const candidate of await describeDocumentLinkTargets(targets)) {
-    const reference = groups.get(`${candidate.libraryID}/${candidate.key}`);
-    if (!reference) continue;
-    reference.title = candidate.title;
-    reference.status = "resolved";
-    reference.category =
-      candidate.kind === "regular"
-        ? "literature"
-        : candidate.kind === "markdown" || candidate.kind === "note"
-          ? "note"
-          : "attachment";
-    reference.candidate = candidate;
   }
   return { entries: [...groups.values()] };
 }

@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.zotero.org"><img src="https://img.shields.io/badge/Zotero-9%2F10%2F11-green?style=flat-square&amp;logo=zotero&amp;logoColor=CC2936" alt="Zotero compatibility" /></a>
-  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.35-blue?style=flat-square" alt="version" /></a>
+  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.36-blue?style=flat-square" alt="version" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
@@ -29,6 +29,7 @@ Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connec
 - **Research whiteboards**: organize papers, annotations, notes, and attachments with groups, connections, batch styling, and auto layout.
 - **Manuscript review and collaboration** supports comments on passages, private drafts, candidate edits, and the Suggestions and Auto-draft modes. [Markdown review](docs/markdown-api.md#document-review)
 - **Slide decks** can start from a whiteboard outline. Edit slides directly in a Zotero tab, arrange figures and annotations, present with speaker notes, and export PDF, PNG or the editable slide package. [Slide decks](docs/slides-api.md)
+- **Ask an agent** runs Pi or Oh My Pi (OMP) on one authorized note, whiteboard, or deck. Start read-only, send a follow-up while it works, or stop the task. [Using Pi or OMP in Zotero](docs/user-guide.en.md#ask-an-agent)
 - **Local MCP** connects compatible clients directly to Zotero over HTTP. The bundled [Scholar Sketch Skill](skills/scholar-sketch/SKILL.md) guides agents through Markdown reviews, evidence boards, and slide editing with live previews. [Connect a client and update the Skill](docs/research-mcp.md)
 - **Zotero integration**: drag papers onto a board, browse PDF annotations, or turn text annotations into Markdown notes.
 - **Portable files**: native `.md` and JSON Canvas `.canvas` files; export notes with images for Obsidian and other tools, or boards as PNG, SVG, and Markdown.

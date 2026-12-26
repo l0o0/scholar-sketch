@@ -12,7 +12,7 @@ import {
   reviewRevision,
 } from "../src/modules/markdown/review-model.ts";
 import { reviewService } from "../src/modules/markdown/review.ts";
-import type { McpTarget } from "../src/modules/mcp/contract.ts";
+import type { ArtifactTarget } from "../src/modules/research-package/target.ts";
 import { setFeedbackConsumerLookup } from "../src/modules/mcp/feedback-receipts.ts";
 import { mcpFeedback } from "../src/modules/mcp/feedback.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
@@ -252,7 +252,7 @@ async function setupMarkdown(t: TestContext) {
   const document = "# Methods\n\nTwelve samples were processed.\n";
   await fs.mkdir(path.dirname(filename), { recursive: true });
   await fs.writeFile(filename, document);
-  const target: McpTarget = {
+  const target: ArtifactTarget = {
     kind: "markdown",
     ref: { library: { type: "user" }, key: item.key },
   };
