@@ -19,7 +19,7 @@
 
 Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connecting papers, PDF annotations, and ideas in one workspace.
 
-[English](README.md) | [简体中文](doc/README-zhCN.md) · [Download](https://github.com/l0o0/scholar-sketch/releases/latest)
+[English](README.md) | [简体中文](doc/README-zhCN.md) · [Download](https://github.com/l0o0/scholar-sketch/releases/latest) · [Skills & MCP](#skills-and-mcp)
 
 ## Features
 
@@ -43,22 +43,47 @@ The interface follows Zotero’s language and supports English, Simplified Chine
 1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest).
 2. In Zotero, open **Tools → Plugins → gear → Install Plugin From File…** and select the downloaded file.
 
+## Skills and MCP
+
+The [Scholar Sketch Skill](skills/scholar-sketch/SKILL.md) teaches an agent how to work with notes, whiteboards, and slides. **MCP controls which documents it can access.** The plugin includes the MCP server. Installing the Skill alone grants no access.
+
 ### Ask your AI agent to install the Skill
 
 Copy this prompt into an agent that supports Skills and can write local files.
 
 ```text
-Please install the scholar-sketch Skill from the main branch of
-https://github.com/l0o0/scholar-sketch
-Find the SKILL.md with "name: scholar-sketch". Check skills/scholar-sketch/ first.
-Install only its folder in this client's user-level Skills directory.
-Keep MCP settings unchanged. If the Skill is already installed, skip it if
-identical and ask me before replacing a different version.
-Check whether the client recognizes the Skill. Tell me where you installed it
-and whether I need to reload.
+Install the scholar-sketch Skill for this client from
+https://github.com/l0o0/scholar-sketch/tree/main/skills/scholar-sketch
+If you know my plugin version, use the matching release tag when available.
+Check that SKILL.md declares "name: scholar-sketch". Install only that folder
+in the client's user-level Skills directory. Leave MCP settings unchanged.
+Skip identical copies and ask before replacing a different version.
+Verify discovery and report the installation path and any reload needed.
 ```
 
-To let the agent access your Zotero library, [set up an MCP connection](docs/research-mcp.md) and choose which items to share.
+Alternatively, use the [Skills CLI](https://github.com/vercel-labs/skills) with Node.js. Choose your client when prompted, then reload its Skills.
+
+```sh
+npx skills add l0o0/scholar-sketch --skill scholar-sketch -g
+```
+
+For an exact match with your installed plugin, open **Zotero Settings → Scholar Sketch → Local MCP connections → Copy Agent Skill**. Save the clipboard as `scholar-sketch/SKILL.md` in the client's Skills directory. Use just one installation method.
+
+### Connect a local MCP client
+
+Use Zotero 10 or later and a client on the same computer that supports Streamable HTTP with MCP `2026-07-28`. Keep Zotero running with its local HTTP service enabled.
+
+1. In **Zotero Settings → Scholar Sketch → Local MCP connections**, name the connection, choose one test document, keep **Read** only, and click **Authorize connection**. Selecting a parent also shares future supported attachments.
+2. **The copied configuration contains a secret.** Keep it out of chat, issues, and repositories. Use **Copy HTTP configuration (JSON)** and merge the new entry under `mcpServers` in your client's user settings. For a compatible Codex client, use **Copy Codex configuration (TOML)** and merge the table into `~/.codex/config.toml`. The configuration format alone does not guarantee protocol support.
+3. Reload the client and try this read-only check.
+
+```text
+Use only the Scholar Sketch connection. Call resources/list, tools/list and
+research_capabilities. List authorized document titles and available tools.
+Do not read document bodies or make changes.
+```
+
+Check that only the intended document appears and Zotero shows **HTTP connection active**. [Connection details and troubleshooting (Chinese)](docs/research-mcp.md)
 
 ## Screenshots
 
