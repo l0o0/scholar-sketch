@@ -1,3 +1,4 @@
+import { slideBlockLabel } from "../../../src/modules/slides/block-text";
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import { retainSlideSteps } from "../../../src/modules/slides/schema";
 import { slidesWebMessages } from "./locale";
@@ -40,6 +41,11 @@ export function committedSlideBlocks(
   return changed;
 }
 
+// Page selection belongs to the edit, not to the persisted deck. Navigation
+// between the edit and its undo must not change the destination of redo.
+type EditPages = { before: string; after: string };
+type HistoryEntry = { deck: SlideDeck; pages?: EditPages };
+
 export class SlideEditorState {
   deck: SlideDeck;
   revision: string;
@@ -49,8 +55,8 @@ export class SlideEditorState {
   changedPages: string[];
   private readonly conflictMessage: string;
   private savedEditRev = 0;
-  private past: SlideDeck[] = [];
-  private future: SlideDeck[] = [];
+  private past: HistoryEntry[] = [];
+  private future: HistoryEntry[] = [];
   private group?: string;
   private timer?: ReturnType<typeof setTimeout>;
   private writing?: Promise<void>;
@@ -88,33 +94,30 @@ export class SlideEditorState {
   endGroup() {
     this.group = undefined;
   }
-  commit(deck: SlideDeck, group?: string) {
+  commit(deck: SlideDeck, group?: string, pages?: EditPages) {
     if (this.locked || deck === this.deck) return;
     if (!group || this.group !== group) {
-      this.past.push(this.deck);
+      this.past.push({ deck: this.deck, pages });
       if (this.past.length > 100) this.past.shift();
     }
     this.group = group;
     this.future = [];
     this.change(deck);
   }
-  undo() {
+  private restore(from: HistoryEntry[], to: HistoryEntry[]) {
     if (this.locked) return;
-    const deck = this.past.pop();
-    if (deck) {
-      this.future.push(this.deck);
-      this.endGroup();
-      this.change(deck);
-    }
+    const entry = from.pop();
+    if (!entry) return;
+    to.push({ deck: this.deck, pages: entry.pages });
+    this.endGroup();
+    this.change(entry.deck);
+    return entry.pages;
+  }
+  undo() {
+    return this.restore(this.past, this.future)?.before;
   }
   redo() {
-    if (this.locked) return;
-    const deck = this.future.pop();
-    if (deck) {
-      this.past.push(this.deck);
-      this.endGroup();
-      this.change(deck);
-    }
+    return this.restore(this.future, this.past)?.after;
   }
   private change(deck: SlideDeck) {
     this.deck = deck;
@@ -256,7 +259,7 @@ export function pageTitle(slide: Slide, fallback: string) {
   const block =
     slide.blocks.find((b) => b.type === "heading") ??
     slide.blocks.find((b) => b.type === "text");
-  return (block && block.type !== "image" && block.text.trim()) || fallback;
+  return (block && slideBlockLabel(slide, block).trim()) || fallback;
 }
 export function replaceSlide(deck: SlideDeck, slide: Slide): SlideDeck {
   return {

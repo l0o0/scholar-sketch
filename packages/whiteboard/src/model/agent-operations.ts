@@ -1,21 +1,32 @@
-import { NOTE_TYPES, type CanvasNode, type NoteType } from "./academic";
+import {
+  createAcademicNode,
+  NOTE_TYPES,
+  type CanvasNode,
+  type NoteType,
+} from "./academic";
+import { arrangeAgentNotes } from "./agent-layout";
 import {
   canvasAssetReferences,
   canvasMarkdownAssets,
   canvasMarkdownImages,
 } from "./asset-references";
 import { hasOpaqueCanvasNode } from "./canvas-file";
+import type { AcademicRelation } from "./connection";
 import type { CanvasDocument } from "./document";
 
-type Box = { x: number; y: number; width?: number; height?: number };
+type Size = { width?: number; height?: number };
+type Box = { x: number; y: number } & Size;
 export type CanvasAgentOperation =
   | ({
       op: "addNote";
       id: string;
       content: string;
       noteType?: NoteType;
-      frameId?: string;
-    } & Box)
+    } & Size &
+      (
+        | { x: number; y: number; frameId?: string }
+        | { x?: never; y?: never; frameId?: never }
+      ))
   | { op: "updateNote"; id: string; content: string; noteType?: NoteType }
   | ({ op: "addFrame"; id: string; title: string } & Box)
   | { op: "moveNodes"; nodeIds: string[]; dx: number; dy: number }
@@ -25,8 +36,11 @@ export type CanvasAgentOperation =
       source: string;
       target: string;
       label?: string;
+      relation?: AcademicRelation;
     }
   | { op: "removeConnection"; id: string };
+export const CANVAS_DRAFT_LIMIT = 240;
+
 export interface CanvasAgentPreview {
   kind: "canvas";
   nodes: Array<{
@@ -35,6 +49,9 @@ export interface CanvasAgentPreview {
     y: number;
     width: number;
     height: number;
+    outgoing?: string[];
+    endpointOnly?: true;
+    draft?: { type: NoteType; text: string };
   }>;
   affectedNodeIds: string[];
 }
@@ -46,6 +63,9 @@ const box = { x: number, y: number, width: size, height: size };
 const content = { type: "string", maxLength: 24000 };
 const title = { type: "string", maxLength: 240 };
 const noteType = { enum: NOTE_TYPES };
+const relation = {
+  enum: ["related", "supports", "contradicts"] satisfies AcademicRelation[],
+};
 const shape = (
   op: string,
   properties: Record<string, object>,
@@ -56,8 +76,10 @@ const shape = (
   required: ["op", ...required],
   additionalProperties: false,
 });
+const note = { id, content, noteType, width: size, height: size };
+const automaticNote = shape("addNote", note, ["id", "content"]);
 const shapes = {
-  addNote: shape("addNote", { id, content, noteType, frameId: id, ...box }, [
+  addNote: shape("addNote", { ...note, frameId: id, x: number, y: number }, [
     "id",
     "content",
     "x",
@@ -82,12 +104,14 @@ const shapes = {
   ),
   addConnection: shape(
     "addConnection",
-    { id, source: id, target: id, label: title },
+    { id, source: id, target: id, label: title, relation },
     ["id", "source", "target"],
   ),
   removeConnection: shape("removeConnection", { id }, ["id"]),
 };
-export const canvasOperationSchema = { oneOf: Object.values(shapes) };
+export const canvasOperationSchema = {
+  oneOf: [automaticNote, ...Object.values(shapes)],
+};
 const validId = (v: unknown) =>
   typeof v === "string" && v.trim().length > 0 && v.length <= id.maxLength;
 const validNumber = (v: unknown) =>
@@ -102,7 +126,10 @@ export function isCanvasOperations(
     const op = candidate as Record<string, unknown>;
     if (typeof op.op !== "string" || !Object.hasOwn(shapes, op.op))
       return false;
-    const schema = shapes[op.op as keyof typeof shapes];
+    const schema =
+      op.op === "addNote" && !Object.hasOwn(op, "x")
+        ? automaticNote
+        : shapes[op.op as keyof typeof shapes];
     if (!schema.required.every((k) => Object.hasOwn(op, k))) return false;
     return Object.entries(op).every(([k, v]) => {
       if (!Object.hasOwn(schema.properties, k)) return false;
@@ -137,6 +164,8 @@ export function isCanvasOperations(
           return typeof v === "string" && v.length <= content.maxLength;
         case "noteType":
           return NOTE_TYPES.some((t) => t === v);
+        case "relation":
+          return relation.enum.some((r) => r === v);
         default:
           return false;
       }
@@ -154,6 +183,8 @@ export function applyCanvasOperations(
   const nodes = new Map(document.nodes.map((n) => [n.id, n]));
   const connections = new Map(document.connections.map((c) => [c.id, c]));
   const createdNodeIds: string[] = [];
+  const autoNoteHeights = new Map<string, number | undefined>();
+  const addedEdges = new Set<string>();
   const affected = new Set<string>();
   let assets: Set<string> | undefined;
   function writable(id: string): CanvasNode {
@@ -192,26 +223,34 @@ export function applyCanvasOperations(
       case "addNote":
       case "addFrame": {
         requireNew(op.id);
-        const frame = op.op === "addFrame";
-        const geometry = {
-          id: op.id,
-          position: { x: op.x, y: op.y },
-          width: op.width ?? (frame ? 640 : 240),
-          height: op.height ?? (frame ? 400 : 144),
-        };
-        if (frame)
-          nodes.set(op.id, { ...geometry, kind: "frame", title: op.title });
-        else {
+        if (op.op === "addFrame") {
+          nodes.set(op.id, {
+            id: op.id,
+            kind: "frame",
+            title: op.title,
+            position: { x: op.x, y: op.y },
+            width: op.width ?? 640,
+            height: op.height ?? 400,
+          });
+        } else {
           if (op.frameId && writable(op.frameId).kind !== "frame")
             throw new CanvasOperationError("Expected a canvas frame");
           checkContent(op.content);
-          nodes.set(op.id, {
-            ...geometry,
-            kind: "note",
-            content: op.content,
-            noteType: op.noteType ?? "note",
-            ...(op.frameId ? { frameId: op.frameId } : {}),
-          });
+          const manual = op.x !== undefined;
+          const card = createAcademicNode(
+            "note",
+            manual ? { x: op.x, y: op.y } : { x: 0, y: 0 },
+            op.id,
+            {
+              content: op.content,
+              noteType: op.noteType ?? "note",
+              width: op.width ?? (manual ? 240 : undefined),
+              height: op.height ?? (manual ? 144 : undefined),
+            },
+          );
+          if (op.frameId) card.frameId = op.frameId;
+          if (!manual) autoNoteHeights.set(op.id, op.height);
+          nodes.set(op.id, card);
         }
         createdNodeIds.push(op.id);
         affected.add(op.id);
@@ -239,6 +278,10 @@ export function applyCanvasOperations(
                 moved.add(node.id);
         }
         for (const id of moved) {
+          if (autoNoteHeights.has(id))
+            throw new CanvasOperationError(
+              "Specify x and y to move a new note in the same batch",
+            );
           const node = writable(id);
           const position = {
             x: node.position.x + op.dx,
@@ -259,13 +302,16 @@ export function applyCanvasOperations(
           throw new CanvasOperationError("A connection needs distinct nodes");
         connections.set(op.id, {
           id: op.id,
-          kind: "basic",
+          ...(op.relation
+            ? { kind: "academic", relation: op.relation }
+            : { kind: "basic" }),
           source: op.source,
           target: op.target,
           ...(op.label ? { label: op.label } : {}),
         });
         affected.add(op.source);
         affected.add(op.target);
+        addedEdges.add(op.id);
         break;
       case "removeConnection": {
         const edge = connections.get(op.id);
@@ -273,10 +319,23 @@ export function applyCanvasOperations(
         writable(edge.source);
         writable(edge.target);
         connections.delete(op.id);
+        addedEdges.delete(op.id);
         affected.add(edge.source);
         affected.add(edge.target);
         break;
       }
+    }
+  }
+  // Resolve only after all explicit placements, moves and connections are known.
+  if (autoNoteHeights.size) {
+    for (const card of arrangeAgentNotes(
+      nodes,
+      connections.values(),
+      autoNoteHeights,
+    )) {
+      if (!validNumber(card.position.x) || !validNumber(card.position.y))
+        throw new CanvasOperationError("Canvas position out of range");
+      nodes.set(card.id, card);
     }
   }
   const affectedNodeIds = [...affected];
@@ -288,6 +347,22 @@ export function applyCanvasOperations(
       return { id, ...node.position, width: node.width, height: node.height };
     }),
   };
+  if (addedEdges.size) {
+    const boxes = new Map(preview.nodes.map((box) => [box.id, box]));
+    const endpoints = new Set<string>();
+    for (const id of addedEdges) {
+      const { source, target } = connections.get(id)!;
+      (boxes.get(source)!.outgoing ??= []).push(target);
+      endpoints.add(source);
+      endpoints.add(target);
+    }
+    // Edits replace nodes, connections keep them. Keep unmodified endpoints
+    // in the camera bounds without drawing over the cards already on screen.
+    for (const node of document.nodes) {
+      if (endpoints.has(node.id) && node === nodes.get(node.id))
+        boxes.get(node.id)!.endpointOnly = true;
+    }
+  }
   return {
     document: {
       ...document,

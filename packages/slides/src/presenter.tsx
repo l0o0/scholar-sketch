@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
+import {
+  IconEraser,
+  IconPause,
+  IconPen,
+  IconPlay,
+} from "../../whiteboard/src/chrome";
+import { SlideIcon } from "./slide-icons";
 import { Stage } from "./stage";
 import { Thumbnail } from "./navigation";
 import { slidesWebMessages } from "./locale";
@@ -109,7 +116,6 @@ export function Presenter({
   overview: () => void;
 }) {
   const [pen, setPen] = useState(false),
-    [notes, setNotes] = useState(false),
     [idle, setIdle] = useState(false),
     [strokes, setStrokes] = useState<Record<string, number[][]>>({});
   const [elapsed, setElapsed] = useState(0),
@@ -119,6 +125,7 @@ export function Presenter({
       undefined,
     ),
     root = useRef<HTMLDivElement>(null),
+    wakingTouch = useRef(false),
     i = deck.slides.indexOf(slide);
   const msg = slidesWebMessages(locale);
   // Build progress belongs to one slide. Any other way of reaching a slide
@@ -184,10 +191,6 @@ export function Presenter({
         case "End":
           select(deck.slides.length - 1);
           break;
-        case "n":
-        case "N":
-          setNotes((v) => !v);
-          break;
         case "g":
         case "G":
         case "o":
@@ -215,7 +218,42 @@ export function Presenter({
       className={`ss-present ss-${mode} ${idle ? "ss-idle" : ""}`}
       tabIndex={-1}
       onPointerMove={wake}
-      onPointerDown={wake}
+      onPointerDown={(event) => {
+        // Touch has no hover. The first tap restores the hidden controls.
+        wakingTouch.current =
+          mode === "show" &&
+          idle &&
+          event.pointerType === "touch" &&
+          !(event.target as Element).closest(".ss-show-controls");
+        wake();
+      }}
+      onClickCapture={(event) => {
+        // The synthetic click may hit a newly revealed control under the
+        // finger. Consume it before the button can act, even on Exit.
+        if (!wakingTouch.current || event.detail === 0) return;
+        wakingTouch.current = false;
+        event.stopPropagation();
+        event.preventDefault();
+        root.current?.focus({ preventScroll: true });
+      }}
+      onClick={(event) => {
+        const target = event.target as Element;
+        if (
+          mode !== "show" ||
+          pen ||
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          !target.closest(".ss-paper") ||
+          target.closest("a, button, [data-slide-control], .ss-ink") ||
+          target.ownerDocument.getSelection()?.isCollapsed === false
+        )
+          return;
+        advance(1);
+      }}
     >
       <style>{slideBuildCss(".ss-present > .ss-stage", shown, total)}</style>
       <Stage deck={deck} slide={slide}>
@@ -227,19 +265,27 @@ export function Presenter({
         />
       </Stage>
       {mode === "presenter" && (
-        <aside>
-          <h2>{msg.next}</h2>
+        <aside key={slide.id}>
           {deck.slides[i + 1] && (
-            <Thumbnail deck={deck} slide={deck.slides[i + 1]} />
+            <section>
+              <h2>{msg.next}</h2>
+              <Thumbnail deck={deck} slide={deck.slides[i + 1]} />
+            </section>
           )}
-          <h2>{msg.notes}</h2>
-          <p>{slide.notes || "—"}</p>
+          <section>
+            <h2>{msg.notes}</h2>
+            <p>{slide.notes || "—"}</p>
+          </section>
         </aside>
       )}
-      {mode === "show" && notes && (
-        <div className="ss-show-notes">{slide.notes || "—"}</div>
-      )}
-      <div className="ss-show-controls">
+      <div
+        className="ss-show-controls"
+        onClick={(event) => {
+          // Space should advance after a pointer click, but still activate
+          // a control reached through Tab or an assistive device.
+          if (event.detail > 0) root.current?.focus({ preventScroll: true });
+        }}
+      >
         {mode === "presenter" && (
           <>
             <time>
@@ -247,6 +293,8 @@ export function Presenter({
               {String(seconds % 60).padStart(2, "0")}
             </time>
             <button
+              title={start === null ? msg.start : msg.pause}
+              aria-label={start === null ? msg.start : msg.pause}
               onClick={() => {
                 const n = Date.now();
                 setNow(n);
@@ -257,24 +305,28 @@ export function Presenter({
                 }
               }}
             >
-              {start === null ? msg.start : msg.pause}
+              {start === null ? <IconPlay /> : <IconPause />}
             </button>
             <button
+              title={msg.reset}
+              aria-label={msg.reset}
               onClick={() => {
                 setStart(null);
                 setElapsed(0);
               }}
             >
-              {msg.reset}
+              <SlideIcon name="reset" />
             </button>
+            <span aria-hidden="true" className="ss-show-divider" />
           </>
         )}
         <button
           disabled={!i && !shown}
+          title={msg.previous}
           aria-label={msg.previous}
           onClick={() => advance(-1)}
         >
-          ‹
+          <SlideIcon name="previous" />
         </button>
         <span>
           {i + 1} / {deck.slides.length}
@@ -287,26 +339,33 @@ export function Presenter({
         </span>
         <button
           disabled={i === deck.slides.length - 1 && shown >= total}
+          title={msg.next}
           aria-label={msg.next}
           onClick={() => advance(1)}
         >
-          ›
+          <SlideIcon name="next" />
         </button>
-        <button aria-pressed={pen} onClick={() => setPen((v) => !v)}>
-          {msg.pen}
+        <span aria-hidden="true" className="ss-show-divider" />
+        <button
+          title={msg.pen}
+          aria-label={msg.pen}
+          aria-pressed={pen}
+          onClick={() => setPen((v) => !v)}
+        >
+          <IconPen />
         </button>
         <button
+          title={msg.clearInk}
+          aria-label={msg.clearInk}
           disabled={!strokes[slide.id]?.length}
           onClick={() => setStrokes((all) => ({ ...all, [slide.id]: [] }))}
         >
-          {msg.clearInk}
+          <IconEraser />
         </button>
-        {mode === "show" && (
-          <button aria-pressed={notes} onClick={() => setNotes((v) => !v)}>
-            {msg.notes}
-          </button>
-        )}
-        <button onClick={exit}>{msg.exit}</button>
+        <span aria-hidden="true" className="ss-show-divider" />
+        <button title={msg.exit} aria-label={msg.exit} onClick={exit}>
+          <SlideIcon name="close" />
+        </button>
       </div>
     </div>
   );

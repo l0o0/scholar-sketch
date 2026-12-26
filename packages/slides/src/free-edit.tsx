@@ -242,6 +242,7 @@ export function FreeEditLayer(props: FreeEditProps) {
       fontSize: number;
       fontWeight: number;
       fontFamily: string;
+      lineHeight: string;
     }
   >();
   const [textEditor, setTextEditor] = useState<string>();
@@ -388,12 +389,14 @@ export function FreeEditLayer(props: FreeEditProps) {
               fontSize: parseFloat(computed.fontSize) || 28,
               fontWeight: Number(computed.fontWeight) || 400,
               fontFamily: computed.fontFamily,
+              lineHeight: computed.lineHeight,
             }
           : undefined;
       setTextSurface((previous) =>
         previous?.fontSize === surface?.fontSize &&
         previous?.fontWeight === surface?.fontWeight &&
         previous?.fontFamily === surface?.fontFamily &&
+        previous?.lineHeight === surface?.lineHeight &&
         previous?.color === surface?.color &&
         previous?.backgroundColor === surface?.backgroundColor
           ? previous
@@ -970,9 +973,9 @@ export function FreeEditLayer(props: FreeEditProps) {
                 left: bounds.x,
                 top: bounds.y,
                 width: bounds.width,
-                height: Math.max(50, bounds.height),
-                ...(textSurface ?? slideTextColors(page)),
+                height: bounds.height,
                 fontSize: editFont,
+                ...(textSurface ?? slideTextColors(page)),
               }}
               value={selectedOverlay.text}
               onFocus={(e) => e.target.select()}
@@ -995,6 +998,7 @@ export function FreeEditLayer(props: FreeEditProps) {
                 setTextEditor(undefined);
               }}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (
                   e.key === "Escape" ||
                   (e.key === "Enter" && (e.ctrlKey || e.metaKey))

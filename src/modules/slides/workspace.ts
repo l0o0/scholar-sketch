@@ -4,7 +4,12 @@ import {
   subscribeAgentStatus,
   subscribeAgentEdit,
   subscribeAgentEditCommit,
+  type AgentActivityStatus,
 } from "../agent-edit-activity";
+import {
+  agentPointerFor,
+  subscribeAgentPointers,
+} from "../agent-pointer-settings";
 import { getPref, setPref } from "../../utils/prefs";
 import {
   getAttachmentSyncStatus,
@@ -28,6 +33,8 @@ import { ArtifactError, invalid } from "../research-package/schema";
 import { element, button } from "../research-package/ui-content";
 import { preserveFileDraft, readFileVersions } from "../file-safety";
 import { navigateDocumentLink } from "../markdown/document-links";
+import { isZoteroDocumentLink } from "../markdown/document-link-shared";
+import { slideBlockLabel } from "./block-text";
 import { resolveManuscriptCitations } from "../markdown/paper/citations";
 import type { SlideReviewThread } from "./review";
 import { mountSlidesReview } from "./review-panel";
@@ -197,6 +204,11 @@ export function mountSlidesWorkspace(
     onLocation(id, snapshot.deck.title);
     emit({ type: "goTo", slideId: id, blockId, preserveReviewFocus });
   }
+  function agentStatus(activity: AgentActivityStatus | null) {
+    return (
+      activity && { ...activity, pointer: agentPointerFor(activity.agent) }
+    );
+  }
   function agentPreview(
     source: SlidesSnapshot,
     old: boolean,
@@ -212,6 +224,7 @@ export function mountSlidesWorkspace(
     const projected = patchSlideDeck(source.deck, patch);
     return {
       agent,
+      pointer: agentPointerFor(agent),
       sessionId,
       expectedRevision,
       page: projected.slides.find((page) => page.id === patch.slideId)!,
@@ -291,7 +304,7 @@ export function mountSlidesWorkspace(
       initial: {
         ...initial,
         agentPreview: agentPreview(snapshot, old),
-        agentStatus: old ? null : currentAgentStatus(item.id),
+        agentStatus: old ? null : agentStatus(currentAgentStatus(item.id)),
       },
       agentCommit,
       expectedEditRev,
@@ -616,7 +629,7 @@ export function mountSlidesWorkspace(
     openLink: ({ href }) => {
       if (typeof href !== "string") invalid("slide link");
       if (/^https?:\/\//i.test(href)) Zotero.launchURL(href);
-      else if (/^zotero:\/\/(select|open-pdf)\//i.test(href))
+      else if (isZoteroDocumentLink(href))
         navigateDocumentLink(item, win, href);
       else invalid("slide link");
     },
@@ -641,11 +654,7 @@ export function mountSlidesWorkspace(
         const block = page.blocks.find((b) => b.id === args.blockId);
         review.start(
           { anchor: { slideId: page.id, blockId: block?.id, pin: args.pin } },
-          block
-            ? block.type === "image"
-              ? (block.caption ?? "")
-              : block.text
-            : snapshot.deck.title,
+          block ? slideBlockLabel(page, block) : snapshot.deck.title,
         );
       } else if (args.threadId || args.question) {
         const query = args.question;
@@ -823,7 +832,9 @@ export function mountSlidesWorkspace(
           initial: {
             ...initial,
             agentPreview: agentPreview(snapshot, historical),
-            agentStatus: historical ? null : currentAgentStatus(item.id),
+            agentStatus: historical
+              ? null
+              : agentStatus(currentAgentStatus(item.id)),
           },
         });
         if (pendingAgentCommit)
@@ -897,8 +908,16 @@ export function mountSlidesWorkspace(
         preview: agentPreview(snapshot, historical),
       });
   });
-  const stopStatus = subscribeAgentStatus(item.id, (status) => {
-    if (ready && !historical) emit({ type: "agentStatus", status });
+  function refreshStatus(activity: AgentActivityStatus | null) {
+    if (ready && !historical)
+      emit({ type: "agentStatus", status: agentStatus(activity) });
+  }
+  const stopStatus = subscribeAgentStatus(item.id, refreshStatus);
+  const stopPointers = subscribeAgentPointers(() => {
+    // The status owns the active icon. Avoid rendering the page again just
+    // because the user changed its agent's appearance.
+    const activity = currentAgentStatus(item.id);
+    if (activity?.state === "working") refreshStatus(activity);
   });
   const stopCommit = subscribeAgentEditCommit(
     item.id,
@@ -994,6 +1013,7 @@ export function mountSlidesWorkspace(
       stop();
       stopPreview();
       stopStatus();
+      stopPointers();
       stopCommit();
       stopTheme();
       stopSync();

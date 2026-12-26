@@ -293,8 +293,26 @@ test("opening a linked slides attachment claims the route and shows the unsuppor
   assert.deepEqual(notices, [getString("slides-linked")]);
 });
 
+async function setupSlideView(t: test.TestContext) {
+  let workspace: Awaited<ReturnType<typeof openTestWorkspace>> | undefined;
+  // Node runs after hooks in registration order. Close the view before the
+  // fake host removes its files and globals while a review refresh is in flight.
+  t.after(() => workspace?.view.dispose());
+  const host = await setupSlides(t);
+  async function open(
+    win: Window,
+    item: Zotero.Item,
+    snapshot: SlidesSnapshot,
+    onLocation?: (id: string) => void,
+  ) {
+    workspace = await openTestWorkspace(t, win, item, snapshot, onLocation);
+    return workspace;
+  }
+  return { host, open };
+}
+
 test("the workspace keeps review drafts across external and historical revisions", async (t) => {
-  await setupSlides(t);
+  const { open } = await setupSlideView(t);
   const win = new Window();
   t.after(() => win.happyDOM.close());
   const snapshot: SlidesSnapshot = {
@@ -386,8 +404,7 @@ test("the workspace keeps review drafts across external and historical revisions
     writes.push(structuredClone(draft));
   });
   const selected: string[] = [];
-  const tab = await openTestWorkspace(
-    t,
+  const tab = await open(
     win,
     {
       id: 7,
@@ -399,7 +416,6 @@ test("the workspace keeps review drafts across external and historical revisions
     snapshot,
     (id) => selected.push(id),
   );
-  t.after(() => tab.view.dispose());
   assert.equal(tab.initial().slideId, "title");
   assert.equal(tab.initial().deck.slides[0].notes, "First page notes");
   await tab.request("select", { slideId: "middle" });
@@ -486,42 +502,23 @@ test("the workspace keeps review drafts across external and historical revisions
   assert.equal(latest.select.options.length, 3);
 });
 
-test("PNG export captures each logical page at 2× and publishes the numbered set only on success", async (t) => {
-  const fs = await import("node:fs/promises"),
-    path = await import("node:path");
-  const { setupSlides, sampleDeck } =
-    await import("./helpers/slides-fixture.ts");
-  const { exportSlidesPng } = await import("../src/modules/slides/png.ts");
-  const host = await setupSlides(t);
+function exportWindow(
+  t: test.TestContext,
+  destination: string,
+  browsingContext: object,
+) {
   const win = new Window(),
     content = new Window();
   t.after(async () => {
     await win.close();
     await content.close();
   });
-  const snapshot = await slidesService.create({
-    deck: {
-      ...sampleDeck,
-      title: "Test pages",
-      slides: [sampleDeck.slides[0], { ...sampleDeck.slides[0], id: "second" }],
+  Object.assign(ztoolkit, {
+    FilePicker: class {
+      async open() {
+        return destination;
+      }
     },
-  });
-  const parent = path.join(host.root, "exports");
-  await fs.mkdir(parent);
-  const toolkit = Object.getOwnPropertyDescriptor(globalThis, "ztoolkit");
-  Object.defineProperty(globalThis, "ztoolkit", {
-    configurable: true,
-    value: {
-      FilePicker: class {
-        async open() {
-          return parent;
-        }
-      },
-    },
-  });
-  t.after(() => {
-    if (toolkit) Object.defineProperty(globalThis, "ztoolkit", toolkit);
-    else Reflect.deleteProperty(globalThis, "ztoolkit");
   });
   Object.defineProperty(content.document.documentElement, "clientWidth", {
     value: 1280,
@@ -533,9 +530,93 @@ test("PNG export captures each logical page at 2× and publishes the numbered se
   Object.defineProperty(content.document, "fonts", {
     value: { ready: Promise.resolve() },
   });
+  Object.defineProperty(win.document, "createXULElement", {
+    value: () => {
+      const frame = win.document.createElement("div");
+      Object.defineProperties(frame, {
+        contentDocument: { value: content.document },
+        browsingContext: { value: browsingContext },
+      });
+      queueMicrotask(() => frame.dispatchEvent(new win.Event("load")));
+      return frame;
+    },
+  });
+  return { win, content };
+}
+
+test("PDF export reports a conflict to the workspace and preserves the replacement file", async (t) => {
+  const fs = await import("node:fs/promises"),
+    path = await import("node:path");
+  const { host, open } = await setupSlideView(t);
+  const snapshot = await slidesService.create({ deck: sampleDeck });
+  const target = path.join(host.root, "talk.pdf");
+  await fs.writeFile(target, "mine");
+  const before = new Set(await fs.readdir(host.root));
+  Object.assign(Zotero, { getTempDirectory: () => ({ path: host.root }) });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "Components");
+  Object.defineProperty(globalThis, "Components", {
+    configurable: true,
+    value: {
+      classes: {
+        "@mozilla.org/gfx/printsettings-service;1": {
+          getService: () => ({ createNewPrintSettings: () => ({}) }),
+        },
+      },
+      interfaces: { nsIPrintSettings: {} },
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "Components", previous);
+    else Reflect.deleteProperty(globalThis, "Components");
+  });
+  const { win } = exportWindow(t, target, {
+    async print({ toFileName }: { toFileName: string }) {
+      await fs.writeFile(toFileName, "%PDF-test");
+      await fs.writeFile(target, "next");
+    },
+  });
+  const tab = await open(win, host.item(snapshot.itemID), snapshot);
+  await assert.rejects(
+    tab.request("export", { format: "pdf", styleCss: tab.style() }),
+    { message: getString("slides-view-export-conflict") },
+  );
+  assert.equal(await fs.readFile(target, "utf8"), "next");
+  assert.deepEqual(new Set(await fs.readdir(host.root)), before);
+});
+
+test("PNG export captures each logical page at 2× and publishes the numbered set only on success", async (t) => {
+  const fs = await import("node:fs/promises"),
+    path = await import("node:path");
+  const { exportSlidesPng } = await import("../src/modules/slides/png.ts");
+  const host = await setupSlides(t);
+  const snapshot = await slidesService.create({
+    deck: {
+      ...sampleDeck,
+      title: "Test pages",
+      slides: [sampleDeck.slides[0], { ...sampleDeck.slides[0], id: "second" }],
+    },
+  });
+  const parent = path.join(host.root, "exports");
+  await fs.mkdir(parent);
   let current = true,
     stopOnSecond = false;
   let overflow = false;
+  let sampled = "";
+  const { win, content } = exportWindow(t, parent, {
+    currentWindowGlobal: {
+      drawSnapshot: async (rect: DOMRect, scale: number) => {
+        assert.deepEqual(
+          [rect.x, rect.y, rect.width, rect.height, scale],
+          [0, 0, 1280, 720, 2],
+        );
+        const pages = content.document.querySelectorAll(".zmd-slides-page");
+        assert.equal(pages.length, 1);
+        const page = pages[0].getAttribute("data-slide-id")!;
+        if (stopOnSecond && page === "second") current = false;
+        return { page, close() {} };
+      },
+    },
+  });
   const measurements = (height: boolean) =>
     function (this: HTMLElement) {
       return this.classList.contains("zmd-slides-blocks")
@@ -556,35 +637,6 @@ test("PNG export captures each logical page at 2× and publishes the numbered se
           : 0;
       },
       configurable: true,
-    },
-  });
-  let sampled = "";
-  Object.defineProperty(win.document, "createXULElement", {
-    value: () => {
-      const frame = win.document.createElement("div");
-      Object.defineProperties(frame, {
-        contentDocument: { value: content.document },
-        browsingContext: {
-          value: {
-            currentWindowGlobal: {
-              drawSnapshot: async (rect: DOMRect, scale: number) => {
-                assert.deepEqual(
-                  [rect.x, rect.y, rect.width, rect.height, scale],
-                  [0, 0, 1280, 720, 2],
-                );
-                const pages =
-                  content.document.querySelectorAll(".zmd-slides-page");
-                assert.equal(pages.length, 1);
-                const page = pages[0].getAttribute("data-slide-id")!;
-                if (stopOnSecond && page === "second") current = false;
-                return { page, close() {} };
-              },
-            },
-          },
-        },
-      });
-      queueMicrotask(() => frame.dispatchEvent(new win.Event("load")));
-      return frame;
     },
   });
   t.mock.method(win.HTMLCanvasElement.prototype, "getContext", function (
@@ -646,7 +698,7 @@ test("PNG export captures each logical page at 2× and publishes the numbered se
 });
 
 test("opening in the middle of a slide preview replays the patch and only adopts the exact clean commit", async (t) => {
-  await setupSlides(t);
+  const { open } = await setupSlideView(t);
   const owner = "slides-preview-test";
   t.after(() => clearAgentEdits(owner));
   const initial = await slidesService.create({
@@ -672,8 +724,7 @@ test("opening in the middle of a slide preview replays the patch and only adopts
   );
   const win = new Window();
   t.after(() => win.happyDOM.close());
-  const tab = await openTestWorkspace(t, win, item, initial);
-  t.after(() => tab.view.dispose());
+  const tab = await open(win, item, initial);
   const shown = tab.initial();
   assert.equal(shown.agentStatus?.state, "working");
   assert.equal(shown.agentStatus?.target?.blockId, "heading");
@@ -758,7 +809,12 @@ test("opening in the middle of a slide preview replays the patch and only adopts
 });
 
 test("two agent revisions arriving before reload can be adopted together without admitting an unrelated revision", async (t) => {
-  await setupSlides(t);
+  const { open } = await setupSlideView(t);
+  const lateReview = Promise.withResolvers<void>();
+  t.after(async () => {
+    lateReview.resolve();
+    await settle();
+  });
   const owner = "slides-fast-agent";
   t.after(() => clearAgentEdits(owner));
   const initial = await slidesService.create({
@@ -768,8 +824,7 @@ test("two agent revisions arriving before reload can be adopted together without
   const item = await Zotero.Items.getAsync(initial.itemID);
   const win = new Window();
   t.after(() => win.happyDOM.close());
-  const tab = await openTestWorkspace(t, win, item, initial);
-  t.after(() => tab.view.dispose());
+  const tab = await open(win, item, initial);
   async function patch(base: string, text: string) {
     const target = { slideId: "s-one", blockId: "heading" };
     const finish = beginAgentEditCommit(
@@ -801,6 +856,12 @@ test("two agent revisions arriving before reload can be adopted together without
     agentCommit: { base: initial.revision, revision: first },
   });
   assert.equal(tab.initial().revision, initial.revision);
+  // The revision can arrive before its review data. Deliver a failed read
+  // after host teardown to exercise the outstanding refresh on close.
+  t.mock.method(slidesReview, "list", async () => {
+    await lateReview.promise;
+    throw new Error("Review data removed with the host");
+  });
   await tab.request("reload", {
     agentCommit: { base: initial.revision, revision: second },
   });
@@ -813,7 +874,7 @@ test("two agent revisions arriving before reload can be adopted together without
 });
 
 test("viewing a blocked slide question focuses the matching review thread and locates the block without moving focus to the iframe", async (t) => {
-  await setupSlides(t);
+  const { open } = await setupSlideView(t);
   const initial = await slidesService.create({
     deck: sampleDeck,
     source: sampleSource,
@@ -834,8 +895,7 @@ test("viewing a blocked slide question focuses the matching review thread and lo
   const win = new Window();
   t.after(() => win.happyDOM.close());
   const item = await Zotero.Items.getAsync(initial.itemID);
-  const tab = await openTestWorkspace(t, win, item, initial);
-  t.after(() => tab.view.dispose());
+  const tab = await open(win, item, initial);
   await tab.request("review", {
     open: true,
     slideId: anchor.slideId,

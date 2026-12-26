@@ -2,8 +2,9 @@
   pointer-events: auto;
   display: flex;
   align-items: center;
+  box-sizing: border-box;
   gap: 0.5rem;
-  max-width: min(70vw, 40rem);
+  max-width: 100%;
   padding: 0.35rem 0.65rem;
   border: 1px solid var(--zmd-board-border);
   border-radius: 0.65rem;
@@ -19,6 +20,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.zmd-board-agent-avatar {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.zmd-board-agent-pointer {
+  position: absolute;
+  transform-origin: top left;
+  z-index: 11;
+  pointer-events: none;
+  user-select: none;
+  line-height: 0;
+}
 .zmd-board-agent-icon,
 .zmd-board-agent button {
   color: var(--zmd-board-accent);
@@ -28,13 +42,42 @@
   color: #a34c11;
 }
 .zmd-board-agent button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  min-height: 24px;
+  min-width: 24px;
   border: 0;
   background: transparent;
   font: inherit;
   padding: 0.2rem 0.35rem;
   border-radius: 0.3rem;
   cursor: pointer;
+}
+.zmd-board-agent button > svg {
+  display: none;
+}
+.zmd-board-agent button:focus-visible {
+  outline: 2px solid var(--zmd-board-accent);
+  outline-offset: 1px;
+}
+@media (max-width: 640px) {
+  .zmd-board-agent {
+    padding: 4px 6px 4px 12px;
+    gap: 6px;
+  }
+  .zmd-board-agent button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+  .zmd-board-agent button > svg {
+    display: block;
+  }
+  .zmd-board-agent button > span {
+    display: none;
+  }
 }
 .zmd-board-agent button:hover,
 .zmd-board-agent button[aria-pressed="true"] {
@@ -45,17 +88,51 @@
   cursor: default;
 }
 .zmd-board-agent progress {
+  appearance: none;
   flex: none;
   width: 2rem;
   height: 3px;
-  accent-color: var(--zmd-board-accent);
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: var(--zmd-board-border);
+}
+.zmd-board-agent progress::-moz-progress-bar {
+  background: var(--zmd-board-accent);
+}
+.zmd-board-agent progress::-webkit-progress-bar {
+  background: transparent;
+}
+.zmd-board-agent progress::-webkit-progress-value {
+  background: var(--zmd-board-accent);
+}
+.zmd-agent-links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+  color: color-mix(
+    in srgb,
+    var(--zmd-board-accent) 70%,
+    var(--zmd-board-surface)
+  );
+  /* Keep the paths behind existing cards, just like committed edges. */
+  z-index: 0;
+}
+.zmd-agent-links > path {
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-dasharray: 5 4;
+  stroke-linecap: round;
+  fill: none;
 }
 .zmd-agent-ghost,
 .zmd-agent-landing {
   position: absolute;
   pointer-events: none;
   box-sizing: border-box;
-  border: 2px solid var(--zmd-board-accent);
+  border: 1px solid var(--zmd-board-accent);
   border-radius: 9px;
   background: var(--zmd-board-accent-soft);
   color: var(--zmd-board-accent);
@@ -64,30 +141,79 @@
 .zmd-agent-ghost {
   border-style: dashed;
 }
-.zmd-agent-ghost span,
-.zmd-agent-landing span {
+.zmd-agent-ghost.has-draft {
+  border: none;
+  /* Mask the saved text underneath transparent or hatched drafts. */
+  background: var(--zmd-board-surface);
+  user-select: none;
+}
+.zmd-agent-ghost .zmd-board-card {
+  border-color: transparent;
+  outline: 1px dashed var(--zmd-board-accent);
+  outline-offset: -1px;
+}
+.zmd-agent-draft-marker {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--zmd-node-ink, var(--zmd-board-accent));
+}
+.zmd-agent-ghost .zmd-board-card-body {
+  overflow: hidden;
+}
+.zmd-agent-ghost .zmd-board-card-markdown {
+  white-space: pre-wrap;
+  overflow: hidden;
+}
+.zmd-agent-ghost > span,
+.zmd-agent-landing > span {
   position: absolute;
-  top: 4px;
-  right: 5px;
+  top: 10px;
+  right: 10px;
+  font:
+    600 13px/18px system-ui,
+    sans-serif;
+}
+.zmd-agent-landing {
+  color: var(--zmd-agent-confirm);
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  animation: zmd-agent-confirm 1.3s ease-out both;
+}
+.zmd-agent-landing > span {
+  font-weight: 700;
   background: var(--zmd-board-surface);
   border-radius: 50%;
   padding: 0 3px;
 }
-.zmd-agent-landing,
-.react-flow__edge.zmd-agent-edge {
-  animation: zmd-agent-arrive 250ms ease-out;
-}
-@keyframes zmd-agent-arrive {
-  from {
-    opacity: 0.12;
-  }
-  to {
+@keyframes zmd-agent-confirm {
+  0%,
+  40% {
     opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .zmd-board-agent-pointer {
+    /* The viewport supplies live pan/zoom. Animate only board coordinates. */
+    transition:
+      left 200ms cubic-bezier(0.2, 0.75, 0.25, 1),
+      top 200ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  }
+  .zmd-agent-ghost.is-agent-target {
+    animation: zmd-agent-target 680ms ease-out;
+  }
+}
+@keyframes zmd-agent-target {
+  26% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, currentColor 50%, transparent),
+      0 0 0 6px color-mix(in srgb, currentColor 12%, transparent);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .zmd-agent-landing,
-  .react-flow__edge.zmd-agent-edge {
+  .zmd-agent-landing {
     animation: none;
   }
 }
@@ -100,8 +226,11 @@
   border-radius: 50%;
   animation: zmd-agent-breathe 1.6s ease-in-out infinite alternate;
 }
+.zmd-board-host {
+  --zmd-agent-confirm: #18714e;
+}
 .zmd-board-agent[data-state="done"] .zmd-board-agent-icon {
-  color: #247246;
+  color: var(--zmd-agent-confirm);
 }
 @keyframes zmd-agent-breathe {
   to {
@@ -119,12 +248,16 @@
   .zmd-board-agent-icon {
   color: #fcba81;
 }
-.zmd-board-host[data-theme="dark"]
-  .zmd-board-agent[data-state="done"]
-  .zmd-board-agent-icon {
-  color: #80d2a6;
+.zmd-board-host[data-theme="dark"] {
+  --zmd-agent-confirm: #80d2a6;
 }
 .zmd-board-host[data-exporting]
-  :is(.zmd-agent-ghost, .zmd-agent-landing, .zmd-board-agent) {
+  :is(
+    .zmd-board-agent-pointer,
+    .zmd-agent-links,
+    .zmd-agent-ghost,
+    .zmd-agent-landing,
+    .zmd-board-agent
+  ) {
   display: none;
 }

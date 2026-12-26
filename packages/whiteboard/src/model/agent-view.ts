@@ -1,9 +1,18 @@
-import type { CanvasAgentPreview } from "./agent-operations";
+import {
+  isAgentPointer,
+  type AgentPointer,
+} from "../../../../src/agent-pointer";
+import { NOTE_TYPES } from "./academic";
+import {
+  CANVAS_DRAFT_LIMIT,
+  type CanvasAgentPreview,
+} from "./agent-operations";
 
 export interface CanvasAgentPresence {
   sessionId: string;
   sequence: number;
   state: "working" | "blocked" | "done" | "error";
+  pointer?: AgentPointer;
   label: string;
   followLabel: string;
   pauseLabel: string;
@@ -36,6 +45,7 @@ export function isCanvasAgentPresence(
     !Object.keys(p).every((k) =>
       [
         ...labels,
+        "pointer",
         "dirty",
         "questionLabel",
         "sequence",
@@ -50,6 +60,7 @@ export function isCanvasAgentPresence(
   return (
     labels.every((k) => typeof p[k] === "string") &&
     typeof p.dirty === "boolean" &&
+    (p.pointer === undefined || isAgentPointer(p.pointer)) &&
     (p.questionLabel === undefined || typeof p.questionLabel === "string") &&
     Number.isSafeInteger(p.sequence) &&
     ["working", "blocked", "done", "error"].some((s) => s === p.state) &&
@@ -66,8 +77,34 @@ export function isCanvasAgentPresence(
         box &&
         typeof box === "object" &&
         Object.keys(box).every((key) =>
-          ["id", "x", "y", "width", "height"].includes(key),
+          [
+            "id",
+            "x",
+            "y",
+            "width",
+            "height",
+            "draft",
+            "endpointOnly",
+            "outgoing",
+          ].includes(key),
         ) &&
+        (box.endpointOnly === undefined || box.endpointOnly === true) &&
+        (box.outgoing === undefined ||
+          (Array.isArray(box.outgoing) &&
+            box.outgoing.length <= 64 &&
+            box.outgoing.every(
+              (id: unknown) =>
+                typeof id === "string" && id.length > 0 && id !== box.id,
+            ))) &&
+        (box.draft === undefined ||
+          (box.draft &&
+            typeof box.draft === "object" &&
+            Object.keys(box.draft).every(
+              (key) => key === "text" || key === "type",
+            ) &&
+            NOTE_TYPES.includes(box.draft.type) &&
+            typeof box.draft.text === "string" &&
+            box.draft.text.length <= CANVAS_DRAFT_LIMIT)) &&
         typeof box.id === "string" &&
         box.id.length > 0 &&
         box.width > 0 &&

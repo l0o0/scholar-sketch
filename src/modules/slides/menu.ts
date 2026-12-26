@@ -1,7 +1,9 @@
 import { getSelectedLibraryIDs } from "../../compat/zotero-pane";
 import { getString } from "../../utils/locale";
 import { watchCreationMenus } from "../creation-toolbar";
-import { canvasApi } from "../whiteboard/api";
+import type { CanvasDocument } from "../../../packages/whiteboard/src/model/document";
+import { isWhiteboardAttachment } from "../whiteboard/detect";
+import { deckFromCanvas } from "./from-canvas";
 import { deckFromOutline } from "./outline";
 import { slidesService } from "./service";
 import { openSlidesView, registerSlidesTabHooks } from "./view";
@@ -22,14 +24,17 @@ function reportFailure(error: unknown) {
 
 export async function createSlidesFromCanvas(
   canvas: Zotero.Item,
+  snapshot: CanvasDocument,
   win: Window,
   active: () => boolean,
 ) {
-  const outline = await canvasApi.outline(canvas.id);
-  if (!active()) return;
-  const title = askTitle(win, outline.title.replace(/\.canvas$/i, ""));
+  if (!active() || canvas.deleted || !isWhiteboardAttachment(canvas)) return;
+  const title = askTitle(
+    win,
+    String(canvas.getField("title")).replace(/\.canvas$/i, ""),
+  );
   if (!title || !active()) return;
-  const deck = deckFromOutline(title, outline.markdown);
+  const deck = deckFromCanvas(title, snapshot);
   const result = await slidesService.create({
     deck,
     libraryID: canvas.libraryID,

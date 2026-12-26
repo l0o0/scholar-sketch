@@ -381,7 +381,8 @@ export function buildCanvasSvg(
         ? noteTypePrompt(labels, type)
         : "Write your thoughts or reading notes.";
       const body = node.content === "" ? prompt : node.content;
-      const headerColor = style.textColor ?? "#816b4e";
+      const headerColor =
+        style.textColor ?? nodeFillInk(style)?.muted ?? palette.text;
       const icon = renderToStaticMarkup(createElement(NoteTypeIcon, { type }));
       definitions.set(
         clipId,
@@ -398,14 +399,8 @@ export function buildCanvasSvg(
         },
       };
       text =
-        `<g clip-path="url(#${clipId})"><svg x="${x + 14}" y="${y + 12}" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="${escapeXml(headerColor)}">${icon.replace(/<svg[^>]*>|<\/svg>/g, "")}</svg><text x="${x + 34}" y="${y + 23}" font-family="${escapeXml(appearance?.fontFamily || "system-ui, sans-serif")}" font-size="11" font-weight="500" fill="${escapeXml(headerColor)}">${escapeXml(heading.toUpperCase() + (title ? ` · ${title}` : ""))}</text></g>` +
-        textElement(
-          bodyNode,
-          width - 4,
-          Math.max(0, height - 22),
-          clipId,
-          1.45,
-        );
+        `<g clip-path="url(#${clipId})"><svg x="${x + 14}" y="${y + 11}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" color="${escapeXml(headerColor)}">${icon.replace(/<svg[^>]*>|<\/svg>/g, "")}</svg><text x="${x + 36}" y="${y + 23}" font-family="${escapeXml(appearance?.fontFamily || "system-ui, sans-serif")}" font-size="12" font-weight="600" fill="${escapeXml(headerColor)}">${escapeXml(heading + (title ? ` · ${title}` : ""))}</text></g>` +
+        textElement(bodyNode, width - 4, Math.max(0, height - 22), clipId, 1.5);
     }
     if (node.kind === "quote") {
       const { snapshot } = node;

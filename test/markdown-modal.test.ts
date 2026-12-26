@@ -505,6 +505,87 @@ test("maps plugin preferences to independent settings drafts", () => {
   );
 });
 
+test("agent cursor choices are local drafts until Done and reset one agent at a time", async (t) => {
+  const { Window } = await import("happy-dom");
+  const { createMarkdownModalController } =
+    await import("../src/modules/markdown/modal.ts");
+  const { agentPointerFor, subscribeAgentPointers } =
+    await import("../src/modules/agent-pointer-settings.ts");
+  const win = new Window();
+  const saved = new Map<string, unknown>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "Zotero");
+  Object.defineProperty(globalThis, "Zotero", {
+    configurable: true,
+    value: {
+      Prefs: {
+        get: (key: string) => saved.get(key),
+        set: (key: string, value: unknown) => saved.set(key, value),
+      },
+    },
+  });
+  const controller = createMarkdownModalController(
+    win.document as unknown as Document,
+    { onSettings: applySettings },
+    { initialSettingsPage: "agents" },
+  );
+  const updates: string[] = [];
+  const stop = subscribeAgentPointers(() =>
+    updates.push(agentPointerFor("Pi")),
+  );
+  t.after(async () => {
+    stop();
+    controller.destroy();
+    await win.happyDOM.close();
+    if (previous) Object.defineProperty(globalThis, "Zotero", previous);
+    else Reflect.deleteProperty(globalThis, "Zotero");
+  });
+  const click = (q: string) =>
+    win.document.querySelector<HTMLButtonElement>(q)!.click();
+  const save = async () => {
+    click('[data-modal-action="save-settings"]');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const selectPi = () => click('.zmd-pointer-names [title="Pi"]');
+  const initial = agentPointerFor("Pi");
+  const other = agentPointerFor("Codex");
+  assert.notEqual(initial, other);
+  controller.open("settings");
+  selectPi();
+  click('[data-pointer="robot"]');
+  controller.close();
+  assert.equal(agentPointerFor("Pi"), initial);
+  assert.deepEqual(updates, []);
+
+  controller.open("settings");
+  selectPi();
+  click('[data-pointer="robot"]');
+  const input = win.document.querySelector<HTMLInputElement>(
+    'input[name="agentName"]',
+  )!;
+  input.value = "  我的助手  ";
+  input.dispatchEvent(new win.Event("input"));
+  click('[data-pointer="none"]');
+  click('[data-settings-page="general"]');
+  click('[data-settings-page="agents"]');
+  selectPi();
+  assert.ok(
+    win.document.querySelector(
+      '[data-pointer="robot"][aria-pressed="true"] svg',
+    ),
+  );
+  await save();
+  assert.equal(agentPointerFor(" pi "), "robot");
+  assert.equal(agentPointerFor("我的助手"), "none");
+  assert.equal(agentPointerFor("Codex"), other);
+  assert.deepEqual(updates, ["robot"]);
+  controller.open("settings");
+  selectPi();
+  click(".zmd-pointer-field button");
+  await save();
+  assert.equal(agentPointerFor("Pi"), initial);
+  assert.equal(agentPointerFor("我的助手"), "none");
+});
+
 test("PDF hover preview is enabled by default and settings save the checkbox value", async (t) => {
   const { Window } = await import("happy-dom");
   const { createMarkdownModalController } =

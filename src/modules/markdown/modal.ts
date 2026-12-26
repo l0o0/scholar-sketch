@@ -1,5 +1,11 @@
 import { getPref, setPref } from "../../utils/prefs";
 import {
+  readAgentPointers,
+  writeAgentPointers,
+  type AgentPointers,
+} from "../agent-pointer-settings";
+import { createAgentPointerSettings } from "./agent-pointer-ui";
+import {
   openProjectRepository,
   openReleaseNotes,
   openUserGuide,
@@ -62,6 +68,7 @@ import {
   iconMore,
   iconSettings,
   iconType,
+  iconPointer,
 } from "./icons";
 import {
   nextSettingsPage,
@@ -117,6 +124,7 @@ export interface DocumentModalData {
 }
 
 export interface SettingsModalData {
+  agentPointers?: AgentPointers;
   enable: boolean;
   frontmatter: boolean;
   markdownStyles: MarkdownStyleSettings;
@@ -293,6 +301,7 @@ export function settingsFromPrefs(
 ): SettingsModalData {
   return {
     enable: Boolean(prefs.enable),
+    ...(prefs.agentPointers && { agentPointers: { ...prefs.agentPointers } }),
     frontmatter: Boolean(prefs.frontmatter),
     slideStyles: {
       ...prefs.slideStyles,
@@ -504,6 +513,7 @@ export function createMarkdownModalController(
   ) => {
     let invalidSlidePreference = false;
     pendingSettings = settingsFromPrefs({
+      agentPointers: payload.agentPointers,
       enable: payload.enable ?? Boolean(getPref("enable")),
       frontmatter: payload.frontmatter ?? Boolean(getPref("frontmatter")),
       slideStyles:
@@ -577,6 +587,7 @@ export function createMarkdownModalController(
       if (page === "editor") return iconType();
       if (page === "whiteboard") return iconCanvas();
       if (page === "slides") return iconPalette();
+      if (page === "agents") return iconPointer();
       if (page === "shortcuts") return iconKeyboard();
       return iconInfo();
     };
@@ -591,6 +602,20 @@ export function createMarkdownModalController(
       );
       heading.tabIndex = -1;
       pageContent.appendChild(heading);
+      return heading;
+    };
+
+    const renderAgents = () => {
+      const heading = renderHeading(getString("settings-page-agents"));
+      pageContent.append(
+        createAgentPointerSettings(
+          doc,
+          pendingSettings!.agentPointers ?? readAgentPointers(),
+          (value) => {
+            pendingSettings!.agentPointers = value;
+          },
+        ),
+      );
       return heading;
     };
 
@@ -1469,9 +1494,11 @@ export function createMarkdownModalController(
               ? renderWhiteboard()
               : page === "slides"
                 ? renderSlides()
-                : page === "shortcuts"
-                  ? renderShortcuts()
-                  : renderAbout();
+                : page === "agents"
+                  ? renderAgents()
+                  : page === "shortcuts"
+                    ? renderShortcuts()
+                    : renderAbout();
       if (focusHeading) heading.focus();
     };
 
@@ -1840,4 +1867,5 @@ export function applySettings(settings: SettingsModalData, platform?: string) {
   setPref("whiteboardColorScheme", values.whiteboardColorScheme);
   setPref("whiteboardFontFamily", values.whiteboardFontFamily);
   setPref("whiteboardBackgroundColor", values.whiteboardBackgroundColor);
+  if (values.agentPointers) writeAgentPointers(values.agentPointers);
 }

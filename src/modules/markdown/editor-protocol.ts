@@ -1,3 +1,4 @@
+import { isAgentPointer, type AgentPointer } from "../../agent-pointer";
 import {
   MARKDOWN_COMMAND_ACTIONS,
   isMarkdownCommandShortcut,
@@ -204,6 +205,7 @@ export interface EditorAgentDraft extends EditorReviewRange {
   quote: string;
   text: string;
   label: string;
+  pointer?: AgentPointer;
 }
 
 export interface EditorSuggestionAction {
@@ -811,6 +813,7 @@ function isLinkMessagePayloadValid(data: Record<string, unknown>): boolean {
         typeof d.quote === "string" &&
         d.quote.length === d.to - d.from &&
         typeof d.text === "string" &&
+        (d.pointer === undefined || isAgentPointer(d.pointer)) &&
         typeof d.label === "string")
     );
   }

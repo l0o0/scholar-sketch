@@ -107,17 +107,18 @@ export function parseChart(
   };
 }
 
-/** Distinct on light and dark slides, and in grayscale by lightness. */
-export const CHART_COLORS = [
-  "#2563eb",
-  "#f97316",
-  "#16a34a",
-  "#db2777",
-  "#7c3aed",
-  "#0891b2",
-  "#ca8a04",
-  "#64748b",
+/** Keep labels legible on filled slices as well as on light and dark paper. */
+const palette = [
+  { fill: "#316caa", label: "#fff" },
+  { fill: "#ca6b36", label: "#0b0f17" },
+  { fill: "#199f57", label: "#0b0f17" },
+  { fill: "#db2777", label: "#fff" },
+  { fill: "#7c3aed", label: "#fff" },
+  { fill: "#0891b2", label: "#0b0f17" },
+  { fill: "#a58a14", label: "#0b0f17" },
+  { fill: "#64748b", label: "#fff" },
 ];
+export const CHART_COLORS = palette.map((swatch) => swatch.fill);
 
 const escapeXml = (value: string) =>
   value
@@ -226,7 +227,7 @@ export function chartSvg(chart: ChartSpec): string {
         ? chart.series.map((s) => s.name)
         : [];
   const legendRows = legendItems.length ? Math.ceil(legendItems.length / 4) : 0;
-  const bottom = H - 8 - legendRows * 20;
+  const bottom = H - 14 - legendRows * 20;
   // Legend: up to four entries per row, centred.
   legendItems.forEach((name, i) => {
     const row = Math.floor(i / 4),
@@ -251,7 +252,8 @@ export function chartSvg(chart: ChartSpec): string {
     values.forEach((value, i) => {
       if (!total || value <= 0) return;
       const sweep = (value / total) * Math.PI * 2;
-      const color = CHART_COLORS[i % CHART_COLORS.length];
+      const swatch = palette[i % palette.length];
+      const color = swatch.fill;
       const title = `<title>${escapeXml(`${chart.labels[i]}: ${formatValue(value, chart.unit)} (${percent(value / total)})`)}</title>`;
       if (sweep >= Math.PI * 2 - 1e-9) {
         parts.push(
@@ -267,7 +269,7 @@ export function chartSvg(chart: ChartSpec): string {
         const mid = angle + sweep / 2;
         if (sweep > 0.3)
           parts.push(
-            `<text x="${fixed(cx + r * 0.62 * Math.cos(mid))}" y="${fixed(cy + r * 0.62 * Math.sin(mid) + 5)}" font-size="13" text-anchor="middle" fill="#fff" font-weight="700">${percent(value / total)}</text>`,
+            `<text x="${fixed(cx + r * 0.62 * Math.cos(mid))}" y="${fixed(cy + r * 0.62 * Math.sin(mid) + 5)}" font-size="13" text-anchor="middle" fill="${swatch.label}" font-weight="700">${percent(value / total)}</text>`,
           );
         angle = end;
       }
@@ -282,7 +284,20 @@ export function chartSvg(chart: ChartSpec): string {
     const tickLabels = formatTicks(ticks, chart.unit);
     const left = 16 + Math.max(...tickLabels.map((t) => t.length)) * 7.5;
     const right = W - 16;
-    const plotBottom = bottom - 26;
+    const band = (right - left) / chart.labels.length;
+    const width = Math.min(72, (band * 0.8) / chart.series.length);
+    // Reserve space for the entire series or leave values to the tooltips.
+    // In particular a missing observation must never appear as a zero.
+    const showValues =
+      chart.type === "bar" &&
+      all.every((value) => {
+        const label = formatValue(value, chart.unit);
+        return (
+          label.replace(/[^\u0020-\u00ff]/gu, "xx").length * 9 + 6 <= width
+        );
+      });
+    if (showValues) top += 14;
+    const plotBottom = bottom - 26 - (showValues && low < 0 ? 18 : 0);
     const y = (v: number) =>
       plotBottom - ((v - low) / (high - low)) * (plotBottom - top);
     ticks.forEach((tick, i) => {
@@ -291,7 +306,6 @@ export function chartSvg(chart: ChartSpec): string {
       );
       text(left - 6, y(tick) + 4, tickLabels[i], ' text-anchor="end"', 12);
     });
-    const band = (right - left) / chart.labels.length;
     const every = Math.ceil(chart.labels.length / 12);
     chart.labels.forEach((label, i) => {
       if (i % every) return;
@@ -305,16 +319,23 @@ export function chartSvg(chart: ChartSpec): string {
       );
     });
     if (chart.type === "bar") {
-      const width = (band * 0.8) / chart.series.length;
+      const inset = (band - width * chart.series.length) / 2;
       chart.series.forEach((s, si) =>
         s.values.forEach((value, i) => {
           if (value === null) return;
-          const x = left + band * i + band * 0.1 + width * si;
+          const x = left + band * i + inset + width * si + 1;
           const y0 = y(Math.max(0, value)),
             y1 = y(Math.min(0, value));
           parts.push(
             `<rect class="bar" x="${fixed(x)}" y="${fixed(y0)}" width="${fixed(Math.max(1, width - 2))}" height="${fixed(Math.max(0.5, y1 - y0))}" rx="2" fill="${CHART_COLORS[si % CHART_COLORS.length]}"><title>${escapeXml(`${s.name}, ${chart.labels[i]}: ${formatValue(value, chart.unit)}`)}</title></rect>`,
           );
+          if (showValues)
+            text(
+              x + width / 2 - 1,
+              value < 0 ? y1 + 15 : y0 - 6,
+              formatValue(value, chart.unit),
+              ' text-anchor="middle" font-weight="600" paint-order="stroke" stroke="var(--paper, white)" stroke-width="3" stroke-linejoin="round"',
+            );
         }),
       );
     } else {

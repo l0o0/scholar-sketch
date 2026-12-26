@@ -5,3 +5,4 @@ export { ColorPicker } from "./ColorPicker";
 export { colorPalette } from "./color";
 export { StyleMenu, StyleOption } from "./StyleMenu";
 export { useFloatingStyleBar } from "./FloatingStyleBar";
+export { AgentPointerIcon } from "./AgentPointer";

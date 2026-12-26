@@ -195,13 +195,8 @@
 .slides-free-layers button:hover {
   background: var(--zmd-board-hover);
 }
-.slides-free-editor {
-  box-sizing: border-box;
-  outline: 2px solid var(--zmd-board-accent);
-  resize: none;
-  border: 0;
-  padding: 8px;
-  font: inherit;
+.ss-paper:has(.ss-inline-input, .slides-free-editor) .slides-free-selection {
+  border-color: transparent;
 }
 .slides-free-error {
   left: 8px;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Window } from "happy-dom";
+import { renderWebSlideText } from "../src/modules/slides/page-render.ts";
 import type { CanvasNode } from "../packages/whiteboard/src/model/academic.ts";
 import { colorPalette } from "../packages/whiteboard/src/model/colorSchemes.ts";
 import type { CanvasNodeStyle } from "../packages/whiteboard/src/model/core.ts";
@@ -9,6 +11,10 @@ import {
   canvasFileToDocument,
 } from "../packages/whiteboard/src/model/canvas-file.ts";
 import type { CanvasDocument } from "../packages/whiteboard/src/model/document.ts";
+import {
+  canvasCardMarkdown,
+  canvasGroups,
+} from "../packages/whiteboard/src/whiteboard/export-markdown.ts";
 import { nativeAnnotationIdentity } from "../packages/whiteboard/src/model/academic.ts";
 import {
   buildCanvasMarkdown,
@@ -341,6 +347,98 @@ test("exporting a selected frame includes its members and only internal relation
   assert.deepEqual(document, before);
 });
 
+test("outline cards retain portable sources outside incomplete code without copying files", (t) => {
+  const library = { type: "group", groupID: 42 } as const;
+  const common = {
+    id: "private-id",
+    position: { x: 0, y: 0 },
+    width: 240,
+    height: 144,
+  };
+  const source = { library, attachmentKey: "FILE1234" };
+  const image = "data:image/png;base64,aGVsbG8=";
+  const note: CanvasNode = {
+    ...common,
+    kind: "note",
+    badge: "北街",
+    noteType: "evidence",
+    content: "温差\n~~~~js\nconst n = 1;\n~~~",
+    source: { library, noteKey: "NOTE1234" },
+    attachments: [
+      {
+        id: "a",
+        title: "Study.pdf",
+        contentType: "application/pdf",
+        size: 1,
+        source,
+      },
+      {
+        id: "b",
+        title: "Data.txt",
+        contentType: "text/plain",
+        size: 1,
+        fileData: "data:text/plain;base64,QQ==",
+      },
+    ],
+  };
+  const quote: CanvasNode = {
+    ...common,
+    kind: "quote",
+    source: { ...source, annotationKey: "ANNO1234" },
+    snapshot: {
+      text: "Reading",
+      pageLabel: "iv",
+      comment: "Result\n```js\nlet x",
+      image,
+      tags: ["study"],
+    },
+  };
+  const labels = { source: "原文" };
+  const body = canvasCardMarkdown(note, labels);
+  assert.match(body, /北街[\s\S]+const n = 1;/);
+  assert.match(body, /Data.txt/);
+  const excerpt = canvasCardMarkdown(quote, labels);
+  assert.match(excerpt, /> Reading[\s\S]+let x/);
+  assert.match(excerpt, /iv/);
+  assert.match(excerpt, /study/);
+  const win = new Window();
+  t.after(() => win.close());
+  const root = (win.document as unknown as Document).createElement("div");
+  const opened: string[] = [];
+  for (const content of [body, excerpt]) {
+    renderWebSlideText(root, content, new Map(), {
+      missingCitation: "",
+      openCitation: (href) => opened.push(href),
+    });
+    for (const anchor of root.querySelectorAll("a")) anchor.click();
+    renderWebSlideText(root, content, new Map(), { missingCitation: "" });
+    assert.match(root.textContent ?? "", /原文/);
+    assert.doesNotMatch(root.innerHTML, /zotero:|data:|private-id/);
+  }
+  assert.deepEqual(opened, [
+    "zotero://select/groups/42/items/NOTE1234",
+    "zotero://select/groups/42/items/FILE1234",
+    "zotero://open-pdf/groups/42/items/FILE1234?annotation=ANNO1234",
+  ]);
+  for (const kind of ["pdf", "attachment"] as const) {
+    const file = canvasCardMarkdown({
+      ...common,
+      kind,
+      data: { title: "Study.pdf", image, source },
+    });
+    assert.equal(file, "[Study.pdf](zotero://select/groups/42/items/FILE1234)");
+  }
+  assert.doesNotMatch(body + excerpt, /private-id|data:|^(?:##|Note:)/m);
+  const closed = "~~~js\nlet n\n~~~";
+  assert.equal(
+    canvasCardMarkdown(
+      { ...note, badge: undefined, attachments: [], content: closed },
+      labels,
+    ),
+    closed + "\n\n[原文](zotero://select/groups/42/items/NOTE1234)",
+  );
+});
+
 test("grouped Markdown follows visual reading order without duplicating cards", () => {
   const document = canonicalDocument();
   for (const node of document.nodes) {
@@ -358,6 +456,15 @@ test("grouped Markdown follows visual reading order without duplicating cards", 
     height: 100,
   });
   const before = structuredClone(document);
+  const groups = canvasGroups(document);
+  assert.deepEqual(
+    groups.map(({ frame, nodes }) => [frame?.id, nodes.length]),
+    [
+      ["frame-before", 0],
+      ["frame-1", 8],
+      [undefined, 1],
+    ],
+  );
   const markdown = buildCanvasMarkdown(document, {
     organization: "group",
     labels: { ungrouped: "未分组" },
@@ -678,7 +785,7 @@ test("SVG export keeps the reading-card default text layout", () => {
 
   assert.match(
     svg,
-    /<text x="34" y="73\.6"[^>]*font-size="12"[^>]*font-weight="normal"[^>]*text-anchor="start"/,
+    /<text x="34" y="74\.4"[^>]*font-size="13"[^>]*font-weight="normal"[^>]*text-anchor="start"/,
   );
 });
 
@@ -703,7 +810,7 @@ test("SVG export replaces forbidden XML characters in text and attributes", () =
   assert.equal(svg.includes("\u0001"), false);
   assert.equal(svg.includes("\ud800"), false);
   assert.match(svg, /font-family="Safe�Font"/);
-  assert.match(svg, /font-size="12"/);
+  assert.match(svg, /font-size="13"/);
   assert.match(svg, />before�middle�after<\/tspan>/);
 });
 
@@ -777,7 +884,7 @@ test("SVG export wraps explicit lines and long tokens into positioned tspans", (
   assert.ok(spans.length >= 4, "width wrapping must add visual lines");
   assert.equal(spans[0]?.[1], "63.6");
   assert.ok(
-    Math.abs(Number(spans[1]?.[1]) - Number(spans[0]?.[1]) - 17.4) < 0.001,
+    Math.abs(Number(spans[1]?.[1]) - Number(spans[0]?.[1]) - 18) < 0.001,
   );
   assert.match(svg, /SUPERCAL/);
   assert.match(svg, /&amp; &lt;safe&gt;/);

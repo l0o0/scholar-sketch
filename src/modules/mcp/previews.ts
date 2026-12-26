@@ -34,7 +34,7 @@ export function parseSlidePatch(value: unknown): SlidePatch {
   const p = record(value, ["slideId", "blockId", "value"], "slide patch");
   const slideId = id(p.slideId, "slide");
   return p.blockId === undefined
-    ? { slideId, value: parseSlide(p.value) }
+    ? { slideId, value: parseSlide(p.value, "allow-auto") }
     : {
         slideId,
         blockId: id(p.blockId, "block"),

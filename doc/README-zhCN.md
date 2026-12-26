@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://www.zotero.org"><img src="https://img.shields.io/badge/Zotero-9%2F10%2F11-green?style=flat-square&amp;logo=zotero&amp;logoColor=CC2936" alt="Zotero compatibility" /></a>
-  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.33-blue?style=flat-square" alt="version" /></a>
+  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.35-blue?style=flat-square" alt="version" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
@@ -31,7 +31,7 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 - **研究白板**：组织文献、注释、笔记和附件，通过分组与连线梳理想法，支持批量样式和自动布局。
 - **稿件审阅与协作**支持选段批注、本机草稿和改写候选方案，可在「建议模式」和「自动起草」之间切换。[Markdown 审阅](../docs/markdown-api.md#document-review)
 - **演示文稿**可从白板大纲创建。在 Zotero 标签页内直接编辑文字、图表和公式，拖动图形标注，使用演讲备注放映，并导出 PDF、逐页 PNG 或可编辑的演示文稿包。[幻灯片说明](../docs/slides-api.md)
-- **本机 MCP** 可向本机客户端授权指定研究文件的读取、审阅或编辑。[连接设置](../docs/research-mcp.md)
+- **本机 MCP** 可授权客户端读取、审阅或编辑指定研究文件。随插件提供的 [Scholar Sketch Skill](../skills/scholar-sketch/SKILL.md) 指导 Agent 修订 Markdown、整理白板证据和编辑幻灯片，并实时展示草稿。[连接与更新说明](../docs/research-mcp.md)
 - **Zotero 联动**：将文献拖入白板，浏览 PDF 注释，或从文字批注生成 Markdown 笔记。
 - **便携文件**：使用 `.md` 与 JSON Canvas `.canvas` 格式；笔记可连同图片导出到 Obsidian 等工具，白板可导出 PNG、SVG 或 Markdown。
 - **保存与恢复**：自动保存、本地历史与文件冲突检查，支持标签页和独立窗口。
@@ -44,6 +44,21 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 
 1. 从 [Releases](https://github.com/l0o0/scholar-sketch/releases/latest) 下载 `scholarsketch-v{version}.xpi`。
 2. 在 Zotero 中打开 **工具 → 插件 → 齿轮 → 从文件安装插件…**，选择下载的文件。
+
+### 让 AI 助手安装 Skill
+
+将下面这段话复制给支持 Skills 且能写入本地文件的 AI 助手。
+
+```text
+请从以下仓库的 main 分支帮我安装 scholar-sketch Skill。
+https://github.com/l0o0/scholar-sketch
+查找包含 “name: scholar-sketch” 的 SKILL.md，优先查看 skills/scholar-sketch/。
+只将它所在的文件夹安装到当前客户端的用户级 Skills 目录，保持 MCP 配置不变。
+若已有同名 Skill，内容相同就跳过，有差异请先问我再覆盖。
+请检查客户端能否识别这个 Skill，告诉我安装路径和是否需要重新加载。
+```
+
+如需让 AI 助手访问 Zotero 文库，请另行[配置 MCP 连接](../docs/research-mcp.md)，选择允许访问的条目。
 
 ## 界面预览
 

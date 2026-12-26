@@ -42,8 +42,7 @@ export const Thumbnail = memo(function Thumbnail({
   slide: Slide;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [visible, setVisible] = useState(false),
-    [width, setWidth] = useState(128);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
     const node = ref.current!;
     const watch = new IntersectionObserver(
@@ -53,15 +52,32 @@ export const Thumbnail = memo(function Thumbnail({
       { rootMargin: "100px" },
     );
     watch.observe(node);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <ThumbnailFrame frameRef={ref}>
+      {visible && <Page deck={deck} slide={slide} thumbnail delay={160} />}
+    </ThumbnailFrame>
+  );
+});
+
+export function ThumbnailFrame({
+  children,
+  frameRef,
+}: {
+  children: React.ReactNode;
+  frameRef?: React.RefObject<HTMLSpanElement | null>;
+}) {
+  const local = useRef<HTMLSpanElement>(null);
+  const ref = frameRef ?? local;
+  const [width, setWidth] = useState(128);
+  useLayoutEffect(() => {
     const resize = new ResizeObserver(([entry]) => {
       if (entry.contentRect.width > 0) setWidth(entry.contentRect.width);
     });
-    resize.observe(node);
-    return () => {
-      watch.disconnect();
-      resize.disconnect();
-    };
-  }, []);
+    resize.observe(ref.current!);
+    return () => resize.disconnect();
+  }, [ref]);
   return (
     <span className="ss-thumb-frame" ref={ref} aria-hidden="true">
       <span
@@ -69,11 +85,12 @@ export const Thumbnail = memo(function Thumbnail({
         inert
         style={{ transform: `scale(${width / 1280})` }}
       >
-        {visible && <Page deck={deck} slide={slide} thumbnail delay={160} />}
+        {children}
       </span>
     </span>
   );
-});
+}
+
 function ThumbnailRail({
   dock,
   locale,
@@ -260,6 +277,17 @@ export function Navigation({
   useLayoutEffect(() => {
     if (menu && !menu.trigger.isConnected) setMenu(null);
   }, [menu, deck.slides, editable]);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (
+      grid ||
+      (focused?.matches(".ss-thumb-pick") && nav.current?.contains(focused))
+    ) {
+      nav.current
+        ?.querySelector<HTMLElement>('[aria-current="page"]')
+        ?.focus({ preventScroll: true });
+    }
+  }, [active, grid]);
   useEffect(() => {
     nav.current
       ?.querySelector<HTMLElement>('[aria-current="page"]')

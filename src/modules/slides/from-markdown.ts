@@ -1,5 +1,9 @@
 import { parser } from "@lezer/markdown";
+import { stripFrontmatter } from "../markdown/frontmatter";
 import { parseMarkdownImages } from "../markdown/images/model";
+import { isZoteroDocumentLink } from "../markdown/document-link-shared";
+import { SLIDE_SOURCE_LINK } from "./block-text";
+import { comparisonColumns, suggestSlideLayout } from "./auto-layout";
 import { SLIDES_LIMITS, type Slide, type SlideBlock } from "./schema";
 
 /** Resolve an image source written in the note to a deck asset path, or null if unavailable. */
@@ -21,11 +25,6 @@ const HEADINGS = /^(?:ATX|Setext)Heading(\d)$/;
 // Requiring the marker on its own line keeps ordinary "Note: ..." sentences visible.
 const NOTES = /^[ \t]*(?:notes?|备注|讲稿)[ \t]*[:：][ \t]*$/im;
 
-function stripFrontmatter(markdown: string) {
-  const match = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(markdown);
-  return match ? markdown.slice(match[0].length) : markdown;
-}
-
 function headingText(source: string, level: number) {
   return source
     .replace(level ? /^#{1,6}[ \t]+/ : /^/, "")
@@ -35,8 +34,8 @@ function headingText(source: string, level: number) {
 }
 
 /**
- * Wiki and Zotero links are navigation inside the library. A slide shows their
- * visible text; portable citations such as `[@zotero-user-KEY]` stay intact.
+ * Wiki links rely on the original note's context. Canonical Zotero targets
+ * already identify the library, attachment and selection without that context.
  */
 export function slideTextFromMarkdown(text: string) {
   return text
@@ -48,27 +47,38 @@ export function slideTextFromMarkdown(text: string) {
         .replace(/#/g, " › ")
         .trim(),
     )
-    .replace(/(?<!!)\[([^\]\n]+)\]\(zotero:\/\/[^)\s]*\)/g, "$1");
+    .replace(SLIDE_SOURCE_LINK, (source, label: string, href: string) =>
+      isZoteroDocumentLink(href) ? source : label,
+    );
 }
 
 function sections(markdown: string): Section[] {
   const tree = parser.parse(markdown);
   const top: { name: string; from: number; to: number }[] = [];
   const markers: { from: number; to: number }[] = [];
-  for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
-    // A Setext underline can turn a whole paragraph, including the marker
-    // and private text, into one heading. Never use it as a slide boundary.
-    if (node.name === "Paragraph" || node.name.startsWith("SetextHeading")) {
-      const match = NOTES.exec(markdown.slice(node.from, node.to));
-      if (match) {
-        const from = node.from + match.index;
-        markers.push({ from, to: from + match[0].length });
-        continue;
+  tree.iterate({
+    enter({ node }) {
+      const { name, from, to } = node;
+      if (name === "Paragraph" || name.startsWith("SetextHeading")) {
+        // A bare marker can continue a list or quote paragraph. Include the
+        // original line prefix so "- Note:" and "> Note:" remain public.
+        const start = markdown.lastIndexOf("\n", from - 1) + 1;
+        const match = NOTES.exec(markdown.slice(start, to));
+        if (match) {
+          const marker = start + match.index;
+          markers.push({ from: marker, to: marker + match[0].length });
+          // A Setext underline can turn the marker and notes into one heading.
+          return false;
+        }
+        if (name === "Paragraph") return false;
       }
-    }
-    if (node.name === "HorizontalRule" || HEADINGS.test(node.name))
-      top.push({ name: node.name, from: node.from, to: node.to });
-  }
+      if (
+        (name === "HorizontalRule" || HEADINGS.test(name)) &&
+        node.parent?.name === "Document"
+      )
+        top.push({ name, from, to });
+    },
+  });
   const result: Section[] = [];
   /**
    * Splits a part into what is shown and what is spoken before anything is
@@ -249,7 +259,8 @@ export function convertMarkdownToSlides(
 ): { slides: Slide[]; lost: boolean } {
   const slides: Slide[] = [];
   const report: ConversionReport = { lost: false };
-  const parts = sections(stripFrontmatter(markdown.replace(/\r\n?/g, "\n")));
+  const { body } = stripFrontmatter(markdown.replace(/\r\n?/g, "\n"));
+  const parts = sections(body);
   for (const section of parts) {
     if (slides.length >= SLIDES_LIMITS.slides) {
       report.lost = true;
@@ -268,19 +279,29 @@ export function convertMarkdownToSlides(
           },
         ]
       : [];
-    const images = body.filter((block) => block.type === "image").length;
-    const prose = body.length - images;
+    const first = body[0];
+    if (section.level === 2 && body.length === 1 && first.type === "text") {
+      const pair = comparisonColumns(first.text);
+      if (pair)
+        body.splice(
+          0,
+          1,
+          { ...first, text: pair[0] },
+          { id: id + "-text-2", type: "text", text: pair[1] },
+        );
+    }
+    const blocks = [...heading, ...body];
     const layout: Slide["layout"] = section.cover
       ? "title"
-      : section.level === 1 && !images
+      : section.level === 1 && !body.some((block) => block.type === "image")
         ? "section"
-        : images === 1 && prose > 0
-          ? "image-right"
+        : body.length
+          ? suggestSlideLayout(blocks)
           : "content";
     slides.push({
       id,
       layout,
-      blocks: [...heading, ...body],
+      blocks,
       ...(notes ? { notes: notes.slice(0, textLimit(notes)) } : {}),
     });
   }

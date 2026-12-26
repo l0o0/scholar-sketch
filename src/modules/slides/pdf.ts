@@ -2,7 +2,7 @@ import { MAX_PRINT_PDF_BYTES, renderDocumentPdf } from "../print-document";
 import { getString } from "../../utils/locale";
 import { readBounded, writeExclusive } from "../research-package/repository";
 import { element } from "../research-package/ui-content";
-import { publishPaper } from "../markdown/paper/export";
+import { PaperExportError, publishPaper } from "../markdown/paper/export";
 import type { SlidesSnapshot } from "./service";
 
 import {
@@ -134,6 +134,12 @@ export async function exportSlidesPdf(
                 flush: true,
               }).then(() => {}),
           });
+        } catch (error) {
+          if (error instanceof PaperExportError && error.code === "conflict")
+            throw new Error(getString("slides-view-export-conflict"), {
+              cause: error,
+            });
+          throw error;
         } finally {
           await IOUtils.remove(temp, { ignoreAbsent: true });
         }

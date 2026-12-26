@@ -10,7 +10,10 @@ import {
 import { emptyCanvasDocument } from "../packages/whiteboard/src/model/document.ts";
 import { readFileVersions } from "../src/modules/file-safety.ts";
 import { getAttachmentSyncStatus } from "../src/modules/attachment-sync.ts";
-import { clearAgentEdits } from "../src/modules/agent-edit-activity.ts";
+import {
+  clearAgentEdits,
+  currentAgentEdit,
+} from "../src/modules/agent-edit-activity.ts";
 import { runCanvasAgentTool } from "../src/modules/mcp/canvas-edits.ts";
 import type { WhiteboardHandle } from "../src/modules/whiteboard/editor.ts";
 import { canvasFileHash } from "../src/modules/whiteboard/file-io.ts";
@@ -21,7 +24,7 @@ import {
   type WhiteboardSession,
 } from "../src/modules/whiteboard/session-registry.ts";
 
-async function openBoard(t: TestContext) {
+async function openBoard(t: TestContext, initial = emptyCanvasDocument()) {
   const f = await setupSlides(t);
   const board = new Zotero.Item("attachment");
   board.attachmentFilename = "Live.canvas";
@@ -33,8 +36,7 @@ async function openBoard(t: TestContext) {
   await fs.mkdir(Zotero.Attachments.getStorageDirectory(board).path, {
     recursive: true,
   });
-  const initial = emptyCanvasDocument(),
-    before = serializeCanvasDocument(initial);
+  const before = serializeCanvasDocument(initial);
   await fs.writeFile(path, before);
   const fileRevision = { content: before };
   let live = initial,
@@ -155,6 +157,124 @@ test("open agent edit persists before applying, and a lost confirmation cannot a
   const disk = await fs.readFile(b.path, "utf8");
   assert.equal(result.revision, await canvasFileHash(disk));
   assert.deepEqual(parseStoredCanvas(disk).document.nodes, b.live().nodes);
+});
+
+test("an open board previews the same evidence columns it saves beside the linked question", async (t) => {
+  const initial = emptyCanvasDocument();
+  initial.nodes.push(
+    {
+      id: "ask",
+      kind: "note",
+      noteType: "question",
+      content: "How much cooler?",
+      position: { x: 70, y: 175 },
+      width: 240,
+      height: 144,
+    },
+    {
+      id: "far",
+      kind: "rect",
+      data: { title: "Unrelated project" },
+      position: { x: 8000, y: 1000 },
+      width: 300,
+      height: 100,
+    },
+  );
+  const b = await openBoard(t, initial);
+  const operations = [
+    {
+      op: "addNote",
+      id: "answer",
+      noteType: "claim",
+      content: "Cooler at noon",
+    },
+    { op: "addNote", id: "first", noteType: "evidence", content: "Park: 2°C" },
+    {
+      op: "addNote",
+      id: "second",
+      noteType: "evidence",
+      content: "School: no difference",
+      width: 320,
+      height: 190,
+    },
+    { op: "addConnection", id: "a", source: "ask", target: "first" },
+    {
+      op: "addConnection",
+      id: "b",
+      source: "ask",
+      target: "second",
+      relation: "related",
+    },
+    {
+      op: "addConnection",
+      id: "c",
+      source: "first",
+      target: "answer",
+      relation: "supports",
+      label: "At the park",
+    },
+    {
+      op: "addConnection",
+      id: "d",
+      source: "second",
+      target: "answer",
+      relation: "contradicts",
+    },
+  ];
+  await runCanvasAgentTool(
+    "canvas_preview",
+    b.board,
+    {
+      expectedRevision: await canvasFileHash(b.before),
+      sequence: 1,
+      operations,
+    },
+    sampleSource,
+    () => {},
+    "board-test",
+  );
+  const preview = currentAgentEdit(b.board.id);
+  assert.ok(preview?.kind === "canvas");
+  const source = preview.nodes.find((n) => n.id === "ask");
+  assert.deepEqual(source?.outgoing, ["first", "second"]);
+  assert.equal(source?.endpointOnly, true);
+  assert.equal(
+    preview.nodes.find((n) => n.id === "first")?.endpointOnly,
+    undefined,
+  );
+  assert.equal(await fs.readFile(b.path, "utf8"), b.before);
+  assert.equal(b.live().nodes.length, 2);
+  await b.edit(operations);
+  const saved = parseStoredCanvas(await fs.readFile(b.path, "utf8")).document;
+  assert.deepEqual(saved.nodes, b.live().nodes);
+  assert.deepEqual(saved.connections, b.live().connections);
+  assert.deepEqual(
+    saved.connections.map((edge) =>
+      edge.kind === "academic" ? edge.relation : edge.kind,
+    ),
+    ["basic", "related", "supports", "contradicts"],
+  );
+  assert.equal(saved.connections[2].label, "At the park");
+  assert.deepEqual(saved.nodes.slice(0, 2), initial.nodes);
+  for (const { id, position, width, height } of saved.nodes.slice(2)) {
+    const box = preview.nodes.find((n) => n.id === id);
+    assert.ok(box);
+    assert.deepEqual(
+      [box.x, box.y, box.width, box.height],
+      [position.x, position.y, width, height],
+    );
+  }
+  const [ask, far, answer, first, second] = saved.nodes;
+  assert.ok(ask.position.x + ask.width < first.position.x);
+  assert.equal(first.position.x, second.position.x);
+  assert.ok(first.position.y + first.height < second.position.y);
+  assert.deepEqual([second.width, second.height], [320, 190]);
+  assert.ok(second.position.x + second.width < answer.position.x);
+  assert.ok(answer.position.x < far.position.x);
+  assert.equal(
+    ask.position.y + ask.height / 2,
+    answer.position.y + answer.height / 2,
+  );
 });
 
 test("an agent batch invalidated while checkpointing never enters conflict history", async (t) => {
@@ -313,6 +433,7 @@ test("if a saved editor acknowledgement is irrecoverable, report the actual save
 
 test("MCP validates the entire canvas batch before modifying the saved file or open editor", async (t) => {
   const b = await openBoard(t);
+  const auto = { op: "addNote", id: "auto", content: "Evidence" };
   const notes = Array.from({ length: 64 }, (_, i) => ({
     op: "addNote",
     id: "node-" + i,
@@ -322,6 +443,25 @@ test("MCP validates the entire canvas batch before modifying the saved file or o
   }));
   for (const ops of [
     [],
+    [{ ...auto, x: 10 }],
+    [{ ...auto, y: 10 }],
+    [
+      { op: "addFrame", id: "f", title: "Group", x: 10, y: 20 },
+      { ...auto, frameId: "f" },
+    ],
+    [auto, { op: "moveNodes", nodeIds: ["auto"], dx: 1, dy: 1 }],
+    [
+      auto,
+      notes[0],
+      {
+        op: "addConnection",
+        id: "edge",
+        source: "auto",
+        target: "node-0",
+        relation: "proves",
+      },
+    ],
+    [{ ...notes[0], x: 1e7 }, auto],
     [...notes, { ...notes[0], id: "extra" }],
     [notes[0], notes[0]],
     [

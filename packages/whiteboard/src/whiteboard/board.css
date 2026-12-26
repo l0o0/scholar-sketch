@@ -156,10 +156,16 @@
   outline-offset: 1px;
 }
 
+/* A popover must win hit testing over notices and floating selection controls. */
+.zmd-board-top-island:has([role="menu"]),
+.zmd-board-sidebar-toolbars:has([role="menu"]) {
+  z-index: 30;
+}
+
 .zmd-board-notice-stack {
   position: absolute;
   z-index: 6;
-  top: 72px;
+  top: calc(var(--zmd-board-toolbar-bottom, 62px) + 10px);
   left: 50%;
   display: flex;
   flex-direction: column;
@@ -1611,6 +1617,12 @@
   white-space: pre-wrap;
 }
 
+/* Plain text is the entire card body. Let the body scroll past two lines. */
+.zmd-board-card-label-layout > .zmd-board-card-title {
+  overflow: visible;
+  -webkit-line-clamp: none;
+}
+
 /* Preserve a trailing empty line, just as the editing mirror does. */
 .zmd-board-card.is-text .zmd-board-card-title::after {
   content: "\200b";
@@ -1975,6 +1987,10 @@
   position: absolute;
   top: calc(100% + 6px);
   z-index: 30;
+  box-sizing: border-box;
+  max-height: calc(100vh - var(--zmd-board-toolbar-bottom, 62px) - 14px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .zmd-board-template-menu {
@@ -1986,13 +2002,15 @@
   right: 0;
   width: min(240px, calc(100vw - 16px));
   min-width: min(220px, calc(100vw - 16px));
-  max-height: min(70vh, 520px);
-  overflow-y: auto;
+  max-height: min(
+    520px,
+    calc(100vh - var(--zmd-board-toolbar-bottom, 62px) - 14px)
+  );
 }
 
 .zmd-board-draw-menu {
-  left: 0;
-  min-width: 174px;
+  right: 0;
+  min-width: min(184px, calc(100vw - 16px));
 }
 
 .zmd-board-template-menu button {
@@ -2200,9 +2218,9 @@
 }
 
 .zmd-board-save-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-left: 2px;
   padding: 0 8px;
   font-size: 11px;
@@ -2211,6 +2229,7 @@
 }
 
 .zmd-board-save-state.is-error {
+  flex: none;
   color: #dc2626;
 }
 
@@ -2318,7 +2337,7 @@
   box-shadow: none !important;
   background: transparent;
   color: var(--zmd-node-ink, var(--zmd-board-text, #111827));
-  caret-color: var(--zmd-node-ink, var(--zmd-board-text, #111827));
+  caret-color: currentColor;
   text-align: center;
   resize: none;
   overflow-y: auto;
@@ -2461,6 +2480,23 @@ html[data-theme="dark"] .zmd-board-pdf-page,
   background: linear-gradient(180deg, #22262f 0%, #1a1d24 100%);
 }
 
+@media (max-width: 768px) {
+  .zmd-board-top-island .zmd-board-template-trigger {
+    width: 42px;
+    min-width: 42px;
+    padding: 0;
+  }
+
+  .zmd-board-template-trigger > span {
+    display: none;
+  }
+}
+
+.zmd-board-top-island:has(.zmd-board-save-state.is-error) {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
 @media (max-width: 640px) {
   .zmd-board-top-island {
     top: 8px;
@@ -2475,16 +2511,6 @@ html[data-theme="dark"] .zmd-board-pdf-page,
     height: 32px;
   }
 
-  .zmd-board-top-island .zmd-board-template-trigger {
-    width: 42px;
-    min-width: 42px;
-    padding: 0;
-  }
-
-  .zmd-board-template-trigger > span {
-    display: none;
-  }
-
   .zmd-board-top-group {
     flex: 0 0 auto;
   }
@@ -2493,8 +2519,9 @@ html[data-theme="dark"] .zmd-board-pdf-page,
     margin-left: 0;
   }
 
-  .zmd-board-save-state {
-    padding: 0 4px;
+  .zmd-board-save-state:not(.is-error) {
+    max-width: 0;
+    padding: 0;
   }
 
   .zmd-board-properties {
@@ -2510,12 +2537,6 @@ html[data-theme="dark"] .zmd-board-pdf-page,
     right: auto;
     left: var(--zmd-properties-left, 8px);
     top: var(--zmd-properties-top, 8px);
-  }
-
-  .zmd-board-save-state {
-    max-width: 0;
-    padding: 0;
-    overflow: hidden;
   }
 
   .zmd-board-style-bar.is-edge {
@@ -2617,8 +2638,6 @@ html[data-theme="dark"] .zmd-board-pdf-page,
   right: 0;
   width: 260px;
   max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 100px);
-  overflow-y: auto;
 }
 .zmd-board-template-option {
   display: grid;
@@ -2633,7 +2652,45 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 .zmd-board-card[data-note-type] {
   --zmd-note-type-fill: var(--zmd-note-fill-light);
   --zmd-note-type-stroke: var(--zmd-note-stroke-light);
-  --zmd-card-emphasis: var(--zmd-node-ink, var(--zmd-board-text, #111827));
+  --zmd-card-emphasis: var(
+    --zmd-node-ink-muted,
+    color-mix(
+      in srgb,
+      var(--zmd-note-type-stroke, var(--zmd-board-muted)) 48%,
+      var(--zmd-board-text)
+    )
+  );
+}
+.zmd-board-card.is-note .zmd-board-card-header > svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.9;
+}
+.zmd-board-card.is-note .zmd-board-card-kind {
+  max-width: 55%;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.015em;
+  text-transform: none;
+}
+.zmd-board-card.is-note .zmd-board-note-badge {
+  color: var(--zmd-note-title-ink, var(--zmd-node-ink, var(--zmd-board-text)));
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.zmd-board-card.is-note .zmd-board-card-content {
+  font-size: var(--zmd-note-body-size);
+  line-height: 1.5;
+}
+.zmd-board-editor[data-note-type]:not([data-note-type="note"])
+  .zmd-board-in-shape-edit,
+.zmd-board-card.is-note:not([data-note-type="note"])
+  :is(
+    .zmd-board-card-content:not(.zmd-board-card-markdown),
+    .zmd-board-card-markdown > p:only-child
+  ) {
+  text-wrap: balance;
 }
 .zmd-board-host[data-theme="dark"] .zmd-board-card[data-note-type] {
   --zmd-note-type-fill: var(--zmd-note-fill-dark);
@@ -2652,15 +2709,17 @@ html[data-theme="dark"] .zmd-board-pdf-page,
   flex: 1;
 }
 
-@media (max-width: 640px) {
-  .zmd-board-top-island .zmd-board-template {
+@media (max-width: 768px) {
+  .zmd-board-top-island:not(.zmd-board-sidebar-toolbar)
+    :is(.zmd-board-template, .zmd-board-draw-tools, .zmd-board-more) {
     position: static;
   }
 
-  .zmd-board-top-island .zmd-board-template-menu {
-    box-sizing: border-box;
+  .zmd-board-top-island:not(.zmd-board-sidebar-toolbar)
+    :is(.zmd-board-template-menu, .zmd-board-draw-menu, .zmd-board-more-menu) {
     left: 50%;
     right: auto;
+    max-width: calc(100vw - 16px);
     transform: translateX(-50%);
   }
 }
@@ -3106,7 +3165,7 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 }
 
 /* Keep all tools reachable in Zotero's narrow item pane. */
-@media (max-width: 480px) {
+@media (max-width: 560px) {
   .zmd-board-top-island {
     width: calc(100% - 16px);
     box-sizing: border-box;
@@ -3116,8 +3175,9 @@ html[data-theme="dark"] .zmd-board-pdf-page,
 }
 
 .zmd-board-host[data-sidebar="true"] {
+  --zmd-board-toolbar-bottom: 41px;
   box-sizing: border-box;
-  padding-top: 41px;
+  padding-top: var(--zmd-board-toolbar-bottom);
 }
 
 .zmd-board-sidebar-toolbars {

@@ -1,5 +1,6 @@
 const en = {
   addSlideFromTemplate: "Add slide from template",
+  tplCoverByline: "Name · Affiliation · Date",
   tplAgenda: "Agenda",
   tplAgendaItems: "Background\nMethods\nResults\nDiscussion",
   tplComparison: "Comparison",
@@ -7,6 +8,10 @@ const en = {
   tplOptionB: "Option B",
   tplPoint: "Key point",
   tplKeyNumber: "Key number",
+  tplMetrics: "Metric comparison",
+  tplMetricSummary:
+    "Mean temperature difference across three streets · Sample data",
+  tplMetricHeaders: "Street A | Street B | Street C",
   tplKeyNumberText: "of participants improved after the intervention",
   tplStatement: "Statement",
   tplStatementText: "The one sentence the audience should remember",
@@ -209,6 +214,7 @@ export type SlidesMessages = typeof en;
 
 const zh: SlidesMessages = {
   addSlideFromTemplate: "从模板新增一页",
+  tplCoverByline: "姓名 · 单位 · 日期",
   tplAgenda: "目录",
   tplAgendaItems: "研究背景\n研究方法\n主要结果\n讨论",
   tplComparison: "对比",
@@ -216,6 +222,9 @@ const zh: SlidesMessages = {
   tplOptionB: "方案 B",
   tplPoint: "要点",
   tplKeyNumber: "关键数字",
+  tplMetrics: "指标对比",
+  tplMetricSummary: "三条街道的平均温差 · 示例数据",
+  tplMetricHeaders: "街道 A | 街道 B | 街道 C",
   tplKeyNumberText: "的受试者在干预后有所改善",
   tplStatement: "核心观点",
   tplStatementText: "希望听众记住的一句话",
@@ -414,6 +423,7 @@ const zh: SlidesMessages = {
 
 const ru: SlidesMessages = {
   addSlideFromTemplate: "Добавить слайд из шаблона",
+  tplCoverByline: "Имя · Организация · Дата",
   tplAgenda: "План",
   tplAgendaItems: "Предпосылки\nМетоды\nРезультаты\nОбсуждение",
   tplComparison: "Сравнение",
@@ -421,6 +431,9 @@ const ru: SlidesMessages = {
   tplOptionB: "Вариант Б",
   tplPoint: "Ключевой пункт",
   tplKeyNumber: "Ключевое число",
+  tplMetrics: "Сравнение показателей",
+  tplMetricSummary: "Средняя разница температур на трёх улицах · Пример",
+  tplMetricHeaders: "Улица A | Улица B | Улица C",
   tplKeyNumberText: "участников показали улучшение после вмешательства",
   tplStatement: "Главная мысль",
   tplStatementText: "Одна фраза, которую должна запомнить аудитория",
@@ -623,6 +636,7 @@ const ru: SlidesMessages = {
 
 const ja: SlidesMessages = {
   addSlideFromTemplate: "テンプレートからスライドを追加",
+  tplCoverByline: "氏名 · 所属 · 日付",
   tplAgenda: "目次",
   tplAgendaItems: "背景\n方法\n結果\n考察",
   tplComparison: "比較",
@@ -630,6 +644,9 @@ const ja: SlidesMessages = {
   tplOptionB: "案 B",
   tplPoint: "要点",
   tplKeyNumber: "重要な数値",
+  tplMetrics: "指標の比較",
+  tplMetricSummary: "3 つの通りの平均気温差 · サンプルデータ",
+  tplMetricHeaders: "通り A | 通り B | 通り C",
   tplKeyNumberText: "の参加者が介入後に改善",
   tplStatement: "主張",
   tplStatementText: "聴衆に覚えてほしい一文",

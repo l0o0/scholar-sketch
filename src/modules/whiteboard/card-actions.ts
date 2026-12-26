@@ -27,7 +27,13 @@ export async function handleCanvasCardAction(
       return;
     if (action.action === "create-slides") {
       const { createSlidesFromCanvas } = await import("../slides/menu");
-      if (current()) await createSlidesFromCanvas(canvas, session.win, current);
+      if (current())
+        await createSlidesFromCanvas(
+          canvas,
+          shot.snapshot,
+          session.win,
+          current,
+        );
       return;
     }
     const library = Zotero.Libraries.get(canvas.libraryID);

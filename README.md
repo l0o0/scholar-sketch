@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.zotero.org"><img src="https://img.shields.io/badge/Zotero-9%2F10%2F11-green?style=flat-square&amp;logo=zotero&amp;logoColor=CC2936" alt="Zotero compatibility" /></a>
-  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.34-blue?style=flat-square" alt="version" /></a>
+  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.35-blue?style=flat-square" alt="version" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
@@ -29,7 +29,7 @@ Scholar Sketch extends Zotero with Markdown notes and visual whiteboards, connec
 - **Research whiteboards**: organize papers, annotations, notes, and attachments with groups, connections, batch styling, and auto layout.
 - **Manuscript review and collaboration** supports comments on passages, private drafts, candidate edits, and the Suggestions and Auto-draft modes. [Markdown review](docs/markdown-api.md#document-review)
 - **Slide decks** can start from a whiteboard outline. Edit slides directly in a Zotero tab, arrange figures and annotations, present with speaker notes, and export PDF, PNG or the editable slide package. [Slide decks](docs/slides-api.md)
-- **Local MCP** connects compatible clients directly to Zotero over HTTP for reading, review, editing, and workspace file import. Includes a Scholar Sketch Agent Skill. [Local MCP setup](docs/research-mcp.md)
+- **Local MCP** connects compatible clients directly to Zotero over HTTP. The bundled [Scholar Sketch Skill](skills/scholar-sketch/SKILL.md) guides agents through Markdown reviews, evidence boards, and slide editing with live previews. [Connect a client and update the Skill](docs/research-mcp.md)
 - **Zotero integration**: drag papers onto a board, browse PDF annotations, or turn text annotations into Markdown notes.
 - **Portable files**: native `.md` and JSON Canvas `.canvas` files; export notes with images for Obsidian and other tools, or boards as PNG, SVG, and Markdown.
 - **Saving and recovery**: autosave, local history, and file conflict checks, with tabs and standalone windows.
@@ -42,6 +42,23 @@ The interface follows Zotero’s language and supports English, Simplified Chine
 
 1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest).
 2. In Zotero, open **Tools → Plugins → gear → Install Plugin From File…** and select the downloaded file.
+
+### Ask your AI agent to install the Skill
+
+Copy this prompt into an agent that supports Skills and can write local files.
+
+```text
+Please install the scholar-sketch Skill from the main branch of
+https://github.com/l0o0/scholar-sketch
+Find the SKILL.md with "name: scholar-sketch". Check skills/scholar-sketch/ first.
+Install only its folder in this client's user-level Skills directory.
+Keep MCP settings unchanged. If the Skill is already installed, skip it if
+identical and ask me before replacing a different version.
+Check whether the client recognizes the Skill. Tell me where you installed it
+and whether I need to reload.
+```
+
+To let the agent access your Zotero library, [set up an MCP connection](docs/research-mcp.md) and choose which items to share.
 
 ## Screenshots
 

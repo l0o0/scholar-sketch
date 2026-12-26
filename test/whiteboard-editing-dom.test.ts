@@ -13,6 +13,8 @@ import { act, createElement } from "react";
 import { createServer } from "../packages/whiteboard/node_modules/vite/dist/node/index.js";
 import type { WhiteboardRuntime } from "../packages/whiteboard/src/whiteboard/app.tsx";
 import { serializeSelection } from "../packages/whiteboard/src/whiteboard/selection.ts";
+import { applyCanvasOperations } from "../packages/whiteboard/src/model/agent-operations.ts";
+import { isCanvasAgentPresence } from "../packages/whiteboard/src/model/agent-view.ts";
 import { buildCanvasMarkdown } from "../packages/whiteboard/src/whiteboard/export.ts";
 
 async function whiteboardDom(t: TestContext) {
@@ -623,7 +625,13 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       api.loadSnapshot({
         ...api.getSnapshot(),
         nodes: [
-          { ...selectionNote, id: "markdown-note", content: markdownContent },
+          {
+            ...selectionNote,
+            id: "markdown-note",
+            content: markdownContent,
+            badge: "Street observations",
+            style: { fontSize: 17, textColor: "#fee8bb", fill: "#334455" },
+          },
         ],
       }),
     );
@@ -765,9 +773,12 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       "an aborted save cannot later autosave",
     );
     await act(async () => api.setSelection([]));
+    // Happy DOM has no layout for D3 to interpolate during a camera transition.
+    window.happyDOM.settings.device.prefersReducedMotion = "reduce";
     const presence = {
       sessionId: "activity",
       state: "working" as const,
+      pointer: "cat" as const,
       sequence: 0,
       label: "Editing",
       followLabel: "Follow",
@@ -779,12 +790,134 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       target: [],
       ghosts: [],
     };
+    await act(async () =>
+      api.setAgentPresence({
+        ...presence,
+        ghosts: [
+          {
+            id: "markdown-note",
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+            draft: {
+              type: "claim",
+              text: "Draft <em>only</em>\n\nSecond paragraph.",
+            },
+          },
+        ],
+      }),
+    );
+    const preview = container.querySelector<HTMLButtonElement>(
+      '.zmd-board-agent button[data-action="preview"]',
+    )!;
+    assert.equal(preview.getAttribute("aria-label"), "Pause");
+    const tracking = container.querySelector<HTMLButtonElement>(
+      '.zmd-board-agent button[aria-label="Follow"]',
+    )!;
+    const pointers = () =>
+      container.querySelectorAll(".react-flow__viewport [data-agent-pointer]");
+    const highlighted = () =>
+      Array.from(
+        container.querySelectorAll(".zmd-agent-ghost.is-agent-target"),
+        (node) => node.getAttribute("data-agent-node"),
+      );
+    assert.deepEqual(highlighted(), [], "respect reduced motion");
+    assert.equal(pointers().length, 1);
+    assert.equal(pointers()[0].getAttribute("data-agent-pointer"), "cat");
+    assert.ok(
+      container.querySelector('.zmd-board-agent [data-agent-pointer="cat"]'),
+    );
+    await act(async () => tracking.click());
+    assert.equal(tracking.getAttribute("aria-pressed"), "true");
+    await act(async () => preview.click());
+    assert.equal(
+      tracking.getAttribute("aria-pressed"),
+      "false",
+      "pausing a preview must stop camera moves",
+    );
+    assert.equal(preview.getAttribute("aria-label"), "Resume");
+    assert.equal(container.querySelector(".zmd-agent-ghost"), null);
+    assert.equal(pointers().length, 0);
+    await act(async () => preview.click());
+    assert.equal(pointers().length, 1);
+    assert.equal(tracking.getAttribute("aria-pressed"), "false");
+    const ghost = container.querySelector(".zmd-agent-ghost")!;
+    assert.equal(
+      ghost.querySelectorAll(".zmd-board-card-content > p").length,
+      2,
+    );
+    assert.ok(ghost.textContent?.includes("Draft <em>only</em>"));
+    assert.equal(ghost.querySelector("em"), null);
+    assert.ok(ghost.textContent?.includes("Street observations"));
+    assert.equal(
+      ghost.querySelector<HTMLElement>(".zmd-board-card-content")?.style
+        .fontSize,
+      "17px",
+    );
+    assert.equal(
+      ghost.querySelector(".react-flow__handle,button,a"),
+      null,
+      "an agent preview does not create another set of interactive controls",
+    );
+    assert.deepEqual(api.getSnapshot(), base);
+    const linked = {
+      ...presence,
+      ghosts: applyCanvasOperations(base, batch.operations).preview.nodes,
+    };
+    assert.ok(isCanvasAgentPresence(linked));
+    assert.equal(
+      isCanvasAgentPresence({ ...linked, pointer: "invalid" }),
+      false,
+    );
+    assert.equal(
+      isCanvasAgentPresence({
+        ...presence,
+        ghosts: [{ ...linked.ghosts[0], outgoing: [{ target: "agent-note" }] }],
+      }),
+      false,
+      "the iframe only accepts IDs for preview links",
+    );
+    window.happyDOM.settings.device.prefersReducedMotion = "no-preference";
+    await act(async () => api.setAgentPresence(linked));
+    assert.deepEqual(highlighted(), ["agent-note"]);
+    assert.equal(pointers().length, 1, "the whole batch has a single pointer");
+    const draftLine = () => container.querySelector(".zmd-agent-links > path");
+    assert.ok(draftLine()?.getAttribute("marker-end"));
+    assert.equal(
+      container.querySelector(
+        '.zmd-agent-ghost[data-agent-node="markdown-note"]',
+      ),
+      null,
+      "a source card unchanged by the batch has no draft overlay",
+    );
+    await act(async () => preview.click());
+    assert.equal(draftLine(), null);
+    await act(async () => preview.click());
+    assert.ok(draftLine());
+    assert.deepEqual(highlighted(), [], "resuming does not replay an old edit");
+    window.happyDOM.settings.device.prefersReducedMotion = "reduce";
+    assert.deepEqual(api.getSnapshot(), base);
+    await act(async () => api.setAgentPresence(presence));
+    assert.equal(draftLine(), null);
+    assert.equal(pointers().length, 0, "no pointer without a target");
+    const located = { ...presence, target: ["markdown-note"] };
+    await act(async () => api.setAgentPresence(located));
+    assert.equal(pointers().length, 1);
+    await act(async () => api.setAgentPresence({ ...located, dirty: true }));
+    assert.equal(pointers().length, 0);
+    await act(async () =>
+      api.setAgentPresence({ ...located, pointer: "none" }),
+    );
+    assert.equal(pointers().length, 0);
     await act(async () => api.setAgentPresence(presence));
     const follow = () =>
       container.querySelector<HTMLButtonElement>(
         ".zmd-board-agent button[aria-pressed]",
       );
+    assert.equal(follow()?.getAttribute("aria-label"), "Follow");
     await act(async () => follow()?.click());
+    assert.equal(follow()?.getAttribute("aria-label"), "Stop");
     assert.equal(follow()?.getAttribute("aria-pressed"), "true");
     assert.equal(api.applyCardCommand(generation, batch).status, "placed");
     const confirm = {
@@ -802,6 +935,7 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       });
     });
     assert.equal(api.getSnapshot().nodes.length, base.nodes.length + 2);
+    assert.equal(pointers().length, 0, "a completed batch leaves no pointer");
     assert.ok(
       container.querySelector(
         '.zmd-agent-landing[data-agent-node="agent-note"]',
@@ -809,6 +943,12 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
     );
     assert.ok(
       container.querySelector('.react-flow__edge[data-id="agent-edge"]'),
+    );
+    assert.equal(
+      container.querySelector(
+        '.zmd-agent-landing[data-agent-node="markdown-note"]',
+      ),
+      null,
     );
     assert.equal(
       api.applyCardCommand(generation, batch).status,
@@ -821,6 +961,38 @@ test("editing persists drafts atomically and keeps undo boundaries coherent", as
       );
     await act(async () => dismiss()?.click());
     assert.equal(dismiss(), null);
+    const linksOnly = applyCanvasOperations(api.getSnapshot(), [
+      {
+        op: "addConnection",
+        id: "back",
+        source: "agent-note",
+        target: "markdown-note",
+      },
+    ]).preview;
+    await act(async () =>
+      api.setAgentPresence({
+        ...presence,
+        ghosts: linksOnly.nodes,
+        target: linksOnly.affectedNodeIds,
+      }),
+    );
+    assert.ok(draftLine());
+    assert.equal(
+      pointers().length,
+      0,
+      "a new link does not point at an unchanged card",
+    );
+    const removed = applyCanvasOperations(api.getSnapshot(), [
+      { op: "removeConnection", id: "agent-edge" },
+    ]).preview;
+    await act(async () =>
+      api.setAgentPresence({
+        ...presence,
+        ghosts: removed.nodes,
+        target: removed.affectedNodeIds,
+      }),
+    );
+    assert.equal(pointers().length, 0, "removing a link edits neither card");
     await act(async () => api.setAgentPresence(presence));
     assert.equal(
       follow()?.getAttribute("aria-pressed"),
@@ -955,6 +1127,9 @@ test("the iframe follows a saved batch without reporting it as a human change", 
       ghosts: [],
     };
     await send("agentPresence", presence);
+    // Simulate a wrapped toolbar and notice stack in the layout-free DOM.
+    const banner = container.querySelector<HTMLElement>(".zmd-board-agent")!;
+    banner.getBoundingClientRect = () => new window.DOMRect(280, 130, 640, 40);
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(".zmd-board-agent button")!
@@ -979,7 +1154,14 @@ test("the iframe follows a saved batch without reporting it as a human change", 
         expectedRev: rev,
         expiresAt: Date.now() + 10000,
         operations: [
-          { op: "addNote", id: "far", x: 4000, y: 3000, content: "Far" },
+          {
+            op: "addNote",
+            id: "far",
+            x: 4000,
+            y: 3000,
+            height: 720,
+            content: "Far",
+          },
         ],
       },
     });
@@ -1032,9 +1214,36 @@ test("the iframe follows a saved batch without reporting it as a human change", 
     assert.ok(moved);
     const [, x, y, zoom] = moved.map(Number);
     assert.ok(x + zoom * 4000 >= 0 && x + zoom * 4000 < container.clientWidth);
-    assert.ok(y + zoom * 3000 >= 0 && y + zoom * 3000 < container.clientHeight);
+    assert.ok(
+      y + zoom * 3000 > banner.getBoundingClientRect().bottom,
+      "the saved note clears the floating agent banner",
+    );
+    assert.ok(
+      y + zoom * 3720 <= container.clientHeight,
+      "the bottom of the note remains visible",
+    );
     assert.ok(container.querySelector(".zmd-agent-landing"));
+    const working = { ...presence, sequence: 2, target: ["far"] };
+    const pointer = () =>
+      container
+        .querySelector(".react-flow__viewport [data-agent-pointer]")
+        ?.getAttribute("data-agent-pointer");
+    await send("agentPresence", { ...working, pointer: "cat" });
+    assert.equal(pointer(), "cat");
+    const following = transform();
+    await send("agentPresence", { ...working, pointer: "fox" });
+    assert.equal(pointer(), "fox");
+    assert.equal(
+      transform(),
+      following,
+      "changing icons keeps the camera in place",
+    );
+    assert.equal(
+      banner.querySelector("button")?.getAttribute("aria-pressed"),
+      "true",
+    );
     await send("agentPresence", null);
+    assert.equal(pointer(), undefined);
     assert.ok(
       !container.querySelector(".zmd-agent-landing"),
       "clearing the session clears its landing",

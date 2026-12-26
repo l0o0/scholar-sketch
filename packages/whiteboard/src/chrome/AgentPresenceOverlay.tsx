@@ -1,11 +1,38 @@
 import { createPortal } from "react-dom";
-import { getNoteType } from "../model/academic";
+import {
+  IconFollow,
+  IconPause,
+  IconPlay,
+  IconQuestion,
+} from "../whiteboard/icons";
+import { noteTypeLabel, useWhiteboardLabels } from "./labels";
+import {
+  canvasNodeSurfaceDefaults,
+  getNoteTitle,
+  getNoteType,
+} from "../model/academic";
+import { CardShell } from "../nodes/CardShell";
+import { AgentPointerIcon } from "./AgentPointer";
+import { nodeTextStyle } from "../whiteboard/document";
+import { connectionEndpoint } from "../whiteboard/export";
 import type { CanvasFlowNode } from "../nodes/types";
 import { isEditableTarget } from "../whiteboard/keyboard";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   ViewportPortal,
+  getBezierPath,
+  Position,
+  getViewportForBounds,
   useReactFlow,
+  useStoreApi,
+  useStore,
   type Viewport,
   type Rect,
 } from "@xyflow/react";
@@ -14,6 +41,93 @@ import type { CanvasAgentPreview } from "../model/agent-operations";
 import "./agent-presence.css";
 
 type Boxes = CanvasAgentPreview["nodes"];
+
+function BoardPointer({
+  pointer,
+  box,
+  target,
+}: {
+  pointer: CanvasAgentPresence["pointer"];
+  box?: Boxes[number];
+  target?: string;
+}) {
+  const zoom = useStore((state) => state.transform[2]);
+  const node = useStore((state) =>
+    target ? state.nodeLookup.get(target) : undefined,
+  );
+  const position = box ?? node?.internals.positionAbsolute;
+  const width = box?.width ?? node?.measured.width ?? node?.width;
+  if (!position || !width || node?.hidden) return null;
+  // The tip follows the card corner in board units. Keep the icon in screen pixels.
+  return (
+    <div
+      className="zmd-board-agent-pointer"
+      aria-hidden="true"
+      style={{
+        left: position.x + width,
+        top: position.y,
+        transform: `scale(${1 / zoom}) translate(-6px, 2px)`,
+      }}
+    >
+      <AgentPointerIcon pointer={pointer} />
+    </div>
+  );
+}
+
+function DraftLinks({ boxes }: { boxes: Boxes }) {
+  const arrow = useId();
+  if (!boxes.some((box) => box.outgoing?.length)) return null;
+  const byId = new Map(boxes.map((box) => [box.id, box]));
+  const paths = [];
+  for (const source of boxes) {
+    if (!source.outgoing) continue;
+    const from = connectionEndpoint(
+      { ...source, position: source },
+      undefined,
+      Position.Right,
+    );
+    for (const id of source.outgoing) {
+      const target = byId.get(id);
+      if (!target) continue;
+      const to = connectionEndpoint(
+        { ...target, position: target },
+        undefined,
+        Position.Left,
+      );
+      // The default React Flow handles extend 4px outside the card.
+      const [path] = getBezierPath({
+        sourceX: from.x + 4,
+        sourceY: from.y,
+        sourcePosition: from.position,
+        targetX: to.x - 4,
+        targetY: to.y,
+        targetPosition: to.position,
+      });
+      paths.push(path);
+    }
+  }
+  return (
+    <svg className="zmd-agent-links" aria-hidden="true" width="1" height="1">
+      <defs>
+        <marker
+          id={arrow}
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto"
+        >
+          <path d="M0 0L10 5L0 10Z" fill="currentColor" />
+        </marker>
+      </defs>
+      {paths.map((d, i) => (
+        <path key={i} d={d} markerEnd={`url(#${arrow})`} />
+      ))}
+    </svg>
+  );
+}
+
 export interface AgentCamera {
   active: boolean;
   settled?: Viewport;
@@ -55,6 +169,7 @@ export function AgentPresenceOverlay({
   revision: number;
 }) {
   const flow = useReactFlow<CanvasFlowNode>();
+  const labels = useWhiteboardLabels();
   const [pausedSession, setPausedSession] = useState<string | null>(null);
   const manuallyPaused = Boolean(
     presence && pausedSession === presence.sessionId,
@@ -69,6 +184,13 @@ export function AgentPresenceOverlay({
     : undefined;
   const [followSession, setFollowSession] = useState<string | null>(null);
   const following = !!presence && followSession === presence.sessionId;
+  const store = useStoreApi();
+  const viewportHeight = useStore((state) => (following ? state.height : 0));
+  const viewportWidth = useStore((state) => (following ? state.width : 0));
+  const followLabel = following ? presence?.stopLabel : presence?.followLabel;
+  const previewLabel = manuallyPaused
+    ? presence?.resumeLabel
+    : presence?.pauseLabel;
   const [hidden, setHidden] = useState("");
   const [flash, setFlash] = useState<Boxes>([]);
   const ref = useRef<HTMLDivElement>(null);
@@ -142,16 +264,84 @@ export function AgentPresenceOverlay({
   const destination =
     presence?.state === "done" && landing.length ? landing : ghosts;
   const ids = presence?.target;
+  const pointer =
+    presence?.state === "working" && presence.pointer !== "none"
+      ? presence.pointer
+      : undefined;
+  // One active card per batch, even when the user hides the pointer.
+  let activeBox: Boxes[number] | undefined;
+  if (presence?.state === "working" && ghosts) {
+    for (const box of ghosts) {
+      if (box.endpointOnly) continue;
+      if (!box.draft) {
+        if (activeBox?.draft) continue;
+        // Removing a connection keeps both endpoints in view but edits neither.
+        const current = flow.getNode(box.id)?.position;
+        if (current?.x === box.x && current.y === box.y) continue;
+      }
+      activeBox = box;
+    }
+  }
+  const activeRegion = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Reopening the preview or finishing a manual edit must not replay a move.
+    const region = activeRegion.current;
+    if (!region) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!reduced || reduced.matches) return;
+    const clear = () => region.classList.remove("is-agent-target");
+    region.classList.add("is-agent-target");
+    reduced.addEventListener("change", clear, { once: true });
+    return () => {
+      reduced.removeEventListener("change", clear);
+      clear();
+    };
+  }, [activeBox?.id, presence?.sessionId]);
+  const pointerTarget = !ghosts?.length ? ids?.at(-1) : undefined;
   // Unchanged status text/progress must not restart an in-flight camera movement.
-  const signature = JSON.stringify(destination?.length ? destination : ids);
+  const signature = JSON.stringify(
+    destination?.length
+      ? destination.map(({ id, x, y, width, height }) => [
+          id,
+          x,
+          y,
+          width,
+          height,
+        ])
+      : ids,
+  );
+  const trackTarget =
+    following &&
+    !guarded &&
+    !manuallyPaused &&
+    (presence?.state === "working" || presence?.state === "done");
+  // The toolbar writes its measured bottom to the board style. Wrapping moves
+  // the notice stack without changing its dimensions.
+  const [inset, setInset] = useState(0);
+  useLayoutEffect(() => {
+    const board = notices?.closest(".zmd-board-host");
+    if (!trackTarget || !board || !notices) return;
+    const measure = () =>
+      setInset(
+        ref.current
+          ? Math.ceil(
+              ref.current.getBoundingClientRect().bottom -
+                board.getBoundingClientRect().top,
+            ) + 12
+          : 0,
+      );
+    measure();
+    const offset = new window.MutationObserver(measure);
+    offset.observe(board, { attributes: true, attributeFilter: ["style"] });
+    const size = new ResizeObserver(measure);
+    size.observe(notices);
+    return () => {
+      offset.disconnect();
+      size.disconnect();
+    };
+  }, [notices, trackTarget]);
   useEffect(() => {
-    if (
-      !following ||
-      guarded ||
-      !presence ||
-      (presence.state !== "working" && presence.state !== "done")
-    )
-      return;
+    if (!trackTarget || !viewportWidth || !viewportHeight || !inset) return;
     const boxes: Rect[] = destination?.length
       ? destination
       : (ids ?? []).flatMap((id) => {
@@ -182,11 +372,17 @@ export function AgentPresenceOverlay({
     const reduced = window.matchMedia?.(
       "(prefers-reduced-motion: reduce)",
     )?.matches;
+    const { minZoom, maxZoom } = store.getState();
+    const viewport = getViewportForBounds(
+      { x: left, y: top, width: right - left, height: bottom - top },
+      viewportWidth,
+      viewportHeight,
+      minZoom,
+      maxZoom,
+      { x: 0.22, bottom: 0.22, top: `${inset}px` },
+    );
     void flow
-      .fitBounds(
-        { x: left, y: top, width: right - left, height: bottom - top },
-        { padding: 0.22, duration: reduced ? 0 : 300 },
-      )
+      .setViewport(viewport, { duration: reduced ? 0 : 300 })
       .finally(() => {
         if (active) {
           camera.current.active = false;
@@ -200,30 +396,107 @@ export function AgentPresenceOverlay({
       if (camera.current.active) camera.current.settled = flow.getViewport();
       camera.current.active = false;
     };
-  }, [camera, flow, following, guarded, signature, presence?.state]);
+  }, [
+    camera,
+    flow,
+    trackTarget,
+    signature,
+    inset,
+    store,
+    viewportHeight,
+    viewportWidth,
+  ]);
   function regions(boxes: Boxes | undefined, ghost: boolean) {
-    return boxes?.map((box) => (
-      <div
-        key={box.id}
-        aria-hidden="true"
-        data-agent-node={box.id}
-        className={ghost ? "zmd-agent-ghost" : "zmd-agent-landing"}
-        style={{
-          left: box.x,
-          top: box.y,
-          width: box.width,
-          height: box.height,
-        }}
-      >
-        <span>✦</span>
-      </div>
-    ));
+    return boxes?.map((box) => {
+      if (box.endpointOnly) return null;
+      const draft = ghost && box.draft;
+      const model = flow.getNode(box.id)?.data.model;
+      const note = model?.kind === "note" ? model : undefined;
+      const type = draft ? draft.type : note && getNoteType(note);
+      return (
+        <div
+          key={box.id}
+          ref={ghost && box === activeBox ? activeRegion : undefined}
+          aria-hidden="true"
+          data-agent-node={box.id}
+          className={
+            draft
+              ? "zmd-agent-ghost has-draft"
+              : ghost
+                ? "zmd-agent-ghost"
+                : "zmd-agent-landing"
+          }
+          style={{
+            borderRadius:
+              type &&
+              (note?.style?.radius ??
+                canvasNodeSurfaceDefaults("note", type).radius),
+            left: box.x,
+            top: box.y,
+            width: box.width,
+            height: box.height,
+          }}
+        >
+          {draft && (
+            <CardShell
+              preview
+              kind="note"
+              noteType={draft.type}
+              kindLabel={noteTypeLabel(labels, draft.type)}
+              badge={note && getNoteTitle(note)}
+              nodeStyle={note?.style}
+              actions={
+                (!pointer || box !== activeBox) && (
+                  <span className="zmd-agent-draft-marker">✦</span>
+                )
+              }
+            >
+              <div
+                dir="auto"
+                className="zmd-board-card-content zmd-board-card-markdown"
+                style={nodeTextStyle(note?.style ?? {})}
+              >
+                {draft.text
+                  .split(/\r?\n(?:[ \t]*\r?\n)+/)
+                  .map((text, index) => (
+                    <p key={index}>{text}</p>
+                  ))}
+              </div>
+            </CardShell>
+          )}
+          {!draft && (!pointer || box !== activeBox) && (
+            <span>{ghost ? "✦" : "✓"}</span>
+          )}
+        </div>
+      );
+    });
   }
   return (
     <>
       <ViewportPortal>
-        {!guarded && !manuallyPaused && regions(ghosts, true)}
-        {regions(flash, false)}
+        {pointer &&
+          !guarded &&
+          !manuallyPaused &&
+          (activeBox || pointerTarget) && (
+            <BoardPointer
+              key={presence?.sessionId}
+              pointer={pointer}
+              box={activeBox}
+              target={pointerTarget}
+            />
+          )}
+        {!guarded && !manuallyPaused && ghosts?.length ? (
+          <>
+            <DraftLinks boxes={ghosts} />
+            {regions(ghosts, true)}
+          </>
+        ) : null}
+        {!guarded &&
+          !manuallyPaused &&
+          !ghosts?.length &&
+          hidden !== key &&
+          presence?.state !== "error" &&
+          regions(flash, false)}
       </ViewportPortal>
       {presence &&
         hidden !== key &&
@@ -234,13 +507,20 @@ export function AgentPresenceOverlay({
             className="zmd-board-agent nodrag nopan nowheel"
             data-state={presence.state}
           >
-            <span aria-hidden="true" className="zmd-board-agent-icon">
-              {
-                { working: "", done: "✓", blocked: "!", error: "!" }[
-                  presence.state
-                ]
-              }
-            </span>
+            {pointer ? (
+              <AgentPointerIcon
+                pointer={pointer}
+                className="zmd-board-agent-avatar"
+              />
+            ) : (
+              <span aria-hidden="true" className="zmd-board-agent-icon">
+                {
+                  { working: "", done: "✓", blocked: "!", error: "!" }[
+                    presence.state
+                  ]
+                }
+              </span>
+            )}
             <span role="status" title={presence.label}>
               {presence.label}
             </span>
@@ -254,35 +534,46 @@ export function AgentPresenceOverlay({
             {presence.state === "working" && (
               <button
                 type="button"
+                aria-label={followLabel}
+                title={followLabel}
                 aria-pressed={following}
                 disabled={guarded}
-                onClick={() =>
-                  setFollowSession(following ? null : presence.sessionId)
-                }
+                onClick={() => {
+                  setPausedSession(null);
+                  setFollowSession(following ? null : presence.sessionId);
+                }}
               >
-                {following ? presence.stopLabel : presence.followLabel}
+                <IconFollow />
+                <span>{followLabel}</span>
               </button>
             )}
             {presence.state === "working" && !!ghosts?.length && (
               <button
                 type="button"
                 data-action="preview"
+                aria-label={previewLabel}
+                title={previewLabel}
                 aria-pressed={manuallyPaused}
                 disabled={guarded}
-                onClick={() =>
-                  setPausedSession(manuallyPaused ? null : presence.sessionId)
-                }
+                onClick={() => {
+                  setFollowSession(null);
+                  setPausedSession(manuallyPaused ? null : presence.sessionId);
+                }}
               >
-                {manuallyPaused ? presence.resumeLabel : presence.pauseLabel}
+                {manuallyPaused ? <IconPlay /> : <IconPause />}
+                <span>{previewLabel}</span>
               </button>
             )}
             {question && (
               <button
                 type="button"
                 data-action="question"
+                aria-label={presence.questionLabel}
+                title={presence.questionLabel}
                 onClick={() => focusQuestion(question)}
               >
-                {presence.questionLabel}
+                <IconQuestion />
+                <span>{presence.questionLabel}</span>
               </button>
             )}
             {terminal && (

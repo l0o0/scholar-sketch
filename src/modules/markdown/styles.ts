@@ -783,6 +783,37 @@ export function markdownModalCSS(): string {
   outline: none;
 }
 
+.zmd-pointer-settings { display:grid; gap:10px; margin-block-start:-9px; color:var(--zmd-text); font-size:13px; }
+.zmd-pointer-settings p { margin:0; color:var(--zmd-text-muted); }
+/* Zotero caps native buttons at 25px, collapsing a stacked SVG to zero. */
+.zmd-pointer-settings button {
+  appearance:none; display:flex; align-items:center; justify-content:center; gap:6px;
+  max-height:none; height:auto; min-height:0; box-sizing:border-box;
+  min-inline-size:0; margin:0; border:1px solid var(--zmd-border); background:transparent;
+  border-radius:8px; font:inherit; color:inherit; cursor:pointer;
+}
+.zmd-pointer-settings button:disabled { opacity:.5; cursor:default; }
+.zmd-pointer-settings button:not(:disabled):hover { background:var(--zmd-surface-2); border-color:var(--zmd-accent); }
+.zmd-pointer-settings button[aria-pressed="true"] {
+  background:color-mix(in srgb, var(--zmd-accent) 9%, transparent); border-color:var(--zmd-accent);
+  color:var(--zmd-accent); font-weight:600;
+}
+.zmd-pointer-settings :is(input,button):focus-visible { outline:2px solid var(--zmd-accent); outline-offset:2px; }
+.zmd-pointer-field { display:grid; align-items:center; grid-template-columns:32px minmax(0,1fr) auto; gap:10px; }
+.zmd-pointer-field svg { display:block; }
+.zmd-pointer-field input {
+  box-sizing:border-box; min-width:0; width:100%; margin:0; padding:7px 10px; font:inherit; color:inherit;
+  background:var(--zmd-bg); border:1px solid var(--zmd-border); border-radius:7px;
+}
+.zmd-pointer-field button { height:34px; padding:7px 10px; }
+.zmd-pointer-names { display:flex; flex-wrap:wrap; gap:6px; max-height:108px; overflow:auto; padding:4px; margin:-4px; }
+.zmd-pointer-names button { padding:4px 9px; border-radius:16px; font-size:12px; overflow-wrap:anywhere; }
+.zmd-pointer-names svg { width:18px; height:18px; flex:none; }
+.zmd-pointer-options { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:4px; }
+.zmd-pointer-options button { flex-direction:column; gap:3px; padding:7px 3px; line-height:1.35; overflow-wrap:anywhere; }
+.zmd-pointer-options svg { width:40px; height:40px; flex:none; filter:drop-shadow(0 2px 2px #15193716); }
+.zmd-pointer-options [data-pointer="none"] svg { color:var(--zmd-text-muted); width:32px; height:32px; margin:4px; }
+
 .zotero-markdown-settings-description {
   margin: -8px 0 14px;
   color: var(--zmd-text-muted);
@@ -1264,7 +1295,7 @@ select[name="whiteboardFontFamily"].zotero-markdown-settings-select {
   background: transparent;
   padding-inline: 4px;
 }
-.zotero-markdown-modal.is-settings :focus-visible {
+.zotero-markdown-modal.is-settings :focus-visible:where(:not(.zotero-markdown-settings-page-title)) {
   outline: 2px solid var(--zmd-text-muted);
   outline-offset: 2px;
 }
@@ -2177,7 +2208,8 @@ ${previewDocumentCss()}
   border-radius:9px; background:var(--zmd-surface); color:var(--zmd-text); font:12px/1.5 system-ui,sans-serif;
 }
 .zmd-agent-presence .zmd-agent-phase-icon {color:var(--zmd-accent); font-weight:700; flex:none;}
-.zmd-agent-presence[data-state="working"] .zmd-agent-phase-icon {inline-size:7px; block-size:7px; border-radius:50%;background:currentColor;}
+.zmd-agent-phase-icon > svg {display:block; width:20px; height:20px; pointer-events:none;}
+.zmd-agent-presence[data-state="working"] .zmd-agent-phase-icon:empty {inline-size:7px; block-size:7px; border-radius:50%;background:currentColor;}
 .zmd-agent-presence[data-state="blocked"] .zmd-agent-phase-icon {color:light-dark(#99600c,#eebe68);}
 .zmd-agent-presence[data-state="error"] .zmd-agent-phase-icon {color:var(--zmd-danger);}
 .zmd-agent-presence[data-state="done"] .zmd-agent-phase-icon {color:light-dark(#287449,#89cda1);}
@@ -2187,7 +2219,7 @@ ${previewDocumentCss()}
 .zmd-agent-presence button:hover {background:var(--zmd-surface-2);}
 .zmd-agent-presence button:disabled {color:var(--zmd-text-muted);cursor:default;}
 @media (prefers-reduced-motion: no-preference) {
-  .zmd-agent-presence[data-state="working"] .zmd-agent-phase-icon { animation:zmd-agent-breathe 1.6s ease-in-out infinite alternate; }
+  .zmd-agent-presence[data-state="working"] .zmd-agent-phase-icon:empty { animation:zmd-agent-breathe 1.6s ease-in-out infinite alternate; }
   @keyframes zmd-agent-breathe { from {opacity:.45} to {opacity:1} }
 }
 .zmd-agent-status:not([hidden]) {

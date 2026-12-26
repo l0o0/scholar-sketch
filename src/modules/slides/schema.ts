@@ -23,6 +23,7 @@ import {
   type StoredAsset,
 } from "../research-package/schema";
 import { canonicalSlideStyleCss } from "./style-css";
+import { suggestSlideLayout } from "./auto-layout";
 
 import {
   parseSlideVisuals,
@@ -204,10 +205,8 @@ export function retainSlideSteps(
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
-export function parseSlide(value: unknown): Slide {
+export function parseSlide(value: unknown, mode?: "allow-auto"): Slide {
   const input = record(value, slideFields, "slide");
-  const layout = SLIDE_LAYOUTS.find((name) => name === input.layout);
-  if (!layout) invalid("slide layout");
   const blocks = unique(
     array(input.blocks, "slide blocks", SLIDES_LIMITS.blocksPerSlide).map(
       parseSlideBlock,
@@ -215,6 +214,13 @@ export function parseSlide(value: unknown): Slide {
     (block) => block.id,
     "slide block IDs",
   );
+  // "auto" is an authoring instruction. Reopening and importing a deck must
+  // never change a layout or reinterpret a corrupt saved page.
+  const layout =
+    mode === "allow-auto" && input.layout === "auto"
+      ? suggestSlideLayout(blocks)
+      : SLIDE_LAYOUTS.find((name) => name === input.layout);
+  if (!layout) invalid("slide layout");
   const visuals = parseSlideVisuals(
     input,
     new Set(blocks.map((b) => b.id)),
@@ -275,7 +281,7 @@ export function previewSlideDeckStyle(value: unknown): {
   }
 }
 
-export function parseSlideDeck(value: unknown): SlideDeck {
+export function parseSlideDeck(value: unknown, mode?: "allow-auto"): SlideDeck {
   const input = record(
     value,
     ["schemaVersion", "title", "slides", "style"],
@@ -283,7 +289,9 @@ export function parseSlideDeck(value: unknown): SlideDeck {
   );
   if (input.schemaVersion !== 1) invalid("slides schema version");
   const slides = unique(
-    array(input.slides, "slides", SLIDES_LIMITS.slides).map(parseSlide),
+    array(input.slides, "slides", SLIDES_LIMITS.slides).map((value) =>
+      parseSlide(value, mode),
+    ),
     (slide) => slide.id,
     "slide IDs",
   );

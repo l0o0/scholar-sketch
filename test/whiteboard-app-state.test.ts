@@ -2510,10 +2510,7 @@ test("in-shape editing exposes localized focus and hides underlying copy", () =>
     /\.zmd-board-editor\.is-in-shape \.zmd-board-in-shape-edit,[\s\S]*?\.zmd-board-in-shape-edit\s*\{([^}]*)\}/,
   )?.[1];
   assert.ok(editorRule, "missing in-shape textarea rule");
-  assert.match(
-    editorRule,
-    /caret-color:\s*var\(--zmd-node-ink,\s*var\(--zmd-board-text,\s*#111827\)\)/,
-  );
+  assert.match(editorRule, /caret-color:\s*currentColor/);
   assert.match(
     canvasCss,
     /\.react-flow__node\.is-editing-label \.zmd-board-card-body/,

@@ -1,9 +1,13 @@
+import { slideHeading } from "./block-text";
 import { renderChartFence } from "./chart";
 import { katex } from "@mdit/plugin-katex";
 import MarkdownIt from "markdown-it";
 import { element } from "../research-package/ui-content";
 import { mountRenderedMarkdown } from "../markdown/preview-dom";
-import { parseDocumentLink } from "../markdown/document-link-shared";
+import {
+  isZoteroDocumentLink,
+  parseDocumentLink,
+} from "../markdown/document-link-shared";
 import { citationOccurrences } from "../markdown/paper/citation-occurrences";
 import { highlightFencedCode } from "../markdown/code-highlight";
 import { highlightSyntax } from "../markdown/highlight-syntax";
@@ -36,7 +40,8 @@ markdown.use(katex, {
   maxSize: 20,
   delimiters: "all",
 });
-markdown.validateLink = (href) => /^https?:\/\//i.test(href);
+markdown.validateLink = (href) =>
+  /^https?:\/\//i.test(href) || isZoteroDocumentLink(href);
 markdown.renderer.rules.image = (tokens, index) =>
   markdown.utils.escapeHtml(
     String(tokens[index].content || tokens[index].attrGet("alt") || ""),
@@ -237,6 +242,21 @@ export function renderWebSlideText(
     inline ? markdown.renderInline(text, env) : markdown.render(text, env),
   );
   const doc = destination.ownerDocument;
+  // Only Zotero can resolve these targets. Preserve their visible labels
+  // in thumbnails and static exports, without serializing library locations.
+  for (const link of destination.querySelectorAll<HTMLAnchorElement>(
+    'a[href^="zotero:"]',
+  )) {
+    if (!options.openCitation) {
+      const label = element(doc, "span");
+      label.className = "zmd-slides-citation";
+      label.append(...link.childNodes);
+      link.replaceWith(label);
+      continue;
+    }
+    link.classList.add("zmd-slides-citation");
+    link.dataset.slidesSource = "";
+  }
   for (const span of destination.querySelectorAll<HTMLElement>(
     "[data-slides-citation]",
   )) {
@@ -265,7 +285,7 @@ export function renderWebSlideText(
     span.title = options.missingCitation;
   if (options.browserLinks !== false && !options.openLink) {
     for (const link of destination.querySelectorAll<HTMLAnchorElement>(
-      "a[href]:not([data-slides-citation])",
+      "a[href]:not([data-slides-citation],[data-slides-source])",
     )) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -275,19 +295,48 @@ export function renderWebSlideText(
     for (const link of destination.querySelectorAll<HTMLAnchorElement>(
       "a[href]",
     )) {
-      const navigate = link.hasAttribute("data-slides-citation")
+      const navigate = link.matches(
+        "[data-slides-citation],[data-slides-source]",
+      )
         ? options.openCitation
         : options.openLink;
       if (!navigate) continue;
       const open = (event: MouseEvent) => {
         if (event.type === "auxclick" && event.button !== 1) return;
         event.preventDefault();
+        event.stopPropagation();
         navigate(link.href);
       };
       link.addEventListener("click", open);
       link.addEventListener("auxclick", open);
     }
   }
+}
+
+// Exported HTML includes alt attributes as well as the visible caption.
+// Both must use the rendered label, never the Markdown source with its URL.
+function imageCaption(
+  doc: Document,
+  text: string | undefined,
+  citations: RenderEnv["citations"],
+  options: SlideTextOptions,
+) {
+  if (!text) return { caption: null, alt: "" };
+  const caption = element(doc, "figcaption");
+  renderWebSlideText(caption, text, citations, options, true);
+  // KaTeX renders both MathML and HTML. Read the formula once as TeX,
+  // leaving the visible caption and its click handlers intact.
+  let label = caption;
+  if (caption.querySelector(".katex")) {
+    label = caption.cloneNode(true) as HTMLElement;
+    for (const math of label.querySelectorAll(".katex")) {
+      const tex = math.querySelector(
+        'annotation[encoding="application/x-tex"]',
+      );
+      if (tex) math.replaceWith(tex.textContent ?? "");
+    }
+  }
+  return { caption, alt: label.textContent ?? "" };
 }
 
 function textFormat(node: HTMLElement, style: TextFormat) {
@@ -408,7 +457,7 @@ async function overlayElement(
     }
   } else if (overlay.type === "image") {
     const img = element(doc, "img");
-    img.alt = overlay.caption ?? "";
+    img.alt = imageCaption(doc, overlay.caption, citations, options).alt;
     const missing = () =>
       node.replaceChildren(element(doc, "span", options.missingImage));
     try {
@@ -422,7 +471,9 @@ async function overlayElement(
   } else if (overlay.type === "citation-card") {
     const citation = citations.get(overlay.citationKey);
     const title = citation?.title ?? overlay.citationKey;
-    const href = overlay.href ?? citation?.href;
+    const href = options.openCitation
+      ? (overlay.href ?? citation?.href)
+      : undefined;
     if (overlay.excerpt)
       node.append(element(doc, "blockquote", overlay.excerpt));
     const label = element(doc, href ? "a" : "span", title);
@@ -431,6 +482,7 @@ async function overlayElement(
       if (options.openCitation)
         label.addEventListener("click", (event) => {
           event.preventDefault();
+          event.stopPropagation();
           options.openCitation!(href);
         });
     }
@@ -441,6 +493,149 @@ async function overlayElement(
     node.append(label);
   }
   return node;
+}
+
+// Emphasize measurements in place. A separate copied value would go stale
+// as soon as a researcher edits the sentence. Leave links and markup alone.
+function emphasizeMeasurements(paragraph: Element) {
+  const measure =
+    /[+−-]?\d{1,7}(?:[.,]\d+)?[ \u00a0]?(?:[%‰]|°[CF]|(?:[cmkµμ]?m|[mkµμ]?g|mL|k?Pa|ms|Hz)(?![a-zA-Z]))/gu;
+  for (const node of [...paragraph.childNodes]) {
+    if (node.nodeType !== 3) continue;
+    const text = node.textContent!;
+    let offset = 0;
+    for (const match of text.matchAll(measure)) {
+      const start = match.index;
+      if (start && /[\dA-Za-z.,]/.test(text[start - 1])) continue;
+      node.before(
+        text.slice(offset, start),
+        element(paragraph.ownerDocument, "strong", match[0]),
+      );
+      offset = start + match[0].length;
+    }
+    if (offset) node.textContent = text.slice(offset);
+  }
+}
+
+// Layout cannot rely on a mounted DOM. Thumbnails, static exports and the
+// interactive stage all use the same visible text, including source labels.
+function shortComposition(
+  page: HTMLElement,
+  slide: Slide,
+  rows: HTMLElement[],
+) {
+  if (slide.positioning === "free" || slide.overlays?.length || rows.length > 4)
+    return;
+  // The enlarged treatments assume the type and margin envelope of the
+  // built-in themes. Give custom large-print styles the full text area.
+  const token = (key: string) =>
+    parseFloat(page.style.getPropertyValue("--zmd-slide-" + key));
+  if (
+    token("size") > 26 ||
+    token("line-height") > 1.5 ||
+    token("padding-y") > 52 ||
+    token("padding-x") > 80
+  )
+    return;
+  const [first, second, third, last] = rows.map(
+    (row) => row.firstElementChild!,
+  );
+  if (
+    !first ||
+    !second ||
+    rows.some((row) =>
+      row.firstElementChild!.querySelector(
+        "pre, table, figure, br, .katex, .zmd-callout, img, svg",
+      ),
+    )
+  )
+    return;
+  // Reserve room for CJK, where a character typically occupies a full em.
+  const fits = (el: Element, limit: number) => {
+    const text = el.textContent?.trim() ?? "";
+    return (
+      text.length <= limit * 2 &&
+      text.replace(/[^\u0020-\u00ff]/gu, "xx").length <= limit * 2
+    );
+  };
+  if (last) {
+    if (
+      slide.layout === "two-column" &&
+      slide.columnRatio === undefined &&
+      first.matches("h2") &&
+      last.matches("h2") &&
+      fits(first, 28) &&
+      fits(last, 46) &&
+      [second, third].every(
+        (col) =>
+          col.matches("div") &&
+          col.childElementCount === 3 &&
+          col.firstElementChild
+            ?.querySelector(":scope > strong:only-child")
+            ?.textContent?.startsWith("↓") &&
+          col.children[1].matches("p") &&
+          col.lastElementChild
+            ?.querySelector(":scope > em:only-child")
+            ?.textContent?.startsWith("↓") &&
+          fits(col.children[1], 40) &&
+          fits(col.firstElementChild, 16) &&
+          fits(col.lastElementChild, 16),
+      )
+    ) {
+      for (const col of [second, third]) emphasizeMeasurements(col.children[1]);
+      return "evidence";
+    }
+    return;
+  }
+  if (
+    slide.layout === "quote" &&
+    !third &&
+    first.matches("div") &&
+    first.querySelector(":scope > blockquote:only-child > p:only-child") &&
+    second.querySelector(":scope > p:only-child") &&
+    fits(first, 70) &&
+    fits(second, 40)
+  )
+    return "quote";
+  if (!first.matches("h2") || !fits(first, 32)) return;
+  if (
+    slide.layout === "two-column" &&
+    slide.columnRatio === undefined &&
+    third &&
+    [second, third].every(
+      (col) =>
+        col.childElementCount === 2 &&
+        col.querySelector(":scope > p:first-child > strong:only-child") &&
+        col.lastElementChild?.matches("ul") &&
+        col.lastElementChild.childElementCount <= 4 &&
+        !col.querySelector("li ul,li ol") &&
+        fits(col, 48),
+    )
+  )
+    return "comparison";
+  if (slide.layout !== "content" || third || !second.matches("div")) return;
+  const list = second.querySelector(":scope > ol:only-child");
+  if (
+    list &&
+    fits(first, 12) &&
+    !list.hasAttribute("start") &&
+    list.children.length >= 2 &&
+    list.children.length <= 4 &&
+    [...list.children].every(
+      (item) => !item.querySelector("ol,ul,p") && fits(item, 14),
+    )
+  )
+    return "agenda";
+  if (second.querySelector(":scope > p:only-child") && fits(second, 80))
+    return "lead";
+  if (
+    second.querySelector(":scope > blockquote:first-child > p:only-child") &&
+    (second.childElementCount === 1 ||
+      (second.childElementCount === 2 &&
+        second.lastElementChild?.matches("p"))) &&
+    fits(second, 92)
+  )
+    return "excerpt";
 }
 
 /** Render one logical page for a browser, the Zotero reader, or its print document. */
@@ -476,9 +671,15 @@ export async function renderWebSlide(
       if (block.type === "image") {
         const figure = element(doc, "figure");
         figure.className = "zmd-slides-figure";
+        const { caption, alt } = imageCaption(
+          doc,
+          block.caption,
+          citations,
+          options,
+        );
         try {
           const node = element(doc, "img");
-          node.alt = block.caption ?? "";
+          node.alt = alt;
           let url = assets.get(block.asset);
           if (!url) {
             url = Promise.resolve(options.imageUrl(block.asset));
@@ -501,17 +702,15 @@ export async function renderWebSlide(
           message.className = "zmd-slides-missing";
           figure.append(message);
         }
-        if (block.caption) {
-          const caption = element(doc, "figcaption");
-          renderWebSlideText(caption, block.caption, citations, options, true);
-          figure.append(caption);
-        }
+        if (caption) figure.append(caption);
         row.append(figure);
       } else {
         const body = element(doc, block.type === "heading" ? "h2" : "div");
         renderWebSlideText(
           body,
-          block.text,
+          block.type === "heading"
+            ? slideHeading(slide, block.text)
+            : block.text,
           citations,
           options,
           block.type === "heading",
@@ -600,6 +799,34 @@ export async function renderWebSlide(
   }
   for (const table of blocks.querySelectorAll("table")) {
     const bodyRows = [...table.querySelectorAll("tbody > tr")];
+    // Limit the larger type to a fact slide ending in a single row of
+    // measurements. Keep the row stable while a value is being replaced.
+    if (
+      slide.layout === "fact" &&
+      slide.positioning !== "free" &&
+      rows.length === 3 &&
+      slide.blocks[0].type === "heading" &&
+      rows[2].contains(table) &&
+      table.parentElement?.childElementCount === 1 &&
+      bodyRows.length === 1
+    ) {
+      const values = [...bodyRows[0].children].map(
+        (cell) => cell.textContent?.trim() ?? "",
+      );
+      if (
+        values.length >= 2 &&
+        values.length <= 4 &&
+        values.some(Boolean) &&
+        values.every(
+          (value) => !value || (value.length <= 12 && /^[+−-]?\d/.test(value)),
+        ) &&
+        [...table.querySelectorAll("th")].every(
+          (cell) =>
+            !cell.style.textAlign && (cell.textContent?.length ?? 0) <= 20,
+        )
+      )
+        table.dataset.metrics = "";
+    }
     for (const [column, head] of [
       ...table.querySelectorAll<HTMLElement>("thead > tr:first-child > th"),
     ].entries()) {
@@ -644,6 +871,8 @@ export async function renderWebSlide(
     );
   await upgradeDiagrams(page, options);
   if (options.styleCss !== undefined) applySlideStyle(page, options.styleCss);
+  const composition = shortComposition(page, slide, rows);
+  if (composition) page.dataset.composition = composition;
   return page;
 }
 

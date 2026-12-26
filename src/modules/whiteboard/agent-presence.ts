@@ -1,6 +1,10 @@
 import { formatAgentStatus } from "../markdown/agent-presence";
 import { getString } from "../../utils/locale";
 import {
+  agentPointerFor,
+  subscribeAgentPointers,
+} from "../agent-pointer-settings";
+import {
   currentAgentEdit,
   currentAgentStatus,
   subscribeAgentEdit,
@@ -21,8 +25,13 @@ export function bindCanvasAgentPresence(session: WhiteboardSession) {
     const preview = currentAgentEdit(session.itemID);
     const saved = session.fileRevision?.content;
     const drafting = status.state === "working" && preview?.kind === "canvas";
+    const expected = drafting
+      ? preview.expectedRevision
+      : status.state === "working" && status.target
+        ? status.expectedRevision
+        : undefined;
     if (
-      drafting &&
+      expected !== undefined &&
       saved !== undefined &&
       !session.saveCoordinator?.dirty &&
       base?.content !== saved
@@ -39,13 +48,14 @@ export function bindCanvasAgentPresence(session: WhiteboardSession) {
     }
     const anchored =
       !session.saveCoordinator?.dirty &&
-      (!drafting ||
-        (base?.content === saved && base?.hash === preview.expectedRevision));
+      (expected === undefined ||
+        (base?.content === saved && base?.hash === expected));
     const target = anchored ? status.target : undefined;
     session.editor?.setAgentPresence({
       sessionId: status.sessionId,
       sequence: status.sequence,
       state: status.state,
+      pointer: agentPointerFor(status.agent),
       label: formatAgentStatus(status),
       dirty: Boolean(session.saveCoordinator?.dirty),
       pauseLabel: getString("markdown-agent-pause"),
@@ -62,16 +72,19 @@ export function bindCanvasAgentPresence(session: WhiteboardSession) {
       ghosts: drafting && anchored ? preview.nodes : [],
     });
   };
+  function changed() {
+    if (currentAgentStatus(session.itemID)) render();
+  }
   const status = subscribeAgentStatus(session.itemID, render);
   const preview = subscribeAgentEdit(session.itemID, render);
+  const pointers = subscribeAgentPointers(changed);
   return {
-    changed() {
-      if (currentAgentStatus(session.itemID)) render();
-    },
+    changed,
     dispose() {
       disposed = true;
       status();
       preview();
+      pointers();
     },
   };
 }

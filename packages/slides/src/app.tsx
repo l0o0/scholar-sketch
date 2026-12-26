@@ -299,13 +299,17 @@ export function SlidesApp({
     index = deck.slides.indexOf(slide),
     editable = info.editable;
   const activity =
-    agentPreview?.expectedRevision === editor.revision ? agentPreview : null;
+    agentPreview?.expectedRevision === editor.revision &&
+    (!agentStatus || agentStatus.sessionId === agentPreview.sessionId)
+      ? agentPreview
+      : null;
   const status: SlidePresence | null =
     agentStatus ??
     (activity
       ? {
           state: "working",
           agent: activity.agent,
+          pointer: activity.pointer,
           sessionId: activity.sessionId,
           target: { slideId: activity.page.id, blockId: activity.blockId },
         }
@@ -328,6 +332,7 @@ export function SlidesApp({
     : 0;
   const activeAgentPage =
     status?.state === "working" ? target?.slideId : undefined;
+  const agentPage = deck.slides[activityPage - 1];
   const interacting = !!(field || elementSelected || inputFocused || dragging);
   const busyViewing = !!(
     interacting ||
@@ -373,6 +378,7 @@ export function SlidesApp({
       styleCss: preview?.css ?? info.styleCss,
       citations: new Map(info.citations.map((c) => [c.id, c])),
       thumbnailCache: new Map<Slide, HTMLElement>(),
+      supportsLibraryLinks: port.supportsLibraryLinks,
       imageUrl: (asset: string) => {
         let cached = images.current.get(asset);
         if (!cached) {
@@ -412,11 +418,13 @@ export function SlidesApp({
   }
   function undoEdit() {
     end();
-    editor.undo();
+    const id = editor.undo();
+    if (id && id !== active) select(id, !grid);
   }
   function redoEdit() {
     end();
-    editor.redo();
+    const id = editor.redo();
+    if (id && id !== active) select(id, !grid);
   }
   function toggleGrid() {
     end();
@@ -439,7 +447,7 @@ export function SlidesApp({
       editor.deck.slides[
         Math.max(0, Math.min(i, editor.deck.slides.length - 1))
       ];
-    if (page) select(page.id);
+    if (page) select(page.id, !grid);
   }
   function next(delta: number) {
     selectIndex(index + delta);
@@ -447,7 +455,10 @@ export function SlidesApp({
   function saveSlide(nextPage: Slide, key?: string) {
     pauseAgent();
     if (editable && editor.deck.slides.some((s) => s.id === nextPage.id))
-      editor.commit(replaceSlide(editor.deck, nextPage), key);
+      editor.commit(replaceSlide(editor.deck, nextPage), key, {
+        before: nextPage.id,
+        after: nextPage.id,
+      });
   }
   function closeAdjust() {
     setAdjust(false);
@@ -489,7 +500,10 @@ export function SlidesApp({
     const fresh = templateSlide(template, msg, sid);
     const slides = [...current.slides];
     slides.splice(i + 1, 0, fresh);
-    editor.commit({ ...current, slides });
+    editor.commit({ ...current, slides }, undefined, {
+      before: id,
+      after: fresh.id,
+    });
     select(fresh.id, !grid);
   }
   function pageOp(action: PageAction, id: string, confirmed = false) {
@@ -547,7 +561,10 @@ export function SlidesApp({
         break;
       }
     }
-    editor.commit({ ...current, slides });
+    editor.commit({ ...current, slides }, undefined, {
+      before: id,
+      after: chosen,
+    });
     select(chosen, !grid);
   }
   function reorder(from: string, to: string) {
@@ -557,7 +574,10 @@ export function SlidesApp({
       j = slides.findIndex((s) => s.id === to);
     if (i < 0 || j < 0) return;
     slides.splice(j, 0, slides.splice(i, 1)[0]);
-    editor.commit({ ...editor.deck, slides });
+    editor.commit({ ...editor.deck, slides }, undefined, {
+      before: from,
+      after: from,
+    });
   }
   async function pickImage() {
     const image = await port.request("insertImage", {});
@@ -678,11 +698,21 @@ export function SlidesApp({
       setDismissed(terminalKey);
     previousActivity.current = { humanEditing, terminalKey };
   }, [humanEditing, terminalKey]);
+  const clearHighlights =
+    busyViewing ||
+    editor.dirty ||
+    !!activity ||
+    statusDismissed ||
+    status?.state === "error";
   useEffect(() => {
     if (!agentUpdated) return;
+    if (clearHighlights) {
+      setAgentUpdated(undefined);
+      return;
+    }
     const timeout = setTimeout(() => setAgentUpdated(undefined), 1500);
     return () => clearTimeout(timeout);
-  }, [agentUpdated]);
+  }, [agentUpdated, clearHighlights]);
   const hadFullscreen = useRef(false);
   useEffect(() => {
     editor.activate();
@@ -1412,6 +1442,17 @@ export function SlidesApp({
               <SlideAgentPresence
                 status={status}
                 pageNumber={activityPage}
+                visitPage={
+                  agentPage &&
+                  (grid || agentPage !== slide) &&
+                  canWatch &&
+                  editor.status === "saved" &&
+                  pausedAgent !== status.sessionId &&
+                  (!agentStatus?.expectedRevision ||
+                    agentStatus.expectedRevision === editor.revision)
+                    ? () => select(agentPage.id)
+                    : undefined
+                }
                 msg={msg}
                 following={following === status.sessionId}
                 toggleFollow={
@@ -1429,13 +1470,13 @@ export function SlidesApp({
                 }
                 previewAction={
                   live
-                    ? { label: msg.pausePreview, run: pauseAgent }
+                    ? { paused: false, run: pauseAgent }
                     : canWatch &&
                         editor.status === "saved" &&
                         activity &&
                         pausedAgent === activity.sessionId
                       ? {
-                          label: msg.resumePreview,
+                          paused: true,
                           run: () => setPausedAgent(null),
                         }
                       : undefined
@@ -1474,7 +1515,10 @@ export function SlidesApp({
                     <Stage
                       deck={liveDeck}
                       slide={livePage?.page ?? slide}
-                      agentHighlight={livePage ?? undefined}
+                      agentHighlight={
+                        grid ? undefined : (livePage ?? undefined)
+                      }
+                      agentPointer={status?.pointer ?? livePage?.pointer}
                       agentUpdated={agentUpdated?.get(slide.id)}
                       interactive={editable && !review && !livePage}
                       onOverflow={setOverflow}

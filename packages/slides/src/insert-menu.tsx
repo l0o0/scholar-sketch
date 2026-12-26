@@ -1,3 +1,4 @@
+import { useMemo, type KeyboardEvent } from "react";
 import type { SlidesMessages } from "./locale";
 import {
   IconArrow,
@@ -10,15 +11,22 @@ import {
   IconStrokePreview,
   IconText,
 } from "../../whiteboard/src/chrome";
-import type { Slide, SlideOverlay } from "../../../src/modules/slides/schema";
+import type {
+  Slide,
+  SlideDeck,
+  SlideOverlay,
+} from "../../../src/modules/slides/schema";
 import type { SlidesOperations } from "./protocol";
 import { slidesWebMessages } from "./locale";
 import { MenuItem, SlideMenu } from "./menu";
+import { Page } from "./stage";
+import { ThumbnailFrame } from "./navigation";
 import { SlideIcon } from "./slide-icons";
 import { sid } from "./editor-state";
 import {
   SLIDE_TEMPLATES,
   slideTemplateNames,
+  templateSlide,
   type SlideTemplate,
 } from "./slide-templates";
 
@@ -100,29 +108,6 @@ export function InsertMenu({
           {msg.addSlide}
         </MenuItem>
       </div>
-      {addTemplate && (
-        <div
-          role="group"
-          aria-label={msg.addSlideFromTemplate}
-          className="ss-insert-group zmd-board-menu-section"
-        >
-          <span
-            className="ss-insert-group-title zmd-board-menu-section-label"
-            aria-hidden="true"
-          >
-            {msg.addSlideFromTemplate}
-          </span>
-          {SLIDE_TEMPLATES.map((template) => (
-            <MenuItem
-              key={template}
-              icon={<SlideIcon name="addPage" />}
-              onClick={() => addTemplate(template)}
-            >
-              {msg[slideTemplateNames[template]]}
-            </MenuItem>
-          ))}
-        </div>
-      )}
       <div
         role="group"
         aria-label={canvasLabel}
@@ -144,7 +129,92 @@ export function InsertMenu({
           </MenuItem>
         ))}
       </div>
+      {addTemplate && <TemplateGallery msg={msg} addTemplate={addTemplate} />}
     </SlideMenu>
+  );
+}
+
+function navigateGallery(event: KeyboardEvent<HTMLDivElement>) {
+  if (
+    event.altKey ||
+    event.metaKey ||
+    event.ctrlKey ||
+    !event.key.startsWith("Arrow")
+  )
+    return;
+  const tiles = [...event.currentTarget.querySelectorAll("button")];
+  const index = tiles.indexOf(event.target as HTMLButtonElement);
+  const columns = tiles.filter(
+    (tile) => tile.offsetTop === tiles[0].offsetTop,
+  ).length;
+  const delta =
+    event.key === "ArrowDown"
+      ? columns
+      : event.key === "ArrowUp"
+        ? -columns
+        : event.key === "ArrowRight"
+          ? 1
+          : -1;
+  const next = tiles[index + delta];
+  // Hand boundaries back to the parent menu, which also owns Home, End and Escape.
+  if (!next) return;
+  event.preventDefault();
+  event.stopPropagation();
+  next.focus();
+}
+
+function TemplateGallery({
+  msg,
+  addTemplate,
+}: {
+  msg: SlidesMessages;
+  addTemplate(template: SlideTemplate): void;
+}) {
+  // Render actual templates with the current theme, without touching the
+  // document, its ID generator or the thumbnail cache used by the slide rail.
+  const deck = useMemo<SlideDeck>(() => {
+    let n = 0;
+    return {
+      schemaVersion: 1,
+      title: msg.deckTitle,
+      slides: SLIDE_TEMPLATES.map((template) =>
+        templateSlide(template, msg, () => "sample-" + n++),
+      ),
+    };
+  }, [msg]);
+  return (
+    <div
+      role="group"
+      aria-label={msg.addSlideFromTemplate}
+      className="ss-insert-group zmd-board-menu-section ss-template-gallery"
+    >
+      <span
+        className="ss-insert-group-title zmd-board-menu-section-label"
+        aria-hidden="true"
+      >
+        {msg.addSlideFromTemplate}
+      </span>
+      <div className="ss-template-grid" onKeyDown={navigateGallery}>
+        {SLIDE_TEMPLATES.map((template, index) => {
+          const label = msg[slideTemplateNames[template]];
+          return (
+            <button
+              key={template}
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              aria-label={label}
+              onClick={() => addTemplate(template)}
+            >
+              <ThumbnailFrame>
+                <Page deck={deck} slide={deck.slides[index]} />
+              </ThumbnailFrame>
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

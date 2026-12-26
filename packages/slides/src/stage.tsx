@@ -1,3 +1,7 @@
+import {
+  tableFields,
+  slideHeading,
+} from "../../../src/modules/slides/block-text";
 import React, {
   createContext,
   useContext,
@@ -18,9 +22,13 @@ import type {
   SlideDeck,
 } from "../../../src/modules/slides/schema";
 import type { ManuscriptCitation } from "../../../src/modules/markdown/paper/citations";
+import { AgentPointerIcon } from "../../whiteboard/src/chrome";
 import { slidesWebMessages } from "./locale";
+import type { SlideAgentPreview } from "./protocol";
+import type { AgentPointer } from "../../../src/agent-pointer";
 
 export type PageOptions = {
+  supportsLibraryLinks?: boolean;
   locale: string;
   styleCss: string;
   citations: Map<string, ManuscriptCitation>;
@@ -74,7 +82,8 @@ export function Page({
         missingCitation: msg.missingCitation,
         browserLinks: false,
         openLink: thumbnail ? undefined : opts.openLink,
-        openCitation: thumbnail ? undefined : opts.openLink,
+        openCitation:
+          !thumbnail && opts.supportsLibraryLinks ? opts.openLink : undefined,
       }).then(display, () => {
         if (!active || !mount.current) return;
         mount.current.dataset.renderFailed = "";
@@ -131,37 +140,13 @@ export interface EditField {
   prefix: string;
   suffix: string;
   text: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  fontSize: number;
-  fontFamily: string;
-  fontWeight: string;
-  colors: ReturnType<typeof slideTextColors>;
+  locate(row: HTMLElement): HTMLElement | null | undefined;
 }
-function tableFields(line: string) {
-  const cells: Array<{ start: number; end: number }> = [];
-  let start = 0,
-    escaped = false;
-  for (let i = 0; i <= line.length; i++) {
-    if (i === line.length || (line[i] === "|" && !escaped)) {
-      if (i !== 0 && (i !== line.length || start !== line.length)) {
-        const raw = line.slice(start, i),
-          left = raw.search(/\S/u),
-          right = raw.trimEnd().length;
-        cells.push({
-          start: start + Math.max(left, 0),
-          end: start + Math.max(right, left, 0),
-        });
-      }
-      start = i + 1;
-    }
-    escaped = line[i] === "\\" ? !escaped : false;
-  }
-  return cells;
-}
-function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
+function sourceField(
+  block: SlideBlock,
+  target: Element,
+  row: HTMLElement,
+): Omit<EditField, "block"> {
   const source = block.type === "image" ? (block.caption ?? "") : block.text;
   const cell = target.closest<HTMLTableCellElement>("th,td");
   const item = target.closest<HTMLLIElement>("li");
@@ -202,7 +187,8 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
         tablesSeen === tableIndex &&
         cellRow === tableRow
       ) {
-        const field = tableFields(line)[cell.cellIndex];
+        const column = cell.cellIndex;
+        const field = tableFields(line)[column];
         if (field) {
           const from = pos + field.start,
             to = pos + field.end;
@@ -210,7 +196,10 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
             prefix: source.slice(0, from),
             text: source.slice(from, to),
             suffix: source.slice(to),
-            anchor: cell,
+            locate: (block) =>
+              block.querySelectorAll("table")[tableIndex]?.rows[cellRow]?.cells[
+                column
+              ],
           };
         }
       }
@@ -222,7 +211,7 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
           prefix: source.slice(0, from),
           text: source.slice(from, to),
           suffix: source.slice(to),
-          anchor: item,
+          locate: (block) => block.querySelectorAll("li")[itemIndex],
         };
       }
     }
@@ -241,7 +230,7 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
         prefix: parts.slice(0, ix).join(""),
         text: parts[ix],
         suffix: parts.slice(ix + 1).join(""),
-        anchor: paragraph,
+        locate: (block) => block.querySelectorAll("p")[ix / 2],
       };
     }
   }
@@ -249,10 +238,10 @@ function sourceField(block: SlideBlock, target: Element, row: HTMLElement) {
     prefix: "",
     text: source,
     suffix: "",
-    anchor:
+    locate:
       block.type === "image"
-        ? (row.querySelector("figcaption") ?? row)
-        : (row.firstElementChild ?? row),
+        ? (block) => block.querySelector("figcaption") ?? block
+        : (block) => block.querySelector<HTMLElement>(":scope > :first-child"),
   };
 }
 export function Stage({
@@ -260,6 +249,7 @@ export function Stage({
   slide,
   interactive,
   agentHighlight,
+  agentPointer,
   agentUpdated,
   onField,
   onReview,
@@ -269,7 +259,8 @@ export function Stage({
   deck: SlideDeck;
   slide: Slide;
   interactive?: boolean;
-  agentHighlight?: { blockId?: string };
+  agentHighlight?: Pick<SlideAgentPreview, "agent" | "sessionId" | "blockId">;
+  agentPointer?: AgentPointer;
   agentUpdated?: string[];
   onField?: (field: EditField) => void;
   onReview?: (pin: { x: number; y: number }, blockId?: string) => void;
@@ -277,7 +268,9 @@ export function Stage({
   onOverflow?: (value: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null),
-    paper = useRef<HTMLDivElement>(null);
+    paper = useRef<HTMLDivElement>(null),
+    pointer = useRef<HTMLSpanElement>(null),
+    painted = useRef<Slide | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const node = ref.current!;
@@ -288,36 +281,99 @@ export function Stage({
     return () => observer.disconnect();
   }, []);
   const scale = Math.min(size.w / 1280, size.h / 720);
-  function markAgentBlocks(page: HTMLElement) {
-    for (const [attr, ids] of [
-      [
-        "data-agent-highlight",
-        agentHighlight?.blockId ? [agentHighlight.blockId] : [],
-      ],
-      ["data-agent-updated", agentUpdated ?? []],
-    ] as const) {
-      for (const row of page.querySelectorAll(`[${attr}]`))
-        row.removeAttribute(attr);
-      for (const id of ids)
-        page
-          .querySelector(`[data-block-id="${CSS.escape(id)}"]`)
-          ?.setAttribute(attr, "");
+  const scope =
+    agentHighlight &&
+    JSON.stringify([slide.id, agentHighlight.agent, agentHighlight.sessionId]);
+  const lastTarget = useRef<{ scope: string; block: string } | undefined>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    pointer.current?.removeAttribute("data-glide");
+  }, [scale]);
+  // Stay outside the rendered/exportable page. Point into the block from
+  // its outer edge so the icon won't sit between two columns of text.
+  function placePointer(page: HTMLElement) {
+    const node = pointer.current;
+    if (!node || painted.current !== slide) return;
+    const target = agentHighlight?.blockId
+      ? page.querySelector("[data-agent-highlight]")
+      : page;
+    const base = page.getBoundingClientRect();
+    const box = target?.getBoundingClientRect();
+    node.hidden =
+      !box ||
+      !base.width ||
+      !base.height ||
+      box.top >= base.bottom ||
+      box.left >= base.right;
+    if (!box || node.hidden) {
+      node.removeAttribute("data-glide");
+      return;
     }
+    const left = box.left - base.left < base.right - box.right;
+    const x = ((left ? box.left : box.right) - base.left) / base.width;
+    const y = (box.top - base.top) / base.height;
+    node.style.left = `clamp(16px, ${x * 100}%, calc(100% - 16px))`;
+    node.style.top = `clamp(0px, ${y * 100}%, calc(100% - 18px))`;
+    node.classList.toggle("is-left", left);
+  }
+  function markAgentBlocks(page: HTMLElement) {
+    const row = (id: string) =>
+      page.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"]`);
+    const block = agentHighlight?.blockId;
+    const target = block ? row(block) : undefined;
+    const previous = lastTarget.current;
+    const changed = previous?.scope !== scope || previous?.block !== block;
+    // Streaming replaces the page DOM. Pulse once per target, not once per chunk.
+    for (const el of page.querySelectorAll("[data-agent-highlight]"))
+      if (el !== target) el.removeAttribute("data-agent-highlight");
+    if (target && (changed || !target.hasAttribute("data-agent-highlight")))
+      target.dataset.agentHighlight = changed ? "enter" : "";
+    if (changed && pointer.current) {
+      pointer.current.toggleAttribute(
+        "data-glide",
+        Boolean(
+          target &&
+          previous &&
+          previous.scope === scope &&
+          !pointer.current.hidden,
+        ),
+      );
+    }
+    lastTarget.current =
+      scope && block && target ? { scope, block } : undefined;
+    for (const el of page.querySelectorAll("[data-agent-updated]"))
+      el.removeAttribute("data-agent-updated");
+    for (const id of agentUpdated ?? [])
+      row(id)?.setAttribute("data-agent-updated", "");
   }
   useLayoutEffect(() => {
-    if (paper.current) markAgentBlocks(paper.current);
-  }, [agentHighlight, agentUpdated]);
+    if (!scope) lastTarget.current = undefined;
+    const page = paper.current?.querySelector<HTMLElement>(".zmd-slides-page");
+    if (page && painted.current === slide) {
+      markAgentBlocks(page);
+      placePointer(page);
+    } else {
+      painted.current = null;
+      // Keep the cursor with the still-visible page until its replacement is ready.
+      if (pointer.current && !pointer.current.style.left)
+        pointer.current.hidden = true;
+    }
+  }, [agentHighlight, agentPointer, agentUpdated, slide, scale, scope]);
   const measure = (page: HTMLElement) => {
     const alive = () => page.isConnected && paper.current?.contains(page);
     if (!alive()) return;
+    painted.current = slide;
     markAgentBlocks(page);
-    onOverflow?.(slideOverflows(page));
-    const late = () => {
-      if (alive()) onOverflow?.(slideOverflows(page));
+    const refresh = () => {
+      if (!alive()) return;
+      placePointer(page);
+      onOverflow?.(slideOverflows(page));
     };
+    refresh();
     for (const img of page.querySelectorAll("img"))
-      if (!img.complete) img.addEventListener("load", late, { once: true });
-    void document.fonts?.ready.then(late);
+      if (!img.complete) img.addEventListener("load", refresh, { once: true });
+    void document.fonts?.ready.then(refresh);
   };
   return (
     <div
@@ -383,29 +439,99 @@ export function Stage({
               (b) => b.id === row.dataset.blockId,
             );
             if (!block) return;
-            const field = sourceField(block, target, row),
-              rect = field.anchor.getBoundingClientRect();
-            const textStyle = getComputedStyle(field.anchor);
-            onField({
-              ...field,
-              block,
-              colors: slideTextColors(field.anchor),
-              x: (rect.left - base.left) / scale,
-              y: (rect.top - base.top) / scale,
-              width: Math.max(80, rect.width / scale),
-              height: Math.max(36, rect.height / scale),
-              fontSize: parseFloat(textStyle.fontSize) || 24,
-              fontFamily: textStyle.fontFamily,
-              fontWeight: textStyle.fontWeight,
-            });
+            const field = sourceField(block, target, row);
+            if (block.type === "heading")
+              field.text = slideHeading(slide, block.text);
+            onField({ ...field, block });
           }}
         >
           <Page deck={deck} slide={slide} onReady={measure} />
           {children}
         </div>
+        {agentHighlight && agentPointer && agentPointer !== "none" && (
+          <span
+            key={scope}
+            ref={pointer}
+            className="ss-agent-pointer"
+            aria-hidden="true"
+            onTransitionEnd={({ currentTarget }) => {
+              // A new target can change one axis while the other is finishing.
+              if (!currentTarget.getAnimations().length)
+                currentTarget.removeAttribute("data-glide");
+            }}
+          >
+            <AgentPointerIcon pointer={agentPointer} />
+          </span>
+        )}
       </div>
     </div>
   );
+}
+// Page replaces its rendered DOM on each edit. Keep the focused textarea
+// alive and reattach only its geometry to the corresponding rendered field.
+function followField(node: HTMLTextAreaElement, field: EditField) {
+  const paper = node.closest(".ss-paper")!;
+  const mount = paper.querySelector(".ss-page-mount")!;
+  let anchor: HTMLElement | null | undefined;
+  const measure = () => {
+    if (!anchor) return;
+    const base = paper.getBoundingClientRect();
+    const scale = base.width / 1280;
+    if (!scale) return;
+    const rect = anchor.getBoundingClientRect();
+    const x = (rect.left - base.left) / scale;
+    const y = (rect.top - base.top) / scale;
+    const style = getComputedStyle(anchor);
+    const line =
+      parseFloat(style.lineHeight) || parseFloat(style.fontSize) || 24;
+    // Some heading fonts extend beyond the line box. Avoid scrolling the
+    // first line out of view when the caret moves to the next line.
+    const height = Math.max(rect.height / scale, line, anchor.scrollHeight);
+    Object.assign(node.style, {
+      left: x + "px",
+      top: y + "px",
+      width: Math.min(1280 - x, Math.ceil(rect.width / scale)) + "px",
+      height: Math.min(720 - y, Math.ceil(height)) + "px",
+      fontSize: style.fontSize,
+      fontFamily: style.fontFamily,
+      fontWeight: style.fontWeight,
+      fontStyle: style.fontStyle,
+      textDecoration: style.textDecoration,
+      lineHeight: style.lineHeight,
+      letterSpacing: style.letterSpacing,
+      textAlign: style.textAlign,
+      textWrapStyle: style.textWrapStyle,
+      overflowWrap: style.overflowWrap,
+      padding: style.padding,
+      ...slideTextColors(anchor),
+    });
+  };
+  const resize = new ResizeObserver(measure);
+  const bind = () => {
+    resize.disconnect();
+    const row = mount.querySelector<HTMLElement>(
+      `[data-block-id="${CSS.escape(field.block.id)}"]`,
+    );
+    anchor = row && field.locate(row);
+    if (!anchor) return;
+    anchor.style.visibility = "hidden";
+    if (!anchor.hasChildNodes()) anchor.style.minHeight = "1lh";
+    measure();
+    resize.observe(anchor);
+  };
+  bind();
+  const observer = new MutationObserver(bind);
+  observer.observe(mount, { childList: true });
+  mount.addEventListener("load", measure, true);
+  return () => {
+    observer.disconnect();
+    resize.disconnect();
+    mount.removeEventListener("load", measure, true);
+    if (anchor) {
+      anchor.style.removeProperty("visibility");
+      if (!anchor.hasChildNodes()) anchor.style.removeProperty("min-height");
+    }
+  };
 }
 export function InlineInput({
   field,
@@ -423,8 +549,10 @@ export function InlineInput({
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const node = ref.current!;
-    node.focus();
+    const stop = followField(node, field);
+    node.focus({ preventScroll: true });
     node.setSelectionRange(node.value.length, node.value.length);
+    return stop;
   }, [field]);
   return (
     <textarea
@@ -433,22 +561,10 @@ export function InlineInput({
       ref={ref}
       value={value}
       aria-label={slidesWebMessages(locale).editContent}
-      style={{
-        left: field.x,
-        top: field.y,
-        width: Math.min(field.width, 1280 - field.x),
-        height: Math.min(
-          720 - field.y,
-          Math.max(field.height, field.fontSize * 1.7),
-        ),
-        fontSize: field.fontSize,
-        fontFamily: field.fontFamily,
-        fontWeight: field.fontWeight,
-        ...field.colors,
-      }}
       onChange={(e) => onChange(e.target.value)}
       onBlur={close}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
         if (
           e.key === "Escape" ||
           (e.key === "Enter" && (e.ctrlKey || e.metaKey))

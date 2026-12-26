@@ -3,9 +3,11 @@ import type { SlidesMessages } from "./locale";
 
 /** Starting points for common research-talk slides, in menu order. */
 export const SLIDE_TEMPLATES = [
+  "cover",
   "agenda",
   "comparison",
   "key-number",
+  "metrics",
   "statement",
   "chart",
   "quote",
@@ -14,9 +16,11 @@ export const SLIDE_TEMPLATES = [
 export type SlideTemplate = (typeof SLIDE_TEMPLATES)[number];
 
 export const slideTemplateNames: Record<SlideTemplate, keyof SlidesMessages> = {
+  cover: "titleLayout",
   agenda: "tplAgenda",
   comparison: "tplComparison",
   "key-number": "tplKeyNumber",
+  metrics: "tplMetrics",
   statement: "tplStatement",
   chart: "tplChart",
   quote: "tplQuote",
@@ -41,6 +45,12 @@ export function templateSlide(
       .map((line, i) => `${i + 1}. ${line}`)
       .join("\n");
   switch (template) {
+    case "cover":
+      return {
+        id: newId(),
+        layout: "title",
+        blocks: [heading(msg.deckTitle), body(msg.tplCoverByline)],
+      };
     case "agenda":
       return {
         id: newId(),
@@ -62,6 +72,18 @@ export function templateSlide(
         id: newId(),
         layout: "fact",
         blocks: [heading("42%"), body(msg.tplKeyNumberText)],
+      };
+    case "metrics":
+      return {
+        id: newId(),
+        layout: "fact",
+        blocks: [
+          heading("{{mean}}"),
+          body(msg.tplMetricSummary),
+          body(
+            `| ${msg.tplMetricHeaders} |\n| --- | --- | --- |\n| 1.2 °C | 1.8 °C | 2.4 °C |`,
+          ),
+        ],
       };
     case "statement":
       return {

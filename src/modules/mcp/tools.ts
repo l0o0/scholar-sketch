@@ -250,21 +250,21 @@ export const mcpTools = {
   slides_create: tool(
     "write",
     ["container"],
-    "Create a versioned deck under an authorized presentation parent.",
+    'Create a versioned deck under an authorized presentation parent. For a new page use layout:"auto" with heading, text or image blocks to choose a concrete layout. Two short text blocks each starting with a bold label and bullets become a comparison.',
     { deck: obj, source, assets },
     ["deck", "source"],
   ),
   slides_preview: tool(
     "write",
     ["slides"],
-    "Show an in-memory replacement for an existing slide or block. Send a complete patch with each increasing sequence number; send patch:null to withdraw. Reuse assets from the current deck. Use slides_update to save.",
+    'Preview an existing slide or block. A full page accepts layout:"auto" like slides_update. Send a complete patch with each increasing sequence number; send patch:null to withdraw. Reuse assets from the current deck. Use slides_update to save.',
     { ...previewFields, patch: { anyOf: [slidePatch, { type: "null" }] } },
     ["expectedRevision", "source", "sequence", "patch"],
   ),
   slides_update: tool(
     "write",
     ["slides"],
-    "Update the deck by its exact revision. Provide either deck or a stable slide/block patch. An omitted deck.style preserves the bound theme.",
+    'Update a deck by exact revision using a deck or stable slide/block patch. Prefer a block patch for text edits. Full pages can request layout:"auto" once. Retain existing notes when replacing a page. Omitted deck.style preserves the theme.',
     {
       expectedRevision: rev,
       source,
@@ -285,7 +285,7 @@ export const mcpTools = {
   canvas_preview: tool(
     "write",
     ["canvas"],
-    "Show proposed card positions in an open canvas. Send null to withdraw the preview.",
+    "Show proposed card positions in an open canvas. Omit both x and y for automatic placement of new notes outside frames. Send null to withdraw the preview.",
     {
       ...previewFields,
       operations: { anyOf: [canvasOperations, { type: "null" }] },
@@ -295,7 +295,7 @@ export const mcpTools = {
   canvas_edit: tool(
     "write",
     ["canvas"],
-    "Apply one atomic batch to the saved board. Supply stable new IDs for cards, frames and connections. An open board records one undo step.",
+    "Apply one atomic batch with stable new IDs. Omit both x and y on unframed addNote operations to arrange questions, evidence, claims and summaries without moving existing cards. An open board records one undo step.",
     {
       ...stepFields,
       source,

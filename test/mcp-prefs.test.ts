@@ -57,6 +57,10 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   let selection = [deck, article];
   let serial = 0;
   let clipboard = "";
+  const skill = await fs.readFile(
+    new URL("../skills/scholar-sketch/SKILL.md", import.meta.url),
+    "utf8",
+  );
   let confirm = false;
   Object.defineProperty(window, "confirm", { value: () => confirm });
   const globalBindings = {
@@ -88,7 +92,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
             url,
             "chrome://sketch-test/content/mcp/scholar-sketch/SKILL.md",
           );
-          return "# Scholar Sketch skill";
+          return skill;
         },
         pathToFile(target: string) {
           return {
@@ -209,7 +213,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   assert.equal(write.checked, false);
   await until(() => form.getAttribute("aria-busy") === "false");
   button("mcp-prefs-copy-skill").click();
-  await until(() => clipboard === "# Scholar Sketch skill");
+  await until(() => clipboard === skill);
   button("mcp-prefs-add-workspace").click();
   await until(() => form.textContent?.includes(selectedAlias) === true);
   name.value = "Methods client";

@@ -21,6 +21,7 @@ let connection: MessagePort | undefined;
 const send = (data: Record<string, unknown>) =>
   connection?.postMessage(envelope(session, data));
 const port: SlidesPort = {
+  supportsLibraryLinks: true,
   request(op, args) {
     const id = ++nextId;
     return new Promise((resolve, reject) => {

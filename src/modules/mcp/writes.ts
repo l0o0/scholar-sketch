@@ -139,7 +139,7 @@ async function writeWithAssets(
       const result = await slidesService.create(
         {
           parentItemID: item.id,
-          deck: parseSlideDeck(input.deck),
+          deck: parseSlideDeck(input.deck, "allow-auto"),
           source,
           assets: files,
         },
@@ -170,7 +170,9 @@ async function writeWithAssets(
               ? undefined
               : parseSlideFeedbackIds(input.feedbackIds),
           assets: files,
-          ...(patch ? { patch } : { deck: parseSlideDeck(input.deck) }),
+          ...(patch
+            ? { patch }
+            : { deck: parseSlideDeck(input.deck, "allow-auto") }),
         },
         assertTarget,
         onValidated,

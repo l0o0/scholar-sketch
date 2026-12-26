@@ -2,6 +2,7 @@ import type {
   AgentActivityStatus,
   AgentActivityTarget,
 } from "../../../src/modules/agent-edit-activity";
+import type { AgentPointer } from "../../../src/agent-pointer";
 import type { Slide, SlideDeck } from "../../../src/modules/slides/schema";
 import type { ManuscriptCitation } from "../../../src/modules/markdown/paper/citations";
 
@@ -17,7 +18,11 @@ export interface SlidePin {
   pin?: { x: number; y: number };
   resolved: boolean;
 }
+export interface SlideAgentStatus extends AgentActivityStatus {
+  pointer?: AgentPointer;
+}
 export interface SlideAgentPreview {
+  pointer?: AgentPointer;
   agent: string;
   sessionId: string;
   expectedRevision: string;
@@ -25,7 +30,7 @@ export interface SlideAgentPreview {
   blockId?: string;
 }
 export interface SlidesInitial {
-  agentStatus?: AgentActivityStatus | null;
+  agentStatus?: SlideAgentStatus | null;
   agentPreview?: SlideAgentPreview | null;
   deck: SlideDeck;
   revision: string;
@@ -100,7 +105,7 @@ export interface SlidesOperations {
 }
 export type SlidesOp = keyof SlidesOperations;
 export type SlidesEvent =
-  | { type: "agentStatus"; status: AgentActivityStatus | null }
+  | { type: "agentStatus"; status: SlideAgentStatus | null }
   | { type: "agentPreview"; preview: SlideAgentPreview | null }
   | ({ type: "agentCommit" } & SlideCommit)
   | { type: "exitShow" }
@@ -128,6 +133,7 @@ export type SlidesEvent =
   | { type: "pins"; pins: SlidePin[] }
   | { type: "external"; revision: string; changedPages: string[] };
 export interface SlidesPort {
+  readonly supportsLibraryLinks?: boolean;
   request<K extends SlidesOp>(
     op: K,
     args: SlidesOperations[K]["input"],

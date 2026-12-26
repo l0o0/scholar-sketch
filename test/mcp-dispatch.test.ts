@@ -22,6 +22,7 @@ import { dispatchMcp } from "../src/modules/mcp/dispatch.ts";
 import { targetURI, type McpGrant } from "../src/modules/mcp/contract.ts";
 import { slidesApi } from "../src/modules/slides/api.ts";
 import { slidesService } from "../src/modules/slides/service.ts";
+import { parseSlideDeck } from "../src/modules/slides/schema.ts";
 import {
   setupSlides,
   sampleDeck,
@@ -82,6 +83,98 @@ test("MCP read and whole-deck write round-trip a bound deck without sending or e
   assert.deepEqual(commits, [next.revision]);
   assert.equal(next.deck.title, "Revised title");
   assert.deepEqual(next.deck.style, bound.deck.style);
+});
+
+test("MCP resolves an opt-in layout identically for a preview, page patch and whole deck without extending the file format", async (t) => {
+  await setupSlides(t);
+  t.after(() => clearAgentEdits("layout"));
+  const initial = await slidesApi.create({ deck: sampleDeck });
+  const target = { kind: "slides", ref: initial.ref } as const;
+  const call = (name: string, args: Record<string, unknown>) =>
+    dispatchMcp(
+      {
+        id: "layout",
+        name: "Author",
+        targets: [target],
+        scopes: ["read", "write"],
+      },
+      {
+        operation: "tool",
+        name,
+        arguments: {
+          uri: targetURI(target),
+          source: sampleSource,
+          expectedRevision: initial.revision,
+          ...args,
+        },
+      },
+      () => {},
+    );
+  const slide = {
+    ...sampleDeck.slides[0],
+    layout: "auto",
+    blocks: [
+      { id: "heading", type: "heading", text: "Street temperatures" },
+      {
+        id: "north",
+        type: "text",
+        text: "**North**\n\n- 2.4 °C [p. 2](zotero://open-pdf/library/items/ATTACH01?page=2)",
+      },
+      { id: "south", type: "text", text: "**South**\n\n- 1.1 °C" },
+    ],
+  };
+  const patch = { slideId: slide.id, value: slide };
+  const deck = { ...sampleDeck, slides: [slide] };
+  assert.throws(() => parseSlideDeck(deck), { code: "INVALID_ARGUMENT" });
+  await call("slides_preview", { sequence: 1, patch });
+  const preview = currentAgentEdit(initial.itemID);
+  assert.ok(preview?.kind === "slides");
+  assert.deepEqual(preview.patch.value, { ...slide, layout: "two-column" });
+  assert.equal((await slidesApi.read(initial.ref)).revision, initial.revision);
+  await call("slides_update", { patch });
+  const saved = await slidesApi.read(initial.ref);
+  assert.deepEqual(saved.deck.slides[0], preview.patch.value);
+  await call("slides_update", {
+    expectedRevision: saved.revision,
+    deck: {
+      ...deck,
+      slides: [
+        { ...slide, layout: "content" },
+        {
+          ...slide,
+          id: "temperature",
+          blocks: [
+            { id: "number", type: "heading", text: "2.4 °C" },
+            { id: "caption", type: "text", text: "North, afternoon only." },
+          ],
+        },
+        {
+          ...slide,
+          id: "quote",
+          blocks: [
+            { id: "q", type: "text", text: "> A short excerpt." },
+            { id: "ref", type: "text", text: "— Study, p. 2" },
+          ],
+        },
+        {
+          ...slide,
+          id: "dense",
+          blocks: [
+            slide.blocks[0],
+            {
+              ...slide.blocks[1],
+              text: "**North**\n\n- " + "数据".repeat(150),
+            },
+            slide.blocks[2],
+          ],
+        },
+      ],
+    },
+  });
+  assert.deepEqual(
+    (await slidesApi.read(initial.ref)).deck.slides.map((s) => s.layout),
+    ["content", "fact", "quote", "content"],
+  );
 });
 
 test("research_read distinguishes portable slides from a damaged preview", async (t) => {
@@ -773,16 +866,49 @@ test("a closed canvas preview leaves the file intact and a saved batch can be re
       id: "support",
       content: "Evidence",
       noteType: "evidence",
-      x: 500,
-      y: 0,
     },
-    { op: "addConnection", id: "argument", source: "support", target: "claim" },
+    {
+      op: "addConnection",
+      id: "argument",
+      source: "support",
+      target: "claim",
+      relation: "supports",
+    },
   ];
   const args = { source: sampleSource, expectedRevision: revision, operations };
   await call("canvas_preview", { ...args, sequence: 1, progress: 25 });
-  assert.equal(currentAgentEdit(board.id)?.kind, "canvas");
+  const preview = currentAgentEdit(board.id);
+  assert.ok(preview?.kind === "canvas");
+  assert.deepEqual(preview.nodes.find((n) => n.id === "support")?.draft, {
+    type: "evidence",
+    text: "Evidence",
+  });
+  assert.equal(preview.nodes.find((n) => n.id === "part")?.draft, undefined);
   assert.equal(await fs.readFile(path, "utf8"), saved);
-  await call("canvas_preview", { ...args, operations: null, sequence: 2 });
+  await call("canvas_preview", {
+    ...args,
+    sequence: 2,
+    operations: [
+      ...operations,
+      {
+        op: "updateNote",
+        id: "claim",
+        content: "**Kept** [Title](https://example.org/a(1)?token=secret)",
+      },
+      { op: "updateNote", id: "support", content: "🌲".repeat(240) },
+    ],
+  });
+  const updated = currentAgentEdit(board.id);
+  assert.ok(updated?.kind === "canvas");
+  assert.equal(
+    updated.nodes.find((n) => n.id === "claim")?.draft?.text,
+    "Kept Title",
+  );
+  assert.equal(
+    updated.nodes.find((n) => n.id === "support")?.draft?.text,
+    "🌲".repeat(119) + "…",
+  );
+  await call("canvas_preview", { ...args, operations: null, sequence: 3 });
   assert.equal(currentAgentEdit(board.id), null);
   f.library.filesEditable = false;
   await assert.rejects(call("canvas_edit", args), { code: "READ_ONLY" });
@@ -807,8 +933,8 @@ test("a closed canvas preview leaves the file intact and a saved batch can be re
     canvasOffset: 0,
     revision: result.revision,
   })) as {
-    nodes: { id: string; content?: string }[];
-    edges: { id: string }[];
+    nodes: { id: string; content?: string; x: number; y: number }[];
+    edges: { id: string; relation?: string }[];
     nextCanvasOffset: number | null;
   };
   assert.deepEqual(
@@ -822,6 +948,12 @@ test("a closed canvas preview leaves the file intact and a saved batch can be re
   assert.deepEqual(
     read.edges.map((e) => e.id),
     ["argument"],
+  );
+  assert.equal(read.edges[0].relation, "supports");
+  const expected = preview.nodes.find((n) => n.id === "support")!;
+  assert.deepEqual(
+    [read.nodes[2].x, read.nodes[2].y],
+    [expected.x, expected.y],
   );
   assert.equal(read.nextCanvasOffset, null);
   await assert.rejects(call("canvas_edit", args), { code: "WRITE_CONFLICT" });
