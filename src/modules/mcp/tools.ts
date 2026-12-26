@@ -1,5 +1,6 @@
 import { canvasOperationSchema } from "../../../packages/whiteboard/src/model/agent-operations";
-import type { McpScope, McpTargetKind } from "./contract";
+import type { McpScope } from "./contract";
+import type { ArtifactTargetKind } from "../research-package/target";
 
 const str = { type: "string" };
 const integer = { type: "integer", minimum: 0 };
@@ -68,14 +69,14 @@ const assets = list({
 const receipt = { threadId: str, messageId: str, publicationId: str };
 interface Spec {
   scope: McpScope;
-  kinds: McpTargetKind[];
+  kinds: ArtifactTargetKind[];
   description: string;
   inputSchema: ReturnType<typeof fields>;
 }
-const reviewKinds: McpTargetKind[] = ["markdown", "slides"];
+const reviewKinds: ArtifactTargetKind[] = ["markdown", "slides"];
 function tool(
   scope: McpScope,
-  kinds: McpTargetKind[],
+  kinds: ArtifactTargetKind[],
   description: string,
   properties: Record<string, object>,
   required: string[] = [],

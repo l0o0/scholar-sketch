@@ -48,6 +48,7 @@ const applicationCleanup = [
 ] as const;
 
 const operations = [
+  "disposeAgentTasks",
   "stopLocalMcp",
   "retainWorkspaceOnShutdown",
   "disposeFeatureUpdates",
@@ -186,7 +187,7 @@ for (const [label, reason] of [
       await setImmediate();
       assert.equal(fixture.context.settingsPhase, "stopped");
       assert.equal(completed, false);
-      assert.deepEqual(fixture.calls, ["stopLocalMcp"]);
+      assert.deepEqual(fixture.calls, ["disposeAgentTasks", "stopLocalMcp"]);
       assert.equal(fixture.context.chromeHandle, chromeHandle);
       assert.equal(fixture.Zotero.ScholarSketch, fixture.addon);
     } finally {
@@ -262,7 +263,11 @@ test("APP_SHUTDOWN calls the hook and waits for index close without destructing 
   try {
     await setImmediate();
     assert.equal(fixture.context.settingsPhase, "stopped");
-    assert.deepEqual(fixture.calls, ["stopLocalMcp", ...applicationCleanup]);
+    assert.deepEqual(fixture.calls, [
+      "disposeAgentTasks",
+      "stopLocalMcp",
+      ...applicationCleanup,
+    ]);
     assert.equal(completed, false);
     assert.equal(fixture.context.chromeHandle, chromeHandle);
   } finally {
@@ -270,7 +275,11 @@ test("APP_SHUTDOWN calls the hook and waits for index close without destructing 
     await closing;
   }
   assert.equal(completed, true);
-  assert.deepEqual(fixture.calls, ["stopLocalMcp", ...applicationCleanup]);
+  assert.deepEqual(fixture.calls, [
+    "disposeAgentTasks",
+    "stopLocalMcp",
+    ...applicationCleanup,
+  ]);
   assert.equal(fixture.context.chromeHandle, chromeHandle);
   assert.deepEqual(fixture.reports, []);
 });
@@ -297,7 +306,11 @@ test("APP_SHUTDOWN still awaits index close when earlier cleanup fails", async (
   });
   try {
     await setImmediate();
-    assert.deepEqual(fixture.calls, ["stopLocalMcp", ...applicationCleanup]);
+    assert.deepEqual(fixture.calls, [
+      "disposeAgentTasks",
+      "stopLocalMcp",
+      ...applicationCleanup,
+    ]);
     assert.equal(completed, false);
     assert.deepEqual(fixture.reports, [
       {
@@ -314,7 +327,11 @@ test("APP_SHUTDOWN still awaits index close when earlier cleanup fails", async (
     await closing;
   }
   assert.equal(completed, true);
-  assert.deepEqual(fixture.calls, ["stopLocalMcp", ...applicationCleanup]);
+  assert.deepEqual(fixture.calls, [
+    "disposeAgentTasks",
+    "stopLocalMcp",
+    ...applicationCleanup,
+  ]);
 });
 
 test("APP_SHUTDOWN does not wait for tutorial or window snapshot responses", async () => {
@@ -338,7 +355,11 @@ test("APP_SHUTDOWN does not wait for tutorial or window snapshot responses", asy
   try {
     await setImmediate();
     assert.equal(completed, true);
-    assert.deepEqual(fixture.calls, ["stopLocalMcp", ...applicationCleanup]);
+    assert.deepEqual(fixture.calls, [
+      "disposeAgentTasks",
+      "stopLocalMcp",
+      ...applicationCleanup,
+    ]);
     assert.deepEqual(fixture.reports, []);
   } finally {
     // Release only for fixture cleanup if a regression entered the UI path.

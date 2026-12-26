@@ -422,3 +422,26 @@ Markdown 文件保存正文。宿主按正文修订和文本范围定位审阅�
 ## Agent 接口与本机 MCP
 
 插件的 `api.version = 7`。客户端通过 `capabilities.get()` 查询支持的操作、格式和限制，用 `sync.finishBatch(itemIDs)` 为有待上传文件的批次请求一次 Zotero 同步。宿主在 Zotero 的本机 HTTP 服务上注册 MCP 端点，每次请求独立鉴权，按授权的文库、目标和操作范围调用领域接口。已激活连接的审阅回执分别保存在本机。详见[本机 MCP](research-mcp.md)。
+
+## 决策记录：产物访问与 Agent 调度分开（2026-12-26）
+
+**现状。** 外部客户端可以独立发起任务，通过本机 MCP 编辑产物。Sketch 已将产物标识与 Zotero 授权拆开。[任务模块](../src/modules/agent-runner/host.ts)还可以从 Zotero 启动本机 Pi 或 Oh My Pi（OMP）。仅在打开任务面板时查找程序，用户点击开始后才创建进程。未安装本机 Agent 时，人工编辑和原有 MCP 连接仍可独立工作。
+
+### 产物由 Sketch 管理
+
+- [产物标识](../src/modules/research-package/target.ts)只描述类型、个人库或群组库、条目键，以及它们与 `scholar-sketch://` URI 的转换。URI 在授权连接的文库上下文中解析。个人库 URI 中的 `user` 不包含账号身份，切换账号后须重新确认目标。跨进程引用产物无需传递 Zotero 对象、本机条目编号或附件路径。
+- [宿主授权](../src/modules/mcp/target-access.ts)负责识别支持的条目、父子关系和授权覆盖范围。[MCP 分发](../src/modules/mcp/dispatch.ts)按请求检查操作权限和目标。持有 URI 不授予访问权。PDF 选区可作为带原文位置的输入，不能由此推断客户端有权读取整份 PDF。
+- 预览、审阅、冲突处理和保存继续复用各文档的现有入口。外部项目引用文档时保留连接上下文、URI 和基准修订号。新建笔记或幻灯片时只指定父容器 URI，容器没有正文修订。创建成功后改用返回的文档 URI 和修订号。人工修改后，客户端需重新读取并核对差异，避免两个项目各自维护一份可写正文。
+
+### 调度模块负责一次运行
+
+- **窗口与任务。** [调度器](../src/modules/agent-runner/runner.ts)为每个宿主窗口管理一项运行。面板订阅进度，可以关闭后重开。停止仅取消本次任务，待进程退出和清理结束才确认停止。关闭宿主窗口、卸载插件或撤销对应授权也会取消任务。停止不会回滚已经提交的修改。
+- **文档与权限。** [产物工具](../src/modules/agent-runner/artifacts.ts)将一次任务限制在一个授权文档，默认只读。授权由宿主管理，沿用 MCP 的权限校验和提交入口，无需启动 HTTP 客户端。启动时确定源窗口、目标、已保存修订和可用选区。任务内只有成功提交能推进基准修订，切换标签页不会改变目标。宿主在工具结果中区分建议和落盘，文档中的预览与光标继续由[编辑活动](../src/modules/agent-edit-activity.ts)管理。
+- **执行器。** [AgentExecutor](../src/modules/agent-runner/types.ts)接收指令、受限工具及调用回调、流式输出回调和取消信号。可执行文件路径和运行中补充指令均为可选能力。[命令行宿主](../src/modules/agent-runner/cli-host.ts)分别保存程序路径，负责子进程和临时目录。[RPC 公共逻辑](../src/modules/agent-runner/rpc.ts)处理消息流、工具调用和中止。[Pi](../src/modules/agent-runner/pi.ts) 通过临时扩展注册工具，[OMP](../src/modules/agent-runner/omp.ts) 通过 `set_host_tools` 注册工具，各自识别任务结束事件。工具不接受文档 URI、授权标识、修订号、工作目录或来源身份覆盖。
+- **隔离范围。** 发送指令前核对已启用的工具。OMP 使用临时主目录和进程级配置关闭原生工具发现、项目 MCP 与记忆，保留模型和账号配置目录。只向模型暴露单文档读、预览及获准的提交操作。子进程按本机用户权限运行，须使用可信的本机程序。每次启动使用独立会话，结束后清理临时目录，插件不保存会话历史。
+
+### Scholar Agent 接入顺序（待联调）
+
+优先验证 Scholar Agent 的本机后端作为 MCP 客户端读取指定产物，再验证显式授权下的预览与提交。这条路径无需 Sketch 启动 Scholar Agent。联调时区分后端直接调用和向外部 CLI 共享工具，后者会筛选明确声明只读的 MCP 工具。当前 Sketch 工具目录未声明 `readOnlyHint`，须逐项核实只读语义，写入操作单独授权。
+
+如果以后需要从 Sketch 给 Scholar Agent 派任务，再由适配器连接其任务接口。会话历史、模型选择和执行器生命周期仍由 Scholar Agent 管理。两个项目各自发布，不相互导入源码，也不共用数据库。

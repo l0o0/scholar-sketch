@@ -538,6 +538,9 @@ export function FrameNode({ data, selected }: NodeProps<CanvasFlowNode>) {
   const model = data.model;
   if (model.kind !== "frame") return null;
   const style = model.style ?? {};
+  const caption = ["Frame", labels.kindFrame].includes(model.title)
+    ? ""
+    : model.title;
   return (
     <section
       className={`zmd-board-frame${selected ? " is-selected" : ""}`}
@@ -547,11 +550,9 @@ export function FrameNode({ data, selected }: NodeProps<CanvasFlowNode>) {
         ...nodeContentAlignmentStyle(style),
       }}
     >
-      <header className="zmd-board-frame-title">
+      <header className="zmd-board-frame-title" title={caption || undefined}>
         <IconGroup />
-        <h3 style={nodeTextStyle(style)}>
-          {["Frame", labels.kindFrame].includes(model.title) ? "" : model.title}
-        </h3>
+        <h3 style={nodeTextStyle(style)}>{caption}</h3>
       </header>
       {(["top", "right", "bottom", "left"] as const).map((edge) => (
         <span

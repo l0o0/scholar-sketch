@@ -10,6 +10,21 @@ HTTP MCP 需要 Zotero 10 或更高版本。宿主验收以最新稳定版为准
 
 **客户端兼容性。** 已实测官方 Go SDK 1.9.0 和 Python SDK 2.3.0。Codex CLI 0.142.2 能解析设置页生成的 TOML，但其 MCP 库最高支持 `2025-11-25`。使用 Codex 时需选择支持 `2026-07-28` 的客户端版本。[Codex 0.142.2 依赖](https://github.com/openai/codex/blob/rust-v0.142.2/codex-rs/Cargo.lock#L10824) · [该依赖支持的协议版本](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v1.7.0/crates/rmcp/src/model.rs#L146)
 
+## 从 Zotero 启动 Pi 或 OMP
+
+在本机安装并配置 Pi 或 [Oh My Pi](https://github.com/can1357/oh-my-pi)（OMP）。首次使用 OMP 可在终端运行 `omp setup`，按提示登录并选择默认模型。Zotero 内的任务直接通过 RPC 调用所选程序，复用「本机 MCP 连接」中的文档授权，无需复制 HTTP 凭据或安装 Skill。已在 macOS 上验证 Pi 1.8.0 和 OMP 17.2.4。
+
+1. 在 Scholar Sketch 设置中为已存储的 Markdown、白板或演示稿附件创建连接。建议从单个附件的读取权限开始。
+2. 右键该附件，选「交给 Agent…」。也可以打开 Scholar Sketch 工具栏菜单、Zotero 的「工具」菜单或 Markdown 编辑器的「更多」菜单。在面板左上角选择 Pi 或 OMP，核对文档和连接名。若列表为空，请检查授权并点击刷新。如需更换程序，点击右上角的设置图标，填入可信程序的绝对路径。插件分别记住两个程序的路径，下次默认选择上次成功启动的 Agent。
+3. 输入要求，例如「请归纳选中段落的论证漏洞」或「把这页标题缩短到 15 个字」。每次任务默认只读。若需要提交修改，连接须有写权限，并在本次任务勾选「允许修改文档」。
+4. 点击「开始任务」。运行中可补充指令，Agent 确认接收后，指令会显示在原请求下方。关闭面板不会停止任务，从同一窗口重新打开可继续查看。任务完成后，点击「复制回答」可复制原始 Markdown。停止任务只取消后续操作，已经提交的修改保留。出现冲突时核对最新内容、保存后再发起新任务。
+
+**共享范围。** 每次限一份文档。选区只提示关注位置，模型仍能读取这份文档的已保存内容。任务可以携带 Markdown 编辑器选区、白板所选卡片 ID 或演示稿当前页。只返回摘要的长卡片不能直接改写。所选 Agent 使用自己的模型配置，内容可能发送给远程服务。请确认你允许该服务处理文档。插件不会向子进程传递本机 MCP 令牌。任务启动时会核对模型可用的工具，只允许当前文档的操作。此限制只约束提供给模型的工具，不能隔离不可信的本机程序。
+
+**在终端独立使用 OMP。** 如需让 OMP 学习工作流，可将仓库的 [scholar-sketch](../skills/scholar-sketch) 文件夹复制到 `~/.omp/agent/skills/`，重启后确认能找到 `scholar-sketch`。单独安装 Skill 不授予访问权限。[OMP 17.2.4 的 HTTP MCP 客户端](https://github.com/can1357/oh-my-pi/blob/v17.2.4/packages/coding-agent/src/mcp/client.ts#L42)使用 `2025-03-26`，与本插件要求的 `2026-07-28` 不兼容。这个版本请用上面的「交给 Agent…」操作文档。
+
+**核对结果。** 人工主笔模式提交的 Markdown 建议在审阅栏确认，正文保持原样。白板和演示稿按各自的保存流程提交。请以面板的保存、待审阅或冲突提示及实际文档为准。每个窗口同时运行一个任务，新任务使用独立会话。
+
 ## 安装与更新 Agent Skill
 
 插件内置 HTTP MCP 服务和一份 [`scholar-sketch` Skill](../skills/scholar-sketch/SKILL.md)。MCP 负责授权和读写，Skill 告诉 Agent 如何审阅稿件、整理白板证据、编辑幻灯片和展示草稿。两者分别配置，单独复制 Skill 不会获得文库访问权限。

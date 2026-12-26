@@ -31,7 +31,7 @@ describe("more menu", () => {
           "graph",
           "find",
         ],
-        ["export", "create-slides"],
+        ["agent-task", "export", "create-slides"],
         [
           "import-external-images",
           "repair-images",

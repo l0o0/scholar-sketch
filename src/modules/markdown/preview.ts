@@ -426,6 +426,35 @@ function mountPreviewMermaid(
   });
 }
 
+/** Only reuse the reading view when its links map unambiguously to the draft. */
+export function scrollPreviewToReference(
+  host: HTMLElement,
+  reference: { href: string; index: number; count: number },
+): boolean {
+  const { href, index, count } = reference;
+  const wiki = href.startsWith("[[")
+    ? href.slice(2, -2).split("|", 1)[0].trim()
+    : undefined;
+  const matches = Array.from(
+    host.querySelectorAll<HTMLElement>(
+      wiki ? "[data-zmd-wikilink]" : "a[href]",
+    ),
+  ).filter(
+    (link) =>
+      !link.closest(".zmd-note-embed") &&
+      (wiki
+        ? link.dataset.zmdWikilink === wiki
+        : link.getAttribute("href") === href),
+  );
+  const target = matches[index];
+  if (!target || matches.length !== count) return false;
+  target.scrollIntoView({ block: "center" });
+  target.animate?.([{ backgroundColor: "Mark", color: "MarkText" }, {}], {
+    duration: 1300,
+  });
+  return true;
+}
+
 export function scrollPreviewToOutline(
   host: HTMLElement,
   outlineID: string,

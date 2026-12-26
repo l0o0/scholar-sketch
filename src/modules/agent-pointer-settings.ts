@@ -4,6 +4,7 @@ import { getPref, setPref } from "../utils/prefs";
 const presets = new Map<string, AgentPointer>([
   ["Codex", "cat"],
   ["Pi", "fox"],
+  ["OMP", "robot"],
   ["Claude Code", "rabbit"],
   ["Gemini", "owl"],
   ["agy", "panda"],

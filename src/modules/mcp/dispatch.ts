@@ -26,14 +26,13 @@ import { slidesReview } from "../slides/review";
 import { slidesApi } from "../slides/api";
 import { canvasFileHash } from "../whiteboard/file-io";
 import { canvasApi } from "../whiteboard/api";
+import { grantCoversItem, mcpTargetForItem } from "./target-access";
 import {
-  grantCoversItem,
-  mcpTargetForItem,
   targetFromURI,
   targetURI,
-  type McpGrant,
-  type McpTarget,
-} from "./contract";
+  type ArtifactTarget,
+} from "../research-package/target";
+import type { McpGrant } from "./contract";
 import { mcpTools, registeredTool, type McpToolName } from "./tools";
 import { mcpFeedback } from "./feedback";
 import { writeResearchTool } from "./writes";
@@ -45,7 +44,7 @@ function refused(
     throw new ArtifactError(code, "The authorized target is unavailable");
   throw Object.assign(new Error(code), { code });
 }
-async function authorizedItem(grant: McpGrant, target: McpTarget) {
+async function authorizedItem(grant: McpGrant, target: ArtifactTarget) {
   const item = await itemForRef(target.ref);
   if (!item || !grantCoversItem(grant, target, item))
     refused("TARGET_UNAVAILABLE");
@@ -58,17 +57,17 @@ async function children(parent: Zotero.Item) {
     return target && item.parentItemID === parent.id ? [{ target, item }] : [];
   });
 }
-function resource(target: McpTarget, item: Zotero.Item) {
+function resource(target: ArtifactTarget, item: Zotero.Item) {
   return {
     uri: targetURI(target),
     name: String(item.getField("title") || target.ref.key),
     mimeType: "application/json",
   };
 }
-async function catalog(grant: McpGrant) {
+export async function mcpCatalog(grant: McpGrant) {
   const candidates = new Map<
     string,
-    { target: McpTarget; item: Zotero.Item }
+    { target: ArtifactTarget; item: Zotero.Item }
   >();
   for (const target of grant.targets) {
     const item = await itemForRef(target.ref);
@@ -122,7 +121,7 @@ function assertCurrent(requested: string | undefined, actual: string) {
     refused("REVISION_CONFLICT");
 }
 async function savedResource(
-  target: McpTarget,
+  target: ArtifactTarget,
   item: Zotero.Item,
   revision?: string,
   canvasOffset?: number,
@@ -268,7 +267,7 @@ async function invokeTool(
   name: McpToolName,
   input: Record<string, unknown>,
   grant: McpGrant,
-  target: McpTarget,
+  target: ArtifactTarget,
   item: Zotero.Item,
   assertTarget: () => void,
 ) {
@@ -447,7 +446,7 @@ export async function dispatchMcp(
     case "catalog": {
       record(request, ["operation"], "catalog request");
       read();
-      const result = await catalog(grant);
+      const result = await mcpCatalog(grant);
       assertActive();
       return result;
     }

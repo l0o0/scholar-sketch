@@ -1,12 +1,8 @@
 import { itemForRef } from "../research-package/repository";
 import { pluginDataDirectory } from "../data-directory";
-import {
-  mcpTargetForItem,
-  parseMcpTarget,
-  targetURI,
-  type McpGrant,
-  type McpScope,
-} from "./contract";
+import { mcpTargetForItem } from "./target-access";
+import { parseArtifactTarget, targetURI } from "../research-package/target";
+import type { McpGrant, McpScope } from "./contract";
 
 const MAX_GRANTS = 32;
 const MAX_TARGETS = 128;
@@ -186,7 +182,7 @@ function parseGrantInput(value: unknown, stored = false): McpGrantInput {
   const activeTargets = stored
     ? targets.filter((target) => target?.kind !== "artifact")
     : targets;
-  const parsedTargets = Array.from(activeTargets, parseMcpTarget);
+  const parsedTargets = Array.from(activeTargets, parseArtifactTarget);
   if (new Set(parsedTargets.map(targetURI)).size !== parsedTargets.length)
     throw invalidGrant();
   return {

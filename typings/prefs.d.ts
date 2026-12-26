@@ -16,6 +16,9 @@ declare namespace _ZoteroTypes {
       "markdownStyles": string;
       "slideStyles": string;
       "agentPointers": string;
+      "piExecutable": string;
+      "ompExecutable": string;
+      "agentTaskExecutor": string;
       "slidesRailDock": string;
       "markdownToolbarVisible": boolean;
       "markdownToolbarMode": string;

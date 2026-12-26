@@ -14,7 +14,7 @@ function fixture(t: TestContext, content: string) {
         id: 1,
         key: "ARTICLE1",
         itemType: "journalArticle",
-        fields: { title: "Research paper" },
+        fields: { title: "Research paper", date: "2024-08-07" },
       },
       {
         id: 2,
@@ -48,6 +48,7 @@ function fixture(t: TestContext, content: string) {
       {
         id: 6,
         key: "CANVAS01",
+        parentID: 1,
         itemType: "attachment",
         fields: { title: "Research canvas" },
       },
@@ -64,6 +65,30 @@ function fixture(t: TestContext, content: string) {
         itemType: "journalArticle",
         fields: { title: "Unreferenced paper" },
       },
+      {
+        id: 9,
+        key: "SOLOPDF1",
+        itemType: "attachment",
+        fields: { title: "Standalone PDF" },
+        attachmentContentType: "application/pdf",
+      },
+      {
+        id: 10,
+        key: "EXTRAPDF",
+        parentID: 1,
+        itemType: "attachment",
+        fields: { title: "Supplement" },
+        attachmentContentType: "application/pdf",
+      },
+      {
+        id: 11,
+        libraryID: 7,
+        key: "PAPERPDF",
+        parentID: 7,
+        itemType: "attachment",
+        fields: { title: "Group PDF" },
+        attachmentContentType: "application/pdf",
+      },
     ],
   });
   const item = (id: number) =>
@@ -71,7 +96,7 @@ function fixture(t: TestContext, content: string) {
   const reads: string[] = [];
   const loads: { ids: number[]; types: string[] }[] = [];
   const files = new Map([["/notes/current.md", content]]);
-  for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) {
+  for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
     const target = item(id);
     Object.assign(target, {
       itemTypeID: target.isRegularItem() ? 1 : target.isNote() ? 2 : 3,
@@ -82,7 +107,7 @@ function fixture(t: TestContext, content: string) {
           : id === 6
             ? "research.canvas"
             : "paper.pdf",
-      isPDFAttachment: () => id === 5,
+      isPDFAttachment: () => target.attachmentContentType === "application/pdf",
       getItemTypeIconName: () =>
         target.isRegularItem()
           ? "journalArticle"
@@ -151,7 +176,6 @@ test("outgoing references classify and group explicit targets without loading th
       { id: "1/ARTICLE1", category: "literature", status: "resolved" },
       { id: "1/MDNOTE02", category: "note", status: "resolved" },
       { id: "1/NATNOTE1", category: "note", status: "resolved" },
-      { id: "1/PAPERPDF", category: "attachment", status: "resolved" },
       { id: "1/CANVAS01", category: "attachment", status: "resolved" },
     ],
   );
@@ -163,7 +187,7 @@ test("outgoing references classify and group explicit targets without loading th
     "Ada Lovelace",
     "native notes use parent authors",
   );
-  assert.equal(entries[4].candidate?.kind, "canvas");
+  assert.equal(entries[3].candidate?.kind, "canvas");
   assert.equal(entries[1].occurrences.length, 2);
   assert.equal(entries[1].occurrences[1].href, "Reading--MDNOTE02.md#Details");
   assert.equal(
@@ -171,8 +195,9 @@ test("outgoing references classify and group explicit targets without loading th
     source.indexOf("[Another section]"),
   );
   assert.deepEqual(
-    entries[3].occurrences.map((occurrence) => occurrence.href),
+    entries[0].occurrences.map((occurrence) => occurrence.href),
     [
+      "zotero://select/library/items/ARTICLE1",
       "zotero://open-pdf/library/items/PAPERPDF?page=3",
       "zotero://open-pdf/library/items/PAPERPDF?page=5&annotation=ANNOTE01",
     ],
@@ -188,6 +213,62 @@ test("outgoing references classify and group explicit targets without loading th
     loads.every((load) => !load.ids.includes(8)),
     "unreferenced metadata is not loaded",
   );
+});
+
+test("PDF references use the parent paper and preserve each original destination in source order", async (t) => {
+  const position = encodeURIComponent(
+    JSON.stringify({ pageIndex: 1, rects: [[7, 10, 150, 20]] }),
+  );
+  const hrefs = [
+    `zotero://open-pdf/library/items/PAPERPDF?page=2&position=${position}`,
+    "zotero://select/library/items/EXTRAPDF",
+    "zotero://open-pdf/library/items/PAPERPDF?page=7&annotation=ANNOTE01",
+    "zotero://select/library/items/ARTICLE1",
+  ];
+  const source = hrefs
+    .map((href, index) => `[Source ${index}](${href})`)
+    .join("\n");
+  const { item, reads } = fixture(t, source);
+  const { entries } = await getOutgoingNoteReferences(item(2));
+  assert.equal(entries.length, 1);
+  const [paper] = entries;
+  assert.equal(paper.id, "1/ARTICLE1");
+  assert.equal(paper.category, "literature");
+  assert.equal(paper.title, "Research paper");
+  assert.equal(paper.candidate?.author, "Ada Lovelace");
+  assert.equal(paper.candidate?.year, "2024");
+  assert.equal(paper.candidate?.kindLabel, "Journal article");
+  assert.deepEqual(
+    paper.occurrences.map(({ href, position }) => [href, position]),
+    hrefs.map((href, index) => [href, source.indexOf(`[Source ${index}]`)]),
+  );
+  assert.deepEqual(reads, ["/notes/current.md"]);
+});
+
+test("PDF parent lookup stays within the library and standalone PDFs stay attachments", async (t) => {
+  const { item } = fixture(
+    t,
+    [
+      "[Personal](zotero://open-pdf/library/items/PAPERPDF?page=1)",
+      "[Group](zotero://open-pdf/groups/42/items/PAPERPDF?page=2)",
+      "[Standalone](zotero://open-pdf/library/items/SOLOPDF1?page=3)",
+    ].join("\n"),
+  );
+  const { entries } = await getOutgoingNoteReferences(item(2));
+  assert.deepEqual(
+    entries.map(({ id, title, category }) => [id, title, category]),
+    [
+      ["1/ARTICLE1", "Research paper", "literature"],
+      ["7/ARTICLE1", "Group paper", "literature"],
+      ["1/SOLOPDF1", "Standalone PDF", "attachment"],
+    ],
+  );
+  assert.equal(entries[1].candidate?.groupID, 42);
+  assert.equal(entries[2].candidate?.kindLabel, "PDF");
+  item(1).deleted = true;
+  const changed = await getOutgoingNoteReferences(item(2));
+  assert.equal(changed.entries[0].status, "unavailable");
+  assert.equal(changed.entries[0].candidate, undefined);
 });
 
 test("title-only links stay pending while code, images, external URLs and self links are excluded", async (t) => {

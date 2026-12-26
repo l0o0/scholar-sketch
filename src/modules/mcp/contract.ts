@@ -1,103 +1,16 @@
-import { itemRef } from "../research-package/repository";
-import {
-  invalid,
-  parseRef,
-  record,
-  type ArtifactRef,
-} from "../research-package/schema";
-import { isMarkdownAttachment } from "../markdown/detect";
-import { isSlidesAttachment } from "../slides/detect";
-import { isWhiteboardAttachment } from "../whiteboard/detect";
+import type { ArtifactTarget } from "../research-package/target";
 
 export const MCP_MAX_REQUEST_BYTES = 24 * 1024 * 1024;
 export const MCP_HTTP_VERSION = "2026-07-28";
 
 export type McpScope = "read" | "review" | "write";
-export type McpTargetKind = "markdown" | "slides" | "canvas" | "container";
 
-export interface McpTarget {
-  kind: McpTargetKind;
-  ref: ArtifactRef;
-}
 export interface McpGrant {
   id: string;
   name: string;
   scopes: McpScope[];
-  targets: McpTarget[];
+  targets: ArtifactTarget[];
   workspaceRoots?: string[];
   workspaceAliases?: Record<string, string>;
   httpActivated?: boolean;
-}
-
-export function parseMcpTarget(value: unknown): McpTarget {
-  const { kind, ref } = record(value, ["kind", "ref"], "research target");
-  if (
-    kind !== "markdown" &&
-    kind !== "slides" &&
-    kind !== "canvas" &&
-    kind !== "container"
-  )
-    invalid("research target kind");
-  return { kind, ref: parseRef(ref) };
-}
-
-export function targetURI({ kind, ref: { library, key } }: McpTarget): string {
-  const owner = library.type === "user" ? "user" : `group-${library.groupID}`;
-  return `scholar-sketch://${kind}/${owner}/${key}`;
-}
-
-export function targetFromURI(uri: unknown): McpTarget {
-  if (typeof uri !== "string") invalid("research resource URI");
-  const match =
-    /^scholar-sketch:\/\/(markdown|slides|canvas|container)\/(user|group-([1-9][0-9]{0,14}))\/([A-Z0-9]{8})$/.exec(
-      uri,
-    );
-  if (!match) invalid("research resource URI");
-  return parseMcpTarget({
-    kind: match[1],
-    ref: {
-      library: match[3]
-        ? { type: "group", groupID: Number(match[3]) }
-        : { type: "user" },
-      key: match[4],
-    },
-  });
-}
-
-/** Local settings only offer native output containers and supported imported attachments. */
-export function mcpTargetForItem(item: Zotero.Item): McpTarget | undefined {
-  if (item.deleted || item.parentItem?.deleted) return;
-  let kind: McpTargetKind;
-  if (item.isRegularItem()) {
-    if (!["manuscript", "presentation"].includes(item.itemType)) return;
-    kind = "container";
-  } else {
-    if (
-      !item.isAttachment() ||
-      item.attachmentLinkMode !== Zotero.Attachments.LINK_MODE_IMPORTED_FILE
-    )
-      return;
-    if (isSlidesAttachment(item)) kind = "slides";
-    else if (isWhiteboardAttachment(item)) kind = "canvas";
-    else if (isMarkdownAttachment(item)) kind = "markdown";
-    else return;
-  }
-  return { kind, ref: itemRef(item) };
-}
-
-export function grantCoversItem(
-  grant: McpGrant,
-  target: McpTarget,
-  item: Zotero.Item,
-): boolean {
-  const actual = mcpTargetForItem(item);
-  if (!actual || targetURI(target) !== targetURI(actual)) return false;
-  const parent = item.parentItem;
-  const container = parent && mcpTargetForItem(parent);
-  return grant.targets.some(
-    (entry) =>
-      targetURI(entry) === targetURI(target) ||
-      (container?.kind === "container" &&
-        targetURI(entry) === targetURI(container)),
-  );
 }

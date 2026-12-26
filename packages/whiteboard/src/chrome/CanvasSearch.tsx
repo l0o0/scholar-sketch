@@ -1,18 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { getNoteTitle, getNoteType, type CanvasNode } from "../model/academic";
+import type { CanvasNode } from "../model/academic";
 import { searchCanvasNodes } from "../whiteboard/selection";
-import {
-  IconAnnotations,
-  IconArrow,
-  IconEllipse,
-  IconFile,
-  IconFrame,
-  IconItem,
-  IconLine,
-  IconRect,
-  IconText,
-  NoteTypeIcon,
-} from "../whiteboard/icons";
+import { nodeSummary, NodeKindIcon } from "./NodeSummary";
 
 export interface CanvasSearchLabels {
   search: string;
@@ -31,79 +20,6 @@ export interface CanvasSearchLabels {
 
 const FILTERS = ["all", "literature", "quote", "note", "frame"] as const;
 type SearchFilter = (typeof FILTERS)[number];
-
-function resultText(node: CanvasNode): { title: string; summary: string } {
-  switch (node.kind) {
-    case "literature":
-      return {
-        title: node.snapshot.title,
-        summary: [
-          node.snapshot.creators,
-          node.snapshot.year,
-          node.snapshot.publicationTitle,
-          node.snapshot.tags?.join(", "),
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      };
-    case "quote":
-      return {
-        title: node.snapshot.citation || node.snapshot.attachmentTitle || "",
-        summary: [node.snapshot.text, node.snapshot.comment]
-          .filter(Boolean)
-          .join(" · "),
-      };
-    case "note": {
-      const lines = node.content.trim().split(/\r?\n/);
-      const title = getNoteTitle(node) || node.sourceSnapshot?.title;
-      return {
-        title: title || lines[0]?.replace(/^#{1,6}\s+/, "") || "",
-        summary: title ? node.content : lines.slice(1).join(" "),
-      };
-    }
-    case "frame":
-      return { title: node.title, summary: "" };
-    default:
-      return {
-        title: node.data.title,
-        summary:
-          node.kind === "item" ||
-          node.kind === "pdf" ||
-          node.kind === "attachment"
-            ? [node.data.subtitle, node.data.preview]
-                .filter(Boolean)
-                .join(" · ")
-            : "",
-      };
-  }
-}
-
-function ResultIcon({ node }: { node: CanvasNode }) {
-  switch (node.kind) {
-    case "literature":
-    case "item":
-      return <IconItem />;
-    case "quote":
-      return <IconAnnotations />;
-    case "note":
-      return <NoteTypeIcon type={getNoteType(node)} />;
-    case "frame":
-      return <IconFrame />;
-    case "pdf":
-    case "attachment":
-      return <IconFile />;
-    case "text":
-      return <IconText />;
-    case "rect":
-      return <IconRect />;
-    case "ellipse":
-      return <IconEllipse />;
-    case "line":
-      return <IconLine />;
-    case "arrow":
-      return <IconArrow />;
-  }
-}
 
 export function CanvasSearch(props: {
   nodes: readonly CanvasNode[];
@@ -231,7 +147,7 @@ export function CanvasSearch(props: {
         aria-label={labels.results}
       >
         {results.map((node, index) => {
-          const text = resultText(node);
+          const text = nodeSummary(node);
           const kindLabel =
             node.kind === "literature" ||
             node.kind === "quote" ||
@@ -253,7 +169,7 @@ export function CanvasSearch(props: {
                 onClick={() => focusResult(node)}
               >
                 <span className="zmd-board-search-icon" title={kindLabel}>
-                  <ResultIcon node={node} />
+                  <NodeKindIcon node={node} />
                 </span>
                 <span className="zmd-board-search-text">
                   <span className="zmd-board-search-title" title={title}>

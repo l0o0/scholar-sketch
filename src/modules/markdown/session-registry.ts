@@ -1,6 +1,6 @@
 import type { mountMarkdownAgentDraft } from "./agent-draft-view";
 import type { MarkdownEditorHandle } from "./editor";
-import type { EditorOutlineItem } from "./editor-protocol";
+import type { EditorOutlineItem, EditorTextSelection } from "./editor-protocol";
 import type { OutlineSidebarHandle } from "./outline-sidebar";
 import type { SaveCoordinator } from "./save-coordinator";
 import type { MarkdownModalController } from "./modal";
@@ -39,6 +39,7 @@ export interface OpenSession {
   previewRenderGeneration?: number;
   view?: SessionView;
   editor?: MarkdownEditorHandle;
+  textSelection?: EditorTextSelection | null;
   outlineItems?: EditorOutlineItem[];
   outlineActiveID?: string | null;
   outlineExpanded?: boolean;

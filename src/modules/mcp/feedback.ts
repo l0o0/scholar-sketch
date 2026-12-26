@@ -25,7 +25,7 @@ import {
   reviewReceipt,
   type FeedbackReceipt,
 } from "./feedback-receipts";
-import { targetURI, type McpTarget } from "./contract";
+import { targetURI, type ArtifactTarget } from "../research-package/target";
 
 interface ListOptions {
   sinceRevision?: string;
@@ -71,7 +71,7 @@ function unavailable(): never {
   );
 }
 
-async function markdownItemID(target: McpTarget) {
+async function markdownItemID(target: ArtifactTarget) {
   const item = await itemForRef(target.ref);
   if (!item || item.deleted)
     throw new ArtifactError(
@@ -115,7 +115,9 @@ function documentMessages(
   });
 }
 
-async function publicMessages(target: McpTarget): Promise<PublicMessage[]> {
+async function publicMessages(
+  target: ArtifactTarget,
+): Promise<PublicMessage[]> {
   switch (target.kind) {
     case "markdown":
       return documentMessages(
@@ -128,7 +130,10 @@ async function publicMessages(target: McpTarget): Promise<PublicMessage[]> {
   }
 }
 
-async function readListSnapshot(target: McpTarget, sinceRevision?: string) {
+async function readListSnapshot(
+  target: ArtifactTarget,
+  sinceRevision?: string,
+) {
   if (target.kind === "slides") {
     const bundle = await slidesReview.getReviewBundle(target.ref);
     return {
@@ -173,7 +178,11 @@ function feedbackRevision(messages: PublicMessage[]) {
 }
 
 export const mcpFeedback = {
-  async list(consumerId: string, target: McpTarget, options: ListOptions = {}) {
+  async list(
+    consumerId: string,
+    target: ArtifactTarget,
+    options: ListOptions = {},
+  ) {
     const input = record(
       options,
       ["sinceRevision", "limit", "cursor"],
@@ -243,7 +252,7 @@ export const mcpFeedback = {
 
   async ack(
     consumerId: string,
-    target: McpTarget,
+    target: ArtifactTarget,
     input: { receipts: FeedbackReceipt[] },
     guard?: () => void,
   ) {
@@ -269,7 +278,7 @@ export const mcpFeedback = {
 
   async reply(
     consumerId: string,
-    target: McpTarget,
+    target: ArtifactTarget,
     input: ReplyInput,
     guard?: () => void,
   ) {

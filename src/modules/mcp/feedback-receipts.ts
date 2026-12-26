@@ -8,12 +8,9 @@ import {
 import { ArtifactError, date, record } from "../research-package/schema";
 import { pluginDataDirectory } from "../data-directory";
 import type { ReviewMessage, ReviewThread } from "../markdown/review-model";
-import {
-  mcpTargetForItem,
-  targetURI,
-  type McpGrant,
-  type McpTarget,
-} from "./contract";
+import { mcpTargetForItem } from "./target-access";
+import { targetURI, type ArtifactTarget } from "../research-package/target";
+import type { McpGrant } from "./contract";
 
 export interface FeedbackReceipt {
   threadId: string;
@@ -23,7 +20,7 @@ export interface FeedbackReceipt {
 
 type ReceiptTimes = Record<string, string>;
 type PublishedHuman = FeedbackReceipt;
-let consumers: (target: McpTarget) => readonly string[] = () => [];
+let consumers: (target: ArtifactTarget) => readonly string[] = () => [];
 
 export function setFeedbackConsumerLookup(lookup: typeof consumers): void {
   consumers = lookup;
@@ -70,7 +67,7 @@ const hashText = (text: string) => digest(new TextEncoder().encode(text));
 const receiptDirectory = () =>
   PathUtils.join(pluginDataDirectory(), "mcp-receipts");
 
-async function receiptPaths(consumerId: string, target: McpTarget) {
+async function receiptPaths(consumerId: string, target: ArtifactTarget) {
   const [owner, key] = await Promise.all([
     hashText(consumerId),
     hashText(JSON.stringify([consumerId, targetURI(target)])),
@@ -148,7 +145,7 @@ async function readTimes(path: string): Promise<ReceiptTimes> {
 
 export async function feedbackReceiptTimes(
   consumerId: string,
-  target: McpTarget,
+  target: ArtifactTarget,
 ): Promise<ReceiptTimes> {
   const { path, legacy } = await receiptPaths(consumerId, target);
   return readTimes((await IOUtils.exists(path)) ? path : legacy);
@@ -158,7 +155,7 @@ const receiptWrites = new Map<string, Promise<string[]>>();
 
 export async function acknowledgeFeedback(
   consumerId: string,
-  target: McpTarget,
+  target: ArtifactTarget,
   readKeys: () => Promise<ReadonlySet<string>>,
   receipts: FeedbackReceipt[],
   guard?: () => void,
@@ -220,7 +217,7 @@ export async function acknowledgeFeedback(
 
 export async function assertFeedbackAcknowledged(
   consumerId: string,
-  target: McpTarget,
+  target: ArtifactTarget,
   receipt: FeedbackReceipt,
 ) {
   if (!(await feedbackReceiptTimes(consumerId, target))[receiptKey(receipt)])
@@ -242,7 +239,7 @@ export class FeedbackAwaitingAcknowledgment extends ArtifactError {
 
 /** Capture the reviewers whose receipts cover the current published messages. */
 export async function feedbackResolutionGuard(
-  target: McpTarget,
+  target: ArtifactTarget,
   messages: PublishedHuman[],
 ) {
   if (!messages.length) return;

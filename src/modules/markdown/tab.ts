@@ -77,6 +77,7 @@ import {
   applyPreviewStyle,
   disposePreviewMermaid,
   scrollPreviewToOutline,
+  scrollPreviewToReference,
   scrollPreviewToFragment,
 } from "./preview";
 import {
@@ -1433,6 +1434,18 @@ function mountEditorUI(
     win,
     {
       onNavigateNote,
+      referenceNavigation: {
+        bind: linkPreview.bindReference,
+        content: () => session.editor?.getValue() ?? content,
+        reveal(position, reference) {
+          if (
+            session.mode === "preview" &&
+            scrollPreviewToReference(view.previewEl, reference)
+          )
+            return;
+          revealMarkdownSessionPosition(session, position);
+        },
+      },
       tabbed: true,
     },
   );
@@ -1731,8 +1744,10 @@ function mountEditorUI(
     onOpenLink: navigateLink,
     onLinkHover: (target) => linkPreview.show(target),
     onPaperCitations: review.setPaperCitations,
-    onTextSelection: (selection) =>
-      readingSelection.showEditorSelection(selection),
+    onTextSelection: (selection) => {
+      session.textSelection = selection;
+      readingSelection.showEditorSelection(selection);
+    },
   });
   ztoolkit.log("[Bamboo][EditorDebug] tab-editor-created", {
     tabID: session.tabID,
@@ -2413,6 +2428,15 @@ export function mountMoreMenu(session: OpenSession) {
             setStatus(session, "info", getString("paper-export-complete"));
         })
         .catch(reportPaperError);
+      return;
+    }
+    if (action === "agent-task") {
+      close();
+      const item = Zotero.Items.get(session.itemID);
+      if (item)
+        void import("../agent-runner/host").then(({ openAgentTask }) => {
+          if (!session.closing) openAgentTask(session.win, item);
+        });
       return;
     }
     if (action === "create-slides") {

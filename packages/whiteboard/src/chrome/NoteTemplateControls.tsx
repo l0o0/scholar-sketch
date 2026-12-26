@@ -14,7 +14,7 @@ import {
 } from "../model/note-template";
 import type { WhiteboardLabels } from "../model/protocol";
 import { noteTypeLabel, noteTypePrompt } from "./labels";
-import { IconCopy, IconTrash } from "../whiteboard/icons";
+import { IconChevronDown, IconCopy, IconTrash } from "../whiteboard/icons";
 
 const BUILTIN_IDS = new Set<string>(Object.values(BUILTIN_NOTE_TEMPLATE_IDS));
 
@@ -55,6 +55,7 @@ export function NoteTemplateControls(props: {
             </option>
           ))}
         </select>
+        <IconChevronDown />
       </label>
       <p className="zmd-board-note-prompt">
         {noteTypePrompt(labels, getNoteType(note))}
@@ -87,6 +88,7 @@ export function NoteTemplateControls(props: {
                 </option>
               ))}
             </select>
+            <IconChevronDown />
           </label>
         ) : null}
         <div className="zmd-board-template-save">

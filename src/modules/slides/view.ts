@@ -91,6 +91,15 @@ function findTab(win: Window, tabID: string) {
   );
 }
 
+export function openSlidesStates(itemID: number) {
+  return [...windows.values()].flatMap((entries) => {
+    const entry = entries.get(itemID);
+    return entry?.view
+      ? [{ win: entry.win, ...entry.view.documentState() }]
+      : [];
+  });
+}
+
 export function slidesTabSave(win: Window, id: string) {
   const view = findTab(win, id)?.view;
   return view?.needsSave() ? () => view.flush() : undefined;

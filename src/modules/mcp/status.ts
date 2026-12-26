@@ -13,7 +13,7 @@ import {
   unique,
 } from "../research-package/schema";
 import { parseCollabSource } from "../markdown/collab-model";
-import type { McpTargetKind } from "./contract";
+import type { ArtifactTargetKind } from "../research-package/target";
 
 function progress(value: unknown) {
   if (value === undefined) return undefined;
@@ -39,7 +39,7 @@ export function previewStep(input: Record<string, unknown>) {
 
 function parseTarget(
   value: unknown,
-  type: McpTargetKind,
+  type: ArtifactTargetKind,
 ): AgentActivityTarget | undefined {
   if (value === undefined) return undefined;
   if (type === "container") invalid("container activity target");
@@ -99,7 +99,7 @@ function parseTarget(
 
 export function parseAgentStatus(
   input: Record<string, unknown>,
-  type: McpTargetKind,
+  type: ArtifactTargetKind,
 ): AgentStatusInput {
   const source = parseCollabSource(input.source);
   const { state, kind } = input;

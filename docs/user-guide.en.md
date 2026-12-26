@@ -331,10 +331,10 @@ When you rename a note with **More → Rename**, links to it in other notes in t
 
 The **References** tab in the right sidebar offers two directions and initially shows **Links to here**:
 
-- **Links from here** lists notes and Zotero items linked in the current Markdown note. Filter by **All**, **Literature**, **Notes**, or **Files**. Literature includes regular items such as journal articles and theses; Notes includes Markdown and native Zotero notes; Files includes PDFs, canvases, and other attachments. Rows show a type icon, type name, and the first creator when available. Ordinary web links and images are omitted.
+- **Links from here** lists notes and Zotero items linked in the current Markdown note. Filter by **All**, **Literature**, **Notes**, or **Files**. A PDF attached to a paper appears under **Literature** with the parent title, first author and year when available. Standalone PDFs and canvases appear under **Files**. **Notes** includes Markdown and native Zotero notes. Ordinary web links and images are omitted.
 - **Links to here** lists other Markdown notes in the current library that link to this note. It does not currently index references inside native notes, bibliographic metadata, or canvases, so it has no category filter.
 
-Repeated references to the same item form one group; counts indicate distinct targets or sources. Expand a group to see and open each reference separately. Outgoing links retain target headings or PDF page numbers; incoming links return to the reference location in the source note. Older title-only links appear under **All** and resolve on click, with a chooser for ambiguous titles. Changing a category only filters the loaded results and does not rescan the library.
+A paper and its PDFs form one group. A standalone PDF page label appears beside the source details. Numeric link labels without a page are omitted from the snippet. For repeated citations, expand the count to see individual pages or passages. Hover over a mention and choose **Go to reference in text** to return to that passage in the current note. Reading view briefly highlights the matching link. You can locate a reference even with PDF previews disabled. Clicking the mention itself opens the original heading, PDF page or annotation. Incoming links return to the reference location in the source note. Older title-only links appear under **All** and resolve on click, with a chooser for ambiguous titles. Changing a category only filters the loaded results and does not rescan the library.
 
 In a wide window, drag the sidebar's left edge to resize it. You can also focus the separator and use the left and right arrow keys; press Enter or double-click to restore the default width. In a narrow window, the sidebar appears as an overlay.
 
@@ -489,6 +489,8 @@ Text in rectangles, diamonds, and ovals automatically adapts to the shape's dime
 
 Drag from a card's connection point to another card to connect them. Select a connection to change its text, color, line style, arrows, or relationship type, such as **Related**, **Supports**, or **Contradicts**.
 
+Select a frame and click **Details** in the floating toolbar to see its card count, width, and height. The dimensions stay the same when you zoom the canvas.
+
 Select several cards and choose **Group selection** to move and organize them together. You can also add cards to an existing group, remove them from a group, or ungroup them. If no groups exist, **Join group** shows a non-blocking **Create a group first** notice. Otherwise, it opens the group selection list.
 
 Whiteboard notices use icons and subtle colors to distinguish information, success, warnings, and errors. Partially failed imports show a warning. Notices appear below the top toolbar and stack when several are present; format painter instructions stay at the bottom.
@@ -544,6 +546,16 @@ Whiteboards can be exported as PNG, SVG, or Markdown.
 - **Markdown**: choose the entire canvas, selected cards, or the current group. Selecting a group includes its members; Current group is available when a group or cards from one group are selected. Partial exports keep only connections between included nodes. By default, content is organized by group, with groups and members ordered top to bottom, then left to right; ungrouped content has its own section. You can also use the existing card-type order. Literature and annotation cards include clickable Zotero source links, with annotations located by their native keys. Export uses the current content without changing the canvas.
 
 Keep the original `.canvas` file if you want to continue editing the layout. Whiteboards use JSON Canvas with Scholar Sketch extension data. Other applications may not support all card types, source information, or embedded files.
+
+## Ask an agent
+
+Install Pi or [Oh My Pi](https://github.com/can1357/oh-my-pi) (OMP) and configure a default model. For OMP, run `omp setup` in a terminal. Open **Settings → Scholar Sketch → Local MCP connections** and authorize a stored Markdown, whiteboard, or slides attachment. This workflow uses local RPC and requires no additional Skill or HTTP client configuration. It has been tested on macOS with Pi 1.8.0 and OMP 17.2.4.
+
+Right-click the attachment and select **Ask an agent…**. Choose **Pi** or **OMP**. Check the document and connection, enter your request, and choose **Start task**. To change the program, click the settings icon in the top right and enter its absolute path. The plugin remembers the two paths separately and selects the last agent that started successfully. Each task starts read-only. To submit changes, grant write access and select **Allow edits** for that task. A selection points to an area of interest. The configured model can receive the entire saved document, including when using a remote provider.
+
+Follow-up instructions appear below your request once the agent acknowledges them. Closing the panel keeps the task running. Reopen it in the same window to see progress. When the task finishes, choose **Copy answer** to copy the original Markdown. Stopping a task preserves changes already saved. Check review suggestions in the Markdown sidebar. After a conflict, check and save your work before starting a new task.
+
+For standalone OMP sessions, copy the [Skill folder](../skills/scholar-sketch) to `~/.omp/agent/skills/scholar-sketch/` and restart OMP. The Skill alone grants no document access. [OMP 17.2.4](https://github.com/can1357/oh-my-pi/blob/v17.2.4/packages/coding-agent/src/mcp/client.ts#L42) uses MCP `2025-03-26` over HTTP. Use **Ask an agent…** in Zotero to work with your documents until the client supports `2026-07-28`.
 
 ## Save, sync, and recover content
 

@@ -274,6 +274,7 @@ function setup(
       open: "Open",
       showItem: "Show item",
       goToAnnotation: "Go to annotation",
+      locateReference: "Go to reference in text",
     },
   });
   const panel = win.document.querySelector<HTMLElement>(".zmd-link-preview")!;
@@ -635,6 +636,45 @@ test("reading and backlink DOM links share dwell previews that remain open over 
 const annotationHref =
   "zotero://open-pdf/library/items/ABCDEFGH?page=2&annotation=ANNOT001";
 const ordinaryPdfHref = "zotero://open-pdf/library/items/ABCDEFGH?page=2";
+
+test("locating repeated references follows the hovered row, even with PDF preview off", async (t) => {
+  const app = setup(t, async () =>
+    assert.fail("Disabled previews must not fetch PDFs"),
+  );
+  app.setPdfEnabled(false);
+  app.controller.bindLinks(app.root as unknown as HTMLElement);
+  const locations: number[] = [];
+  const hoverable = (position: number) => {
+    const row = app.win.document.createElement("button");
+    row.dataset.zmdPreviewHref = ordinaryPdfHref;
+    app.root.append(row);
+    app.controller.bindReference(row as unknown as HTMLElement, () =>
+      locations.push(position),
+    );
+    row.dispatchEvent(new app.win.MouseEvent("mouseover", { bubbles: true }));
+    app.advance(300);
+    return row;
+  };
+  const locate = () =>
+    app.panel.querySelector<HTMLButtonElement>(
+      ".zmd-link-preview-locate-reference",
+    );
+  hoverable(0);
+  assert.ok(locate());
+  hoverable(214);
+  locate()!.click();
+  assert.deepEqual(locations, [214]);
+  assert.deepEqual(app.opened, []);
+  assert.equal(app.panel.style.display, "none");
+  const removed = hoverable(10);
+  removed.remove();
+  locate()!.click();
+  assert.deepEqual(locations, [214]);
+  hoverable(0);
+  app.controller.show({ ...target("PDF"), href: ordinaryPdfHref });
+  assert.equal(app.panel.style.display, "none");
+  assert.equal(locate(), null);
+});
 
 test("disabling PDF hover closes its reader and leaves only the annotation actions", async (t) => {
   const reader = deferred<void>();

@@ -19,16 +19,18 @@ import {
   rotateLocalMcpCredential,
   grantLocalMcp,
   listLocalMcpGrants,
+  localTaskCatalogs,
+  withLocalTaskGrant,
   setLocalMcpWorkspaceRoots,
   revokeLocalMcp,
   startLocalMcp,
   stopLocalMcp,
 } from "../src/modules/mcp/server.ts";
+import { MCP_HTTP_VERSION } from "../src/modules/mcp/contract.ts";
 import {
-  MCP_HTTP_VERSION,
   targetURI,
-  type McpTarget,
-} from "../src/modules/mcp/contract.ts";
+  type ArtifactTarget,
+} from "../src/modules/research-package/target.ts";
 import { MCP_HTTP_PATH } from "../src/modules/mcp/http-endpoint.ts";
 import type { McpHttpRequest } from "../src/modules/mcp/http-protocol.ts";
 
@@ -37,7 +39,7 @@ type Endpoint = new () => {
     request: McpHttpRequest,
   ): Promise<[number, Record<string, string>, string]>;
 };
-const target: McpTarget = {
+const target: ArtifactTarget = {
   kind: "slides",
   ref: { library: { type: "user" }, key: "SLIDE001" },
 };
@@ -312,6 +314,10 @@ test("HTTP grants activate per connection, rotate without losing scope, and drai
   const allowed = await request(opened, token);
   assert.equal(allowed.status, 200);
   assert.equal(allowed.body.result.resources[0].name, "证据表");
+  assert.equal(
+    allowed.body.result.resources[0].uri,
+    "scholar-sketch://slides/user/SLIDE001",
+  );
   assert.equal(allowed.headers["Cache-Control"], "no-store");
   assert.deepEqual(getFeedbackConsumerIds(target), [grant.id]);
   // Folder edits must preserve an already authenticated catalog request.
@@ -650,3 +656,53 @@ test(
     }
   },
 );
+
+test("local tasks never activate a client and only the relevant authorization cancels and drains them", async (t) => {
+  const { target } = await slidesHttpHost(t);
+  const create = async (name: string) =>
+    (await grantLocalMcp({ name, targets: [target], scopes: ["read"] })).grant;
+  const a = await create("A"),
+    b = await create("B");
+  const catalogs = await localTaskCatalogs();
+  assert.deepEqual(
+    catalogs.map((c) => [c.name, c.writable, c.resources[0].uri]),
+    [
+      ["A", false, targetURI(target)],
+      ["B", false, targetURI(target)],
+    ],
+  );
+  const start = async (id: string) => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>(),
+      finish = Promise.withResolvers<void>();
+    const task = withLocalTaskGrant(id, controller, async (grant, check) => {
+      assert.equal(grant.id, id);
+      assert.equal(grant.httpActivated, false);
+      check();
+      started.resolve();
+      await finish.promise;
+      assert.throws(check);
+    });
+    await started.promise;
+    return { signal: controller.signal, finish, task };
+  };
+  const one = await start(a.id),
+    two = await start(b.id);
+  let drained = false;
+  const cancel = new Promise<void>((resolve) =>
+    one.signal.addEventListener("abort", () => resolve(), { once: true }),
+  );
+  const revoking = revokeLocalMcp(a.id).then(() => {
+    drained = true;
+  });
+  await cancel;
+  assert.equal(drained, false);
+  assert.equal(two.signal.aborted, false);
+  one.finish.resolve();
+  await Promise.all([one.task, revoking]);
+  assert.equal((await listLocalMcpGrants())[0].httpActivated, false);
+  await rotateLocalMcpCredential(b.id);
+  assert.equal(two.signal.aborted, true);
+  two.finish.resolve();
+  await two.task;
+});

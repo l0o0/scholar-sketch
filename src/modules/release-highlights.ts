@@ -15,6 +15,23 @@ export interface ReleaseHighlights {
  */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "0.2.36",
+    features: [
+      {
+        title: "feature-updates-agent-task-title",
+        body: "feature-updates-agent-task-body",
+      },
+      {
+        title: "feature-updates-reference-location-title",
+        body: "feature-updates-reference-location-body",
+      },
+      {
+        title: "feature-updates-frame-details-title",
+        body: "feature-updates-frame-details-body",
+      },
+    ],
+  },
+  {
     version: "0.2.35",
     features: [
       {

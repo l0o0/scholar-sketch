@@ -48,6 +48,9 @@ export interface DocumentLinkCandidate {
   icon?: string;
   /** The first author of the item (or its parent for notes/attachments). */
   author?: string;
+  year?: string;
+  /** Bibliographic display data only. The PDF itself remains the link target. */
+  pdfParent?: DocumentLinkCandidate;
   href: string;
   /** Actual attachment filename for Markdown notes. */
   filename?: string;
@@ -132,6 +135,12 @@ function itemAvailable(item: Zotero.Item): boolean {
   }
 }
 
+function isPdfAttachment(item: Zotero.Item): boolean {
+  return (
+    item.isPDFAttachment?.() ?? item.attachmentContentType === "application/pdf"
+  );
+}
+
 function itemPresentation(
   item: Zotero.Item,
   kind: DocumentLinkCandidateKind,
@@ -142,7 +151,7 @@ function itemPresentation(
       const label = Zotero.ItemTypes.getLocalizedString(item.itemTypeID);
       if (typeof label === "string" && label.length > 0 && label.length <= 100)
         kindLabel = label;
-      if (kind === "attachment" && item.isPDFAttachment?.()) kindLabel = "PDF";
+      if (kind === "attachment" && isPdfAttachment(item)) kindLabel = "PDF";
     } catch {
       // Older wrappers may not expose the localized native type registry.
     }
@@ -524,7 +533,18 @@ async function loadLinkItems(ids: readonly number[]): Promise<Zotero.Item[]> {
   return items;
 }
 
-/** Describe only explicitly referenced items, without searching or reading bodies. */
+function publicationYear(item: Zotero.Item): string | undefined {
+  try {
+    return String(item.getField("year") || item.getField("date") || "").match(
+      /\b(?!0000)\d{4}\b/,
+    )?.[0];
+  } catch {
+    // A partial itemData load can leave the date inaccessible.
+    return undefined;
+  }
+}
+
+/** Describe only explicitly referenced items and their source metadata, never bodies. */
 export async function describeDocumentLinkTargets(
   targets: readonly { libraryID: number; key: string }[],
 ): Promise<DocumentLinkCandidate[]> {
@@ -546,6 +566,17 @@ export async function describeDocumentLinkTargets(
       if (!candidate) continue;
       const author = firstAuthor(item);
       if (author) candidate.author = author;
+      if (candidate.kind === "regular") {
+        candidate.year = publicationYear(item);
+      } else if (candidate.kind === "attachment" && isPdfAttachment(item)) {
+        const parent = authorItem(item);
+        const paper = parent && candidateFromItem(parent);
+        if (paper && parent) {
+          paper.author = author;
+          paper.year = publicationYear(parent);
+          candidate.pdfParent = paper;
+        }
+      }
       candidates.push(candidate);
     }
   }

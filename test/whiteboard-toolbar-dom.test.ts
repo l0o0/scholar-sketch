@@ -728,13 +728,132 @@ test("expanded properties avoid the card on each available side", () => {
   }
 });
 
+test("scrolling template details keep a stable height below the selection toolbar", async (t) => {
+  const win = installDom(t);
+  const host = win.document.createElement("div");
+  win.document.body.append(host);
+  host.getBoundingClientRect = () => new win.DOMRect(0, 0, 1000, 565);
+  const root = createRoot(host);
+  const model = createAcademicNode("note", { x: 85, y: 190 }, "note");
+  await act(async () =>
+    root.render(
+      createElement(
+        Fragment,
+        null,
+        createElement("div", {
+          className: "zmd-board-style-bar is-selection",
+          ref: (element: HTMLDivElement | null) => {
+            if (element)
+              element.getBoundingClientRect = () =>
+                new win.DOMRect(12, 134, 420, 44);
+          },
+        }),
+        createElement(PropertiesPanel, {
+          labels,
+          node: {
+            id: model.id,
+            type: model.kind,
+            position: model.position,
+            data: { model },
+          },
+          position: { ...model.position, width: 288, height: 185 },
+          noteTemplates: [],
+          onOpen: () => {},
+          onRefreshSource: () => {},
+          onCopy: () => {},
+          onDelete: () => {},
+        }),
+      ),
+    ),
+  );
+  const panel = host.querySelector("aside")!;
+  const body = panel.querySelector(".zmd-board-properties-details-body")!;
+  panel.querySelector("details")!.open = true;
+  // Measurements from a 565px-high board before and after avoiding the toolbar.
+  Object.defineProperty(body, "scrollHeight", { value: 354 });
+  const resize = async (height: number) => {
+    Object.defineProperty(panel, "scrollHeight", {
+      value: height - 2,
+      configurable: true,
+    });
+    Object.defineProperty(body, "clientHeight", {
+      value: height - 125,
+      configurable: true,
+    });
+    await act(async () => {
+      win.dispatchEvent(new win.Event("resize"));
+      await new Promise<void>((resolve) =>
+        win.requestAnimationFrame(() => resolve()),
+      );
+    });
+    return panel.style.getPropertyValue("--zmd-properties-max-height");
+  };
+  assert.equal(await resize(420), "367px");
+  assert.equal(await resize(367), "367px");
+  await act(async () => root.unmount());
+});
+
+test("frame properties show a single name, membership and canvas size independent of zoom", async (t) => {
+  const win = installDom(t);
+  const container = win.document.createElement("div");
+  win.document.body.append(container);
+  const root = createRoot(container);
+  const model = createAcademicNode("frame", { x: 0, y: 0 }, "research");
+  const actions: string[] = [];
+  const render = async (title: string, members: number) =>
+    act(async () =>
+      root.render(
+        createElement(PropertiesPanel, {
+          node: {
+            id: model.id,
+            type: model.kind,
+            position: model.position,
+            data: { model: { ...model, title } },
+          },
+          labels: {
+            ...labels,
+            kindFrame: "Frame",
+            groupMembers: "{count} cards",
+            copy: "Copy",
+            delete: "Delete",
+            close: "Close",
+          },
+          position: { x: 100, y: 80, width: 240, height: 160 },
+          frameMembers: members,
+          onOpen: () => {},
+          onRefreshSource: () => {},
+          onCopy: (id: string) => actions.push("copy " + id),
+          onDelete: (id: string) => actions.push("delete " + id),
+          onClose: () => actions.push("close"),
+        }),
+      ),
+    );
+  await render("Frame", 3);
+  const panel = container.querySelector("aside")!;
+  assert.equal(panel.textContent.match(/Frame/g)?.length, 1);
+  assert.match(panel.textContent, /3 cards/);
+  assert.match(panel.textContent, /480 × 320/);
+  await render("Methods", 0);
+  assert.equal(panel.querySelector("h2")!.textContent, "Methods");
+  assert.match(panel.textContent, /0 cards/);
+  for (const name of ["Copy", "Delete", "Close"]) {
+    const button = [...panel.querySelectorAll("button")].find(
+      (b) => (b.getAttribute("aria-label") || b.textContent) === name,
+    );
+    assert.ok(button);
+    button.click();
+  }
+  assert.deepEqual(actions, ["copy research", "delete research", "close"]);
+  await act(async () => root.unmount());
+});
+
 test("properties show full details immediately and reset per node", async (t) => {
   const window = installDom(t);
   const container = window.document.createElement("div");
   window.document.body.append(container);
   const root = createRoot(container);
   const first = createAcademicNode("note", { x: 0, y: 0 }, "first-note", {
-    content: "First note",
+    content: "# First note\n\nRead the paper",
   });
   const second = createAcademicNode("note", { x: 0, y: 0 }, "second-note", {
     content: "Second note",
@@ -760,6 +879,8 @@ test("properties show full details immediately and reset per node", async (t) =>
   assert.equal(container.querySelector("details"), null);
   assert.ok(container.querySelector(".zmd-board-properties.is-expanded"));
   assert.ok(container.querySelector(".zmd-board-properties-details-body"));
+  assert.equal(container.querySelector("h2")!.textContent, "First note");
+  assert.match(container.textContent, /Read the paper/);
   assert.equal(
     Array.from(container.querySelectorAll("button")).some((button) =>
       /Edit|Style/.test(button.textContent ?? ""),

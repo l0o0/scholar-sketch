@@ -1,13 +1,9 @@
 import { getString } from "../../utils/locale";
 import { button, element } from "../research-package/ui-content";
 import { pickZoteroItems } from "../item-picker";
-import {
-  mcpTargetForItem,
-  targetURI,
-  type McpGrant,
-  type McpScope,
-  type McpTarget,
-} from "./contract";
+import { mcpTargetForItem } from "./target-access";
+import { targetURI, type ArtifactTarget } from "../research-package/target";
+import type { McpGrant, McpScope } from "./contract";
 import { supportsWorkspaceFileImport } from "./workspace-assets";
 import {
   mcpWorkspaceSelections,
@@ -32,7 +28,7 @@ const scopes = [
   "write",
 ] as const satisfies readonly McpScope[];
 
-type SelectedTarget = { target: McpTarget; title: string };
+type SelectedTarget = { target: ArtifactTarget; title: string };
 
 export function bindMcpPreferencePane(doc: Document): () => void {
   mounted.get(doc)?.();
