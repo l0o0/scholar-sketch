@@ -50,31 +50,32 @@ The [Scholar Sketch Skill](skills/scholar-sketch/SKILL.md) teaches an agent how 
 
 ### Ask your AI agent to install the Skill
 
-Copy this prompt into an agent that supports Skills and can write local files.
+**Recommended** — Go to **Zotero Settings → Scholar Sketch → Open Settings → MCP → Copy setup instructions**. Paste the instructions into a local agent that can install Skills. They include the matching `SKILL.md`, your plugin version, and the current loopback URL, with no credentials. If Zotero’s HTTP service is offline, the instructions say the URL is unavailable.
+
+The agent installs the Skill and helps connect its MCP client to the plugin’s built-in server. For a new connection, choose the documents and permissions yourself in **MCP**. Import the credentials through the client’s secure input or a private local configuration file. **Never paste credentials or the JSON/TOML configuration into chat.** Once connected, the agent runs a read-only check and suggests a first task.
+
+You can also paste this request directly into your agent.
 
 ```text
-Install the scholar-sketch Skill for this client from
+Read SKILL.md in the official folder below. Follow its setup steps to install
+the scholar-sketch Skill for this client and connect to Zotero's built-in MCP server.
 https://github.com/l0o0/scholar-sketch/tree/main/skills/scholar-sketch
-If you know my plugin version, use the matching release tag when available.
-Check that SKILL.md declares "name: scholar-sketch". Install only that folder
-in the client's user-level Skills directory. Leave MCP settings unchanged.
-Skip identical copies and ask before replacing a different version.
-Verify discovery and report the installation path and any reload needed.
+Prefer the file matching my plugin version. Ask before replacing local changes.
+Never request or display credentials in chat. Run read-only checks, report the
+results and give me a sample request.
 ```
 
-Alternatively, use the [Skills CLI](https://github.com/vercel-labs/skills) with Node.js. Choose your client when prompted, then reload its Skills.
+**Manual Skill installation** — On GitHub, open the [Skill folder](https://github.com/l0o0/scholar-sketch/tree/main/skills/scholar-sketch), select the tag matching your plugin version, and copy the folder into the client's user Skills directory. Keep the path `scholar-sketch/SKILL.md`. Alternatively, use the [Skills CLI](https://github.com/vercel-labs/skills) with Node.js, choose your client, and reload its Skills.
 
 ```sh
 npx skills add l0o0/scholar-sketch --skill scholar-sketch -g
 ```
 
-For an exact match with your installed plugin, open **Zotero Settings → Scholar Sketch → Local MCP connections → Copy Agent Skill**. Save the clipboard as `scholar-sketch/SKILL.md` in the client's Skills directory. Use just one installation method.
-
 ### Connect a local MCP client
 
 Use Zotero 10 or later and a client on the same computer that supports Streamable HTTP with MCP `2026-07-28`. Keep Zotero running with its local HTTP service enabled.
 
-1. In **Zotero Settings → Scholar Sketch → Local MCP connections**, name the connection, choose one test document, keep **Read** only, and click **Authorize connection**. Selecting a parent also shares future supported attachments.
+1. In **Zotero Settings → Scholar Sketch → Open Settings → MCP**, name the connection, choose one test document, keep **Read** only, and click **Authorize connection**. Selecting a parent also shares future supported attachments.
 2. **The copied configuration contains a secret.** Keep it out of chat, issues, and repositories. Use **Copy HTTP configuration (JSON)** and merge the new entry under `mcpServers` in your client's user settings. For a compatible Codex client, use **Copy Codex configuration (TOML)** and merge the table into `~/.codex/config.toml`. The configuration format alone does not guarantee protocol support.
 3. Reload the client and try this read-only check.
 

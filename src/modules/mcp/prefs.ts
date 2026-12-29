@@ -1,9 +1,10 @@
+import { version } from "../../../package.json";
 import { getString } from "../../utils/locale";
 import { button, element } from "../research-package/ui-content";
 import { pickZoteroItems } from "../item-picker";
 import { mcpTargetForItem } from "./target-access";
 import { targetURI, type ArtifactTarget } from "../research-package/target";
-import type { McpGrant, McpScope } from "./contract";
+import { MCP_HTTP_VERSION, type McpGrant, type McpScope } from "./contract";
 import { supportsWorkspaceFileImport } from "./workspace-assets";
 import {
   mcpWorkspaceSelections,
@@ -97,19 +98,43 @@ export function mountMcpSettings(root: HTMLElement): () => void {
   const status = element(doc, "p");
   status.setAttribute("role", "status");
   const httpStatus = element(doc, "p");
-  const copySkill = button(doc, getString("mcp-prefs-copy-skill"), () => {
+  const copySetup = button(doc, getString("mcp-prefs-copy-setup"), () => {
     void action(async () => {
       const content = await Zotero.File.getContentsFromURLAsync(
         `chrome://${addon.data.config.addonRef}/content/mcp/scholar-sketch/SKILL.md`,
       );
-      if (typeof content !== "string" || !content.trim())
+      if (disposed) return;
+      if (
+        typeof content !== "string" ||
+        !/^---\r?\nname: scholar-sketch\r?\n/.test(content)
+      )
         throw new Error("Agent skill unavailable");
-      if (!disposed) copy(content);
-    }, "mcp-prefs-copy-failed");
+      // This text goes into a chat. Never include a grant or client configuration.
+      const endpoint =
+        getLocalMcpHttpUrl() ?? getString("mcp-prefs-http-offline");
+      const download =
+        "https://raw.githubusercontent.com/l0o0/scholar-sketch/v" +
+        version +
+        "/skills/scholar-sketch/SKILL.md";
+      copy(
+        [
+          getString("mcp-prefs-setup-prompt"),
+          "",
+          "Scholar Sketch v" + version,
+          "MCP · Streamable HTTP " + MCP_HTTP_VERSION,
+          endpoint,
+          download,
+          "",
+          content,
+        ].join("\n"),
+        "mcp-prefs-setup-copied",
+      );
+    }, "mcp-prefs-setup-failed");
   });
+  copySetup.title = getString("mcp-prefs-setup-hint");
   const service = element(doc, "div");
   service.className = "zmd-mcp-service";
-  service.append(httpStatus, copySkill);
+  service.append(httpStatus, copySetup);
   root.replaceChildren(explanation, service, form, listHeading, list, status);
   renderNewRoots();
 
@@ -120,7 +145,7 @@ export function mountMcpSettings(root: HTMLElement): () => void {
   function syncControls() {
     form.setAttribute("aria-busy", String(busy));
     select.disabled = name.disabled = permissions.disabled = busy;
-    copySkill.disabled = busy;
+    copySetup.disabled = busy;
     for (const action of newRoots.querySelectorAll<HTMLButtonElement>("button"))
       action.disabled = busy;
     create.disabled = busy || !name.value.trim() || !selected.length;
@@ -187,16 +212,9 @@ export function mountMcpSettings(root: HTMLElement): () => void {
     }, "mcp-prefs-picker-failed");
   }
 
-  function copy(
-    text: string,
-    success: Parameters<typeof getString>[0] = "mcp-prefs-copied",
-  ) {
-    try {
-      new ztoolkit.Clipboard().addText(text, "text/unicode").copy();
-      announce(success);
-    } catch {
-      announce("mcp-prefs-copy-failed");
-    }
+  function copy(text: string, success: Parameters<typeof getString>[0]) {
+    new ztoolkit.Clipboard().addText(text, "text/unicode").copy();
+    announce(success);
   }
 
   function copyHttpConfig(id: string, format: "json" | "toml") {

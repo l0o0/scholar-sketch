@@ -6,6 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Window } from "happy-dom";
+import { version } from "../package.json";
+import { MCP_HTTP_VERSION } from "../src/modules/mcp/contract";
 import { SLIDES_MIME_TYPE } from "../src/modules/slides/detect";
 import { createMarkdownModalController } from "../src/modules/markdown/modal";
 import {
@@ -220,8 +222,26 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   assert.equal(read.disabled && read.checked, true);
   assert.equal(write.checked, false);
   await until(() => form.getAttribute("aria-busy") === "false");
-  button("mcp-prefs-copy-skill").click();
-  await until(() => clipboard === skill);
+  const copySetup = button("mcp-prefs-copy-setup");
+  const status = () => panel.querySelector("[role=status]")?.textContent;
+  copySetup.click();
+  await until(() => status() === getString("mcp-prefs-setup-copied"));
+  const setup = clipboard;
+  const skillStart = setup.indexOf("\n---\n") + 1;
+  assert.ok(skillStart > 0);
+  assert.equal(setup.slice(skillStart), skill);
+  const instructions = setup.slice(0, skillStart);
+  assert.ok(instructions.includes(getString("mcp-prefs-setup-prompt")));
+  assert.ok(instructions.includes(MCP_HTTP_VERSION));
+  assert.ok(instructions.includes("http://127.0.0.1:23155/scholar-sketch/mcp"));
+  assert.ok(
+    instructions.includes(
+      "https://raw.githubusercontent.com/l0o0/scholar-sketch/v" +
+        version +
+        "/skills/scholar-sketch/SKILL.md",
+    ),
+  );
+  assert.deepEqual(await listLocalMcpGrants(), []);
   button("mcp-prefs-add-workspace").click();
   await until(() => form.textContent?.includes(selectedAlias) === true);
   name.value = "Methods client";
@@ -295,6 +315,23 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
     Object.keys(client).sort(),
     [registered.id, second.id].map((id) => "scholar-sketch-" + id).sort(),
   );
+  // A failed copy must not invite the user to paste the previous secret.
+  const previous = clipboard;
+  const failure = t.mock.method(
+    globalBindings.Zotero.File,
+    "getContentsFromURLAsync",
+    async () => {
+      throw new Error("Bundled file unavailable");
+    },
+  );
+  copySetup.click();
+  await until(() => status() === getString("mcp-prefs-setup-failed"));
+  assert.equal(clipboard, previous);
+  failure.mock.restore();
+  copySetup.click();
+  await until(() => status() === getString("mcp-prefs-setup-copied"));
+  // Names, paths, target IDs and credentials must not affect text meant for chat.
+  assert.ok(clipboard === setup);
   const otherCredential =
     client["scholar-sketch-" + second.id].headers.Authorization;
   confirm = true;
@@ -376,6 +413,13 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   button("mcp-prefs-revoke").click();
   await until(() => !panel.querySelector(".zmd-mcp-connection"));
   assert.deepEqual(await listLocalMcpGrants(), []);
+  await stopLocalMcp();
+  copySetup.click();
+  await until(() => status() === getString("mcp-prefs-setup-copied"));
+  assert.ok(clipboard.includes(getString("mcp-prefs-http-offline")));
+  assert.ok(!clipboard.includes("127.0.0.1:23155"));
+  assert.ok(clipboard.endsWith(skill));
+  await startLocalMcp();
   modal.close();
   assert.equal(panel.childElementCount, 0);
   globalBindings.Zotero.isMac = false;

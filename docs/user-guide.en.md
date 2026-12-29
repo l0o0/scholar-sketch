@@ -549,11 +549,17 @@ Keep the original `.canvas` file if you want to continue editing the layout. Whi
 
 ## Ask an agent
 
-Install Pi or [Oh My Pi](https://github.com/can1357/oh-my-pi) (OMP) and configure a default model. For OMP, run `omp setup` in a terminal. Open **Settings → Scholar Sketch → Local MCP connections** and authorize a stored Markdown, whiteboard, or slides attachment. This workflow uses local RPC and requires no additional Skill or HTTP client configuration. It has been tested on macOS with Pi 1.8.0 and OMP 17.2.4.
+Install Pi or [Oh My Pi](https://github.com/can1357/oh-my-pi) (OMP) and configure a default model. For OMP, run `omp setup` in a terminal. In **Zotero Settings → Scholar Sketch**, click **Open Settings**. Select **Agent** in the Scholar Sketch sidebar to choose Pi or OMP. Enter an absolute executable path for each program or leave it blank for automatic detection. Click **Done** to save.
+
+Select **MCP** in the same sidebar and authorize a stored Markdown, whiteboard, or slides attachment. Connection changes take effect immediately and remain in place when you close settings. This workflow uses local RPC and requires no additional Skill or HTTP client configuration. It has been tested on macOS with Pi 1.8.0 and OMP 17.2.4.
 
 Right-click the attachment and select **Ask an agent…**. Choose **Pi** or **OMP**. Check the document and connection, enter your request, and choose **Start task**. To change the program, click the settings icon in the top right and enter its absolute path. The plugin remembers the two paths separately and selects the last agent that started successfully. Each task starts read-only. To submit changes, grant write access and select **Allow edits** for that task. A selection points to an area of interest. The configured model can receive the entire saved document, including when using a remote provider.
 
 Follow-up instructions appear below your request once the agent acknowledges them. Closing the panel keeps the task running. Reopen it in the same window to see progress. When the task finishes, choose **Copy answer** to copy the original Markdown. Stopping a task preserves changes already saved. Check review suggestions in the Markdown sidebar. After a conflict, check and save your work before starting a new task.
+
+### Connect another local agent
+
+In **Zotero Settings → Scholar Sketch → Open Settings → MCP**, choose **Copy setup instructions**. Paste them into a local agent to install the matching Skill, configure its MCP client, and run a read-only check. The instructions contain no credentials. Authorize documents yourself in **MCP** and import credentials through the client’s secure input or a private local configuration file. **Never paste credentials or JSON/TOML configuration into chat.** [Setup guide](../README.md#skills-and-mcp)
 
 For standalone OMP sessions, copy the [Skill folder](../skills/scholar-sketch) to `~/.omp/agent/skills/scholar-sketch/` and restart OMP. The Skill alone grants no document access. [OMP 17.2.4](https://github.com/can1357/oh-my-pi/blob/v17.2.4/packages/coding-agent/src/mcp/client.ts#L42) uses MCP `2025-03-26` over HTTP. Use **Ask an agent…** in Zotero to work with your documents until the client supports `2026-07-28`.
 
@@ -584,7 +590,7 @@ Local history contains versions from before saves, drafts preserved during sync,
 
 ## Customize appearance and shortcuts
 
-In the Markdown editor, open **More → Settings**. You can also select **Scholar Sketch** in Zotero Settings and click **Open Settings**.
+In the Markdown editor, open **More → Settings**. You can also select **Scholar Sketch** in Zotero Settings and click **Open Settings**. Links beside the version number open the GitHub repository, releases, and issue tracker.
 
 Under **Settings → Markdown → Top toolbar**, choose **Always show**, **Auto-hide**, or **Always hide** for note tabs and standalone windows. Saving applies the choice immediately, including to notes opened later. Your previous visibility choice is preserved until you change it.
 
@@ -619,11 +625,11 @@ Settings also let you choose system, light, or dark appearance and configure YAM
 
 ## Find help and discover new features
 
-In Zotero Settings, select **Scholar Sketch** and click **User guide** to open the guide, or **What’s new** to revisit the current version's feature highlights. The **General** and **About** pages in the editor settings also provide a user guide button. The guide follows Zotero's interface language: Chinese interfaces open the Chinese guide, and other languages open this English guide. Use the language links at the top of the repository guides to switch languages.
+Go to **Zotero Settings → Scholar Sketch → Open Settings → About** to see **What’s new** and the full release notes. Choose **Open user guide** here or on the **General** page. The guide follows Zotero's interface language: Chinese interfaces open the Chinese guide, and other languages open this English guide. Use the language links at the top of the repository guides to switch languages.
 
 ![General settings with appearance options and the Open user guide button](screenshots/settings-general.webp)
 
-After an update, feature highlights appear once when a Markdown note or whiteboard is first successfully opened and displayed. Both editors share the seen-version record: viewing the highlights in a whiteboard means they will not appear again when you open Markdown, and vice versa. They do not take editing focus or block your work. You can revisit the summary and full release notes on the editor settings' **About** page, or reopen the highlights through **What’s new** in Zotero Settings.
+After an update, feature highlights appear once when a Markdown note or whiteboard is first successfully opened and displayed. Both editors share the seen-version record: viewing the highlights in a whiteboard means they will not appear again when you open Markdown, and vice versa. They do not take editing focus or block your work.
 
 ## Frequently asked questions
 
