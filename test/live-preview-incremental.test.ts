@@ -360,7 +360,12 @@ test("editing a Setext delimiter refreshes the preceding paragraph spacing", asy
 });
 
 test("Live keeps list text aligned on activation and selections visible over filled blocks", async (t) => {
-  const doc = "- **A long item**\n- [ ] Task\n\n> Quote";
+  const doc = [
+    String.raw`- **负规划 1**：$s_0 = \emptyset \xrightarrow{a_1} \{z\}$（$a_1$ 需要 $p$）。`,
+    "- [ ] Task",
+    "",
+    "> Quote",
+  ].join("\n");
   const { view, win } = await fixture(t, doc);
   view.dispatch({
     effects: StateEffect.appendConfig.of([
@@ -376,6 +381,13 @@ test("Live keeps list text aligned on activation and selections visible over fil
   const gutter = style(".zmd-lp-list-marker").minWidth;
   assert.ok(gutter);
   assert.equal(style(".zmd-lp-list").textIndent, `-${gutter}`);
+  const formula = style(".zmd-lp-list .zmd-lp-math");
+  assert.equal(parseFloat(formula.textIndent), 0);
+  assert.equal(
+    formula.display,
+    "inline",
+    "stretchy arrows need their full MathML width in the text flow",
+  );
   view.dispatch({ selection: { anchor: 5 } });
   assert.equal(style(".zmd-lp-list > .zmd-lp-syntax").minWidth, gutter);
   assert.notEqual(

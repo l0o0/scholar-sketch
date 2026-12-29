@@ -24,9 +24,11 @@ export class MathWidget extends WidgetType {
     dom.contentEditable = "false";
     dom.dataset.zmdMathFrom = String(this.formula.from);
     dom.dataset.zmdMathTo = String(this.formula.to);
+    // An inline-block inherits the list's hanging indent and Gecko can
+    // underestimate its width when MathML stretches labelled arrows.
     dom.style.cssText = display
       ? "display:block;text-align:center;overflow-x:auto;max-width:100%;padding:.5em 0;"
-      : "display:inline-block;vertical-align:middle;max-width:100%;";
+      : "display:inline;vertical-align:middle;text-indent:0;";
     dom.innerHTML = renderMath(this.formula.content, this.formula.display);
     dom.addEventListener("mousedown", (event) => {
       if ((event as MouseEvent).button !== 0 || view.state.readOnly) return;

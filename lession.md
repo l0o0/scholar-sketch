@@ -77,6 +77,8 @@
 
 - **白板属性浮窗** 在 Zotero 11.0-beta.15 的 565 像素高画布里展开自定义模板，用浮窗外层高度避让工具栏，内部滚动会让高度在 367 和 420 像素之间反复切换。定位时要计入滚动区被裁掉的内容。[回归测试](test/whiteboard-toolbar-dom.test.ts) 复现两次测量，明暗主题下另用实机连续观察 10 帧并滚到底，确认保存按钮完整可见。
 
+- **行内公式与列表**　[#138](https://github.com/l0o0/scholar-sketch/issues/138) 中，列表负缩进让公式压住前文。清零缩进后，Gecko 仍低估了含三段长箭头的 `inline-block` 宽度，公式向右溢出约 17 px。让 MathML 按行内宽度排版后，在 macOS 的 Zotero 11.0-beta.15 中测量公式与外框的左右边界，原样例 16 处均吻合。[回归测试](test/live-preview-incremental.test.ts) 仅检查计算样式，实际宽度需在宿主验证。未在反馈者的 Windows 环境复核。
+
 ## L-005 原生 HTML 挂载可能移除 Zotero 链接
 
 - **适用场景** 在 Zotero chrome 文档或其白板 iframe 中挂载 Markdown 渲染结果。
