@@ -15,6 +15,23 @@ export interface ReleaseHighlights {
  */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "0.2.37",
+    features: [
+      {
+        title: "feature-updates-inline-math-title",
+        body: "feature-updates-inline-math-body",
+      },
+      {
+        title: "feature-updates-unified-settings-title",
+        body: "feature-updates-unified-settings-body",
+      },
+      {
+        title: "feature-updates-mcp-setup-title",
+        body: "feature-updates-mcp-setup-body",
+      },
+    ],
+  },
+  {
     version: "0.2.36",
     features: [
       {
