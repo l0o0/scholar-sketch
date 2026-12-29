@@ -68,7 +68,10 @@ import {
 import { slidesTabSave, closeSlidesViews } from "./modules/slides/view";
 import { ensureDOMGlobals } from "./utils/dom";
 import { getString, initLocale } from "./utils/locale";
-import { bindMarkdownSettingsPreferencePane } from "./modules/markdown/settings";
+import {
+  bindMarkdownSettingsPreferencePane,
+  closeStandaloneSettings,
+} from "./modules/markdown/settings";
 import { disposeMarkdownRenderer } from "./modules/markdown/async-render";
 import {
   clearNoteLibraries,
@@ -290,6 +293,7 @@ async function onShutdown(isAppShutdown = false): Promise<void> {
   await runShutdownSteps(
     [
       ["retainWorkspace", retainWorkspaceOnShutdown],
+      ["standaloneSettings", closeStandaloneSettings],
       ["featureUpdates", disposeFeatureUpdates],
       ["attachmentZipCompatibility", unregisterAttachmentZipCompatibility],
       ["attachmentIcons", unregisterAttachmentIcons],

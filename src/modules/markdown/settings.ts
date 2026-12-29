@@ -37,6 +37,10 @@ export async function saveMarkdownSettings(
   applyWhiteboardSettings();
 }
 
+export function closeStandaloneSettings(): void {
+  activeSettings?.destroy();
+}
+
 export function openMarkdownSettings(
   win?: _ZoteroTypes.MainWindow,
   page?: SettingsPageID,
@@ -53,7 +57,7 @@ export function openMarkdownSettings(
     if (page) activeSettings.selectPage(page);
     return;
   }
-  activeSettings?.destroy();
+  closeStandaloneSettings();
   injectMarkdownStyles(target);
   const host = target.document.createElement("div");
   host.className = "zotero-markdown-root zotero-markdown-settings-host";
