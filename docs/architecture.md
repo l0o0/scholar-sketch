@@ -421,7 +421,11 @@ Markdown 文件保存正文。宿主按正文修订和文本范围定位审阅�
 
 ## Agent 接口与本机 MCP
 
-插件的 `api.version = 7`。客户端通过 `capabilities.get()` 查询支持的操作、格式和限制，用 `sync.finishBatch(itemIDs)` 为有待上传文件的批次请求一次 Zotero 同步。宿主在 Zotero 的本机 HTTP 服务上注册 MCP 端点，每次请求独立鉴权，按授权的文库、目标和操作范围调用领域接口。已激活连接的审阅回执分别保存在本机。详见[本机 MCP](research-mcp.md)。
+插件的 `api.version = 7`。客户端通过 `capabilities.get()` 查询支持的操作、格式和限制，用 `sync.finishBatch(itemIDs)` 为有待上传文件的批次请求一次 Zotero 同步。
+
+Scholar Sketch 主设置窗口的 [MCP 页面](../src/modules/mcp/prefs.ts)直接管理本机连接。授权、撤销、轮换凭据和文件导入目录变更立即生效，关闭设置时丢弃草稿不会回滚这些操作。
+
+宿主在 Zotero 的本机 HTTP 服务上注册 MCP 端点，每次请求独立鉴权，按授权的文库、目标和操作范围调用领域接口。已激活连接的审阅回执分别保存在本机。详见[本机 MCP](research-mcp.md)。
 
 ## 决策记录：产物访问与 Agent 调度分开（2026-12-26）
 

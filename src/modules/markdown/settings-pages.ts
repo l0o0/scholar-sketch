@@ -7,6 +7,7 @@ export type SettingsPageID =
   | "whiteboard"
   | "slides"
   | "agents"
+  | "mcp"
   | "shortcuts"
   | "about";
 
@@ -19,7 +20,8 @@ export interface SettingsPage {
     | "info"
     | "canvas"
     | "palette"
-    | "pointer";
+    | "pointer"
+    | "link";
 }
 
 export const SETTINGS_PAGES: readonly SettingsPage[] = [
@@ -28,6 +30,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "whiteboard", icon: "canvas" },
   { id: "slides", icon: "palette" },
   { id: "agents", icon: "pointer" },
+  { id: "mcp", icon: "link" },
   { id: "shortcuts", icon: "keyboard" },
   { id: "about", icon: "info" },
 ];

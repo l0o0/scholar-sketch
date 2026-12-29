@@ -20,8 +20,6 @@ import {
   setLocalMcpWorkspaceRoots,
 } from "./server";
 
-const mounted = new WeakMap<Document, () => void>();
-
 const scopes = [
   "read",
   "review",
@@ -30,11 +28,10 @@ const scopes = [
 
 type SelectedTarget = { target: ArtifactTarget; title: string };
 
-export function bindMcpPreferencePane(doc: Document): () => void {
-  mounted.get(doc)?.();
-  const root = doc.getElementById("zotero-scholar-sketch-mcp");
+export function mountMcpSettings(root: HTMLElement): () => void {
+  const doc = root.ownerDocument;
   const window = doc.defaultView;
-  if (!root || !window) return () => {};
+  if (!window) return () => {};
   const win: Window = window;
   let disposed = false;
   let busy = false;
@@ -42,11 +39,11 @@ export function bindMcpPreferencePane(doc: Document): () => void {
   let workspaceRoots: string[] = [];
   let grants: McpGrant[] = [];
 
-  const heading = element(doc, "h2", getString("mcp-prefs-title"));
   const explanation = element(doc, "p", getString("mcp-prefs-description"));
   const form = element(doc, "form");
   const nameLabel = element(doc, "label", getString("mcp-prefs-name"));
   const name = element(doc, "input");
+  name.type = "text";
   name.required = true;
   name.maxLength = 120;
   nameLabel.append(name);
@@ -90,17 +87,13 @@ export function bindMcpPreferencePane(doc: Document): () => void {
       }),
     );
   }
-  form.append(
-    nameLabel,
-    select,
-    targets,
-    containerScope,
-    permissions,
-    newRoots,
-    create,
-  );
+  const identity = element(doc, "div");
+  identity.className = "zmd-mcp-identity";
+  identity.append(nameLabel, select);
+  form.append(identity, targets, containerScope, permissions, newRoots, create);
   const list = element(doc, "div");
-  const listHeading = element(doc, "h3", getString("mcp-prefs-connections"));
+  const listHeading = element(doc, "h4", getString("mcp-prefs-connections"));
+  listHeading.hidden = true;
   const status = element(doc, "p");
   status.setAttribute("role", "status");
   const httpStatus = element(doc, "p");
@@ -114,16 +107,10 @@ export function bindMcpPreferencePane(doc: Document): () => void {
       if (!disposed) copy(content);
     }, "mcp-prefs-copy-failed");
   });
-  root.replaceChildren(
-    heading,
-    explanation,
-    httpStatus,
-    copySkill,
-    form,
-    listHeading,
-    list,
-    status,
-  );
+  const service = element(doc, "div");
+  service.className = "zmd-mcp-service";
+  service.append(httpStatus, copySkill);
+  root.replaceChildren(explanation, service, form, listHeading, list, status);
   renderNewRoots();
 
   function selectedScopes() {
@@ -359,6 +346,8 @@ export function bindMcpPreferencePane(doc: Document): () => void {
             await refreshList();
           }),
         );
+      const actions = element(doc, "div");
+      actions.className = "zmd-mcp-actions";
       if (url) {
         row.append(
           element(
@@ -371,7 +360,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
             ),
           ),
         );
-        row.append(
+        actions.append(
           button(doc, getString("mcp-prefs-copy-http"), () =>
             copyHttpConfig(grant.id, "json"),
           ),
@@ -379,7 +368,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
             copyHttpConfig(grant.id, "toml"),
           ),
         );
-        row.append(
+        actions.append(
           button(doc, getString("mcp-prefs-rotate"), () => {
             if (
               !win.confirm(
@@ -417,9 +406,11 @@ export function bindMcpPreferencePane(doc: Document): () => void {
           );
         }, "mcp-prefs-revoke-failed");
       });
-      row.append(revoke);
+      actions.append(revoke);
+      row.append(actions);
       return row;
     });
+    listHeading.hidden = !rows.length;
     list.replaceChildren(
       ...(rows.length
         ? rows
@@ -457,18 +448,14 @@ export function bindMcpPreferencePane(doc: Document): () => void {
     if (disposed) return;
     disposed = true;
     root.replaceChildren();
-    root.removeEventListener("unload", dispose);
     win.removeEventListener("focus", refreshOnFocus);
     win.removeEventListener("unload", dispose);
-    mounted.delete(doc);
   };
   const refreshOnFocus = () => {
     if (!busy && !disposed) void action(refreshList, "mcp-prefs-load-failed");
   };
   win.addEventListener("focus", refreshOnFocus);
-  root.addEventListener("unload", dispose);
   win.addEventListener("unload", dispose);
-  mounted.set(doc, dispose);
   void action(refreshList, "mcp-prefs-load-failed");
 
   return dispose;

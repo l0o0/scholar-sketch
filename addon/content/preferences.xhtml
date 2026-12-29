@@ -6,87 +6,54 @@
   onload="Zotero.__addonInstance__.hooks.onPrefsEvent('load', { window })"
 >
   <html:style>
-    #zotero-markdown-preferences { max-width: 38rem; padding-top: 8px;
-    line-height: 1.6; } #zotero-markdown-preferences h2 { margin: 0 0 8px;
-    font-size: 1.1em; font-weight: 600; } #zotero-markdown-preferences p {
-    margin: 0; color: var(--fill-secondary, inherit); }
-    #zotero-markdown-preferences .zmd-pref-settings { display: flex;
-    flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px;
-    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-    border-radius: 12px; } #zotero-markdown-preferences button { appearance:
-    none; box-sizing: border-box; flex: none; width: fit-content; max-width:
-    100%; min-height: 34px; margin: 0; padding: 7px 18px; border: 1px solid
-    color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px;
-    background: color-mix(in srgb, currentColor 5%, transparent); color:
-    inherit; font: inherit; line-height: 1.4; white-space: normal; cursor:
-    pointer; } #zotero-markdown-preferences button:hover { background:
-    color-mix(in srgb, currentColor 9%, transparent); }
-    #zotero-markdown-preferences button:active { background: color-mix(in srgb,
-    currentColor 13%, transparent); } #zotero-markdown-preferences :is(button,
-    a):focus-visible { outline: 2px solid var(--color-accent, #3a7360);
-    outline-offset: 3px; } #zotero-markdown-preferences .zmd-pref-support {
-    margin-top: 24px; } #zotero-markdown-preferences .zmd-pref-help {
-    margin-top: 24px; } #zotero-markdown-preferences .zmd-pref-actions {
-    display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
-    #zotero-markdown-github { display: inline-block; max-width: 100%;
-    margin-top: 12px; color: var(--color-accent, LinkText);
-    text-underline-offset: 3px; overflow-wrap: anywhere; }
-    #zotero-markdown-preferences .zmd-pref-version { margin-top: 28px;
-    padding-top: 16px; border-top: 1px solid color-mix(in srgb, currentColor
-    12%, transparent); font-size: 0.85em; overflow-wrap: anywhere; }
-    #zotero-scholar-sketch-mcp { margin-top: 24px; } #zotero-scholar-sketch-mcp
-    form { display: grid; gap: 8px; justify-items: start; }
-    #zotero-scholar-sketch-mcp :is(input, fieldset, button) { font: inherit; }
-    #zotero-scholar-sketch-mcp label > input { margin-inline: 8px; }
-    #zotero-scholar-sketch-mcp button:disabled { opacity: .6; cursor: default; }
-    #zotero-scholar-sketch-mcp ul { margin-block: 0; }
-    #zotero-scholar-sketch-mcp ul:empty { display: none; }
-    #zotero-scholar-sketch-mcp :is(code, li) { overflow-wrap: anywhere; }
-    #zotero-scholar-sketch-mcp code { display: block; } .zmd-mcp-connection {
-    border-block-start: 1px solid color-mix(in srgb, currentColor 22%,
-    transparent); padding-block: 12px; } .zmd-mcp-connection button {
-    margin-inline-end: 8px; }
+    #zotero-markdown-preferences { display: flex; align-items: center;
+    flex-wrap: wrap; gap: 14px; padding: 16px; margin-block-start: 8px;
+    border-radius: 12px; border: 1px solid color-mix(in srgb, currentColor 14%,
+    transparent); background: light-dark(#fff, #29292b); }
+    #zotero-markdown-preferences img { width: 28px; height: 28px; padding: 9px;
+    border-radius: 12px; background: light-dark(#edf3f0, #384642); box-sizing:
+    content-box; } #zotero-markdown-preferences div { flex: 1 1 14rem;
+    min-width: 0; } #zotero-markdown-preferences h2 { font: inherit;
+    font-weight: 600; line-height: 1.4; margin: 0; }
+    #zotero-markdown-preferences p { display: flex; flex-wrap: wrap;
+    align-items: center; gap: 4px 12px; margin: 5px 0 0; font-size: .9em;
+    line-height: 1.4; color: var(--fill-secondary, inherit); }
+    #zotero-markdown-preferences p span { padding-inline-end: 12px;
+    border-inline-end: 1px solid color-mix(in srgb, currentColor 28%,
+    transparent); } #zotero-markdown-preferences a { color: light-dark(#2158bf,
+    #91baff); text-decoration: none; text-underline-offset: 3px; }
+    #zotero-markdown-preferences a:hover { text-decoration: underline; }
+    #zotero-markdown-open-settings { appearance: none; box-sizing: border-box;
+    margin: 0; min-height: 32px; max-height: none; height: auto; padding: 6px
+    16px; border: none; border-radius: 7px; background: #2861d9; color: white;
+    font: inherit; line-height: 1.4; cursor: pointer; }
+    #zotero-markdown-open-settings:hover { background: #1f54c3; }
+    #zotero-markdown-open-settings:active { background: #1847a9; }
+    #zotero-markdown-preferences :is(button, a):focus-visible { outline: 2px
+    solid var(--color-accent, #437aff); outline-offset: 3px; }
   </html:style>
-  <html:div class="zmd-pref-settings">
-    <html:div>
-      <html:h2 data-l10n-id="pref-settings-title"></html:h2>
-      <html:p data-l10n-id="pref-settings-description"></html:p>
-    </html:div>
-    <html:button
-      id="zotero-markdown-open-settings"
-      type="button"
-      data-l10n-id="pref-open-settings"
-    ></html:button>
+  <html:img
+    src="chrome://__addonRef__/content/icons/scholar-sketch-toolbar.svg"
+    alt=""
+  />
+  <html:div>
+    <html:h2 data-l10n-id="pref-settings-title"></html:h2>
+    <html:p>
+      <html:span
+        data-l10n-id="pref-help"
+        data-l10n-args='{"version":"__buildVersion__"}'
+      ></html:span>
+      <html:a id="zotero-markdown-github" data-l10n-id="pref-github"></html:a>
+      <html:a
+        id="zotero-markdown-releases"
+        data-l10n-id="pref-releases"
+      ></html:a>
+      <html:a id="zotero-markdown-issues" data-l10n-id="pref-issues"></html:a>
+    </html:p>
   </html:div>
-  <html:div class="zmd-pref-help">
-    <html:h2 data-l10n-id="pref-guide-title"></html:h2>
-    <html:p data-l10n-id="pref-guide-description"></html:p>
-    <html:div class="zmd-pref-actions">
-      <html:button
-        id="zotero-markdown-user-guide"
-        type="button"
-        data-l10n-id="pref-user-guide"
-      ></html:button>
-      <html:button
-        id="zotero-markdown-feature-updates"
-        type="button"
-        data-l10n-id="pref-feature-updates"
-      ></html:button>
-    </html:div>
-  </html:div>
-  <html:section id="zotero-scholar-sketch-mcp"></html:section>
-  <html:div class="zmd-pref-support">
-    <html:h2 data-l10n-id="pref-support-title"></html:h2>
-    <html:p data-l10n-id="pref-support-description"></html:p>
-    <html:a
-      id="zotero-markdown-github"
-      href="https://github.com/l0o0/scholar-sketch"
-      >github.com/l0o0/scholar-sketch</html:a
-    >
-  </html:div>
-  <html:p
-    class="zmd-pref-version"
-    data-l10n-id="pref-help"
-    data-l10n-args='{"time": "__buildTime__","name": "__addonName__","version":"__buildVersion__"}'
-  ></html:p>
+  <html:button
+    id="zotero-markdown-open-settings"
+    type="button"
+    data-l10n-id="pref-open-settings"
+  ></html:button>
 </html:section>

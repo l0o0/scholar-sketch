@@ -5,11 +5,14 @@ import {
   type SettingsModalData,
 } from "./modal";
 import { injectMarkdownStyles } from "./styles";
+import { GITHUB_URL } from "../help";
 import type { SettingsPageID } from "./settings-pages";
-import { openUserGuide } from "../help";
-import { showFeatureUpdates } from "../feature-updates";
 
-let activeSettingsDestroy: (() => void) | null = null;
+let activeSettings: {
+  window: _ZoteroTypes.MainWindow;
+  selectPage: (page: SettingsPageID) => void;
+  destroy: () => void;
+} | null = null;
 const preferencePaneBindings = new WeakMap<Document, () => void>();
 
 export function markdownSettingsAbout() {
@@ -44,7 +47,13 @@ export function openMarkdownSettings(
     Zotero.getMainWindows().find((candidate) => !candidate.closed);
   if (!target) return;
 
-  activeSettingsDestroy?.();
+  target.focus();
+  // Reopening from Zotero's preferences must not discard an unfinished draft.
+  if (activeSettings?.window === target) {
+    if (page) activeSettings.selectPage(page);
+    return;
+  }
+  activeSettings?.destroy();
   injectMarkdownStyles(target);
   const host = target.document.createElement("div");
   host.className = "zotero-markdown-root zotero-markdown-settings-host";
@@ -52,9 +61,10 @@ export function openMarkdownSettings(
   target.document.documentElement.appendChild(host);
 
   const destroy = () => {
-    controller?.destroy();
+    target.removeEventListener("unload", destroy);
+    if (activeSettings?.destroy === destroy) activeSettings = null;
+    controller.destroy();
     host.remove();
-    if (activeSettingsDestroy === destroy) activeSettingsDestroy = null;
   };
   const controller = createMarkdownModalController(
     target.document,
@@ -63,6 +73,8 @@ export function openMarkdownSettings(
         await saveMarkdownSettings(settings, target.navigator.platform);
       },
       onClose() {
+        if (activeSettings?.destroy !== destroy) return;
+        activeSettings = null;
         target.setTimeout(destroy, 0);
       },
     },
@@ -72,7 +84,12 @@ export function openMarkdownSettings(
       initialSettingsPage: page,
     },
   );
-  activeSettingsDestroy = destroy;
+  activeSettings = {
+    window: target,
+    selectPage: controller.selectSettingsPage,
+    destroy,
+  };
+  target.addEventListener("unload", destroy);
   controller.open("settings");
 }
 
@@ -81,34 +98,31 @@ export function bindMarkdownSettingsPreferencePane(doc: Document): () => void {
   const entry = doc.getElementById("zotero-markdown-open-settings");
   if (!entry) return () => {};
   const pane = doc.getElementById("zotero-markdown-preferences");
-  const github = doc.getElementById("zotero-markdown-github");
-  const guide = doc.getElementById("zotero-markdown-user-guide");
-  const updates = doc.getElementById("zotero-markdown-feature-updates");
-  const onOpen = () => openMarkdownSettings();
-  const onGuide = (event: Event) => {
-    event.preventDefault();
-    void openUserGuide();
+  const projectLinks = {
+    github: GITHUB_URL,
+    releases: GITHUB_URL + "/releases",
+    issues: GITHUB_URL + "/issues",
   };
-  const onUpdates = () => {
-    if (doc.defaultView) showFeatureUpdates(doc.defaultView);
+  const cleanups: Array<() => void> = [];
+  const bindClick = (node: HTMLElement, handle: (event: Event) => void) => {
+    node.addEventListener("click", handle);
+    cleanups.push(() => node.removeEventListener("click", handle));
   };
-  const onGitHub = (event: Event) => {
-    event.preventDefault();
-    const url = github?.getAttribute("href");
-    if (url) Zotero.launchURL(url);
-  };
-  entry.addEventListener("click", onOpen);
-  github?.addEventListener("click", onGitHub);
-  guide?.addEventListener("click", onGuide);
-  updates?.addEventListener("click", onUpdates);
+  bindClick(entry, () => openMarkdownSettings());
+  for (const [name, url] of Object.entries(projectLinks)) {
+    const link = doc.getElementById("zotero-markdown-" + name);
+    if (!link) continue;
+    link.setAttribute("href", url);
+    bindClick(link, (event) => {
+      event.preventDefault();
+      Zotero.launchURL(url);
+    });
+  }
   let destroyed = false;
   const destroy = () => {
     if (destroyed) return;
     destroyed = true;
-    entry.removeEventListener("click", onOpen);
-    github?.removeEventListener("click", onGitHub);
-    guide?.removeEventListener("click", onGuide);
-    updates?.removeEventListener("click", onUpdates);
+    for (const cleanup of cleanups) cleanup();
     pane?.removeEventListener("unload", destroy);
     doc.defaultView?.removeEventListener("unload", destroy);
     preferencePaneBindings.delete(doc);

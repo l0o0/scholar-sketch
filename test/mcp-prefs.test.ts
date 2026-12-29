@@ -7,7 +7,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Window } from "happy-dom";
 import { SLIDES_MIME_TYPE } from "../src/modules/slides/detect";
-import { bindMcpPreferencePane } from "../src/modules/mcp/prefs";
+import { createMarkdownModalController } from "../src/modules/markdown/modal";
 import {
   listLocalMcpGrants,
   setLocalMcpWorkspaceRoots,
@@ -33,9 +33,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
     settings: { disableJavaScriptEvaluation: true },
   });
   const document = window.document as unknown as Document;
-  const panel = document.createElement("div");
-  panel.id = "zotero-scholar-sketch-mcp";
-  document.body.append(panel);
+  let panel: HTMLElement;
   const deck = {
     id: 1,
     key: "SLIDE001",
@@ -74,6 +72,7 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
     },
     Zotero: {
       version: "10.0.9",
+      Prefs: { get: () => undefined },
       isMac: true,
       isWin: false,
       DataDirectory: { dir: data },
@@ -178,8 +177,9 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
       writable: true,
       value,
     });
+  const modal = createMarkdownModalController(document);
   t.after(async () => {
-    panel.dispatchEvent(new window.Event("unload") as unknown as Event);
+    modal.destroy();
     await stopLocalMcp();
     await window.close();
     for (const [name, descriptor] of descriptors) {
@@ -204,7 +204,15 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
     return control;
   };
   await startLocalMcp();
-  const dispose = bindMcpPreferencePane(document);
+  modal.open("settings");
+  const navigate = (page: string) =>
+    document
+      .querySelector<HTMLButtonElement>('[data-settings-page="' + page + '"]')!
+      .click();
+  navigate("mcp");
+  panel = document.querySelector<HTMLElement>(".zmd-mcp-settings")!;
+  await until(() => !!panel.querySelector("form"));
+  assert.equal(document.querySelector("form form"), null);
   const form = panel.querySelector("form")!;
   const [name, read, review, write] = form.querySelectorAll("input");
   const grant = button("mcp-prefs-grant");
@@ -218,6 +226,12 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   await until(() => form.textContent?.includes(selectedAlias) === true);
   name.value = "Methods client";
   review.checked = true;
+  navigate("general");
+  navigate("mcp");
+  assert.equal(
+    document.querySelector<HTMLInputElement>(".zmd-mcp-settings input")?.value,
+    "Methods client",
+  );
   button("mcp-prefs-pick").click();
   await until(() => !grant.disabled);
   form.dispatchEvent(
@@ -239,7 +253,9 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
     registered.workspaceAliases,
   );
   button("mcp-prefs-copy-http").click();
-  await until(() => clipboard.includes("23155/scholar-sketch/mcp"));
+  await until(
+    () => clipboard.startsWith("{") && clipboard.includes(registered.id),
+  );
   const getHTTP = () =>
     JSON.parse(clipboard).mcpServers[`scholar-sketch-${registered.id}`];
   const oldCredential = getHTTP().headers.Authorization;
@@ -360,14 +376,17 @@ test("local MCP settings manage scoped workspaces, HTTP configuration, rotation 
   button("mcp-prefs-revoke").click();
   await until(() => !panel.querySelector(".zmd-mcp-connection"));
   assert.deepEqual(await listLocalMcpGrants(), []);
-  dispose();
+  modal.close();
   assert.equal(panel.childElementCount, 0);
   globalBindings.Zotero.isMac = false;
-  const disposeWithoutImport = bindMcpPreferencePane(document);
+  modal.open("settings", {}, "mcp");
+  panel = document.querySelector<HTMLElement>(".zmd-mcp-settings")!;
+  await until(() => !!panel.querySelector("form"));
+  assert.equal(panel.querySelector("input")?.value, "");
   assert.ok(
     ![...panel.querySelectorAll("button")].some(
       (control) => control.textContent === getString("mcp-prefs-add-workspace"),
     ),
   );
-  disposeWithoutImport();
+  modal.close();
 });

@@ -586,6 +586,110 @@ test("agent cursor choices are local drafts until Done and reset one agent at a 
   assert.equal(agentPointerFor("我的助手"), "none");
 });
 
+test("local Agent settings validate drafts and save only edited preferences", async (t) => {
+  const { Window } = await import("happy-dom");
+  const { createMarkdownModalController } =
+    await import("../src/modules/markdown/modal.ts");
+  const { posix } = await import("node:path");
+  const win = new Window();
+  const executorKey = `${config.prefsPrefix}.agentTaskExecutor`;
+  const piKey = `${config.prefsPrefix}.piExecutable`;
+  const ompKey = `${config.prefsPrefix}.ompExecutable`;
+  const stored = new Map<string, unknown>([
+    [executorKey, "Pi"],
+    [piKey, "/opt/pi"],
+    [ompKey, ""],
+  ]);
+  const initial = new Map(stored);
+  for (const [key, value] of Object.entries({
+    PathUtils: { isAbsolute: posix.isAbsolute },
+    Zotero: {
+      Prefs: {
+        get: (key: string) => stored.get(key),
+        set: (key: string, value: unknown) => stored.set(key, value),
+      },
+    },
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const controller = createMarkdownModalController(
+    win.document as unknown as Document,
+    { onSettings: applySettings },
+    { initialSettingsPage: "agents" },
+  );
+  t.after(async () => {
+    controller.destroy();
+    await win.happyDOM.close();
+  });
+  const field = (name: string) => {
+    const tag = name === "agentTaskExecutor" ? "select" : "input";
+    const input = win.document.querySelector<
+      HTMLInputElement | HTMLSelectElement
+    >(`${tag}[name="${name}"]`);
+    assert.ok(input, `Missing ${name} field`);
+    return input;
+  };
+  const change = (name: string, value: string) => {
+    const input = field(name);
+    input.value = value;
+    input.dispatchEvent(
+      new win.Event(input.localName === "select" ? "change" : "input"),
+    );
+  };
+  const page = (id: string) =>
+    win.document
+      .querySelector<HTMLButtonElement>(`[data-settings-page="${id}"]`)!
+      .click();
+  const save = async () => {
+    win.document
+      .querySelector<HTMLButtonElement>('[data-modal-action="save-settings"]')!
+      .click();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
+  controller.open("settings");
+  assert.equal(field("agentTaskExecutor").value, "Pi");
+  change("agentTaskExecutor", "OMP");
+  change("piExecutable", "/other/pi");
+  controller.close();
+  assert.deepEqual(stored, initial);
+
+  controller.open("settings");
+  assert.equal(field("piExecutable").value, "/opt/pi");
+  change("agentTaskExecutor", "OMP");
+  change("ompExecutable", "bin/omp");
+  page("general");
+  await save();
+  assert.deepEqual(stored, initial);
+  assert.ok(win.document.activeElement === field("ompExecutable"));
+  assert.equal(field("ompExecutable").value, "bin/omp");
+  assert.equal(field("agentTaskExecutor").value, "OMP");
+
+  change("ompExecutable", "/opt/Agent Tools/omp");
+  page("general");
+  page("agents");
+  assert.equal(field("ompExecutable").value, "/opt/Agent Tools/omp");
+  stored.set(piKey, "/another-window/pi");
+  await save();
+  assert.equal(stored.get(executorKey), "OMP");
+  assert.equal(stored.get(ompKey), "/opt/Agent Tools/omp");
+  assert.equal(stored.get(piKey), "/another-window/pi");
+
+  controller.open("settings");
+  assert.equal(field("agentTaskExecutor").value, "OMP");
+  assert.equal(field("ompExecutable").value, "/opt/Agent Tools/omp");
+  assert.equal(field("piExecutable").value, "/another-window/pi");
+  change("piExecutable", "   ");
+  await save();
+  assert.equal(stored.get(piKey), "");
+  assert.equal(stored.get(ompKey), "/opt/Agent Tools/omp");
+});
+
 test("PDF hover preview is enabled by default and settings save the checkbox value", async (t) => {
   const { Window } = await import("happy-dom");
   const { createMarkdownModalController } =

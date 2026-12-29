@@ -400,18 +400,8 @@ function registerPrefs() {
   });
 }
 
-async function onPrefsEvent(type: string, data: { [key: string]: any }) {
-  switch (type) {
-    case "load": {
-      const doc = data.window.document;
-      bindMarkdownSettingsPreferencePane(doc);
-      const { bindMcpPreferencePane } = await import("./modules/mcp/prefs");
-      if (!data.window.closed) bindMcpPreferencePane(doc);
-      break;
-    }
-    default:
-      break;
-  }
+function onPrefsEvent(type: string, data: { window: Window }) {
+  if (type === "load") bindMarkdownSettingsPreferencePane(data.window.document);
 }
 
 export default {
