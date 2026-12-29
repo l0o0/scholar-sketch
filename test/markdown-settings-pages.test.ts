@@ -15,6 +15,7 @@ test("defines the settings pages in a stable order", () => {
       ["whiteboard", "canvas"],
       ["slides", "palette"],
       ["agents", "pointer"],
+      ["mcp", "link"],
       ["shortcuts", "keyboard"],
       ["about", "info"],
     ],
@@ -31,5 +32,7 @@ test("wraps keyboard navigation across settings pages", () => {
   assert.equal(nextSettingsPage("general", 1), "editor");
   assert.equal(nextSettingsPage("general", -1), "about");
   assert.equal(nextSettingsPage("editor", 1), "whiteboard");
+  assert.equal(nextSettingsPage("agents", 1), "mcp");
+  assert.equal(nextSettingsPage("shortcuts", -1), "mcp");
   assert.equal(nextSettingsPage("about", 1), "general");
 });

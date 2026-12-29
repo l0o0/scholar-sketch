@@ -331,12 +331,13 @@ export function mountAgentPanel(
     close.removeAttribute("aria-description");
     close.title = getString("modal-close");
     close.setAttribute("aria-label", close.title);
-    prompt.value = last?.phase === "failed" ? last.request.prompt : "";
-    const agent = last?.request.executorName ?? controller.executorName;
-    showAgent(agent, true);
+    const retry = last?.phase === "failed" ? last.request : undefined;
+    prompt.value = retry?.prompt ?? "";
+    showAgent(retry?.executorName ?? controller.executorName, true);
     preferredTarget = last?.request.target;
-    if (last?.request.path) pathDrafts.set(agent, last.request.path);
-    details.open = last?.phase === "failed";
+    pathDrafts.clear();
+    if (retry?.path) pathDrafts.set(retry.executorName, retry.path);
+    details.open = !!retry;
     void loadTargets();
     prompt.focus();
   }

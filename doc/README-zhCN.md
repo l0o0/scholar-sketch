@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://www.zotero.org"><img src="https://img.shields.io/badge/Zotero-9%2F10%2F11-green?style=flat-square&amp;logo=zotero&amp;logoColor=CC2936" alt="Zotero compatibility" /></a>
-  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.36-blue?style=flat-square" alt="version" /></a>
+  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.37-blue?style=flat-square" alt="version" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
@@ -52,30 +52,31 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 
 ### 让 AI 助手安装 Skill
 
-将下面这段话复制给支持 Skills 且能写入本地文件的 AI 助手。
+**推荐使用插件生成的安装指令。** 在 **Zotero 设置 → Scholar Sketch → 打开设置 → MCP** 中点击「复制安装指令」，直接粘贴给能安装 Skill 的本机 Agent。指令包含与当前插件匹配的 `SKILL.md`、插件版本和本机回环地址，不含凭据。HTTP 服务离线时，指令会说明地址暂不可用。
+
+Agent 会安装 Skill，协助配置客户端以连接插件内置的 MCP 服务。新建连接时，请亲自在「MCP」页选择文档和权限，通过客户端的安全输入框或本机私密配置文件导入凭据。**请勿把凭据或 JSON/TOML 配置粘贴到聊天中。** 连接后，Agent 会做只读验证并给出上手示例。
+
+也可以直接把下面这段话发给 Agent。
 
 ```text
-请帮我为当前客户端安装 scholar-sketch Skill，来源为
+请从以下官方目录读取 SKILL.md，按其中的安装步骤为当前客户端安装
+scholar-sketch Skill 并连接 Zotero 内置的 MCP 服务。
 https://github.com/l0o0/scholar-sketch/tree/main/skills/scholar-sketch
-如果能确认我的插件版本，优先使用对应的发布标签。
-确认 SKILL.md 声明了 name: scholar-sketch，只将该文件夹安装到用户级 Skills 目录。
-保持 MCP 配置不变。同名且内容相同就跳过，内容有差异请先问我再覆盖。
-请验证客户端能否识别这个 Skill，告诉我安装路径和是否需要重新加载。
+优先使用与我的插件版本匹配的文件。覆盖本地修改前先问我。
+请勿在聊天中索要或展示凭据。完成后只做只读验证，说明结果并给出使用示例。
 ```
 
-如果已安装 Node.js，也可以用 [Skills CLI](https://github.com/vercel-labs/skills) 执行下面的命令，按提示选择客户端，再重新加载技能列表。
+**手动安装 Skill。** 在 GitHub 打开 [Skill 目录](https://github.com/l0o0/scholar-sketch/tree/main/skills/scholar-sketch)，切换到与插件版本匹配的标签，将整个目录复制到客户端的用户级技能目录，保留 `scholar-sketch/SKILL.md` 路径。也可以用 Node.js 和 [Skills CLI](https://github.com/vercel-labs/skills) 执行以下命令，按提示选择客户端，再重新加载技能列表。
 
 ```sh
 npx skills add l0o0/scholar-sketch --skill scholar-sketch -g
 ```
 
-如需与当前插件版本完全一致，可在 **Zotero 设置 → Scholar Sketch → 本机 MCP 连接** 中点击「复制 Agent Skill」，将剪贴板内容保存为客户端技能目录下的 `scholar-sketch/SKILL.md`。以上方式任选一种即可。
-
 ### 连接本机 MCP 客户端
 
 请使用 Zotero 10 或更高版本，保持 Zotero 运行并开启本机 HTTP 服务。同一台电脑上的客户端须支持 MCP `2026-07-28` 的 Streamable HTTP。
 
-1. 在 **Zotero 设置 → Scholar Sketch → 本机 MCP 连接** 中填写连接名称，点击「选择 Zotero 条目…」。首次建议只选一份测试文档，仅保留「读取」，再点「授权连接」。选择父条目会同时授权其现有和今后新增的受支持附件。
+1. 在 **Zotero 设置 → Scholar Sketch → 打开设置 → MCP** 中填写连接名称，点击「选择 Zotero 条目…」。首次建议只选一份测试文档，仅保留「读取」，再点「授权连接」。选择父条目会同时授权其现有和今后新增的受支持附件。
 2. **复制的配置含有访问凭据，请勿发到聊天、Issue 或代码仓库。** 点击「复制 HTTP 配置（JSON）」，将 `mcpServers` 下的新连接合并到客户端的用户设置。使用兼容的 Codex 客户端时，可点「复制 Codex 配置（TOML）」，将该配置段合并到 `~/.codex/config.toml`。支持读取配置格式并不代表协议版本兼容。
 3. 重新加载客户端，将下面这段话发给 Agent 做只读验证。
 

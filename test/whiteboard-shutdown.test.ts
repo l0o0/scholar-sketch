@@ -51,6 +51,7 @@ const operations = [
   "disposeAgentTasks",
   "stopLocalMcp",
   "retainWorkspaceOnShutdown",
+  "closeStandaloneSettings",
   "disposeFeatureUpdates",
   "unregisterAttachmentZipCompatibility",
   "unregisterAttachmentIcons",

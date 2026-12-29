@@ -1,5 +1,5 @@
 import { getString } from "../../utils/locale";
-import { getPref } from "../../utils/prefs";
+import { selectedAgent } from "./preferences";
 import type { AgentExecutor } from "./types";
 import { watchCreationMenus } from "../creation-toolbar";
 import { localTaskCatalogs, withLocalTaskGrant } from "../mcp/server";
@@ -40,8 +40,7 @@ function documentRunner(win: Window) {
   return createAgentRunner({
     executorNames: Array.from(executors.keys()),
     get executorName() {
-      const name = getPref("agentTaskExecutor");
-      return executors.has(name) ? name : piExecutor.name;
+      return selectedAgent().name;
     },
     controller: () => new win.AbortController(),
     describeError: (error, request) =>

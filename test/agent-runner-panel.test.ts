@@ -298,6 +298,12 @@ test("switching executors isolates paths, editing permissions, and running task 
     doc.querySelector("header svg")!.getAttribute("data-agent-pointer"),
     selectedIcon,
   );
+  // The CLI remembers the executor and path once it is ready.
+  controller.executorName = request.executorName;
+  controller.options = async (name) => ({
+    path: name === request.executorName ? request.path : "/bin/pi",
+    targets: [note],
+  });
   set({ phase: "completed", request, canSteer: false, text: "Results" });
   action("agent-task-new").click();
   await Promise.resolve();
@@ -305,6 +311,37 @@ test("switching executors isolates paths, editing permissions, and running task 
   assert.equal(selector().value, "OMP");
   assert.equal(program().value, "/custom/omp");
   assert.ok(!permission().checked);
+});
+
+test("a new task reads the agent and paths saved since the previous task", async (t) => {
+  const { controller, doc, open, input, action, starts, set } = setup(t);
+  open(note.uri);
+  await Promise.resolve();
+  const program = () =>
+    doc.querySelector<HTMLInputElement>("input[type=text]")!;
+  input(program(), "/previous/pi");
+  input(doc.querySelector("textarea")!, "Review");
+  action("agent-task-run").click();
+  set({
+    phase: "completed",
+    request: starts[0],
+    canSteer: false,
+    text: "Done",
+  });
+  controller.executorName = "OMP";
+  controller.options = async (name) => ({
+    path: name === "Pi" ? "/updated/pi" : "/updated/omp",
+    targets: [note],
+  });
+  action("agent-task-new").click();
+  await Promise.resolve();
+  const selector = doc.querySelector<HTMLSelectElement>(".ss-task-executor")!;
+  assert.equal(selector.value, "OMP");
+  assert.equal(program().value, "/updated/omp");
+  selector.value = "Pi";
+  selector.dispatchEvent(new doc.defaultView!.Event("change"));
+  await Promise.resolve();
+  assert.equal(program().value, "/updated/pi");
 });
 
 test("late discovery for Pi never replaces the selected executor's path or documents", async (t) => {

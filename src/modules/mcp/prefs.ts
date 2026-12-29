@@ -1,9 +1,10 @@
+import { version } from "../../../package.json";
 import { getString } from "../../utils/locale";
 import { button, element } from "../research-package/ui-content";
 import { pickZoteroItems } from "../item-picker";
 import { mcpTargetForItem } from "./target-access";
 import { targetURI, type ArtifactTarget } from "../research-package/target";
-import type { McpGrant, McpScope } from "./contract";
+import { MCP_HTTP_VERSION, type McpGrant, type McpScope } from "./contract";
 import { supportsWorkspaceFileImport } from "./workspace-assets";
 import {
   mcpWorkspaceSelections,
@@ -20,8 +21,6 @@ import {
   setLocalMcpWorkspaceRoots,
 } from "./server";
 
-const mounted = new WeakMap<Document, () => void>();
-
 const scopes = [
   "read",
   "review",
@@ -30,11 +29,10 @@ const scopes = [
 
 type SelectedTarget = { target: ArtifactTarget; title: string };
 
-export function bindMcpPreferencePane(doc: Document): () => void {
-  mounted.get(doc)?.();
-  const root = doc.getElementById("zotero-scholar-sketch-mcp");
+export function mountMcpSettings(root: HTMLElement): () => void {
+  const doc = root.ownerDocument;
   const window = doc.defaultView;
-  if (!root || !window) return () => {};
+  if (!window) return () => {};
   const win: Window = window;
   let disposed = false;
   let busy = false;
@@ -42,11 +40,11 @@ export function bindMcpPreferencePane(doc: Document): () => void {
   let workspaceRoots: string[] = [];
   let grants: McpGrant[] = [];
 
-  const heading = element(doc, "h2", getString("mcp-prefs-title"));
   const explanation = element(doc, "p", getString("mcp-prefs-description"));
   const form = element(doc, "form");
   const nameLabel = element(doc, "label", getString("mcp-prefs-name"));
   const name = element(doc, "input");
+  name.type = "text";
   name.required = true;
   name.maxLength = 120;
   nameLabel.append(name);
@@ -90,40 +88,54 @@ export function bindMcpPreferencePane(doc: Document): () => void {
       }),
     );
   }
-  form.append(
-    nameLabel,
-    select,
-    targets,
-    containerScope,
-    permissions,
-    newRoots,
-    create,
-  );
+  const identity = element(doc, "div");
+  identity.className = "zmd-mcp-identity";
+  identity.append(nameLabel, select);
+  form.append(identity, targets, containerScope, permissions, newRoots, create);
   const list = element(doc, "div");
-  const listHeading = element(doc, "h3", getString("mcp-prefs-connections"));
+  const listHeading = element(doc, "h4", getString("mcp-prefs-connections"));
+  listHeading.hidden = true;
   const status = element(doc, "p");
   status.setAttribute("role", "status");
   const httpStatus = element(doc, "p");
-  const copySkill = button(doc, getString("mcp-prefs-copy-skill"), () => {
+  const copySetup = button(doc, getString("mcp-prefs-copy-setup"), () => {
     void action(async () => {
       const content = await Zotero.File.getContentsFromURLAsync(
         `chrome://${addon.data.config.addonRef}/content/mcp/scholar-sketch/SKILL.md`,
       );
-      if (typeof content !== "string" || !content.trim())
+      if (disposed) return;
+      if (
+        typeof content !== "string" ||
+        !/^---\r?\nname: scholar-sketch\r?\n/.test(content)
+      )
         throw new Error("Agent skill unavailable");
-      if (!disposed) copy(content);
-    }, "mcp-prefs-copy-failed");
+      // This text goes into a chat. Never include a grant or client configuration.
+      const endpoint =
+        getLocalMcpHttpUrl() ?? getString("mcp-prefs-http-offline");
+      const download =
+        "https://raw.githubusercontent.com/l0o0/scholar-sketch/v" +
+        version +
+        "/skills/scholar-sketch/SKILL.md";
+      copy(
+        [
+          getString("mcp-prefs-setup-prompt"),
+          "",
+          "Scholar Sketch v" + version,
+          "MCP · Streamable HTTP " + MCP_HTTP_VERSION,
+          endpoint,
+          download,
+          "",
+          content,
+        ].join("\n"),
+        "mcp-prefs-setup-copied",
+      );
+    }, "mcp-prefs-setup-failed");
   });
-  root.replaceChildren(
-    heading,
-    explanation,
-    httpStatus,
-    copySkill,
-    form,
-    listHeading,
-    list,
-    status,
-  );
+  copySetup.title = getString("mcp-prefs-setup-hint");
+  const service = element(doc, "div");
+  service.className = "zmd-mcp-service";
+  service.append(httpStatus, copySetup);
+  root.replaceChildren(explanation, service, form, listHeading, list, status);
   renderNewRoots();
 
   function selectedScopes() {
@@ -133,7 +145,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
   function syncControls() {
     form.setAttribute("aria-busy", String(busy));
     select.disabled = name.disabled = permissions.disabled = busy;
-    copySkill.disabled = busy;
+    copySetup.disabled = busy;
     for (const action of newRoots.querySelectorAll<HTMLButtonElement>("button"))
       action.disabled = busy;
     create.disabled = busy || !name.value.trim() || !selected.length;
@@ -200,16 +212,9 @@ export function bindMcpPreferencePane(doc: Document): () => void {
     }, "mcp-prefs-picker-failed");
   }
 
-  function copy(
-    text: string,
-    success: Parameters<typeof getString>[0] = "mcp-prefs-copied",
-  ) {
-    try {
-      new ztoolkit.Clipboard().addText(text, "text/unicode").copy();
-      announce(success);
-    } catch {
-      announce("mcp-prefs-copy-failed");
-    }
+  function copy(text: string, success: Parameters<typeof getString>[0]) {
+    new ztoolkit.Clipboard().addText(text, "text/unicode").copy();
+    announce(success);
   }
 
   function copyHttpConfig(id: string, format: "json" | "toml") {
@@ -359,6 +364,8 @@ export function bindMcpPreferencePane(doc: Document): () => void {
             await refreshList();
           }),
         );
+      const actions = element(doc, "div");
+      actions.className = "zmd-mcp-actions";
       if (url) {
         row.append(
           element(
@@ -371,7 +378,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
             ),
           ),
         );
-        row.append(
+        actions.append(
           button(doc, getString("mcp-prefs-copy-http"), () =>
             copyHttpConfig(grant.id, "json"),
           ),
@@ -379,7 +386,7 @@ export function bindMcpPreferencePane(doc: Document): () => void {
             copyHttpConfig(grant.id, "toml"),
           ),
         );
-        row.append(
+        actions.append(
           button(doc, getString("mcp-prefs-rotate"), () => {
             if (
               !win.confirm(
@@ -417,9 +424,11 @@ export function bindMcpPreferencePane(doc: Document): () => void {
           );
         }, "mcp-prefs-revoke-failed");
       });
-      row.append(revoke);
+      actions.append(revoke);
+      row.append(actions);
       return row;
     });
+    listHeading.hidden = !rows.length;
     list.replaceChildren(
       ...(rows.length
         ? rows
@@ -457,18 +466,14 @@ export function bindMcpPreferencePane(doc: Document): () => void {
     if (disposed) return;
     disposed = true;
     root.replaceChildren();
-    root.removeEventListener("unload", dispose);
     win.removeEventListener("focus", refreshOnFocus);
     win.removeEventListener("unload", dispose);
-    mounted.delete(doc);
   };
   const refreshOnFocus = () => {
     if (!busy && !disposed) void action(refreshList, "mcp-prefs-load-failed");
   };
   win.addEventListener("focus", refreshOnFocus);
-  root.addEventListener("unload", dispose);
   win.addEventListener("unload", dispose);
-  mounted.set(doc, dispose);
   void action(refreshList, "mcp-prefs-load-failed");
 
   return dispose;

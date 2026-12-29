@@ -4,6 +4,14 @@ import {
   writeAgentPointers,
   type AgentPointers,
 } from "../agent-pointer-settings";
+import {
+  type AgentSetup,
+  localAgents,
+  readAgentSetup,
+  validExecutablePath,
+  writeAgentSetup,
+} from "../agent-runner/preferences";
+import { createAgentSetup } from "./agent-settings-ui";
 import { createAgentPointerSettings } from "./agent-pointer-ui";
 import {
   openProjectRepository,
@@ -69,6 +77,7 @@ import {
   iconSettings,
   iconType,
   iconPointer,
+  iconLink,
 } from "./icons";
 import {
   nextSettingsPage,
@@ -125,6 +134,7 @@ export interface DocumentModalData {
 
 export interface SettingsModalData {
   agentPointers?: AgentPointers;
+  agentSetup?: Partial<AgentSetup>;
   enable: boolean;
   frontmatter: boolean;
   markdownStyles: MarkdownStyleSettings;
@@ -161,6 +171,7 @@ export interface MarkdownModalOptions {
 }
 
 export interface MarkdownModalController {
+  selectSettingsPage: (page: SettingsPageID) => void;
   open: (
     kind: ModalKind,
     payload?: DocumentModalData | Partial<SettingsModalData>,
@@ -301,6 +312,7 @@ export function settingsFromPrefs(
 ): SettingsModalData {
   return {
     enable: Boolean(prefs.enable),
+    ...(prefs.agentSetup && { agentSetup: { ...prefs.agentSetup } }),
     ...(prefs.agentPointers && { agentPointers: { ...prefs.agentPointers } }),
     frontmatter: Boolean(prefs.frontmatter),
     slideStyles: {
@@ -439,6 +451,13 @@ export function createMarkdownModalController(
   let selectSettingsPage:
     ((page: SettingsPageID, focusHeading?: boolean) => void) | null = null;
 
+  let mcpPage: { root: HTMLElement; dispose?: () => void } | undefined;
+  const releaseSettings = () => {
+    mcpPage?.dispose?.();
+    mcpPage = undefined;
+    selectSettingsPage = null;
+  };
+
   const closeChildDialogs = () => {
     for (const child of body.querySelectorAll<HTMLDialogElement>(
       "dialog[open]",
@@ -448,6 +467,7 @@ export function createMarkdownModalController(
   const closeModal = () => {
     if (backdrop.hidden || savingSettings) return;
     closeChildDialogs();
+    releaseSettings();
     backdrop.hidden = true;
     backdrop.setAttribute("aria-hidden", "true");
     activeKind = null;
@@ -514,6 +534,7 @@ export function createMarkdownModalController(
     let invalidSlidePreference = false;
     pendingSettings = settingsFromPrefs({
       agentPointers: payload.agentPointers,
+      agentSetup: payload.agentSetup,
       enable: payload.enable ?? Boolean(getPref("enable")),
       frontmatter: payload.frontmatter ?? Boolean(getPref("frontmatter")),
       slideStyles:
@@ -561,9 +582,8 @@ export function createMarkdownModalController(
     settingsAtOpen = JSON.stringify(pendingSettings);
     slideStylesAtOpen = JSON.stringify(pendingSettings.slideStyles);
 
-    const workspace = doc.createElement("form");
+    const workspace = doc.createElement("div");
     workspace.className = "zotero-markdown-settings-workspace";
-    workspace.addEventListener("submit", (event) => event.preventDefault());
     const navigation = doc.createElement("nav");
     navigation.className = "zotero-markdown-settings-navigation";
     navigation.setAttribute("role", "tablist");
@@ -588,6 +608,7 @@ export function createMarkdownModalController(
       if (page === "whiteboard") return iconCanvas();
       if (page === "slides") return iconPalette();
       if (page === "agents") return iconPointer();
+      if (page === "mcp") return iconLink();
       if (page === "shortcuts") return iconKeyboard();
       return iconInfo();
     };
@@ -605,9 +626,50 @@ export function createMarkdownModalController(
       return heading;
     };
 
+    const renderMcp = () => {
+      const heading = renderHeading(getString("mcp-prefs-title"));
+      // Keep the in-progress grant when navigating between settings pages.
+      if (!mcpPage) {
+        const root = doc.createElement("div");
+        root.className = "zmd-mcp-settings";
+        mcpPage = { root };
+        void import("../mcp/prefs")
+          .then(({ mountMcpSettings }) => {
+            if (mcpPage?.root === root)
+              mcpPage.dispose = mountMcpSettings(root);
+          })
+          .catch(() => {
+            if (mcpPage?.root === root)
+              root.textContent = getString("mcp-prefs-load-failed");
+          });
+      }
+      pageContent.append(mcpPage.root);
+      return heading;
+    };
+
     const renderAgents = () => {
-      const heading = renderHeading(getString("settings-page-agents"));
+      const heading = renderHeading(getString("agent-setup-title"));
+      const draft = pendingSettings!;
+      const initial = readAgentSetup();
       pageContent.append(
+        createAgentSetup(
+          doc,
+          { ...initial, ...draft.agentSetup },
+          (key, value) => {
+            const changes = { ...draft.agentSetup };
+            if (value === initial[key]) delete changes[key];
+            else changes[key] = value;
+            draft.agentSetup = Object.keys(changes).length
+              ? changes
+              : undefined;
+          },
+        ),
+        textElement(
+          doc,
+          "h4",
+          getString("agent-pointer-title"),
+          "zmd-agent-pointer-title",
+        ),
         createAgentPointerSettings(
           doc,
           pendingSettings!.agentPointers ?? readAgentPointers(),
@@ -1473,6 +1535,16 @@ export function createMarkdownModalController(
       return heading;
     };
 
+    const renderPage: Record<SettingsPageID, () => HTMLElement> = {
+      general: renderGeneral,
+      editor: renderEditor,
+      whiteboard: renderWhiteboard,
+      slides: renderSlides,
+      agents: renderAgents,
+      mcp: renderMcp,
+      shortcuts: renderShortcuts,
+      about: renderAbout,
+    };
     const selectPage = (page: SettingsPageID, focusHeading = false) => {
       activePage = page;
       for (const item of navigation.querySelectorAll<HTMLButtonElement>(
@@ -1485,20 +1557,8 @@ export function createMarkdownModalController(
       body.querySelector(".zotero-markdown-settings-palette")?.remove();
       closeChildDialogs();
       pageContent.replaceChildren();
-      const heading =
-        page === "general"
-          ? renderGeneral()
-          : page === "editor"
-            ? renderEditor()
-            : page === "whiteboard"
-              ? renderWhiteboard()
-              : page === "slides"
-                ? renderSlides()
-                : page === "agents"
-                  ? renderAgents()
-                  : page === "shortcuts"
-                    ? renderShortcuts()
-                    : renderAbout();
+      const heading = renderPage[page]();
+      pageContent.scrollTop = 0;
       if (focusHeading) heading.focus();
     };
 
@@ -1618,6 +1678,19 @@ export function createMarkdownModalController(
     }
     if (action === "save-settings") {
       if (savingSettings) return;
+      for (const { name, preference } of localAgents) {
+        const path = pendingSettings?.agentSetup?.[preference]?.trim();
+        if (path && !validExecutablePath(path)) {
+          selectSettingsPage!("agents", true);
+          showActionError(
+            getString("agent-setup-invalid", { args: { agent: name } }),
+          );
+          body
+            .querySelector<HTMLInputElement>('input[name="' + preference + '"]')
+            ?.focus();
+          return;
+        }
+      }
       const platform = doc.defaultView?.navigator.platform;
       const showShortcutError = (
         id: string,
@@ -1822,6 +1895,7 @@ export function createMarkdownModalController(
       restoreFocus = doc.activeElement as HTMLElement | null;
       title.textContent = modalTitle(kind);
       closeChildDialogs();
+      releaseSettings();
       body.replaceChildren();
       if (kind === "document-info")
         renderDocumentInfo(payload as DocumentModalData);
@@ -1835,9 +1909,13 @@ export function createMarkdownModalController(
       backdrop.setAttribute("aria-hidden", "false");
       if (kind !== "rename") dialog.focus();
     },
+    selectSettingsPage(page) {
+      if (!savingSettings) selectSettingsPage?.(page, true);
+    },
     close: closeModal,
     destroy() {
       closeModal();
+      releaseSettings();
       backdrop.removeEventListener("click", onClick);
       doc.removeEventListener("keydown", onKeyDown);
       backdrop.remove();
@@ -1868,4 +1946,5 @@ export function applySettings(settings: SettingsModalData, platform?: string) {
   setPref("whiteboardFontFamily", values.whiteboardFontFamily);
   setPref("whiteboardBackgroundColor", values.whiteboardBackgroundColor);
   if (values.agentPointers) writeAgentPointers(values.agentPointers);
+  if (values.agentSetup) writeAgentSetup(values.agentSetup);
 }

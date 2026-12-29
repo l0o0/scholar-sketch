@@ -752,6 +752,9 @@ export function markdownModalCSS(): string {
 }
 
 .zotero-markdown-settings-navigation {
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -762,6 +765,8 @@ export function markdownModalCSS(): string {
 }
 
 .zotero-markdown-settings-nav-item {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -829,6 +834,140 @@ export function markdownModalCSS(): string {
   outline: none;
 }
 
+/* Local MCP connections are managed independently of the settings draft. */
+.zmd-mcp-settings {
+  display: grid;
+  gap: 10px;
+  margin-block: -12px 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--zmd-text);
+  overflow-wrap: anywhere;
+}
+
+.zmd-mcp-settings :is(p, h4, ul, fieldset, legend) {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  font: inherit;
+}
+.zmd-mcp-settings :is(p, ul, code) { color: var(--zmd-text-muted); font-size: 12px; }
+.zmd-mcp-settings h4 { font-weight: 600; margin-block-start: 6px; }
+.zmd-mcp-settings ul { padding-inline-start: 18px; }
+.zmd-mcp-settings ul:empty { display: none; }
+
+.zmd-mcp-settings :is(form, .zmd-mcp-connection) {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--zmd-border);
+  border-radius: 10px;
+}
+.zmd-mcp-connection + .zmd-mcp-connection { margin-top: 10px; }
+.zmd-mcp-settings :is(.zmd-mcp-service, .zmd-mcp-actions, .zmd-mcp-identity, fieldset > div) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.zmd-mcp-service p { flex: 1 1 200px; }
+.zmd-mcp-identity label { flex: 1 1 184px; min-width: 0; }
+.zmd-mcp-settings :is(label, fieldset) { display: flex; align-items: center; gap: 8px; }
+.zmd-mcp-settings fieldset { flex-wrap: wrap; column-gap: 14px; }
+.zmd-mcp-settings legend { float: inline-start; font-weight: 500; }
+.zmd-mcp-settings fieldset > div { width: 100%; }
+.zmd-mcp-settings code { flex: 1 1 180px; }
+.zmd-mcp-settings input[type="checkbox"] { margin: 0; accent-color: var(--zmd-accent); }
+.zmd-mcp-settings input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--zmd-border);
+  border-radius: 6px;
+  background: var(--zmd-bg);
+  color: inherit;
+  font: inherit;
+}
+.zmd-mcp-settings button {
+  appearance: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: none;
+  height: auto;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--zmd-border);
+  border-radius: 7px;
+  background: var(--zmd-surface);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  white-space: normal;
+  cursor: pointer;
+}
+.zmd-mcp-settings button[type="submit"] {
+  justify-self: end;
+  background: var(--zmd-text);
+  color: var(--zmd-surface);
+  border-color: transparent;
+  font-weight: 600;
+}
+.zmd-mcp-settings .zmd-mcp-actions button:last-child { color: var(--zmd-danger); }
+.zmd-mcp-settings button:disabled { opacity: .5; cursor: default; }
+.zmd-mcp-settings button:enabled:hover { border-color: var(--zmd-accent); }
+.zmd-mcp-settings .zmd-mcp-service button { margin-inline-start: auto; }
+.zmd-mcp-settings [role="status"]:empty { position: absolute; }
+.zmd-mcp-settings :is(input,button):focus-visible { outline: 2px solid var(--zmd-accent); outline-offset: 2px; }
+.zmd-mcp-settings [role="status"]:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  padding: 10px;
+  border: 1px solid var(--zmd-border);
+  border-radius: 8px;
+  color: var(--zmd-text);
+  background: var(--zmd-surface-2);
+}
+
+.zmd-agent-setup {
+  display: grid;
+  margin-block-start: -6px;
+  gap: 10px;
+  font-size: 13px;
+}
+.zmd-agent-setup label {
+  display: grid;
+  grid-template-columns: minmax(90px, 32%) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.zmd-agent-setup :is(input, select) { min-width: 0; width: 100%; margin: 0; }
+.zmd-agent-executor { position: relative; }
+.zmd-agent-executor select { appearance: none; padding-inline-end: 28px; cursor: pointer; }
+.zmd-agent-executor::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset-inline-end: 12px;
+  top: calc(50% - 5px);
+  width: 6px;
+  height: 6px;
+  border: solid var(--zmd-text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.zmd-agent-setup p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--zmd-text-muted); }
+.zmd-agent-pointer-title {
+  margin: 18px 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--zmd-border);
+  font-size: 14px;
+  font-weight: 600;
+}
 .zmd-pointer-settings { display:grid; gap:10px; margin-block-start:-9px; color:var(--zmd-text); font-size:13px; }
 .zmd-pointer-settings p { margin:0; color:var(--zmd-text-muted); }
 /* Zotero caps native buttons at 25px, collapsing a stacked SVG to zero. */

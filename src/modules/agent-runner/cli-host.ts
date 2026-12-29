@@ -4,6 +4,7 @@ import { getPref, setPref } from "../../utils/prefs";
 import { getString } from "../../utils/locale";
 import { ompArguments, ompSettings, runOmpRpc } from "./omp";
 import type { RpcPipe } from "./rpc";
+import { piAgent, ompAgent, validExecutablePath } from "./preferences";
 
 type Environment = Record<string, string>;
 interface Cli {
@@ -19,9 +20,8 @@ interface Cli {
 }
 
 const pi: Cli = {
-  name: "Pi",
+  ...piAgent,
   command: "pi",
-  preference: "piExecutable",
   rpc: runPiRpc,
   async prepare(workdir, _env, run) {
     const extension = PathUtils.join(workdir, "sketch.mjs");
@@ -30,9 +30,8 @@ const pi: Cli = {
   },
 };
 const omp: Cli = {
-  name: "OMP",
+  ...ompAgent,
   command: "omp",
-  preference: "ompExecutable",
   rpc: runOmpRpc,
   async prepare(workdir, env) {
     // Keep OMP's configured account and model without discovering other
@@ -266,8 +265,7 @@ async function executeCli(
   run: AgentExecution,
 ): Promise<string> {
   run.signal.throwIfAborted();
-  if (!path || path.includes("\0") || !PathUtils.isAbsolute(path))
-    throw new Error("CLI_LAUNCH_FAILED");
+  if (!validExecutablePath(path)) throw new Error("CLI_LAUNCH_FAILED");
   const api = subprocess();
   const workdir = await IOUtils.createUniqueDirectory(
     PathUtils.tempDir,
