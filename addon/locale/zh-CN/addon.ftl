@@ -1686,5 +1686,7 @@ agent-task-reopen = 请重新打开白板
 agent-run-no-read = Agent 未读取所选文档。请检查模型是否支持调用工具。
 
 startup-addon-id-conflict = 检测到两个版本的 Scholar Sketch。请移除 0.2.x 旧版，然后重启 Zotero。
+feature-updates-smaller-package-title = 安装包缩小约 38%
+feature-updates-smaller-package-body = 安装包从 6.9 MB 减至约 4.3 MB。演示稿仍可离线显示公式，白板导出仍保留卡片图标。
 feature-updates-id-fixed-title = 修复 Zotero 更新后插件消失的问题
 feature-updates-id-fixed-body = Scholar Sketch 已改用新的插件 ID。原有文档和设置可继续使用，后续版本可正常更新。

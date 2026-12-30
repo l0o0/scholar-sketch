@@ -15,6 +15,7 @@ async function mountWorkspace(
   t: TestContext,
   prepare?: (initial: SlidesInitial) => void,
   onReload?: () => Promise<void>,
+  mathCss?: string,
 ) {
   const win = new Window({ url: "https://example.test" });
   Object.defineProperty(win.document, "compatMode", { value: "CSS1Compat" });
@@ -196,7 +197,9 @@ async function mountWorkspace(
   const { SlidesApp: App } = (await server.ssrLoadModule("/src/app.tsx")) as {
     SlidesApp: typeof SlidesApp;
   };
-  await act(async () => root.render(createElement(App, { initial, port })));
+  await act(async () =>
+    root.render(createElement(App, { initial, port, mathCss })),
+  );
   return {
     win,
     container,
@@ -1042,4 +1045,18 @@ test("speaker notes scroll to the start on page changes but retain position betw
   await key("ArrowRight");
   assert.match(notes().textContent, /p2/);
   assert.equal(notes().scrollTop, 0);
+});
+
+test("SlidesApp injects host-provided math CSS when not bundled inline", async (t) => {
+  const mathCss =
+    '@font-face{font-family:KaTeX_Main;src:url("data:font/woff2;base64,AAAA") format("woff2")}';
+  const { container } = await mountWorkspace(t, undefined, undefined, mathCss);
+  const styles = [...container.querySelectorAll("style")].map(
+    (el) => el.textContent ?? "",
+  );
+  assert.ok(
+    styles.some(
+      (css) => css.includes(mathCss) && css.includes(".zmd-slides-page"),
+    ),
+  );
 });

@@ -56,6 +56,7 @@ export default defineConfig({
           __buildTime__: JSON.stringify(scriptBuildTime),
         },
         bundle: true,
+        minify: true,
         target: "firefox115",
         outfile: `.scaffold/build/addon/content/scripts/${pkg.config.addonRef}.js`,
       },
@@ -73,6 +74,9 @@ export default defineConfig({
         minify: true,
         target: "firefox115",
         jsx: "automatic",
+        define: {
+          "process.env.NODE_ENV": '"production"',
+        },
         loader: { ".css": "css", ".woff2": "dataurl", ".woff": "dataurl" },
         outfile: `.scaffold/build/addon/content/whiteboard/whiteboard.js`,
       },
@@ -91,7 +95,8 @@ export default defineConfig({
         jsx: "automatic",
         write: false,
         define: {
-          __SLIDES_MATH_CSS__: JSON.stringify(slidesMathCss),
+          // Offline KaTeX font CSS is packaged once in bamboo.js and sent on init.
+          __SLIDES_MATH_CSS__: '""',
           "process.env.NODE_ENV": '"production"',
         },
         outfile: ".scaffold/build/addon/content/slides/slides.js",

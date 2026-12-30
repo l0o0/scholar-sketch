@@ -14,7 +14,7 @@ import type {
   SlideBlock,
   SlideOverlay,
 } from "../../../src/modules/slides/schema";
-import { slideLayout } from "../../../src/modules/slides/styles";
+import { slideLayout, slidesMathCss } from "../../../src/modules/slides/styles";
 import type {
   SlidesInitial,
   SlidesPort,
@@ -229,10 +229,17 @@ function Pins({
 export function SlidesApp({
   initial,
   port,
+  mathCss,
 }: {
   initial: SlidesInitial;
   port: SlidesPort;
+  mathCss?: string;
 }) {
+  const layoutCss = useMemo(
+    () =>
+      !slidesMathCss && mathCss ? `${mathCss}${slideLayout}` : slideLayout,
+    [mathCss],
+  );
   const [editor] = useState(() => new SlideEditorState(port, initial));
   const size = useSyncExternalStore(subscribeViewport, toolbarSize);
   const compactToolbar = size !== "wide",
@@ -1161,7 +1168,7 @@ export function SlidesApp({
         }}
       >
         <style>{slideControlTheme}</style>
-        <style>{slideLayout}</style>
+        <style>{layoutCss}</style>
         {show ? (
           <Presenter
             mode={show}

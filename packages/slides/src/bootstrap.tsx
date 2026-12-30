@@ -51,7 +51,11 @@ async function receive(event: MessageEvent) {
   const data = event.data;
   if (data.type === "init") {
     root.render(
-      <SlidesApp initial={data.initial as SlidesInitial} port={port} />,
+      <SlidesApp
+        initial={data.initial as SlidesInitial}
+        port={port}
+        mathCss={typeof data.mathCss === "string" ? data.mathCss : undefined}
+      />,
     );
   } else if (data.type === "event") {
     const message = data.event as SlidesEvent;

@@ -15,6 +15,15 @@ export interface ReleaseHighlights {
  */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "0.3.1",
+    features: [
+      {
+        title: "feature-updates-smaller-package-title",
+        body: "feature-updates-smaller-package-body",
+      },
+    ],
+  },
+  {
     version: "0.3.0",
     features: [
       {
