@@ -243,6 +243,8 @@ export type FluentMessageId =
   | 'feature-updates-slash-menu-title'
   | 'feature-updates-slide-decks-body'
   | 'feature-updates-slide-decks-title'
+  | 'feature-updates-smaller-package-body'
+  | 'feature-updates-smaller-package-title'
   | 'feature-updates-status-body'
   | 'feature-updates-status-title'
   | 'feature-updates-storage-rename-body'

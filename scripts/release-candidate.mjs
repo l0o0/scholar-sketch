@@ -139,23 +139,27 @@ export async function verifyCandidate(directory, expected = {}) {
     encoding: "utf8",
     maxBuffer: 4 * 1024 * 1024,
   }).split(/\r?\n/);
+  // Older candidates embed KaTeX in the iframe. Since 0.3.1 the host
+  // supplies its existing stylesheet to the iframe at initialization.
+  const sharedFonts = compareVersions(candidate.version, "0.3.0") > 0;
+  const hostScript = "content/scripts/bamboo.js";
+  const slidesHtml = "content/slides/index.html";
   for (const asset of [
     packagedSkill,
     "content/mcp/workspace-file-worker.js",
-    "content/slides/index.html",
+    slidesHtml,
+    ...(sharedFonts ? [hostScript] : []),
     "content/slides-style-sample.svg",
     "content/editor-control-dialog.css",
   ]) {
     assert.ok(packagedPaths.includes(asset), `XPI is missing ${asset}`);
   }
-  const slides = execFileSync(
-    "unzip",
-    ["-p", xpiPath, "content/slides/index.html"],
-    {
+  const readBundle = (path) =>
+    execFileSync("unzip", ["-p", xpiPath, path], {
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
-    },
-  );
+    });
+  const slides = readBundle(slidesHtml);
   assert.doesNotMatch(
     slides,
     /\/\*__SLIDES_(?:BUNDLE|STYLE)__\*\//,
@@ -163,7 +167,12 @@ export async function verifyCandidate(directory, expected = {}) {
   );
   assert.match(slides, /<script>\s*[^\s<]/i, "Missing inline slides script");
   assert.match(slides, /<style>\s*[^\s<]/i, "Missing inline slides styles");
-  const fonts = [...slides.matchAll(/@font-face\s*\{[^}]*\bKaTeX_[^}]*\}/gi)];
+  const katexFace = /@font-face\s*\{[^}]*\bKaTeX_[^}]*\}/gi;
+  if (sharedFonts) {
+    assert.doesNotMatch(slides, katexFace, "Duplicate KaTeX fonts in slides");
+  }
+  const fontBundle = sharedFonts ? readBundle(hostScript) : slides;
+  const fonts = [...fontBundle.matchAll(katexFace)];
   assert.ok(fonts.length, "Missing bundled KaTeX fonts");
   for (const [face] of fonts) {
     const sources = [...face.matchAll(/url\(\s*["']?([^)'"]+)/gi)];

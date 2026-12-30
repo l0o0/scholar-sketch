@@ -22,6 +22,7 @@ const commit = "a".repeat(40);
 const addonId = "bamboo@@linxzh.com";
 const newId = "scholar-sketch@linxzh.com";
 const compatibility = { strict_min_version: "9.0", strict_max_version: "11.*" };
+const hostScript = "content/scripts/bamboo.js";
 const slidesHtml = "content/slides/index.html";
 const skillPath = "content/mcp/scholar-sketch/SKILL.md";
 const compiledSlides =
@@ -56,6 +57,7 @@ async function fixture(
   slides = compiledSlides,
   skill?: string,
   id = addonId,
+  host = "",
 ) {
   const root = await mkdtemp(join(tmpdir(), "sketch-candidate-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -82,8 +84,8 @@ async function fixture(
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("manifest.json", sys.argv[2])
     z.writestr("bootstrap.js", "// candidate fixture")
-    assets = {sys.argv[3]: sys.argv[4], sys.argv[5]: sys.argv[6]}
-    for name in sys.argv[7:]:
+    assets = {sys.argv[3]: sys.argv[4], sys.argv[5]: sys.argv[6], sys.argv[7]: sys.argv[8]}
+    for name in sys.argv[9:]:
         z.writestr(name, assets.get(name, "fixture"))`,
     join(build, xpi),
     JSON.stringify(manifest),
@@ -95,6 +97,8 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
         new URL("../skills/scholar-sketch/SKILL.md", import.meta.url),
         "utf8",
       )),
+    hostScript,
+    host,
     ...packagedAssets,
   ]);
   const bytes = await readFile(join(build, xpi));
@@ -186,6 +190,33 @@ test("candidate verification rejects an uncompiled slide template and missing em
       message,
     });
   }
+});
+
+test("0.3.1 packages offline KaTeX fonts once in the host script", async (t) => {
+  const slides = "<style>body{margin:0}</style><script>init()</script>";
+  const host =
+    'const css="@font-face{font-family:KaTeX_Main;src:url(data:font/woff2;base64,d09GMgAB)}";';
+  const bundle = (script: string, html = slides) =>
+    fixture(
+      t,
+      "0.3.1",
+      [...requiredAssets, hostScript],
+      html,
+      undefined,
+      newId,
+      script,
+    );
+  await bundle(host);
+  await assert.rejects(
+    fixture(t, "0.3.1", requiredAssets, slides, undefined, newId),
+    /XPI is missing content\/scripts\/bamboo\.js/,
+  );
+  await assert.rejects(bundle("init()"), /Missing bundled KaTeX fonts/);
+  await assert.rejects(
+    bundle(host.replace("data:font/woff2;base64,d09GMgAB", "fonts/Main.woff2")),
+    /KaTeX fonts must be embedded as WOFF2/,
+  );
+  await assert.rejects(bundle(host, compiledSlides), /Duplicate KaTeX fonts/);
 });
 
 test("candidate verification rejects the retired MCP stdio adapter", async (t) => {

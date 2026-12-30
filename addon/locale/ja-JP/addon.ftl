@@ -1684,5 +1684,7 @@ agent-task-reopen = ホワイトボードを開き直してください
 agent-run-no-read = エージェントが文書を読み取りませんでした。モデルがツール呼び出しに対応しているか確認してください。
 
 startup-addon-id-conflict = Scholar Sketch が 2 つ有効になっています。旧版の 0.2.x を削除して Zotero を再起動してください。
+feature-updates-smaller-package-title = ダウンロードサイズを約 38% 削減
+feature-updates-smaller-package-body = プラグインのサイズが 6.9 MB から約 4.3 MB に縮小しました。スライドの数式は引き続きオフラインで表示でき、ホワイトボードの書き出し時もカードのアイコンが保持されます。
 feature-updates-id-fixed-title = Zotero の更新後にプラグインが消える問題を修正
 feature-updates-id-fixed-body = 新しいプラグイン ID に変更しました。これまでの文書や設定はそのまま使えます。今後は通常どおり更新できます。
