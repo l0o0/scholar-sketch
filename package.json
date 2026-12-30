@@ -1,11 +1,11 @@
 {
   "name": "scholarsketch",
   "type": "module",
-  "version": "0.2.37",
+  "version": "0.3.0",
   "description": "Markdown & Whiteboard for Zotero — edit Markdown files and connect literature, notes, and ideas on a visual canvas.",
   "config": {
     "addonName": "Scholar Sketch",
-    "addonID": "bamboo@@linxzh.com",
+    "addonID": "scholar-sketch@linxzh.com",
     "addonRef": "bamboo",
     "addonInstance": "ScholarSketch",
     "prefsPrefix": "extensions.zotero.bamboo"

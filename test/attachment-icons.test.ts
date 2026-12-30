@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { config } from "../package.json";
 import test from "node:test";
 import {
   attachmentIconName,
@@ -91,7 +92,7 @@ test("attachment icons distinguish file types and cleanly restore host rendering
     },
     Services: { io: { newURI: (spec: string) => ({ spec }) } },
     addon: {
-      data: { config: { addonRef: "bamboo", addonID: "bamboo@@linxzh.com" } },
+      data: { config },
     },
     ztoolkit: { log: (...args: unknown[]) => errors.push(args) },
   })) {

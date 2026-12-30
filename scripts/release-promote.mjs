@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import {
   channelNames,
   compareVersions,
+  idMigration,
+  validateAddonId,
   parseVersion,
   sha512,
   verifyCandidate,
@@ -41,10 +43,32 @@ export function validateRun(run, workflowId, options) {
 }
 
 export function prepareChannel(previousBytes, addonId, entry) {
+  validateAddonId(addonId, entry.version);
   const previous = JSON.parse(previousBytes.toString());
-  const updates = previous.addons?.[addonId]?.updates;
+  const { legacy, current, lastLegacy, first } = idMigration;
+  const hasCurrent = Object.hasOwn(previous.addons, current);
   assert.ok(
-    Array.isArray(updates) && updates.length,
+    !hasCurrent || addonId !== legacy,
+    "Refusing to reopen the legacy channel",
+  );
+  // Only the first stable release may create a key. A missing key later
+  // indicates a damaged channel and must not silently discard its history.
+  const initialize = !hasCurrent && entry.version === first;
+  if (initialize) {
+    const history = previous.addons[legacy]?.updates;
+    assert.ok(
+      Array.isArray(history) &&
+        history.at(-1)?.version === lastLegacy &&
+        history
+          .slice(0, -1)
+          .every((update) => compareVersions(update.version, lastLegacy) < 0),
+      `Expected the final legacy update ${lastLegacy} before creating the new ID`,
+    );
+    previous.addons[current] = { updates: [] };
+  }
+  const updates = previous.addons[addonId]?.updates;
+  assert.ok(
+    Array.isArray(updates) && (updates.length || initialize),
     "Existing channel must contain updates",
   );
   for (const update of updates) {
@@ -66,6 +90,31 @@ export function prepareChannel(previousBytes, addonId, entry) {
     entry,
   ];
   return Buffer.from(`${JSON.stringify(previous, null, 2)}\n`);
+}
+
+async function verifyLastLegacyRelease(api, repository, channels) {
+  const { lastLegacy, legacy } = idMigration;
+  const tag = `v${lastLegacy}`;
+  const xpi = `scholarsketch-${tag}.xpi`;
+  const release = await api.getRelease(tag);
+  assert.ok(
+    release && !release.draft && !release.prerelease,
+    `Missing public release ${tag}`,
+  );
+  const bytes = await api.readAsset(release, xpi);
+  assert.ok(bytes, `Missing public package ${xpi}`);
+  const hash = sha512(bytes);
+  for (const channel of Object.values(channels)) {
+    const last = JSON.parse(channel.toString()).addons[legacy]?.updates?.at(-1);
+    assert.ok(
+      last?.version === lastLegacy &&
+        !last.uninstall &&
+        last.update_hash === hash &&
+        last.update_link ===
+          `https://github.com/${repository}/releases/download/${tag}/${xpi}`,
+      `Legacy channel does not match the published ${tag} package`,
+    );
+  }
 }
 
 function validateOptions(options) {
@@ -185,6 +234,9 @@ export async function promote(options, api) {
       candidate.addonId,
       updates[name],
     );
+  }
+  if (candidate.version === idMigration.first) {
+    await verifyLastLegacyRelease(api, options.repository, previous);
   }
   await mkdir(options.backupDirectory, { recursive: true });
   for (const name of channels)

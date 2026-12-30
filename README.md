@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.zotero.org"><img src="https://img.shields.io/badge/Zotero-9%2F10%2F11-green?style=flat-square&amp;logo=zotero&amp;logoColor=CC2936" alt="Zotero compatibility" /></a>
-  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.37-blue?style=flat-square" alt="version" /></a>
+  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.3.0-blue?style=flat-square" alt="version" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
@@ -41,8 +41,11 @@ Markdown and whiteboard features support **Zotero 9 / 10 / 11 for desktop**. The
 
 The interface follows Zotero’s language and supports English, Simplified Chinese, Russian, and Japanese. The slide editor uses English when Zotero is set to Japanese.
 
-1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest).
-2. In Zotero, open **Tools → Plugins → gear → Install Plugin From File…** and select the downloaded file.
+**Upgrading from 0.2.x requires one manual install.** A new plugin ID fixes a problem that could make Scholar Sketch disappear after a Zotero update. Your documents and settings stay in the same Zotero profile and library.
+
+1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest). Choose **0.3.0 or later**.
+2. If 0.2.x is listed in **Tools → Plugins**, save your work, close Scholar Sketch tabs and windows, remove 0.2.x and restart Zotero. Skip this step if the old entry is missing.
+3. In **Tools → Plugins → gear → Install Plugin From File…**, select the downloaded file. If both versions were listed, keep 0.3.0 or later and skip reinstalling it.
 
 ## Skills and MCP
 

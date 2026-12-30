@@ -6,10 +6,49 @@
  */
 
 var chromeHandle;
+var instance;
+var conflictNotice;
+var stopped;
+
+function ownedInstance() {
+  return instance === Zotero.__addonInstance__ ? instance : null;
+}
+
+function showConflict(rootURI) {
+  // The active plugin may predate this message. Read our own packaged locale
+  // without loading the shared runtime or replacing its chrome registration.
+  const win = Zotero.getMainWindow();
+  const registry = new win.L10nRegistry();
+  registry.registerSources([
+    new win.L10nFileSource(
+      "__addonRef__",
+      "app",
+      ["en-US", "zh-CN", "ru-RU", "ja-JP"],
+      rootURI + "locale/{locale}/",
+    ),
+  ]);
+  const locale = new Localization(["__addonRef__-addon.ftl"], true, registry);
+  const text = locale.formatValueSync("__addonRef__-startup-addon-id-conflict");
+  conflictNotice = new Zotero.ProgressWindow({
+    window: win,
+    closeOnClick: true,
+  });
+  conflictNotice.show();
+  conflictNotice.changeHeadline("__addonName__");
+  conflictNotice.addDescription(text);
+}
 
 function install(data, reason) {}
 
 async function startup({ id, version, resourceURI, rootURI }, reason) {
+  stopped = false;
+  const active = Zotero.__addonInstance__;
+  if (active && active.data.config.addonID !== id) {
+    await Zotero.uiReadyPromise;
+    if (!stopped && active === Zotero.__addonInstance__) showConflict(rootURI);
+    return;
+  }
+
   var aomStartup = Components.classes[
     "@mozilla.org/addons/addon-manager-startup;1"
   ].getService(Components.interfaces.amIAddonManagerStartup);
@@ -31,27 +70,31 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
     `${rootURI}/content/scripts/__addonRef__.js`,
     ctx,
   );
-  await Zotero.__addonInstance__.hooks.onStartup();
+  instance = Zotero.__addonInstance__;
+  await instance.hooks.onStartup();
 }
 
 async function onMainWindowLoad({ window }, reason) {
-  await Zotero.__addonInstance__?.hooks.onMainWindowLoad(window);
+  await ownedInstance()?.hooks.onMainWindowLoad(window);
 }
 
 async function onMainWindowUnload({ window }, reason) {
-  await Zotero.__addonInstance__?.hooks.onMainWindowUnload(window);
+  await ownedInstance()?.hooks.onMainWindowUnload(window);
 }
 
 async function shutdown({ id, version, resourceURI, rootURI }, reason) {
-  await Zotero.__addonInstance__?.hooks.onShutdown(reason === APP_SHUTDOWN);
-
-  if (reason === APP_SHUTDOWN) {
-    return;
-  }
-
-  if (chromeHandle) {
-    chromeHandle.destruct();
-    chromeHandle = null;
+  stopped = true;
+  conflictNotice?.close();
+  conflictNotice = null;
+  const owner = ownedInstance();
+  instance = null;
+  try {
+    await owner?.hooks.onShutdown(reason === APP_SHUTDOWN);
+  } finally {
+    if (reason !== APP_SHUTDOWN && chromeHandle) {
+      chromeHandle.destruct();
+      chromeHandle = null;
+    }
   }
 }
 

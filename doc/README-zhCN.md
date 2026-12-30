@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://www.zotero.org"><img src="https://img.shields.io/badge/Zotero-9%2F10%2F11-green?style=flat-square&amp;logo=zotero&amp;logoColor=CC2936" alt="Zotero compatibility" /></a>
-  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.37-blue?style=flat-square" alt="version" /></a>
+  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.3.0-blue?style=flat-square" alt="version" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
@@ -43,8 +43,11 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 
 插件界面跟随 Zotero 的语言设置，支持简体中文、英语、俄语和日语。Zotero 使用日语时，幻灯片编辑器显示英文。
 
-1. 从 [Releases](https://github.com/l0o0/scholar-sketch/releases/latest) 下载 `scholarsketch-v{version}.xpi`。
-2. 在 Zotero 中打开 **工具 → 插件 → 齿轮 → 从文件安装插件…**，选择下载的文件。
+**从 0.2.x 升级需手动安装一次。** 为修复更新 Zotero 后插件消失的问题，0.3.0 更换了插件 ID。继续使用原来的 Zotero 配置和文库，文档与设置会保留。
+
+1. 从 [发布页](https://github.com/l0o0/scholar-sketch/releases/latest) 下载 **0.3.0 或更高版本** 的 `scholarsketch-v{version}.xpi`。
+2. 如果 **工具 → 插件** 中仍有 0.2.x，请保存工作，关闭 Scholar Sketch 标签页和窗口，移除 0.2.x，再重启 Zotero。旧版已消失时跳过此步。
+3. 在 **工具 → 插件 → 齿轮 → 从文件安装插件…** 中选择下载的文件。若之前同时装了两个版本，保留 0.3.0 或更高版本即可，无需重复安装。
 
 ## Skills 与 MCP
 

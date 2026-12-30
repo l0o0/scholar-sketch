@@ -1600,3 +1600,7 @@ agent-task-saved = Изменения сохранены
 agent-task-suggestion = Предложение ожидает проверки
 agent-task-reopen = Откройте доску заново
 agent-run-no-read = Агент не прочитал документ. Проверьте, поддерживает ли модель вызов инструментов.
+
+startup-addon-id-conflict = Включены две версии Scholar Sketch. Удалите версию 0.2.x и перезапустите Zotero.
+feature-updates-id-fixed-title = Исправлено исчезновение плагина после обновления Zotero
+feature-updates-id-fixed-body = У Scholar Sketch теперь новый идентификатор. Документы и настройки сохранены. Дальнейшие обновления устанавливаются как обычно.

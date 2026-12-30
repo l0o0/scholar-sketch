@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { config } from "../package.json";
 import test, { type TestContext } from "node:test";
 import { Window } from "happy-dom";
 import {
@@ -318,7 +319,7 @@ for (const surface of ["tab", "window"] as const) {
     assert.equal(app.requests.length, 1);
     assert.equal(app.requests[0].text, "Selected reading sentence.");
     assert.deepEqual(app.requests[0].options, {
-      pluginID: "bamboo@@linxzh.com",
+      pluginID: config.addonID,
     });
     app.requests[0].finish({ status: "success", result: "译文" });
     await flush();
@@ -391,7 +392,7 @@ test("the service menu reaches the public provider with a request-local override
   assert.equal(app.requests.length, 1);
   assert.equal(app.requests[0].text, "Selected reading sentence.");
   assert.deepEqual(app.requests[0].options, {
-    pluginID: "bamboo@@linxzh.com",
+    pluginID: config.addonID,
     service: "cnki",
   });
   app.requests[0].finish({ status: "success", result: "所选服务的译文" });

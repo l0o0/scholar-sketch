@@ -4,12 +4,14 @@ import test from "node:test";
 
 const read = (path: string) => readFile(path, "utf8");
 
-test("uses Scholar Sketch branding with stable Bamboo compatibility identifiers", async () => {
+test("uses a rescan-safe ID and preserves the Bamboo runtime and storage namespaces", async () => {
   const pkg = JSON.parse(await read("package.json"));
 
   assert.equal(pkg.name, "scholarsketch");
   assert.equal(pkg.config.addonName, "Scholar Sketch");
-  assert.equal(pkg.config.addonID, "bamboo@@linxzh.com");
+  assert.equal(pkg.config.addonID, "scholar-sketch@linxzh.com");
+  // Gecko derives the ID from the installed filename during a full scan.
+  assert.match(pkg.config.addonID, /^[a-z0-9._-]+@[a-z0-9._-]+$/i);
   assert.equal(pkg.config.addonRef, "bamboo");
   assert.equal(pkg.config.addonInstance, "ScholarSketch");
   assert.equal(pkg.config.prefsPrefix, "extensions.zotero.bamboo");

@@ -1684,3 +1684,7 @@ agent-task-saved = 修改已保存
 agent-task-suggestion = 修改建议待审阅
 agent-task-reopen = 请重新打开白板
 agent-run-no-read = Agent 未读取所选文档。请检查模型是否支持调用工具。
+
+startup-addon-id-conflict = 检测到两个版本的 Scholar Sketch。请移除 0.2.x 旧版，然后重启 Zotero。
+feature-updates-id-fixed-title = 修复 Zotero 更新后插件消失的问题
+feature-updates-id-fixed-body = Scholar Sketch 已改用新的插件 ID。原有文档和设置可继续使用，后续版本可正常更新。
