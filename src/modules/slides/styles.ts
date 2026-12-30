@@ -4,7 +4,9 @@ export const SLIDE_WIDTH = 1280;
 export const SLIDE_HEIGHT = 720;
 
 declare const __SLIDES_MATH_CSS__: string;
-export const slideLayout = `${typeof __SLIDES_MATH_CSS__ === "string" ? __SLIDES_MATH_CSS__ : ""}
+export const slidesMathCss =
+  typeof __SLIDES_MATH_CSS__ === "string" ? __SLIDES_MATH_CSS__ : "";
+export const slideLayout = `${slidesMathCss}
 .zmd-slides-page {
   --paper: var(--zmd-slide-background, #fcfbf8);
   --ink: var(--zmd-slide-text, #242a35);

@@ -62,7 +62,7 @@ import {
 import { exportSlidesPdf } from "./pdf";
 import { exportSlidesPng } from "./png";
 import { exportSlidesHtml } from "./html";
-import { reviewStyle } from "./styles";
+import { reviewStyle, slidesMathCss } from "./styles";
 import { renderMermaid } from "../markdown/mermaid";
 import { editorControlThemeCss } from "../../ui/theme";
 
@@ -829,6 +829,7 @@ export function mountSlidesWorkspace(
         ready = true;
         send({
           type: "init",
+          ...(slidesMathCss ? { mathCss: slidesMathCss } : {}),
           initial: {
             ...initial,
             agentPreview: agentPreview(snapshot, historical),

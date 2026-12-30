@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
 import { renderWebSlideText } from "../src/modules/slides/page-render.ts";
-import type { CanvasNode } from "../packages/whiteboard/src/model/academic.ts";
+import {
+  NOTE_TYPES,
+  type CanvasNode,
+} from "../packages/whiteboard/src/model/academic.ts";
+import {
+  NoteTypeIcon,
+  noteTypeIconMarkup,
+} from "../packages/whiteboard/src/whiteboard/icons.tsx";
 import { colorPalette } from "../packages/whiteboard/src/model/colorSchemes.ts";
 import type { CanvasNodeStyle } from "../packages/whiteboard/src/model/core.ts";
 import { createBasicNode } from "../packages/whiteboard/src/model/basic.ts";
@@ -1325,4 +1334,15 @@ test("drawing image previews survive SVG and Markdown export", () => {
     buildCanvasMarkdown(document),
     /!\[ink\]\(data:image\/png;base64,aGVsbG8=\)/,
   );
+});
+
+test("SVG export note icons match the React NoteTypeIcon shapes for every note type", () => {
+  for (const type of NOTE_TYPES) {
+    const reactInner = renderToStaticMarkup(
+      createElement(NoteTypeIcon, { type }),
+    )
+      .replace(/^<svg[^>]*>|<\/svg>$/g, "")
+      .replace(/<(path|circle)([^>]*?)\s*><\/\1>/g, "<$1$2/>");
+    assert.equal(noteTypeIconMarkup(type), reactInner);
+  }
 });

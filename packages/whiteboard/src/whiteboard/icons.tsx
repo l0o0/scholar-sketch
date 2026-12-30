@@ -79,10 +79,65 @@ export const IconCheck = () => (
   </Icon>
 );
 
+type IconShape =
+  | { tag: "path"; d: string }
+  | { tag: "circle"; cx: string; cy: string; r: string };
+
+const NOTE_TYPE_ICON_SHAPES: Record<NoteType, readonly IconShape[]> = {
+  note: [
+    {
+      tag: "path",
+      d: "M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z",
+    },
+    { tag: "path", d: "M15 3v6h6" },
+  ],
+  question: [
+    { tag: "circle", cx: "12", cy: "12", r: "9" },
+    { tag: "path", d: "M9.8 9a2.4 2.4 0 1 1 3.7 2c-.9.5-1.5 1.1-1.5 2" },
+    { tag: "path", d: "M12 17h.01" },
+  ],
+  claim: [
+    {
+      tag: "path",
+      d: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
+    },
+    { tag: "path", d: "m8 11 2.5 2.5L16 8" },
+  ],
+  evidence: [
+    {
+      tag: "path",
+      d: "M10 11H4V5h6v8a6 6 0 0 1-6 6M20 11h-6V5h6v8a6 6 0 0 1-6 6",
+    },
+  ],
+  summary: [
+    { tag: "path", d: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" },
+  ],
+};
+
+function renderIconShapes(shapes: readonly IconShape[]): ReactElement[] {
+  return shapes.map((shape, index) =>
+    shape.tag === "circle" ? (
+      <circle key={index} cx={shape.cx} cy={shape.cy} r={shape.r} />
+    ) : (
+      <path key={index} d={shape.d} />
+    ),
+  );
+}
+
+/** Inner SVG markup shared with SVG canvas export without pulling react-dom/server. */
+export function noteTypeIconMarkup(type: NoteType): string {
+  const shapes = NOTE_TYPE_ICON_SHAPES[type] ?? NOTE_TYPE_ICON_SHAPES.note;
+  return shapes
+    .map((shape) =>
+      shape.tag === "circle"
+        ? `<circle cx="${shape.cx}" cy="${shape.cy}" r="${shape.r}"/>`
+        : `<path d="${shape.d}"/>`,
+    )
+    .join("");
+}
+
 export const IconQuote = () => (
-  <Icon>
-    <path d="M10 11H4V5h6v8a6 6 0 0 1-6 6M20 11h-6V5h6v8a6 6 0 0 1-6 6" />
-  </Icon>
+  <Icon>{renderIconShapes(NOTE_TYPE_ICON_SHAPES.evidence)}</Icon>
 );
 
 export const IconAnnotations = () => (
@@ -145,25 +200,15 @@ export const IconItem = () => (
 );
 
 export const IconNote = () => (
-  <Icon>
-    <path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z" />
-    <path d="M15 3v6h6" />
-  </Icon>
+  <Icon>{renderIconShapes(NOTE_TYPE_ICON_SHAPES.note)}</Icon>
 );
 
 export const IconQuestion = () => (
-  <Icon>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M9.8 9a2.4 2.4 0 1 1 3.7 2c-.9.5-1.5 1.1-1.5 2" />
-    <path d="M12 17h.01" />
-  </Icon>
+  <Icon>{renderIconShapes(NOTE_TYPE_ICON_SHAPES.question)}</Icon>
 );
 
 export const IconClaim = () => (
-  <Icon>
-    <path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
-    <path d="m8 11 2.5 2.5L16 8" />
-  </Icon>
+  <Icon>{renderIconShapes(NOTE_TYPE_ICON_SHAPES.claim)}</Icon>
 );
 
 export const IconGroup = () => (
@@ -545,22 +590,13 @@ export const IconAlignTextRight = () => (
 );
 
 export function NoteTypeIcon({ type }: { type: NoteType }) {
-  switch (type) {
-    case "question":
-      return <IconQuestion />;
-    case "claim":
-      return <IconClaim />;
-    case "evidence":
-      return <IconQuote />;
-    case "summary":
-      return (
-        <Icon>
-          <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
-        </Icon>
-      );
-    default:
-      return <IconNote />;
-  }
+  return (
+    <Icon>
+      {renderIconShapes(
+        NOTE_TYPE_ICON_SHAPES[type] ?? NOTE_TYPE_ICON_SHAPES.note,
+      )}
+    </Icon>
+  );
 }
 
 export function IconStrokePreview({

@@ -5,9 +5,7 @@ export {
   type CanvasMarkdownOptions,
   type CanvasMarkdownLabels,
 } from "./export-markdown";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { NoteTypeIcon } from "./icons";
+import { noteTypeIconMarkup } from "./icons";
 import { noteTypeLabel, noteTypePrompt } from "../chrome/labels";
 import { connectionDisplayLabel } from "../chrome/ConnectionEditor";
 import type { WhiteboardLabels, WhiteboardTheme } from "../model/protocol";
@@ -383,7 +381,7 @@ export function buildCanvasSvg(
       const body = node.content === "" ? prompt : node.content;
       const headerColor =
         style.textColor ?? nodeFillInk(style)?.muted ?? palette.text;
-      const icon = renderToStaticMarkup(createElement(NoteTypeIcon, { type }));
+      const icon = noteTypeIconMarkup(type);
       definitions.set(
         clipId,
         `<clipPath id="${clipId}"><rect x="${x + 14}" y="${y + 12}" width="${Math.max(0, width - 28)}" height="${Math.max(0, height - 24)}"/></clipPath>`,
@@ -399,7 +397,7 @@ export function buildCanvasSvg(
         },
       };
       text =
-        `<g clip-path="url(#${clipId})"><svg x="${x + 14}" y="${y + 11}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" color="${escapeXml(headerColor)}">${icon.replace(/<svg[^>]*>|<\/svg>/g, "")}</svg><text x="${x + 36}" y="${y + 23}" font-family="${escapeXml(appearance?.fontFamily || "system-ui, sans-serif")}" font-size="12" font-weight="600" fill="${escapeXml(headerColor)}">${escapeXml(heading + (title ? ` · ${title}` : ""))}</text></g>` +
+        `<g clip-path="url(#${clipId})"><svg x="${x + 14}" y="${y + 11}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" color="${escapeXml(headerColor)}">${icon}</svg><text x="${x + 36}" y="${y + 23}" font-family="${escapeXml(appearance?.fontFamily || "system-ui, sans-serif")}" font-size="12" font-weight="600" fill="${escapeXml(headerColor)}">${escapeXml(heading + (title ? ` · ${title}` : ""))}</text></g>` +
         textElement(bodyNode, width - 4, Math.max(0, height - 22), clipId, 1.5);
     }
     if (node.kind === "quote") {
