@@ -65,7 +65,7 @@
     "@mdit/plugin-footnote": "^1.3.0",
     "@mdit/plugin-katex": "^1.2.1",
     "@replit/codemirror-vim": "^6.4.0",
-    "@xyflow/react": "^12.12.0",
+    "@xyflow/react": "^13.1.0",
     "highlight.js": "^11.12.0",
     "markdown-it": "^15.0.3",
     "mermaid": "12.4.0",
