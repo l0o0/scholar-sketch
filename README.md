@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.zotero.org"><img src="https://img.shields.io/badge/Zotero-9%2F10%2F11-green?style=flat-square&amp;logo=zotero&amp;logoColor=CC2936" alt="Zotero compatibility" /></a>
-  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.37-blue?style=flat-square" alt="version" /></a>
+  <a href="https://github.com/l0o0/scholar-sketch/releases"><img src="https://img.shields.io/badge/version-0.2.38-blue?style=flat-square" alt="version" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-orange?style=flat-square" alt="license" /></a>
 </p>
 
@@ -43,6 +43,14 @@ The interface follows Zotero’s language and supports English, Simplified Chine
 
 1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest).
 2. In Zotero, open **Tools → Plugins → gear → Install Plugin From File…** and select the downloaded file.
+
+### Moving from 0.2.x to 0.3.0 or later
+
+Version 0.2.38 is the last update under the old plugin ID. Some Zotero updates can make a 0.2.x installation disappear from the plugin list. Changing the ID fixes this, but requires one manual install.
+
+1. First download **0.3.0 or later** from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest). If only 0.2.x is available, keep your current installation until the new release is available.
+2. Save your work and close Scholar Sketch tabs and windows. In **Tools → Plugins**, remove the 0.2.x entry if listed, then restart Zotero.
+3. Install the downloaded XPI using the steps above. If a 0.3.x or later entry is already present, keep it. Use the same Zotero profile and library. Your documents and settings stay in place.
 
 ## Skills and MCP
 

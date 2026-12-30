@@ -143,17 +143,33 @@ function setup(
     `${shutdownCode}\nonShutdown;`,
     context,
   ) as (isAppShutdown?: boolean) => Promise<void>;
-  Object.assign(addon, { hooks: { onShutdown } });
+  Object.assign(addon, { hooks: { onStartup() {}, onShutdown } });
   context.APP_SHUTDOWN = APP_SHUTDOWN;
-  const shutdownFromBootstrap = runInNewContext(
-    `${bootstrapCode.replaceAll("__addonInstance__", addon.data.config.addonInstance)}\nshutdown;`,
-    context,
-  ) as (data: object, reason: number) => Promise<void>;
-  context.chromeHandle = {
-    destruct: () => calls.push("chromeHandle.destruct"),
+  context.Components = {
+    classes: {
+      "@mozilla.org/addons/addon-manager-startup;1": {
+        getService: () => ({
+          registerChrome: () => ({
+            destruct: () => calls.push("chromeHandle.destruct"),
+          }),
+        }),
+      },
+    },
+    interfaces: {},
   };
-  const bootstrapShutdown = (reason: number) =>
-    shutdownFromBootstrap({}, reason);
+  context.Services = {
+    io: { newURI: (uri: string) => uri },
+    scriptloader: { loadSubScript() {} },
+  };
+  const bootstrap = runInNewContext(
+    `${bootstrapCode.replaceAll("__addonInstance__", addon.data.config.addonInstance)}\n({startup, shutdown});`,
+    context,
+  );
+  const started = bootstrap.startup({ rootURI: "file:///test.xpi/" });
+  const bootstrapShutdown = async (reason: number) => {
+    await started;
+    await bootstrap.shutdown({}, reason);
+  };
   return {
     onShutdown,
     bootstrapShutdown,

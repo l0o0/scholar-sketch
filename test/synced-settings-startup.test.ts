@@ -77,6 +77,7 @@ function host(
       },
     },
     getString: (key: string) => key,
+    showMigrationNotice: () => false,
     canvasApi: {},
     slidesApi: {},
     slidesTabSave: () => undefined,

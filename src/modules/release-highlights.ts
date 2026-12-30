@@ -5,6 +5,7 @@ export interface ReleaseHighlights {
   version: string;
   /** The first introduction includes useful features from earlier releases. */
   overview?: boolean;
+  migration?: boolean;
   features: Array<{ title: FluentMessageId; body: FluentMessageId }>;
 }
 
@@ -14,6 +15,20 @@ export interface ReleaseHighlights {
  * coverage test prevents a version bump from silently reusing old highlights.
  */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
+  {
+    version: "0.2.38",
+    migration: true,
+    features: [
+      {
+        title: "feature-updates-id-change-title",
+        body: "feature-updates-id-change-body",
+      },
+      {
+        title: "feature-updates-reinstall-title",
+        body: "feature-updates-reinstall-body",
+      },
+    ],
+  },
   {
     version: "0.2.37",
     features: [

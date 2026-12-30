@@ -20,6 +20,7 @@ import {
 const repository = "l0o0/scholar-sketch";
 const commit = "a".repeat(40);
 const addonId = "bamboo@@linxzh.com";
+const newId = "scholar-sketch@linxzh.com";
 const compatibility = { strict_min_version: "9.0", strict_max_version: "11.*" };
 const slidesHtml = "content/slides/index.html";
 const skillPath = "content/mcp/scholar-sketch/SKILL.md";
@@ -42,9 +43,9 @@ function update(version: string, hash = `sha512:${"f".repeat(128)}`) {
   };
 }
 
-function channel(entry = update("0.2.14")) {
+function channel(entry = update("0.2.14"), id = addonId) {
   return Buffer.from(
-    JSON.stringify({ addons: { [addonId]: { updates: [entry] } } }),
+    JSON.stringify({ addons: { [id]: { updates: [entry] } } }),
   );
 }
 
@@ -54,20 +55,21 @@ async function fixture(
   packagedAssets = requiredAssets,
   slides = compiledSlides,
   skill?: string,
+  id = addonId,
 ) {
   const root = await mkdtemp(join(tmpdir(), "sketch-candidate-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const build = join(root, "build");
   const directory = join(root, "candidate");
   await mkdir(build);
-  const packageInfo = { version, config: { addonID: addonId } };
+  const packageInfo = { version, config: { addonID: id } };
   const xpi = `scholarsketch-v${version}.xpi`;
   const manifest = {
     manifest_version: 2,
     version,
     applications: {
       zotero: {
-        id: addonId,
+        id,
         update_url: `https://github.com/${repository}/releases/download/release/${version.includes("-") ? "update-beta.json" : "update.json"}`,
         ...compatibility,
       },
@@ -97,7 +99,10 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
   ]);
   const bytes = await readFile(join(build, xpi));
   for (const name of channelNames(version))
-    await writeFile(join(build, name), channel(update(version, sha512(bytes))));
+    await writeFile(
+      join(build, name),
+      channel(update(version, sha512(bytes)), id),
+    );
   await createCandidate({
     buildDirectory: build,
     directory,
@@ -301,19 +306,27 @@ test("candidate packaging verifies actual ZIP bytes and both stable update chann
   await assert.rejects(verifyCandidate(f.directory), /checksum mismatch/);
 });
 
-test("rehashing a wrong update URL cannot bypass semantic validation", async (t) => {
+test("rehashed update metadata cannot redirect or uninstall an extension", async (t) => {
   const f = await fixture(t);
   const path = join(f.directory, "update.json");
-  const data = JSON.parse((await readFile(path)).toString());
-  data.addons[addonId].updates[0].update_link =
-    "https://example.invalid/wrong.xpi";
-  const bytes = Buffer.from(JSON.stringify(data));
-  await writeFile(path, bytes);
+  const original = await readFile(path, "utf8");
   const metadataPath = join(f.directory, "candidate.json");
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
-  metadata.files["update.json"] = sha512(bytes);
-  await writeFile(metadataPath, JSON.stringify(metadata));
-  await assert.rejects(verifyCandidate(f.directory), /download URL mismatch/);
+  for (const [patch, error] of [
+    [
+      { update_link: "https://example.invalid/wrong.xpi" },
+      /download URL mismatch/,
+    ],
+    [{ uninstall: true }, /must not uninstall/],
+  ] as const) {
+    const data = JSON.parse(original);
+    Object.assign(data.addons[addonId].updates[0], patch);
+    const bytes = Buffer.from(JSON.stringify(data));
+    await writeFile(path, bytes);
+    metadata.files["update.json"] = sha512(bytes);
+    await writeFile(metadataPath, JSON.stringify(metadata));
+    await assert.rejects(verifyCandidate(f.directory), error);
+  }
 });
 
 test("promotion preserves exact candidate bytes and historical compatibility entries", async (t) => {
@@ -344,6 +357,88 @@ test("promotion preserves exact candidate bytes and historical compatibility ent
     await readFile(join(f.options.backupDirectory, "promotion.json"), "utf8"),
     /Zotero 9.0/,
   );
+});
+
+test("the final Bamboo package and the new ID cannot be released under each other's identity", async (t) => {
+  for (const [version, id] of [
+    ["0.2.38", newId],
+    ["0.2.39", addonId],
+    ["0.3.0", addonId],
+    ["0.3.0", "scholar-sketch@@linxzh.com"],
+    ["0.3.1", "scholar-sketch@linxzh.co"],
+  ]) {
+    await assert.rejects(
+      fixture(t, version, requiredAssets, compiledSlides, undefined, id),
+      /add-on ID/,
+    );
+  }
+});
+
+test("0.3.0 seeds both channels only after 0.2.38, preserving the old ID and rejecting its replay", async (t) => {
+  const bridge = await fixture(t, "0.2.38");
+  const legacy = fakeGitHub(bridge);
+  await promote(bridge.options, legacy.api);
+  const f = await fixture(
+    t,
+    "0.3.0",
+    requiredAssets,
+    compiledSlides,
+    undefined,
+    newId,
+  );
+  const { state, api } = fakeGitHub(f);
+  const published = {
+    ...api,
+    getRelease: async (tag: string) =>
+      tag === "v0.2.38" ? legacy.state.release : api.getRelease(tag),
+    readAsset: async (release: { id: number }, name: string) =>
+      release === legacy.state.release
+        ? legacy.api.readAsset(release, name)
+        : api.readAsset(release, name),
+  };
+  const stable = legacy.state.channels.get("update.json")!;
+  state.channels.set("update.json", stable);
+  await assert.rejects(promote(f.options, published), /0.2.38/);
+  assert.deepEqual(state.writes, []);
+  state.channels.set(
+    "update-beta.json",
+    legacy.state.channels.get("update-beta.json")!,
+  );
+  await assert.rejects(promote(f.options, api), /0.2.38/);
+  assert.deepEqual(state.writes, []);
+  legacy.state.versionAssets.set(bridge.xpi, Buffer.from("mismatch"));
+  await assert.rejects(promote(f.options, published), /0.2.38/);
+  assert.deepEqual(state.writes, []);
+  legacy.state.versionAssets.set(bridge.xpi, bridge.bytes);
+  await promote(f.options, published);
+  // Resume after just one of the two channels has switched IDs.
+  state.channels.set("update.json", stable);
+  await promote(f.options, published);
+  for (const [name, bytes] of state.channels) {
+    const before = JSON.parse(legacy.state.channels.get(name)!.toString());
+    const current = update("0.3.0", sha512(f.bytes));
+    const after = JSON.parse(bytes.toString());
+    assert.deepEqual(after.addons, {
+      ...before.addons,
+      [newId]: { updates: [current] },
+    });
+    assert.throws(
+      () =>
+        prepareChannel(bytes, addonId, update("0.2.38", sha512(bridge.bytes))),
+      /legacy/,
+    );
+    const next = update("0.3.1");
+    assert.throws(
+      () => prepareChannel(stable, newId, next),
+      /Existing channel/,
+    );
+    const later = prepareChannel(bytes, newId, next);
+    assert.deepEqual(JSON.parse(later.toString()).addons, {
+      ...before.addons,
+      [newId]: { updates: [current, next] },
+    });
+    assert.throws(() => prepareChannel(later, newId, current), /downgrade/);
+  }
 });
 
 test("beta promotion changes only beta, retaining stable channel bytes", async (t) => {

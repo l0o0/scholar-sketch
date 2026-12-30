@@ -72,15 +72,36 @@ export function readXpiManifest(path) {
   );
 }
 
+// A full Gecko rescan drops the double-@ ID. Keep it only for historical
+// candidates and the last package that can update existing installations.
+export const idMigration = {
+  legacy: "bamboo@@linxzh.com",
+  current: "scholar-sketch@linxzh.com",
+  bridge: "0.2.38",
+  first: "0.3.0",
+};
+
+export function validateAddonId(addonId, version) {
+  const legacy = compareVersions(version, idMigration.bridge) <= 0;
+  assert.ok(
+    legacy || compareVersions(version, idMigration.first) >= 0,
+    `No release add-on ID is assigned to ${version}`,
+  );
+  assert.equal(
+    addonId,
+    legacy ? idMigration.legacy : idMigration.current,
+    `Unexpected add-on ID for ${version}`,
+  );
+}
+
 function validateIdentity(candidate) {
   assert.equal(candidate.schemaVersion, 1, "Unknown candidate schema");
   assert.match(candidate.repository, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
   assert.match(candidate.commit, /^[a-f0-9]{40}$/);
   assert.match(candidate.runId, /^[1-9]\d*$/);
   assert.match(candidate.runAttempt, /^[1-9]\d*$/);
-  parseVersion(candidate.version);
+  validateAddonId(candidate.addonId, candidate.version);
   assert.equal(candidate.xpi, `scholarsketch-v${candidate.version}.xpi`);
-  assert.ok(candidate.addonId, "Missing add-on ID");
 }
 
 export async function verifyCandidate(directory, expected = {}) {
@@ -187,6 +208,7 @@ export async function verifyCandidate(directory, expected = {}) {
     );
     assert.equal(matches?.length, 1, `Expected one version entry in ${name}`);
     const entry = matches[0];
+    assert.ok(!entry.uninstall, "An update must not uninstall the add-on");
     assert.equal(
       entry.update_link,
       `https://github.com/${candidate.repository}/releases/download/v${candidate.version}/${candidate.xpi}`,

@@ -42,6 +42,7 @@ function fixture(t: TestContext, saved = new Map<string, unknown>()) {
       getString: (key: string) => key,
     },
     "./help": {
+      GITHUB_URL: "https://github.com/l0o0/scholar-sketch",
       openUserGuide: async () => {
         links.push("guide");
       },
@@ -61,6 +62,7 @@ function fixture(t: TestContext, saved = new Map<string, unknown>()) {
       return dependencies[id];
     },
     Zotero: {
+      launchURL: (url: string) => links.push(url),
       Notifier: {
         registerObserver(observer: {
           notify(event: string, type: string): void;
@@ -293,8 +295,31 @@ test("once-per-version survives a restart and new versions remain eligible", asy
   assert.equal(saved.get("featureUpdatesSeenVersion"), "99.0.0");
 });
 
+test("only the bridge release offers migration on startup, once, without launching a download", async (t) => {
+  const f = fixture(t);
+  const s = f.surface(false);
+  const win = s.win as unknown as globalThis.Window;
+  f.version("0.3.0");
+  assert.equal(f.api.showMigrationNotice(win), false);
+  assert.equal(s.card(), null);
+  f.version("0.2.38");
+  assert.equal(f.api.showMigrationNotice(win), true);
+  assert.equal(s.win.document.activeElement, s.input);
+  assert.deepEqual(f.links, []);
+  s.card()!.querySelector<HTMLButtonElement>(".ss-update-migrate")!.click();
+  assert.deepEqual(f.links, [
+    "https://github.com/l0o0/scholar-sketch/releases/latest",
+  ]);
+  s.card()!.querySelector<HTMLButtonElement>(".ss-update-dismiss")!.click();
+  assert.equal(f.api.showMigrationNotice(win), false);
+  assert.equal(s.card(), null);
+  f.api.showFeatureUpdates(win);
+  assert.ok(s.card()!.querySelector(".ss-update-migrate"));
+});
+
 test("settings can reopen a dismissed notice and its guide/release actions work", async (t) => {
   const f = fixture(t);
+  f.version("0.2.37");
   const s = f.surface();
   await s.flush();
   const button = (text: string) =>

@@ -1,6 +1,6 @@
 import { getPref, setPref } from "../utils/prefs";
 import { getString } from "../utils/locale";
-import { openReleaseNotes, openUserGuide } from "./help";
+import { GITHUB_URL, openReleaseNotes, openUserGuide } from "./help";
 import { featureUpdateVersion, releaseHighlights } from "./release-highlights";
 
 const disposers = new Set<() => void>();
@@ -196,6 +196,16 @@ export function bindFeatureUpdates(surface: FeatureUpdateSurface): () => void {
   return dispose;
 }
 
+/** Users who only work in the library must also see the one-time ID change. */
+export function showMigrationNotice(win: Window): boolean {
+  const version = featureUpdateVersion();
+  if (stopped || !releaseHighlights()?.migration || hasSeen(version))
+    return false;
+  if (!mountCard(win)) return false;
+  markSeen(version);
+  return true;
+}
+
 /** Settings can always reopen the current release, even after dismissal. */
 export function showFeatureUpdates(win: Window): () => void {
   if (stopped) return () => {};
@@ -261,12 +271,21 @@ function mountCard(
   }
   const footer = el("div");
   footer.className = "ss-update-actions";
-  const guide = el("button", getString("feature-updates-guide"));
+  const migration = highlights?.migration;
+  const guide = el(
+    "button",
+    getString(migration ? "feature-updates-migrate" : "feature-updates-guide"),
+  );
   const releaseNotes = el("button", getString("feature-updates-release-notes"));
   const dismiss = el("button", getString("feature-updates-dismiss"));
   for (const button of [guide, releaseNotes, dismiss]) button.type = "button";
   dismiss.className = "ss-update-dismiss";
-  footer.append(guide, releaseNotes, dismiss);
+  if (migration) {
+    guide.className = "ss-update-migrate";
+    footer.append(dismiss, guide);
+  } else {
+    footer.append(guide, releaseNotes, dismiss);
+  }
   host.append(style, closeButton, heading, introduction, list, footer);
 
   let disposed = false;
@@ -311,7 +330,8 @@ function mountCard(
     if (event.target === doc || event.target === win) close();
   };
   guide.addEventListener("click", () => {
-    void openUserGuide();
+    if (migration) Zotero.launchURL(GITHUB_URL + "/releases/latest");
+    else void openUserGuide();
   });
   releaseNotes.addEventListener("click", () => openReleaseNotes());
   dismiss.addEventListener("click", close);
@@ -347,6 +367,8 @@ const cardStyles = `
 .scholar-feature-updates .ss-update-actions button { box-sizing: border-box; height: auto; max-height: none; padding-block: 5px; line-height: 1.5; white-space: normal; }
 .scholar-feature-updates .ss-update-dismiss { margin-left: auto; padding-inline: 12px; background: #edf1f7; font-weight: 600; }
 .scholar-feature-updates.ss-update-dark .ss-update-dismiss { background: #3b424d; }
+.scholar-feature-updates .ss-update-actions .ss-update-migrate { margin-inline-start: 6px; padding-inline: 14px; font-weight: 600; color: #fff; background: #255dd4; }
+.scholar-feature-updates .ss-update-actions .ss-update-migrate:hover { background: #194ab5; }
 @keyframes ss-update-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .scholar-feature-updates { animation: none; } }
 `;
