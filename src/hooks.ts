@@ -18,10 +18,7 @@ import {
 import { disposeDocumentMermaid } from "./modules/markdown/mermaid";
 import { cancelDocumentPrints } from "./modules/print-document";
 import { closeNoteIndex } from "./modules/markdown/note-index";
-import {
-  disposeFeatureUpdates,
-  showMigrationNotice,
-} from "./modules/feature-updates";
+import { disposeFeatureUpdates } from "./modules/feature-updates";
 import {
   registerAttachmentZipCompatibility,
   unregisterAttachmentZipCompatibility,
@@ -220,7 +217,6 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   injectMarkdownStyles(win);
   injectWhiteboardStyles(win);
 
-  if (showMigrationNotice(win)) return;
   const popupWin = new ztoolkit.ProgressWindow(addon.data.config.addonName, {
     closeOnClick: true,
     closeTime: 3000,

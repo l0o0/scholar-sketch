@@ -43,16 +43,11 @@ Scholar Sketch 为 Zotero 扩展 Markdown 笔记与可视化白板，让文献�
 
 插件界面跟随 Zotero 的语言设置，支持简体中文、英语、俄语和日语。Zotero 使用日语时，幻灯片编辑器显示英文。
 
-1. 从 [Releases](https://github.com/l0o0/scholar-sketch/releases/latest) 下载 `scholarsketch-v{version}.xpi`。
-2. 在 Zotero 中打开 **工具 → 插件 → 齿轮 → 从文件安装插件…**，选择下载的文件。
+**从 0.2.x 升级需手动安装一次。** 为修复更新 Zotero 后插件消失的问题，0.3.0 更换了插件 ID。继续使用原来的 Zotero 配置和文库，文档与设置会保留。
 
-### 从 0.2.x 升级到 0.3.0 及以后版本
-
-0.2.38 是旧插件 ID 的最后一次更新。部分用户更新 Zotero 后，旧版会从插件列表消失。新版更换了插件 ID，需要手动安装一次。
-
-1. 先从 [发布页](https://github.com/l0o0/scholar-sketch/releases/latest) 下载 **0.3.0 或更高版本**。如果目前只有 0.2.x，请保留当前版本，等新版发布。
-2. 保存工作，关闭 Scholar Sketch 标签页和窗口。在 **工具 → 插件** 中移除 0.2.x 旧版。如果旧版已消失，跳过移除。重启 Zotero。
-3. 按上方步骤安装下载的 XPI。如果列表里已有 0.3.0 或更高版本，保留它即可。继续使用原来的 Zotero 配置和文库，文档与设置保留在原处。
+1. 从 [发布页](https://github.com/l0o0/scholar-sketch/releases/latest) 下载 **0.3.0 或更高版本** 的 `scholarsketch-v{version}.xpi`。
+2. 如果 **工具 → 插件** 中仍有 0.2.x，请保存工作，关闭 Scholar Sketch 标签页和窗口，移除 0.2.x，再重启 Zotero。旧版已消失时跳过此步。
+3. 在 **工具 → 插件 → 齿轮 → 从文件安装插件…** 中选择下载的文件。若之前同时装了两个版本，保留 0.3.0 或更高版本即可，无需重复安装。
 
 ## Skills 与 MCP
 

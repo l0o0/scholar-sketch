@@ -1686,10 +1686,5 @@ agent-task-reopen = 请重新打开白板
 agent-run-no-read = Agent 未读取所选文档。请检查模型是否支持调用工具。
 
 startup-addon-id-conflict = 检测到两个版本的 Scholar Sketch。请移除 0.2.x 旧版，然后重启 Zotero。
-feature-updates-id-change-title = 升级到 0.3.0 需手动安装一次
-feature-updates-id-change-body = 为解决更新 Zotero 后插件消失的问题，0.3.0 更换了插件 ID。请先下载 0.3.0 或更高版本。若尚未发布，请保留当前版本。
-feature-updates-reinstall-title = 下载后再移除旧版
-feature-updates-reinstall-body = 保存工作并关闭文档，在“工具 → 插件”中移除 0.2.x，重启 Zotero 后从文件安装新版。原有文档和设置会保留。
-feature-updates-migrate = 查看新版
 feature-updates-id-fixed-title = 修复 Zotero 更新后插件消失的问题
 feature-updates-id-fixed-body = Scholar Sketch 已改用新的插件 ID。原有文档和设置可继续使用，后续版本可正常更新。

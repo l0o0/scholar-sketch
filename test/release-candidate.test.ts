@@ -361,6 +361,8 @@ test("promotion preserves exact candidate bytes and historical compatibility ent
 
 test("the final Bamboo package and the new ID cannot be released under each other's identity", async (t) => {
   for (const [version, id] of [
+    ["0.2.37", newId],
+    ["0.2.38", addonId],
     ["0.2.38", newId],
     ["0.2.39", addonId],
     ["0.3.0", addonId],
@@ -374,10 +376,10 @@ test("the final Bamboo package and the new ID cannot be released under each othe
   }
 });
 
-test("0.3.0 seeds both channels only after 0.2.38, preserving the old ID and rejecting its replay", async (t) => {
-  const bridge = await fixture(t, "0.2.38");
-  const legacy = fakeGitHub(bridge);
-  await promote(bridge.options, legacy.api);
+test("0.3.0 seeds both channels only after 0.2.37, preserving the old ID and rejecting its replay", async (t) => {
+  const lastLegacy = await fixture(t, "0.2.37");
+  const legacy = fakeGitHub(lastLegacy);
+  await promote(lastLegacy.options, legacy.api);
   const f = await fixture(
     t,
     "0.3.0",
@@ -390,7 +392,7 @@ test("0.3.0 seeds both channels only after 0.2.38, preserving the old ID and rej
   const published = {
     ...api,
     getRelease: async (tag: string) =>
-      tag === "v0.2.38" ? legacy.state.release : api.getRelease(tag),
+      tag === "v0.2.37" ? legacy.state.release : api.getRelease(tag),
     readAsset: async (release: { id: number }, name: string) =>
       release === legacy.state.release
         ? legacy.api.readAsset(release, name)
@@ -398,18 +400,18 @@ test("0.3.0 seeds both channels only after 0.2.38, preserving the old ID and rej
   };
   const stable = legacy.state.channels.get("update.json")!;
   state.channels.set("update.json", stable);
-  await assert.rejects(promote(f.options, published), /0.2.38/);
+  await assert.rejects(promote(f.options, published), /0.2.37/);
   assert.deepEqual(state.writes, []);
   state.channels.set(
     "update-beta.json",
     legacy.state.channels.get("update-beta.json")!,
   );
-  await assert.rejects(promote(f.options, api), /0.2.38/);
+  await assert.rejects(promote(f.options, api), /0.2.37/);
   assert.deepEqual(state.writes, []);
-  legacy.state.versionAssets.set(bridge.xpi, Buffer.from("mismatch"));
-  await assert.rejects(promote(f.options, published), /0.2.38/);
+  legacy.state.versionAssets.set(lastLegacy.xpi, Buffer.from("mismatch"));
+  await assert.rejects(promote(f.options, published), /0.2.37/);
   assert.deepEqual(state.writes, []);
-  legacy.state.versionAssets.set(bridge.xpi, bridge.bytes);
+  legacy.state.versionAssets.set(lastLegacy.xpi, lastLegacy.bytes);
   await promote(f.options, published);
   // Resume after just one of the two channels has switched IDs.
   state.channels.set("update.json", stable);
@@ -424,7 +426,11 @@ test("0.3.0 seeds both channels only after 0.2.38, preserving the old ID and rej
     });
     assert.throws(
       () =>
-        prepareChannel(bytes, addonId, update("0.2.38", sha512(bridge.bytes))),
+        prepareChannel(
+          bytes,
+          addonId,
+          update("0.2.37", sha512(lastLegacy.bytes)),
+        ),
       /legacy/,
     );
     const next = update("0.3.1");

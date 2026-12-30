@@ -1701,10 +1701,5 @@ agent-task-reopen = Reopen the whiteboard
 agent-run-no-read = The agent did not read the document. Check that your model supports tool calls.
 
 startup-addon-id-conflict = Two versions of Scholar Sketch are enabled. Remove version 0.2.x and restart Zotero.
-feature-updates-id-change-title = One manual install for 0.3.0
-feature-updates-id-change-body = To keep Scholar Sketch installed across Zotero updates, 0.3.0 uses a new plugin ID. Download 0.3.0 or later first. If it is not available yet, keep this version.
-feature-updates-reinstall-title = Remove the old version after downloading
-feature-updates-reinstall-body = Save and close your documents. Remove 0.2.x in Tools → Plugins, restart Zotero, then install the new XPI from file. Your documents and settings stay in place.
-feature-updates-migrate = View latest release
 feature-updates-id-fixed-title = Scholar Sketch stays installed after Zotero updates
 feature-updates-id-fixed-body = The new plugin ID fixes a problem that could remove Scholar Sketch from the plugin list. You can keep using your documents and settings and receive future updates as usual.

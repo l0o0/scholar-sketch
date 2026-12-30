@@ -77,12 +77,12 @@ export function readXpiManifest(path) {
 export const idMigration = {
   legacy: "bamboo@@linxzh.com",
   current: "scholar-sketch@linxzh.com",
-  bridge: "0.2.38",
+  lastLegacy: "0.2.37",
   first: "0.3.0",
 };
 
 export function validateAddonId(addonId, version) {
-  const legacy = compareVersions(version, idMigration.bridge) <= 0;
+  const legacy = compareVersions(version, idMigration.lastLegacy) <= 0;
   assert.ok(
     legacy || compareVersions(version, idMigration.first) >= 0,
     `No release add-on ID is assigned to ${version}`,

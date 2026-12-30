@@ -1684,10 +1684,5 @@ agent-task-reopen = ホワイトボードを開き直してください
 agent-run-no-read = エージェントが文書を読み取りませんでした。モデルがツール呼び出しに対応しているか確認してください。
 
 startup-addon-id-conflict = Scholar Sketch が 2 つ有効になっています。旧版の 0.2.x を削除して Zotero を再起動してください。
-feature-updates-id-change-title = 0.3.0 への更新には一度だけ手動インストールが必要です
-feature-updates-id-change-body = Zotero の更新後にプラグインが消える問題を解消するため、0.3.0 で ID が変わります。先に 0.3.0 以降をダウンロードしてください。公開前は現行版をお使いください。
-feature-updates-reinstall-title = ダウンロード後に旧版を削除
-feature-updates-reinstall-body = 文書を保存して閉じ、「ツール → プラグイン」から 0.2.x を削除します。Zotero を再起動して新しい XPI をファイルからインストールしてください。文書と設定は保持されます。
-feature-updates-migrate = 最新版を確認
 feature-updates-id-fixed-title = Zotero の更新後にプラグインが消える問題を修正
 feature-updates-id-fixed-body = 新しいプラグイン ID に変更しました。これまでの文書や設定はそのまま使えます。今後は通常どおり更新できます。

@@ -41,16 +41,11 @@ Markdown and whiteboard features support **Zotero 9 / 10 / 11 for desktop**. The
 
 The interface follows Zotero’s language and supports English, Simplified Chinese, Russian, and Japanese. The slide editor uses English when Zotero is set to Japanese.
 
-1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest).
-2. In Zotero, open **Tools → Plugins → gear → Install Plugin From File…** and select the downloaded file.
+**Upgrading from 0.2.x requires one manual install.** A new plugin ID fixes a problem that could make Scholar Sketch disappear after a Zotero update. Your documents and settings stay in the same Zotero profile and library.
 
-### Moving from 0.2.x to 0.3.0 or later
-
-Version 0.2.38 is the last update under the old plugin ID. Some Zotero updates can make a 0.2.x installation disappear from the plugin list. Changing the ID fixes this, but requires one manual install.
-
-1. First download **0.3.0 or later** from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest). If only 0.2.x is available, keep your current installation until the new release is available.
-2. Save your work and close Scholar Sketch tabs and windows. In **Tools → Plugins**, remove the 0.2.x entry if listed, then restart Zotero.
-3. Install the downloaded XPI using the steps above. If a 0.3.x or later entry is already present, keep it. Use the same Zotero profile and library. Your documents and settings stay in place.
+1. Download `scholarsketch-v{version}.xpi` from [Releases](https://github.com/l0o0/scholar-sketch/releases/latest). Choose **0.3.0 or later**.
+2. If 0.2.x is listed in **Tools → Plugins**, save your work, close Scholar Sketch tabs and windows, remove 0.2.x and restart Zotero. Skip this step if the old entry is missing.
+3. In **Tools → Plugins → gear → Install Plugin From File…**, select the downloaded file. If both versions were listed, keep 0.3.0 or later and skip reinstalling it.
 
 ## Skills and MCP
 

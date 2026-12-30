@@ -45,7 +45,7 @@ export function validateRun(run, workflowId, options) {
 export function prepareChannel(previousBytes, addonId, entry) {
   validateAddonId(addonId, entry.version);
   const previous = JSON.parse(previousBytes.toString());
-  const { legacy, current, bridge, first } = idMigration;
+  const { legacy, current, lastLegacy, first } = idMigration;
   const hasCurrent = Object.hasOwn(previous.addons, current);
   assert.ok(
     !hasCurrent || addonId !== legacy,
@@ -58,11 +58,11 @@ export function prepareChannel(previousBytes, addonId, entry) {
     const history = previous.addons[legacy]?.updates;
     assert.ok(
       Array.isArray(history) &&
-        history.at(-1)?.version === bridge &&
+        history.at(-1)?.version === lastLegacy &&
         history
           .slice(0, -1)
-          .every((update) => compareVersions(update.version, bridge) < 0),
-      `Expected the final legacy update ${bridge} before creating the new ID`,
+          .every((update) => compareVersions(update.version, lastLegacy) < 0),
+      `Expected the final legacy update ${lastLegacy} before creating the new ID`,
     );
     previous.addons[current] = { updates: [] };
   }
@@ -92,9 +92,9 @@ export function prepareChannel(previousBytes, addonId, entry) {
   return Buffer.from(`${JSON.stringify(previous, null, 2)}\n`);
 }
 
-async function verifyBridgeRelease(api, repository, channels) {
-  const { bridge, legacy } = idMigration;
-  const tag = `v${bridge}`;
+async function verifyLastLegacyRelease(api, repository, channels) {
+  const { lastLegacy, legacy } = idMigration;
+  const tag = `v${lastLegacy}`;
   const xpi = `scholarsketch-${tag}.xpi`;
   const release = await api.getRelease(tag);
   assert.ok(
@@ -107,7 +107,7 @@ async function verifyBridgeRelease(api, repository, channels) {
   for (const channel of Object.values(channels)) {
     const last = JSON.parse(channel.toString()).addons[legacy]?.updates?.at(-1);
     assert.ok(
-      last?.version === bridge &&
+      last?.version === lastLegacy &&
         !last.uninstall &&
         last.update_hash === hash &&
         last.update_link ===
@@ -236,7 +236,7 @@ export async function promote(options, api) {
     );
   }
   if (candidate.version === idMigration.first) {
-    await verifyBridgeRelease(api, options.repository, previous);
+    await verifyLastLegacyRelease(api, options.repository, previous);
   }
   await mkdir(options.backupDirectory, { recursive: true });
   for (const name of channels)
