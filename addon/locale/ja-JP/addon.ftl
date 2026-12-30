@@ -1689,3 +1689,5 @@ feature-updates-id-change-body = Zotero の更新後にプラグインが消え�
 feature-updates-reinstall-title = ダウンロード後に旧版を削除
 feature-updates-reinstall-body = 文書を保存して閉じ、「ツール → プラグイン」から 0.2.x を削除します。Zotero を再起動して新しい XPI をファイルからインストールしてください。文書と設定は保持されます。
 feature-updates-migrate = 最新版を確認
+feature-updates-id-fixed-title = Zotero の更新後にプラグインが消える問題を修正
+feature-updates-id-fixed-body = 新しいプラグイン ID に変更しました。これまでの文書や設定はそのまま使えます。今後は通常どおり更新できます。

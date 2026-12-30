@@ -165,6 +165,8 @@ export type FluentMessageId =
   | 'feature-updates-html-table-math-title'
   | 'feature-updates-id-change-body'
   | 'feature-updates-id-change-title'
+  | 'feature-updates-id-fixed-body'
+  | 'feature-updates-id-fixed-title'
   | 'feature-updates-image-delete-body'
   | 'feature-updates-image-delete-title'
   | 'feature-updates-image-download-body'

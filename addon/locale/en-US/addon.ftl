@@ -1706,3 +1706,5 @@ feature-updates-id-change-body = To keep Scholar Sketch installed across Zotero 
 feature-updates-reinstall-title = Remove the old version after downloading
 feature-updates-reinstall-body = Save and close your documents. Remove 0.2.x in Tools → Plugins, restart Zotero, then install the new XPI from file. Your documents and settings stay in place.
 feature-updates-migrate = View latest release
+feature-updates-id-fixed-title = Scholar Sketch stays installed after Zotero updates
+feature-updates-id-fixed-body = The new plugin ID fixes a problem that could remove Scholar Sketch from the plugin list. You can keep using your documents and settings and receive future updates as usual.

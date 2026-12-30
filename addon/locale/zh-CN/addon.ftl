@@ -1691,3 +1691,5 @@ feature-updates-id-change-body = 为解决更新 Zotero 后插件消失的问题
 feature-updates-reinstall-title = 下载后再移除旧版
 feature-updates-reinstall-body = 保存工作并关闭文档，在“工具 → 插件”中移除 0.2.x，重启 Zotero 后从文件安装新版。原有文档和设置会保留。
 feature-updates-migrate = 查看新版
+feature-updates-id-fixed-title = 修复 Zotero 更新后插件消失的问题
+feature-updates-id-fixed-body = Scholar Sketch 已改用新的插件 ID。原有文档和设置可继续使用，后续版本可正常更新。

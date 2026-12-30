@@ -1607,3 +1607,5 @@ feature-updates-id-change-body = Чтобы плагин не пропадал �
 feature-updates-reinstall-title = Удалите старую версию после скачивания
 feature-updates-reinstall-body = Сохраните и закройте документы. В меню «Инструменты → Плагины» удалите 0.2.x, перезапустите Zotero и установите новый XPI из файла. Документы и настройки сохранятся.
 feature-updates-migrate = Открыть страницу выпуска
+feature-updates-id-fixed-title = Исправлено исчезновение плагина после обновления Zotero
+feature-updates-id-fixed-body = У Scholar Sketch теперь новый идентификатор. Документы и настройки сохранены. Дальнейшие обновления устанавливаются как обычно.

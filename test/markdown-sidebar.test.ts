@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { config } from "../package.json";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
@@ -91,7 +92,7 @@ describe("Markdown sidebar state", () => {
   });
 
   it("releases focus for other sidenav panes and restores it for Markdown", () => {
-    const markdownPaneID = "bamboo@@linxzh.com-zmd-markdown";
+    const markdownPaneID = `${config.addonID}-zmd-markdown`;
     assert.equal(sidebarFocusAction("info", markdownPaneID), "release");
     assert.equal(sidebarFocusAction("attachments", markdownPaneID), "release");
     assert.equal(sidebarFocusAction(markdownPaneID, markdownPaneID), "focus");
